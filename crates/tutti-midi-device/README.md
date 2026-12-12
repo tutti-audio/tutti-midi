@@ -1,15 +1,24 @@
 # tutti-midi-device
 
+[![crates.io](https://img.shields.io/crates/v/tutti-midi-device.svg)](https://crates.io/crates/tutti-midi-device)
+[![docs.rs](https://docs.rs/tutti-midi-device/badge.svg)](https://docs.rs/tutti-midi-device)
+[![license](https://img.shields.io/crates/l/tutti-midi-device.svg)](#license)
+
 This crate holds the logic for keeping track of MIDI devices and the UMP Endpoints they declare.
 
-It does no input or output itself: it takes in what the operating system reports and says what changed. It needs only `tutti-midi-ci`, `tutti-ump` and `tutti-units` of tutti's crates, so you can use it on its own.
+It does no input or output itself: it takes in what the operating system reports and says what changed. It builds on [`tutti-midi-ci`](https://docs.rs/tutti-midi-ci), [`tutti-ump`](https://docs.rs/tutti-ump) and [`tutti-units`](https://docs.rs/tutti-units), so you can use it on its own.
 
-This crate is part of [tutti](https://github.com/tutti-audio/tutti), a real-time audio engine for Rust.
+## Features
+
+- `serde`: `Serialize` and `Deserialize` on the values an app stores; a checked type reads back through its check.
+
+Part of [tutti-midi](https://github.com/tutti-audio/tutti-midi): MIDI 2.0 crates for Rust.
 
 ## License
 
-Licensed under either of [Apache License, Version 2.0](https://github.com/tutti-audio/tutti/blob/main/LICENSE-APACHE) or [MIT license](https://github.com/tutti-audio/tutti/blob/main/LICENSE-MIT) at your option.
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or
+[MIT license](LICENSE-MIT) at your option.
 
-### Contribution
-
-Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in tutti by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion
+in this crate by you, as defined in the Apache-2.0 license, shall be dual licensed as above,
+without any additional terms or conditions.

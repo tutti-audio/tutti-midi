@@ -668,7 +668,7 @@ impl Opening {
 /// SMPTE Offset and copyright notice. They belong to the lead and to no other
 /// type a file is built from, so a file cannot hold one anywhere else
 /// ([`Layout::Format0`], [`Layout::Format1`]). The writer puts them at tick 0
-/// before every event of the track, in tutti's order: copyright, Sequence
+/// before every event of the track, in this crate's order: copyright, Sequence
 /// Number, Track Name, SMPTE Offset.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LeadTrack {
@@ -722,7 +722,7 @@ impl LeadTrack {
 /// One sequence of a format 2 file: a [`Track`] with its own Sequence Number
 /// and SMPTE Offset (SMF 1.0 section 3.3: in a format 2 file the number
 /// identifies each pattern, and the offset says where its track chunk starts).
-/// The writer puts them at tick 0 before every event, in tutti's order.
+/// The writer puts them at tick 0 before every event, in this crate's order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pattern {
     track: Track,
@@ -766,7 +766,7 @@ pub enum Layout {
     /// Format 0: one track holding everything.
     Format0(LeadTrack),
     /// Format 1: simultaneous tracks of one timeline. The lead is the first
-    /// track, which carries the file's opening metas and, by tutti's rule
+    /// track, which carries the file's opening metas and, by this crate's rule
     /// ([`TracksError::TempoMapNotInFirstTrack`]), the tempo map.
     Format1 {
         /// The first track.
@@ -836,7 +836,7 @@ fn append_notice(held: Option<Box<[u8]>>, notice: &str) -> Box<[u8]> {
 /// by a [`LeadTrack`] or a [`Pattern`], where the specification allows them, so
 /// a track a file hands out carries none of them and cannot be placed where
 /// they do not belong. The writer puts them at tick 0 before every event, in
-/// tutti's order: copyright (section 3.3: "the first event in the first track
+/// this crate's order: copyright (section 3.3: "the first event in the first track
 /// chunk"), Sequence Number, Track Name, SMPTE Offset; the specification does
 /// not order the other three among themselves. They are written ahead of every
 /// other event at tick 0, so a track read with a Set Tempo and then a Track
@@ -1182,7 +1182,7 @@ pub struct PairedNote {
 
 /// The [`Lead`]s of each track in the order the writer puts them first at tick
 /// 0: the copyright notice (the first track's), the Sequence Number, the Track
-/// Name, the SMPTE Offset (tutti's order, see [`Track`]).
+/// Name, the SMPTE Offset (this crate's order, see [`Track`]).
 pub(crate) fn leads(
     tracks: &[Track],
     openings: &[Opening],
@@ -1289,7 +1289,7 @@ impl StandardMidiFile {
     /// larger than the format's length fields hold (the error names which and
     /// where), the tempo events do not make a [`TempoMap`], or the events break
     /// a rule SMF 1.0 gives a writer: a SysEx message that does not end in `F7`
-    /// or has a channel message between its packets. tutti's writer also
+    /// or has a channel message between its packets. this crate's writer also
     /// refuses what the specification only recommends: the format 1 tempo map
     /// outside the first track. The placement of the Sequence Number, SMPTE
     /// Offset and copyright notice is the [`Layout`]'s. A file of format 3 or

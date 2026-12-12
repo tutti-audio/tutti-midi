@@ -190,30 +190,30 @@ impl fmt::Display for MidiDeviceId {
 }
 
 /// Which way MIDI flows through a device, from the host's side: `Input` is a
-/// port the engine reads from, `Output` one it writes to.
+/// port the host reads from, `Output` one it writes to.
 ///
 /// A Function Block's [`BlockDirection`](tutti_ump::stream::BlockDirection) is the same
 /// flow from the device's side, so the two are opposite words for one fact: a
-/// port the engine reads from belongs to a block that transmits.
+/// port the host reads from belongs to a block that transmits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum PortDirection {
-    /// It sends MIDI to this engine.
+    /// It sends MIDI to this host.
     Input,
-    /// This engine sends MIDI to it.
+    /// This host sends MIDI to it.
     Output,
     /// Both: one port carries each way.
     Duplex,
 }
 
 impl PortDirection {
-    /// Whether the engine can receive from it.
+    /// Whether the host can receive from it.
     #[must_use]
     pub fn is_input(self) -> bool {
         matches!(self, Self::Input | Self::Duplex)
     }
 
-    /// Whether the engine can send to it.
+    /// Whether the host can send to it.
     #[must_use]
     pub fn is_output(self) -> bool {
         matches!(self, Self::Output | Self::Duplex)

@@ -121,7 +121,7 @@ impl<E> State<E> {
     }
 
     /// Removes the waker registered under `id`; the caller drops it once it
-    /// holds no lock, since a waker's drop can run its executor's code.
+    /// holds no lock, since a waker's drop can run arbitrary code.
     #[must_use = "drop it after releasing the lock"]
     fn forget(&mut self, id: u64) -> Option<Waker> {
         let at = self.wakers.iter().position(|(held, _)| *held == id)?;

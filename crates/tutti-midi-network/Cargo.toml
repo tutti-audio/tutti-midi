@@ -9,6 +9,7 @@ repository.workspace = true
 readme = "README.md"
 keywords = ["midi", "network", "udp", "audio", "mdns"]
 categories = ["multimedia::audio", "network-programming"]
+exclude = ["tests/", "benches/", "fuzz/"]
 
 [lints]
 workspace = true

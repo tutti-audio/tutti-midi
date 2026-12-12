@@ -9,6 +9,7 @@ repository.workspace = true
 readme = "README.md"
 keywords = ["midi", "ump", "audio", "real-time"]
 categories = ["multimedia::audio"]
+exclude = ["tests/", "benches/", "fuzz/"]
 
 [lints]
 workspace = true
@@ -40,3 +41,7 @@ tutti-midi-protocol = { path = ".", features = ["serde"] }
 tutti-test-support = { workspace = true }
 tutti-midi-test-support = { workspace = true }
 assert_no_alloc = { workspace = true }
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]

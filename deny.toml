@@ -1,7 +1,7 @@
-# cargo-deny: what the crate's dependency tree may hold. CI runs `cargo deny check`.
+# cargo-deny: what the crates' dependency tree may hold. CI runs `cargo deny check`.
 
 [graph]
-# The crate's own features, and the dev-dependencies (criterion, proptest) a build of its tests pulls in.
+# The crates' own features, and the dev-dependencies (proptest, serde_json) a build of their tests pulls in.
 all-features = true
 
 [advisories]
@@ -10,8 +10,8 @@ yanked = "deny"
 unmaintained = "workspace"
 
 [licenses]
-# The crate is MIT OR Apache-2.0; its dependencies' licences are permissive ones that
-# combine with it.
+# The crates are MIT OR Apache-2.0; their dependencies' licences are permissive ones that
+# combine with them.
 allow = [
     "MIT",
     "Apache-2.0",
@@ -30,9 +30,10 @@ allow-wildcard-paths = true
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-# The units and the lock-free cell come from the tutti-audio organisation's repositories,
-# pinned by revision in Cargo.toml.
+# The units and the UMP crates come from the tutti-audio organisation's repositories,
+# pinned by revision in Cargo.toml, until they are on crates.io.
 allow-git = [
     "https://github.com/tutti-audio/tutti-units",
+    "https://github.com/tutti-audio/tutti-ump",
     "https://github.com/tutti-audio/tutti-rt",
 ]

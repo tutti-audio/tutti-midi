@@ -1,0 +1,42 @@
+# tutti-midi
+
+[![CI](https://github.com/tutti-audio/tutti-midi/actions/workflows/ci.yml/badge.svg)](https://github.com/tutti-audio/tutti-midi/actions/workflows/ci.yml)
+[![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
+[![rust 1.88+](https://img.shields.io/badge/rust-1.88%2B-orange.svg)](Cargo.toml)
+
+MIDI 2.0 for Rust: translating between MIDI 1.0 and MIDI 2.0, MIDI-CI, device and endpoint tracking, MIDI files and Network MIDI 2.0. The crates take bytes and the time and say what to send; none of them opens a MIDI port.
+
+## Crates
+
+| Crate | What it is |
+|---|---|
+| [`tutti-midi-protocol`](crates/tutti-midi-protocol) | Translates between MIDI 1.0 and MIDI 2.0 messages: value scaling, bank select, RPN and NRPN, MPE, tuning, timecode. |
+| [`tutti-midi-ci`](crates/tutti-midi-ci) | MIDI-CI: the message codec, the Discovery, Profile Configuration, Process Inquiry and Property Exchange state machines, and the standard Profiles. |
+| [`tutti-midi-device`](crates/tutti-midi-device) | Keeps track of MIDI devices and the UMP Endpoints they declare, and says what changed. |
+| [`tutti-midi-file`](crates/tutti-midi-file) | Reads and writes Standard MIDI Files and MIDI 2.0 Clip Files. |
+| [`tutti-midi-network`](crates/tutti-midi-network) | Network MIDI 2.0 over UDP: the wire format, the Client and Host session machines, and mDNS discovery. Needs `std` and a network; not for `wasm32-unknown-unknown`. |
+| [`tutti-midi-derive`](crates/tutti-midi-derive) | Derive macros the other crates use; depend on them, not on this. |
+
+`tutti-midi-test-support` (in `testing/`) holds test helpers and is not published.
+
+## Dependencies
+
+The crates are built on the packets and values of two sibling repositories:
+[tutti-ump](https://github.com/tutti-audio/tutti-ump) (`tutti-ump`, the Universal MIDI Packet) and
+[tutti-units](https://github.com/tutti-audio/tutti-units) (`tutti-units`, `tutti-music` and `tutti-tempo`). Their types
+appear in these crates' signatures, so use the same versions. Both are git dependencies pinned by revision until they are on
+crates.io, and crates.io refuses a crate with a git dependency, so these crates are published after them (release-plz
+publishes in dependency order).
+
+## Minimum Rust version
+
+Rust 1.88, built and tested by the `msrv` CI job. `rust-toolchain.toml` pins a newer toolchain for development. Raising it is a minor release.
+
+## License
+
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or
+[MIT license](LICENSE-MIT) at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in
+these crates by you, as defined in the Apache-2.0 license, shall be dual licensed as above,
+without any additional terms or conditions.

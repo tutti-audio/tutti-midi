@@ -1283,7 +1283,7 @@ pub enum UnreadReason {
 impl UnreadReason {
     /// The NAK status Table 16 gives this: `0x02` (version not
     /// supported) for a version the Device cannot read (§5.3 names reserved
-    /// bits; version 0 is tutti's reading), `0x01` (message not
+    /// bits; version 0 is this crate's reading), `0x01` (message not
     /// supported), else `0x41` (message malformed).
     #[must_use]
     pub(crate) fn nak_status(self) -> NakStatus {
@@ -1308,7 +1308,7 @@ impl Unread {
     /// `None` when there is nobody to answer (the source was not a MUID), when
     /// the sub-ID#2 is not seven bits, and for an ACK or a NAK, which are never
     /// answered with a NAK: a pair of devices would trade them forever (the spec
-    /// does not say; this is tutti's rule).
+    /// does not say; this is this crate's rule).
     #[must_use]
     pub fn nak(&self, own: Muid) -> Option<CiMessage> {
         if matches!(self.sub_id2, SUB_ID2_ACK | SUB_ID2_NAK) {

@@ -9,6 +9,7 @@ repository.workspace = true
 readme = "README.md"
 keywords = ["midi", "smf", "audio", "codec"]
 categories = ["multimedia::audio", "parser-implementations"]
+exclude = ["tests/", "benches/", "fuzz/"]
 
 [lints]
 workspace = true

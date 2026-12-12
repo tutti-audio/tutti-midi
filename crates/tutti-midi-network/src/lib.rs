@@ -56,8 +56,7 @@
 //!
 //! # Not here
 //!
-//! Neither machine is wired into the engine's MIDI device layer. A Session
-//! carries UMPs; the UMP Stream conversation of Endpoint and Function Block
+//! A Session carries UMPs and nothing else; the UMP Stream conversation of Endpoint and Function Block
 //! discovery is the application's, over [`Event::Ump`] and [`Client::send`].
 
 #![forbid(unsafe_code)]
