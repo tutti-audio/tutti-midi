@@ -7,5 +7,4 @@ mod props;
 mod roles;
 mod sessions;
 mod sim;
-mod udp;
 mod wire;

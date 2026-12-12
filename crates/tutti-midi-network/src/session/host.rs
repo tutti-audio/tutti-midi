@@ -9,7 +9,7 @@ use super::{Core, Phase, Role, Session};
 use crate::challenge::{Because, Challenge, Verdict};
 use crate::{
     Admission, ByeReason, Command, Digest, EndpointIdentity, Event, Header, Invitation, NakReason,
-    Nonce, SessionConfig, SessionState, UserAuthentication,
+    Nonce, NonceSource, SessionConfig, SessionState, UserAuthentication,
 };
 
 /// Failed authentications a Host tolerates before it ends the invitation.
@@ -52,14 +52,14 @@ pub(crate) enum Capacity {
 #[derive(Debug)]
 pub(crate) struct HostRole {
     admission: Arc<Admission>,
-    nonce_source: fn() -> Result<Nonce, getrandom::Error>,
+    nonce_source: Arc<dyn NonceSource>,
     capacity: Capacity,
 }
 
 impl Session<HostRole> {
     pub(crate) fn host(
         admission: Arc<Admission>,
-        nonce_source: fn() -> Result<Nonce, getrandom::Error>,
+        nonce_source: Arc<dyn NonceSource>,
         capacity: Capacity,
         cfg: SessionConfig,
         local: EndpointIdentity,
@@ -125,7 +125,7 @@ impl HostRole {
         if !invitation.methods.contains(challenge.required()) {
             return core.refuse(now, ByeReason::NoMatchingAuthentication);
         }
-        let nonce = match (self.nonce_source)() {
+        let nonce = match self.nonce_source.nonce() {
             Ok(nonce) => nonce,
             Err(error) => {
                 core.events.push(Event::NonceUnavailable {

@@ -28,9 +28,9 @@ jobs:
       - run: cargo doc --workspace --no-deps --all-features --document-private-items --locked
         env:
           RUSTDOCFLAGS: -D warnings
-      # Every crate but tutti-midi-network builds for the web: that one opens UDP sockets and
+      # Every crate but tutti-midi-network-udp builds for the web: that one opens UDP sockets and
       # runs mDNS, which `wasm32-unknown-unknown` has no support for.
-      - run: cargo check --target wasm32-unknown-unknown --locked -p tutti-midi-derive -p tutti-midi-set -p tutti-midi-sysex -p tutti-midi-mpe -p tutti-midi-state -p tutti-midi-ci -p tutti-midi-profiles -p tutti-midi-pe-resources -p tutti-midi-device -p tutti-midi-file
+      - run: cargo check --target wasm32-unknown-unknown --locked -p tutti-midi-derive -p tutti-midi-set -p tutti-midi-sysex -p tutti-midi-mpe -p tutti-midi-state -p tutti-midi-ci -p tutti-midi-profiles -p tutti-midi-pe-resources -p tutti-midi-device -p tutti-midi-network -p tutti-midi-file
 
   # `cfg(docsrs)` is how docs.rs builds the docs: it needs nightly (`feature(doc_cfg)`).
   docsrs:
@@ -62,7 +62,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: rustup show
       - run: |
-          for crate in tutti-midi-derive tutti-midi-set tutti-midi-sysex tutti-midi-mpe tutti-midi-state tutti-midi-ci tutti-midi-profiles tutti-midi-pe-resources tutti-midi-device tutti-midi-network tutti-midi-file; do
+          for crate in tutti-midi-derive tutti-midi-set tutti-midi-sysex tutti-midi-mpe tutti-midi-state tutti-midi-ci tutti-midi-profiles tutti-midi-pe-resources tutti-midi-device tutti-midi-network tutti-midi-network-udp tutti-midi-file; do
             files=$(cargo package -p "$crate" --list --locked)
             for required in Cargo.toml README.md LICENSE-MIT LICENSE-APACHE src/lib.rs; do
               echo "$files" | grep -qx "$required" || { echo "missing from the $crate package: $required"; exit 1; }

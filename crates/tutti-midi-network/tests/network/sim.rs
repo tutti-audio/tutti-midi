@@ -7,7 +7,7 @@ use web_time::Instant;
 
 use tutti_midi_network::{
     Client, Command, Credentials, EndpointIdentity, Event, Host, HostConfig, NetworkEndpoint,
-    Nonce, SessionConfig, Transmit, parse,
+    Nonce, NonceUnavailable, SessionConfig, Transmit, parse,
 };
 use tutti_ump::Ump;
 use tutti_ump::stream::{EndpointName, ProductInstanceId};
@@ -34,8 +34,16 @@ pub(crate) fn fixed_nonce() -> Nonce {
 }
 
 /// The nonce source of a Host that issues [`fixed_nonce`] every time.
-pub(crate) fn fixed_nonce_source() -> Result<Nonce, getrandom::Error> {
+pub(crate) fn fixed_nonce_source() -> Result<Nonce, NonceUnavailable> {
     Ok(fixed_nonce())
+}
+
+/// The type of a Host's nonce source in these tests.
+pub(crate) type NonceFn = fn() -> Result<Nonce, NonceUnavailable>;
+
+/// A Host that issues [`fixed_nonce`] every time.
+pub(crate) fn host_of(config: HostConfig) -> Host {
+    Host::new(config, fixed_nonce_source as NonceFn)
 }
 
 pub(crate) fn note_on(note: u8) -> Ump {
@@ -79,12 +87,12 @@ impl Sim {
         host: HostConfig,
         credentials: Credentials,
         client: SessionConfig,
-        nonces: fn() -> Result<Nonce, getrandom::Error>,
+        nonces: NonceFn,
     ) -> Self {
         let now = Instant::now();
         Self {
             now,
-            host: Host::with_nonce_source(host, nonces),
+            host: Host::new(host, nonces),
             client: Client::new(
                 identity("Laptop", "CLIENT-1"),
                 credentials,

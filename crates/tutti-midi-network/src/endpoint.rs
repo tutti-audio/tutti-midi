@@ -13,15 +13,15 @@ use tutti_units::Losses;
 use crate::datagram::{self, pack};
 use crate::session::{Capacity, ClientRole, HostRole, Role, Session};
 use crate::{
-    Admission, ByeReason, Credentials, EndpointIdentity, Event, Nonce, SendError, SessionConfig,
-    SessionState, Transmit,
+    Admission, ByeReason, Credentials, EndpointIdentity, Event, NonceSource, SendError,
+    SessionConfig, SessionState, Transmit,
 };
 
 /// An endpoint whose every input is a datagram or the clock, and whose every
 /// output is a datagram, an event or the next time it wants the clock.
 ///
-/// [`Client`] and [`Host`] are the two; a socket link ([`NetworkLink`](crate::NetworkLink))
-/// feeds one of them from a socket. Nothing here blocks, reads a clock or
+/// [`Client`] and [`Host`] are the two; a socket link (`NetworkLink` in
+/// `tutti-midi-network-udp`) feeds one of them from a socket. Nothing here blocks, reads a clock or
 /// touches the network.
 pub trait NetworkEndpoint {
     /// Takes a datagram received from `from` at `now`.
@@ -269,25 +269,16 @@ pub struct Host {
     admission: Arc<Admission>,
     max_sessions: NonZeroUsize,
     session_config: SessionConfig,
-    nonce_source: fn() -> Result<Nonce, getrandom::Error>,
+    nonce_source: Arc<dyn NonceSource>,
     sessions: HashMap<SocketAddr, Session<HostRole>>,
     outbox: Outbox,
 }
 
 impl Host {
-    /// A Host that issues operating-system random nonces.
+    /// A Host that takes its nonces from `nonce_source`: random bytes in an application, a
+    /// fixed value in a test that must repeat.
     #[must_use]
-    pub fn new(config: HostConfig) -> Self {
-        Self::with_nonce_source(config, Nonce::random)
-    }
-
-    /// A Host that takes its nonces from `nonce_source`, which a test
-    /// replaces to make the run repeatable.
-    #[must_use]
-    pub fn with_nonce_source(
-        config: HostConfig,
-        nonce_source: fn() -> Result<Nonce, getrandom::Error>,
-    ) -> Self {
+    pub fn new(config: HostConfig, nonce_source: impl NonceSource + 'static) -> Self {
         let HostConfig {
             identity,
             admission,
@@ -299,7 +290,7 @@ impl Host {
             admission: Arc::new(admission),
             max_sessions,
             session_config: session,
-            nonce_source,
+            nonce_source: Arc::new(nonce_source),
             sessions: HashMap::new(),
             outbox: Outbox::default(),
         }
@@ -400,7 +391,7 @@ impl NetworkEndpoint for Host {
         };
         let mut session = Session::host(
             Arc::clone(&self.admission),
-            self.nonce_source,
+            Arc::clone(&self.nonce_source),
             capacity,
             self.session_config,
             self.identity,

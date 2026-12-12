@@ -1,8 +1,8 @@
 //! Discovery: the TXT keys and the service instance name.
 
 use tutti_midi_network::{
-    Advertisement, DiscoveryError, InstanceName, InstanceNameError, KEY_ENDPOINT_NAME,
-    KEY_PRODUCT_INSTANCE_ID, SERVICE_TYPE, identity_from_txt, instance_name, txt_properties,
+    DiscoveryError, InstanceName, InstanceNameError, KEY_ENDPOINT_NAME, KEY_PRODUCT_INSTANCE_ID,
+    SERVICE_TYPE, identity_from_txt, instance_name, txt_properties,
 };
 
 use crate::sim::identity;
@@ -78,13 +78,6 @@ fn an_identity_whose_instance_name_passes_63_octets_has_none() {
             .len(),
         63
     );
-    // Advertising refuses it, before any daemon starts.
-    assert!(matches!(
-        Advertisement::start(&identity(&"n".repeat(21), &id), "host", &[], 5004),
-        Err(DiscoveryError::InstanceName(InstanceNameError {
-            octets: 64
-        }))
-    ));
 }
 
 /// Spec: m2-124/4.4#5, m2-124/4.4#10

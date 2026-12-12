@@ -12,7 +12,7 @@ use std::time::Duration;
 use tutti_units::Losses;
 use web_time::Instant;
 
-use crate::{Event, MAX_DATAGRAM_BYTES, MAX_QUEUED_EVENTS, NetworkEndpoint};
+use tutti_midi_network::{Event, MAX_DATAGRAM_BYTES, MAX_QUEUED_EVENTS, NetworkEndpoint};
 
 /// The longest the socket loop blocks in one read: when the endpoint has no
 /// deadline of its own, and the bound on how late a stop is seen.

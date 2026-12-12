@@ -10,9 +10,10 @@ use web_time::Instant;
 
 use tutti_midi_network::{
     Admission, AuthMethods, ByeReason, Client, Command, Credentials, DatagramBuilder, EndedBy,
-    EndpointIdentity, Event, Host, HostConfig, Invitation, LinkLoop, MAX_QUEUED_EVENTS,
-    NetworkEndpoint, NetworkLink, SessionConfig, SessionState, parse,
+    EndpointIdentity, Event, Host, HostConfig, Invitation, MAX_QUEUED_EVENTS, NetworkEndpoint,
+    SessionConfig, SessionState, parse,
 };
+use tutti_midi_network_udp::{LinkLoop, NetworkLink, OsNonceSource};
 
 use crate::sim::{identity, note_on};
 
@@ -57,7 +58,7 @@ fn established<E: NetworkEndpoint + Send + 'static>(link: &NetworkLink<E>) -> En
 }
 
 fn host(config: HostConfig) -> NetworkLink<Host> {
-    linked(Host::new(config))
+    linked(Host::new(config, OsNonceSource))
 }
 
 /// A Client link that has invited the Host at `host`.

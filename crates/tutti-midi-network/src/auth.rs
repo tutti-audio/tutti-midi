@@ -52,7 +52,7 @@ impl Nonce {
     /// # Errors
     ///
     /// The error of `next_block`, which ends the draw.
-    fn draw<E>(mut next_block: impl FnMut() -> Result<[u8; 16], E>) -> Result<Self, E> {
+    pub fn draw<E>(mut next_block: impl FnMut() -> Result<[u8; 16], E>) -> Result<Self, E> {
         let mut nonce = [0u8; 16];
         let mut filled = 0;
         while filled < nonce.len() {
@@ -66,23 +66,34 @@ impl Nonce {
         Ok(Self(nonce))
     }
 
-    /// A nonce from the operating system's random bytes.
-    ///
-    /// # Errors
-    ///
-    /// [`getrandom::Error`] when the operating system has no random bytes to give.
-    pub fn random() -> Result<Self, getrandom::Error> {
-        Self::draw(|| {
-            let mut bytes = [0u8; 16];
-            getrandom::fill(&mut bytes)?;
-            Ok(bytes)
-        })
-    }
-
     /// The 16 bytes.
     #[must_use]
     pub const fn get(&self) -> [u8; 16] {
         self.0
+    }
+}
+
+/// A source of no nonce: it has no random bytes to give.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, thiserror::Error)]
+#[error("no random bytes are available for a nonce")]
+pub struct NonceUnavailable;
+
+/// What supplies the nonces a Host issues, drawn with [`Nonce::draw`] from random bytes.
+///
+/// A Host shares one source among its sessions, so it takes `&self`; a source that keeps state
+/// holds it behind interior mutability.
+pub trait NonceSource: std::fmt::Debug + Send + Sync {
+    /// A nonce for an Invitation.
+    ///
+    /// # Errors
+    ///
+    /// [`NonceUnavailable`] when there are no random bytes to give.
+    fn nonce(&self) -> Result<Nonce, NonceUnavailable>;
+}
+
+impl NonceSource for fn() -> Result<Nonce, NonceUnavailable> {
+    fn nonce(&self) -> Result<Nonce, NonceUnavailable> {
+        self()
     }
 }
 

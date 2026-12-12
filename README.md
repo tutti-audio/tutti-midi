@@ -19,7 +19,8 @@ MIDI 2.0 for Rust: translating between MIDI 1.0 and MIDI 2.0, MIDI-CI, device an
 | [`tutti-midi-profiles`](crates/tutti-midi-profiles) | The individual MIDI-CI Profiles: Default Control Change Mapping, GM2, Drawbar Organ, Rotary Speaker, Default Drum Note Map, Orchestral Articulation and MPE. |
 | [`tutti-midi-device`](crates/tutti-midi-device) | Keeps track of MIDI devices and the UMP Endpoints they declare, and says what changed. |
 | [`tutti-midi-file`](crates/tutti-midi-file) | Reads and writes Standard MIDI Files and MIDI 2.0 Clip Files. |
-| [`tutti-midi-network`](crates/tutti-midi-network) | Network MIDI 2.0 over UDP: the wire format, the Client and Host session machines, and mDNS discovery. Needs `std` and a network; not for `wasm32-unknown-unknown`. |
+| [`tutti-midi-network`](crates/tutti-midi-network) | Network MIDI 2.0 (M2-124): the wire format and the Client and Host session machines, sans-IO. |
+| [`tutti-midi-network-udp`](crates/tutti-midi-network-udp) | Network MIDI 2.0 over the operating system: the UDP socket loop, mDNS discovery and OS random nonces. Needs `std` and a network; not for `wasm32-unknown-unknown`. |
 | [`tutti-midi-derive`](crates/tutti-midi-derive) | Derive macros the other crates use; depend on them, not on this. |
 
 `tutti-midi-test-support` (in `testing/`) holds test helpers and is not published.

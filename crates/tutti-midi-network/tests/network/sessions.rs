@@ -10,13 +10,15 @@ use web_time::Instant;
 use tutti_midi_network::{
     Admission, AuthChallenge, AuthFailure, AuthMethods, AuthState, Bye, ByeReason, Client, Command,
     Credentials, DatagramBuilder, Digest, EndedBy, Event, Fec, Host, HostConfig, IdleInterval,
-    Invitation, MAX_QUEUED_EVENTS, NakReason, NetworkEndpoint, Nonce, PingId, Requests, Retransmit,
-    RetransmitErrorReason, RetransmitRefusal, RetransmitRequest, SendError, SequenceNumber,
-    SessionConfig, SessionState, Timer, UmpData, UserAuthChallenge, UserAuthState,
+    Invitation, MAX_QUEUED_EVENTS, NakReason, NetworkEndpoint, Nonce, NonceUnavailable, PingId,
+    Requests, Retransmit, RetransmitErrorReason, RetransmitRefusal, RetransmitRequest, SendError,
+    SequenceNumber, SessionConfig, SessionState, Timer, UmpData, UserAuthChallenge, UserAuthState,
     UserAuthentication, Username,
 };
 
-use crate::sim::{Direction, Fate, Sim, client_addr, fixed_nonce, host_addr, identity, note_on};
+use crate::sim::{
+    Direction, Fate, Sim, client_addr, fixed_nonce, host_addr, host_of, identity, note_on,
+};
 
 fn datagram(command: &Command) -> Vec<u8> {
     let mut b = DatagramBuilder::new();
@@ -436,13 +438,13 @@ fn a_client_with_no_matching_credentials_is_told_there_is_no_matching_method() {
 
 static NONCE_CALLS: AtomicU8 = AtomicU8::new(0);
 
-fn counting_nonce() -> Result<Nonce, getrandom::Error> {
+fn counting_nonce() -> Result<Nonce, NonceUnavailable> {
     let n = NONCE_CALLS.fetch_add(1, Ordering::SeqCst);
     Ok(Nonce::new([b'a' + n; 16]).unwrap())
 }
 
-fn no_nonce() -> Result<Nonce, getrandom::Error> {
-    Err(getrandom::Error::UNSUPPORTED)
+fn no_nonce() -> Result<Nonce, NonceUnavailable> {
+    Err(NonceUnavailable)
 }
 
 // A Host that cannot get random bytes for a challenge refuses the Invitation
@@ -458,7 +460,7 @@ fn a_host_without_a_nonce_refuses_the_invitation_that_needs_one() {
     sim.connect();
     assert!(sim.host_events.contains(&Event::NonceUnavailable {
         peer: client_addr(),
-        error: getrandom::Error::UNSUPPORTED,
+        error: NonceUnavailable,
     }));
     assert_ne!(sim.client.state(), SessionState::Established);
 }
@@ -1086,7 +1088,7 @@ fn the_host_sends_to_the_client_too() {
 fn a_full_event_queue_keeps_what_it_holds_and_counts_the_rest() {
     // A Client whose events nobody polls: datagrams cross by hand.
     let now = Instant::now();
-    let mut host = Host::new(HostConfig::new(identity("Studio", "HOST-1")));
+    let mut host = host_of(HostConfig::new(identity("Studio", "HOST-1")));
     let mut client = Client::new(
         identity("Laptop", "CLIENT-1"),
         Credentials::none(),
@@ -1162,7 +1164,7 @@ fn a_full_event_queue_keeps_what_it_holds_and_counts_the_rest() {
 #[test]
 fn a_queue_of_session_events_evicts_its_oldest_for_the_newest() {
     let now = Instant::now();
-    let mut host = Host::new(HostConfig::new(identity("Studio", "HOST-1")));
+    let mut host = host_of(HostConfig::new(identity("Studio", "HOST-1")));
     let mut client = Client::new(
         identity("Laptop", "CLIENT-1"),
         Credentials::none(),

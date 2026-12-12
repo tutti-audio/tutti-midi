@@ -4,7 +4,7 @@ use std::net::SocketAddr;
 
 use tutti_ump::Ump;
 
-use crate::{ByeReason, EndpointIdentity, Header, NakReason, SequenceNumber};
+use crate::{ByeReason, EndpointIdentity, Header, NakReason, NonceUnavailable, SequenceNumber};
 
 /// The six states a Client or Host is in with respect to one peer (M2-124
 /// section 6.1).
@@ -98,8 +98,8 @@ pub enum Event {
     NonceUnavailable {
         /// The peer's address.
         peer: SocketAddr,
-        /// Why the operating system gave no random bytes.
-        error: getrandom::Error,
+        /// Why: the nonce source had no random bytes to give.
+        error: NonceUnavailable,
     },
     /// A Client's authentication did not succeed.
     AuthenticationFailed {

@@ -9,14 +9,14 @@ use web_time::Instant;
 use proptest::prelude::*;
 use tutti_midi_network::{
     Admission, AuthChallenge, AuthMethods, AuthState, Bye, ByeReason, ByeText, Client, Command,
-    Credentials, DatagramBuilder, Digest, EndpointIdentity, Header, Host, HostConfig, Invitation,
-    Nak, NakReason, NakText, NetworkEndpoint, Nonce, ParseError, PingId, RetransmitErrorReason,
+    Credentials, DatagramBuilder, Digest, EndpointIdentity, Header, HostConfig, Invitation, Nak,
+    NakReason, NakText, NetworkEndpoint, Nonce, ParseError, PingId, RetransmitErrorReason,
     RetransmitRefusal, RetransmitRequest, SIGNATURE, SequenceNumber, SessionConfig, UmpData,
     UserAuthChallenge, UserAuthState, UserAuthentication, Username, parse,
 };
 use tutti_ump::Ump;
 
-use crate::sim::identity;
+use crate::sim::{host_of, identity};
 
 fn identity_strategy() -> impl Strategy<Value = EndpointIdentity> {
     ("[A-Za-z0-9 ]{1,40}", "[A-Za-z0-9-]{1,40}").prop_map(|(name, id)| identity(&name, &id))
@@ -359,7 +359,7 @@ proptest! {
             2 => Admission::SharedSecret("1234".into()),
             _ => Admission::Users(vec![(Username::new("Rosa").unwrap(), "pw".to_owned())].into()),
         };
-        let mut host = Host::new(config);
+        let mut host = host_of(config);
         let mut now = Instant::now();
         for (from, bytes, advance_ms) in steps {
             host.on_message(peer(from), &bytes, now);

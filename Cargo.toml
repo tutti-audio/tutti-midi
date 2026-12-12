@@ -11,6 +11,7 @@ members = [
     "crates/tutti-midi-pe-resources",
     "crates/tutti-midi-device",
     "crates/tutti-midi-network",
+    "crates/tutti-midi-network-udp",
     "crates/tutti-midi-file",
     "testing/tutti-midi-test-support",
 ]
@@ -53,6 +54,7 @@ tutti-midi-mpe = { path = "crates/tutti-midi-mpe", version = "0.1.0" }
 tutti-midi-state = { path = "crates/tutti-midi-state", version = "0.1.0" }
 tutti-midi-profiles = { path = "crates/tutti-midi-profiles", version = "0.1.0" }
 tutti-midi-ci = { path = "crates/tutti-midi-ci", version = "0.1.0" }
+tutti-midi-network = { path = "crates/tutti-midi-network", version = "0.1.0" }
 tutti-midi-test-support = { path = "testing/tutti-midi-test-support" }
 web-time = "1.1"
 assert_no_alloc = { version = "1.1.2", default-features = false }

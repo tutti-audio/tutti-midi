@@ -990,15 +990,27 @@ dependencies = [
 name = "tutti-midi-network"
 version = "0.1.0"
 dependencies = [
- "futures-core",
- "futures-lite",
- "getrandom",
- "mdns-sd",
  "proptest",
  "sha2",
  "thiserror",
  "tutti-midi-test-support",
  "tutti-test-support",
+ "tutti-ump",
+ "tutti-units",
+ "web-time",
+]
+
+[[package]]
+name = "tutti-midi-network-udp"
+version = "0.1.0"
+dependencies = [
+ "futures-core",
+ "futures-lite",
+ "getrandom",
+ "mdns-sd",
+ "thiserror",
+ "tutti-midi-network",
+ "tutti-midi-test-support",
  "tutti-ump",
  "tutti-units",
  "web-time",

@@ -51,17 +51,6 @@ fn a_nonce_holds_only_the_printable_ascii_range() {
     assert!(first.is_some() && last.is_some(), "both ends are in range");
 }
 
-#[test]
-fn random_nonces_are_valid_and_differ() {
-    let nonce = Nonce::random().unwrap();
-    assert!(Nonce::new(nonce.get()).is_some());
-    assert_ne!(
-        Nonce::random().unwrap(),
-        Nonce::random().unwrap(),
-        "two random nonces differ"
-    );
-}
-
 /// The digest hashes the peer's bytes, so a username is not NFC-normalised: a
 /// decomposed "e" and accent digests differently from the composed "é".
 #[test]

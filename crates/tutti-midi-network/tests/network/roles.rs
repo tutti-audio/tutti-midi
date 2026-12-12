@@ -11,7 +11,7 @@ use tutti_midi_network::{
     Username, identity_from_txt, parse, txt_properties,
 };
 
-use crate::sim::{host_addr, identity};
+use crate::sim::{host_addr, host_of, identity};
 
 /// A Client and the address it sends from.
 struct Peer {
@@ -57,7 +57,7 @@ fn pump(host: &mut Host, peers: &mut [Peer], now: Instant) {
 fn host_taking(sessions: usize) -> Host {
     let mut config = HostConfig::new(identity("Studio", "HOST-1"));
     config.max_sessions = NonZeroUsize::new(sessions).unwrap();
-    Host::new(config)
+    host_of(config)
 }
 
 fn datagram(command: &Command) -> Vec<u8> {
@@ -221,7 +221,7 @@ fn a_device_in_both_roles_presents_one_identity_in_the_txt_record_and_every_comm
     for admission in admissions {
         let mut config = HostConfig::new(device);
         config.admission = admission;
-        let mut host = Host::new(config);
+        let mut host = host_of(config);
         let secret_methods = AuthMethods::SHARED_SECRET.union(AuthMethods::USER);
         let invite = Command::Invitation(Invitation {
             methods: secret_methods,
@@ -264,7 +264,7 @@ fn a_repeated_invitation_is_answered_with_the_hosts_own_identity() {
         last
     };
 
-    let mut open = Host::new(HostConfig::new(device));
+    let mut open = host_of(HostConfig::new(device));
     open.on_message(PEER, &invite, now);
     while open.poll_transmit().is_some() {}
     assert_eq!(answer(&mut open, &invite), [Command::Accepted(device)]);
@@ -273,7 +273,7 @@ fn a_repeated_invitation_is_answered_with_the_hosts_own_identity() {
 
     let mut config = HostConfig::new(device);
     config.admission = Admission::Confirm;
-    let mut confirming = Host::new(config);
+    let mut confirming = host_of(config);
     confirming.on_message(PEER, &invite, now);
     while confirming.poll_transmit().is_some() {}
     assert_eq!(answer(&mut confirming, &invite), [Command::Pending(device)]);
