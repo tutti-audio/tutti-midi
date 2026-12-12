@@ -53,7 +53,7 @@ use core::fmt;
 use core::hash::{Hash, Hasher};
 use core::marker::PhantomData;
 
-use tutti_ump::first_non_seven_bit;
+use tutti_ump::sysex::first_non_seven_bit;
 
 use crate::universal::{Recipient, SysexDeviceId};
 
@@ -70,9 +70,7 @@ pub use values::{
     MMC_MAX_TRACK_BITMAP_BYTES, MMC_SEGMENT_BYTES, MmcAudioTrack, MmcCodeStatus, MmcDirection,
     MmcExtension, MmcFragment, MmcMantissa, MmcName, MmcPosition, MmcSegmentBytes, MmcSelection,
     MmcShift, MmcShortTimeCode, MmcSign, MmcSlot, MmcSpeed, MmcStep, MmcStepCount, MmcSubframes,
-    MmcTimeCode, MmcTimeLabel, MmcTimeTail, MmcTrack, MmcTrackBitmap, MmcUserBitFlags, MmcUserBits,
-    NotMmcAudioTrack, NotMmcMantissa, NotMmcPosition, NotMmcShift, NotMmcSlot, NotMmcStepCount,
-    NotMmcSubframes,
+    MmcTimeCode, MmcTimeLabel, MmcTimeTail, MmcTrack, MmcTrackBitmap, MmcUserBitFlags, MmcUserBits, NotMmcPosition,
 };
 
 pub(crate) use read::{commands, fields, truncated_segment};
@@ -381,7 +379,7 @@ impl MmcCommands {
 
     /// The payload of the Command message to `to`: a device, a group or all
     /// (`7F device 06 commands`), the bytes between `F0` and `F7`. It goes out
-    /// as SysEx7 through [`Sysex7Packets::from_payload`](tutti_ump::Sysex7Packets::from_payload).
+    /// as SysEx7 through [`Sysex7Packets::from_payload`](tutti_ump::sysex::Sysex7Packets::from_payload).
     #[must_use]
     pub fn payload(&self, to: Recipient) -> MmcPayload {
         MmcPayload::framed(to.device_byte(), 0x06, &self.bytes)

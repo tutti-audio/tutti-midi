@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use tutti_platform::Instant;
+use web_time::Instant;
 
 use tutti_ump::U7;
 
@@ -18,7 +18,7 @@ const SECOND: Duration = Duration::from_secs(1);
 const MAX: u32 = 128;
 
 fn id(n: u8) -> PeRequestId {
-    PeRequestId::of(n)
+    PeRequestId::new(n).unwrap()
 }
 
 fn name(text: &str) -> ResourceName {
@@ -27,8 +27,8 @@ fn name(text: &str) -> ResourceName {
 
 fn settings() -> PeSettings {
     PeSettings {
-        capabilities: PeCapabilities::new(SimultaneousRequests::of(4)),
-        peer_max_sysex: MaxSysexSize::of(MAX),
+        capabilities: PeCapabilities::new(SimultaneousRequests::new(4).unwrap()),
+        peer_max_sysex: MaxSysexSize::new(MAX).unwrap(),
         reassembly: PeReassemblyLimits {
             streams: StreamLimit::new(8).unwrap(),
             bytes: BufferLimit::new(1 << 20).unwrap(),
@@ -39,15 +39,15 @@ fn settings() -> PeSettings {
 
 fn from_peer(message: PeCiMessage) -> Decoded {
     Decoded::Message(CiMessage::PropertyExchange {
-        header: CiHeader::new(Muid::of(PEER)),
-        to: Muid::of(OURS),
+        header: CiHeader::new(Muid::new(PEER).unwrap()),
+        to: Muid::new(OURS).unwrap(),
         message,
     })
 }
 
 fn caps_reply(requests: u8) -> Decoded {
     from_peer(PeCiMessage::CapabilitiesReply(PeCapabilities::new(
-        SimultaneousRequests::of(requests),
+        SimultaneousRequests::new(requests).unwrap(),
     )))
 }
 
@@ -58,7 +58,7 @@ fn chunk_from_peer(kind: PeMessageKind, chunk: PeChunk) -> Decoded {
 /// A peer that takes `requests` at once, ready for requests at the returned time.
 fn ready(requests: u8) -> (PeInitiator, Instant) {
     let now = Instant::now();
-    let (mut initiator, _) = PeInitiator::new(Muid::of(OURS), Muid::of(PEER), settings(), now);
+    let (mut initiator, _) = PeInitiator::new(Muid::new(OURS).unwrap(), Muid::new(PEER).unwrap(), settings(), now);
     initiator.on_message(&caps_reply(requests), now);
     (initiator, now)
 }
@@ -131,8 +131,8 @@ fn raw(details: &[U7; 5]) -> [u8; 5] {
 }
 
 fn signal_message(transaction: PeTransaction, signal: PeSignal) -> Decoded {
-    let header = CiHeader::new(Muid::of(PEER));
-    let to = Muid::of(OURS);
+    let header = CiHeader::new(Muid::new(PEER).unwrap());
+    let to = Muid::new(OURS).unwrap();
     Decoded::Message(match signal.answer(transaction) {
         PeAnswer::Ack(ack) => CiMessage::Ack { header, to, ack },
         PeAnswer::Nak(nak) => CiMessage::Nak { header, to, nak },
@@ -149,7 +149,7 @@ fn reply_chunks(
         request,
         &PeHeader::Reply(reply),
         wire_body,
-        MaxSysexSize::of(MAX),
+        MaxSysexSize::new(MAX).unwrap(),
     )
     .unwrap()
     .into_iter()
@@ -199,7 +199,7 @@ fn received(sent_chunks: Vec<(PeMessageKind, PeChunk)>) -> PeReceived {
     let mut done = None;
     for (kind, chunk) in sent_chunks {
         if let Ok(PeStep::Complete { message, .. }) =
-            inbox.push(Muid::of(OURS), kind, chunk, PeFlowControl::Off, now)
+            inbox.push(Muid::new(OURS).unwrap(), kind, chunk, PeFlowControl::Off, now)
         {
             done = Some(*message);
         }
@@ -213,7 +213,7 @@ fn received(sent_chunks: Vec<(PeMessageKind, PeChunk)>) -> PeReceived {
 #[test]
 fn the_capabilities_inquiry_is_the_first_message_and_nothing_is_asked_before_the_reply() {
     let now = Instant::now();
-    let (mut i, actions) = PeInitiator::new(Muid::of(OURS), Muid::of(PEER), settings(), now);
+    let (mut i, actions) = PeInitiator::new(Muid::new(OURS).unwrap(), Muid::new(PEER).unwrap(), settings(), now);
     let [message] = sent(&actions)[..] else {
         panic!("one message, got {actions:?}");
     };
@@ -235,7 +235,7 @@ fn the_capabilities_inquiry_is_the_first_message_and_nothing_is_asked_before_the
     assert_eq!(
         actions,
         [PeAction::Capabilities(PeCapabilities::new(
-            SimultaneousRequests::of(3)
+            SimultaneousRequests::new(3).unwrap()
         ))]
     );
     assert!(i.start(get("State"), now).is_ok());
@@ -246,7 +246,7 @@ fn the_capabilities_inquiry_is_the_first_message_and_nothing_is_asked_before_the
 #[test]
 fn a_version_1_capabilities_reply_is_enough() {
     let now = Instant::now();
-    let (mut i, _) = PeInitiator::new(Muid::of(OURS), Muid::of(PEER), settings(), now);
+    let (mut i, _) = PeInitiator::new(Muid::new(OURS).unwrap(), Muid::new(PEER).unwrap(), settings(), now);
     let reply = PeCapabilities {
         requests: SimultaneousRequests::ONE,
         version: None,
@@ -260,7 +260,7 @@ fn a_version_1_capabilities_reply_is_enough() {
 #[test]
 fn the_capabilities_inquiry_times_out_at_three_seconds_and_a_nak_refuses_it() {
     let now = Instant::now();
-    let (mut i, _) = PeInitiator::new(Muid::of(OURS), Muid::of(PEER), settings(), now);
+    let (mut i, _) = PeInitiator::new(Muid::new(OURS).unwrap(), Muid::new(PEER).unwrap(), settings(), now);
     assert_eq!(i.deadline(), Some(now + 3 * SECOND));
     assert!(
         i.on_timeout(now + 3 * SECOND - Duration::from_nanos(1))
@@ -278,11 +278,11 @@ fn the_capabilities_inquiry_times_out_at_three_seconds_and_a_nak_refuses_it() {
     );
     assert_eq!(i.deadline(), None);
 
-    let (mut i, _) = PeInitiator::new(Muid::of(OURS), Muid::of(PEER), settings(), now);
+    let (mut i, _) = PeInitiator::new(Muid::new(OURS).unwrap(), Muid::new(PEER).unwrap(), settings(), now);
     let nak = StatusMessage::new(U7::of(0x30), NakStatus::MessageNotSupported);
     let refusal = Decoded::Message(CiMessage::Nak {
-        header: CiHeader::new(Muid::of(PEER)),
-        to: Muid::of(OURS),
+        header: CiHeader::new(Muid::new(PEER).unwrap()),
+        to: Muid::new(OURS).unwrap(),
         nak: nak.clone(),
     });
     assert_eq!(
@@ -587,7 +587,7 @@ fn timeout_wait(request: PeRequestId, tenths: u8) -> Decoded {
         PeTransaction::Get,
         PeSignal::TimeoutWait {
             request_id: request,
-            wait: TimeoutWait::of(tenths),
+            wait: TimeoutWait::new(tenths).unwrap(),
             chunk: None,
         },
     )
@@ -632,7 +632,7 @@ fn a_timeout_wait_for_nothing_in_flight_extends_nothing() {
         PeTransaction::Set,
         PeSignal::TimeoutWait {
             request_id: request,
-            wait: TimeoutWait::of(0x7F),
+            wait: TimeoutWait::new(0x7F).unwrap(),
             chunk: None,
         },
     );
@@ -641,7 +641,7 @@ fn a_timeout_wait_for_nothing_in_flight_extends_nothing() {
         unreachable!()
     };
     let other = Decoded::Message(CiMessage::Ack {
-        header: CiHeader::new(Muid::of(OTHER)),
+        header: CiHeader::new(Muid::new(OTHER).unwrap()),
         to,
         ack,
     });
@@ -780,7 +780,7 @@ fn ack_next(request: PeRequestId, chunk: u16) -> Decoded {
         PeTransaction::Set,
         PeSignal::SendNext {
             request_id: request,
-            chunk: ChunkNo::of(chunk),
+            chunk: ChunkNo::new(chunk).unwrap(),
         },
     )
 }
@@ -790,7 +790,7 @@ fn resend_nak(request: PeRequestId, last_good: Option<u16>) -> Decoded {
         PeTransaction::Set,
         PeSignal::Resend {
             request_id: request,
-            last_good: last_good.map(ChunkNo::of),
+            last_good: last_good.map(|raw| ChunkNo::new(raw).unwrap()),
         },
     )
 }
@@ -821,7 +821,7 @@ fn a_set_under_flow_control_sends_a_chunk_per_ack_and_needs_none_for_the_last() 
         assert_eq!(next.len(), 1, "after the ACK of chunk {n}");
         assert_eq!(
             next[0].1.position(),
-            ChunkPosition::Number(ChunkNo::of(n + 1))
+            ChunkPosition::Number(ChunkNo::new(n + 1).unwrap())
         );
         all.extend(next);
         assert!(i.on_message(&ack_next(request, n), now).is_empty());
@@ -854,7 +854,7 @@ fn a_resend_nak_sends_the_chunk_again_and_the_fourth_ends_the_transaction() {
     let second = chunks(&actions);
     assert_eq!(
         second[0].1.position(),
-        ChunkPosition::Number(ChunkNo::of(2))
+        ChunkPosition::Number(ChunkNo::new(2).unwrap())
     );
     for _ in 0..3 {
         let actions = i.on_message(&resend_nak(request, Some(1)), now);
@@ -929,7 +929,7 @@ fn a_timeout_wait_holds_a_chunk_that_waits_for_its_ack() {
             PeTransaction::Set,
             PeSignal::TimeoutWait {
                 request_id: request,
-                wait: TimeoutWait::of(0x1E),
+                wait: TimeoutWait::new(0x1E).unwrap(),
                 chunk: Some(ChunkNo::FIRST),
             },
         ),
@@ -952,7 +952,7 @@ fn requests_use_distinct_ids_up_to_the_peers_count_and_ids_come_free() {
     assert_eq!(
         refused,
         Err(PeError::TooManyRequests {
-            limit: SimultaneousRequests::of(2)
+            limit: SimultaneousRequests::new(2).unwrap()
         })
     );
     assert_eq!(i.in_flight(), 2);
@@ -986,7 +986,7 @@ fn a_timeout_frees_the_id_of_a_full_pool() {
 /// Spec: m2-101/8.4#4
 #[test]
 fn the_pool_gives_distinct_ids_up_to_the_largest_count_and_refuses_the_next() {
-    let most = SimultaneousRequests::of(SimultaneousRequests::MAX);
+    let most = SimultaneousRequests::new(SimultaneousRequests::MAX).unwrap();
     let mut ids = RequestIds::default();
     let mut given = std::collections::BTreeSet::new();
     for _ in 0..SimultaneousRequests::MAX {
@@ -1006,11 +1006,11 @@ fn the_pool_gives_distinct_ids_up_to_the_largest_count_and_refuses_the_next() {
 #[test]
 fn the_pool_stops_at_the_peers_count_and_reuses_an_id_after_the_others() {
     let mut ids = RequestIds::default();
-    let first = ids.allocate(SimultaneousRequests::of(2)).unwrap();
-    let second = ids.allocate(SimultaneousRequests::of(2)).unwrap();
-    assert_eq!(ids.allocate(SimultaneousRequests::of(2)), None);
+    let first = ids.allocate(SimultaneousRequests::new(2).unwrap()).unwrap();
+    let second = ids.allocate(SimultaneousRequests::new(2).unwrap()).unwrap();
+    assert_eq!(ids.allocate(SimultaneousRequests::new(2).unwrap()), None);
     ids.release(first);
-    let third = ids.allocate(SimultaneousRequests::of(2)).unwrap();
+    let third = ids.allocate(SimultaneousRequests::new(2).unwrap()).unwrap();
     assert!(
         third != first && third != second,
         "the freed ID waits its turn"
@@ -1099,7 +1099,7 @@ fn update_chunks(
         id(request),
         &PeHeader::Subscription(header),
         wire,
-        MaxSysexSize::of(MAX),
+        MaxSysexSize::new(MAX).unwrap(),
     )
     .unwrap()
     .into_iter()
@@ -1359,8 +1359,8 @@ fn messages_from_another_device_or_to_another_are_not_this_peers() {
     let (kind, chunk) = reply_chunks(request, ok(PeStatus::Ok), b"").remove(0);
     for (source, to) in [(OTHER, OURS), (PEER, OTHER)] {
         let message = Decoded::Message(CiMessage::PropertyExchange {
-            header: CiHeader::new(Muid::of(source)),
-            to: Muid::of(to),
+            header: CiHeader::new(Muid::new(source).unwrap()),
+            to: Muid::new(to).unwrap(),
             message: PeCiMessage::Chunk {
                 kind,
                 chunk: chunk.clone(),
@@ -1385,10 +1385,10 @@ fn every_message_is_addressed_to_the_function_block_from_us_to_the_peer() {
     let (_, more) = i.start(PeCall::Set(set(PeFlowControl::Off)), now).unwrap();
     for message in sent(&actions).into_iter().chain(sent(&more)) {
         assert_eq!(message.header().device_id, crate::CiDeviceId::FunctionBlock);
-        assert_eq!(message.header().source, Muid::of(OURS));
+        assert_eq!(message.header().source, Muid::new(OURS).unwrap());
         assert_eq!(
             message.destination(),
-            crate::Destination::Muid(Muid::of(PEER))
+            crate::Destination::Muid(Muid::new(PEER).unwrap())
         );
     }
 }
@@ -1492,8 +1492,8 @@ fn a_notify_that_is_not_for_a_request_in_flight_changes_nothing() {
     let chunk = PeChunk::notify(request, PeStatus::Terminate);
     for (source, to) in [(OTHER, OURS), (PEER, OTHER)] {
         let message = Decoded::Message(CiMessage::PropertyExchange {
-            header: CiHeader::new(Muid::of(source)),
-            to: Muid::of(to),
+            header: CiHeader::new(Muid::new(source).unwrap()),
+            to: Muid::new(to).unwrap(),
             message: PeCiMessage::Notify(chunk.clone()),
         });
         assert!(i.on_message(&message, now).is_empty());

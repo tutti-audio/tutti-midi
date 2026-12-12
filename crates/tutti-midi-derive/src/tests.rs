@@ -265,8 +265,8 @@ fn a_counted_param_asserts_its_length_at_compile_time() {
     let out = params::expand(quote! {
         #[params(node = N, cells = C)]
         struct Cfg {
-            #[param(Threshold, set, default = Db::new(0.0))] bands: [Db; 300],
-            #[param(Cutoff, default = Hz::new(0.0))] cutoff: Hz,
+            #[param(Threshold, set, default = Db::UNITY)] bands: [Db; 300],
+            #[param(Cutoff, default = Hz::ZERO)] cutoff: Hz,
             #[param(Q, default = Q::new(0.5))] qs: [Q; 33],
         }
     })
@@ -285,7 +285,7 @@ const SIZED: fn() -> proc_macro2::TokenStream = || {
     quote! {
         #[params(node = N, cells = C)]
         struct Cfg {
-            #[param(Cutoff, default = Hz::new(0.0))] cutoff: Hz,
+            #[param(Cutoff, default = Hz::ZERO)] cutoff: Hz,
             #[required] bands: u16,
             #[param(Threshold, count = bands, default = spread)]
             thresholds: Vec<Db>,
@@ -338,7 +338,7 @@ fn an_unchained_field_writes_no_chained_option() {
         struct Cfg {
             #[option(default = None, unchained)] mode: Option<u8>,
             #[option(default = 1)] steps: u8,
-            #[param(Cutoff, default = Hz::new(0.0))] cutoff: Hz,
+            #[param(Cutoff, default = Hz::ZERO)] cutoff: Hz,
             #[param(Depth, unchained)] depth: Option<Hz>,
         }
     })
@@ -413,7 +413,7 @@ fn a_sized_param_refuses_what_it_cannot_declare() {
         ),
         (
             cfg(
-                quote! { #[required] n: u8, #[param(Gain, count = n, default = Db::new(0.0))] a: [Db; 2] },
+                quote! { #[required] n: u8, #[param(Gain, count = n, default = Db::UNITY)] a: [Db; 2] },
             ),
             "`Cfg` cannot derive Params: `count` on param `a` needs a `Vec` field",
         ),
@@ -807,7 +807,7 @@ fn ranged_refusal(input: proc_macro2::TokenStream) -> String {
 fn a_ranged_error_is_eq_only_for_an_integer_raw() {
     let eq = |raw: proc_macro2::TokenStream| {
         ranged_out(quote! {
-            #[ranged(error = E, what = "small", valid = |raw| raw.get() < 4)]
+            #[unit(range(what = "small", valid = |raw| raw.get() < 4))]
             struct S(#raw);
         })
         .contains("PartialEq , Eq ,")
@@ -821,7 +821,7 @@ fn a_ranged_error_is_eq_only_for_an_integer_raw() {
 fn a_ranged_quantity_is_written_for_an_f64_raw_only() {
     let out = |raw: proc_macro2::TokenStream, flag: proc_macro2::TokenStream| {
         ranged_out(quote! {
-            #[ranged(error = E, what = "positive", valid = |raw| raw > 0 #flag)]
+            #[unit(range(what = "positive", valid = |raw| raw > 0 #flag))]
             struct S(#raw);
         })
         .contains("Quantity for S")
@@ -829,7 +829,7 @@ fn a_ranged_quantity_is_written_for_an_f64_raw_only() {
     assert!(out(quote!(f64), quote!()));
     assert!(!out(quote!(u8), quote!()) && !out(quote!(Db), quote!()));
     let interval = ranged_out(quote! {
-        #[ranged(error = E, min = 0.0, max = 1.0, neutral = 0.5)]
+        #[unit(range(min = 0.0, max = 1.0, neutral = 0.5))]
         struct S(f64);
     });
     assert!(!interval.contains("Quantity for S"), "{interval}");
@@ -839,7 +839,7 @@ fn a_ranged_quantity_is_written_for_an_f64_raw_only() {
 #[test]
 fn a_ranged_bits_form_adds_max_masked_and_the_width_assert() {
     let out = ranged_out(quote! {
-        #[ranged(error = E, bits = 7)]
+        #[unit(range(bits = 7))]
         struct Seven(u8);
     });
     assert!(
@@ -852,7 +852,7 @@ fn a_ranged_bits_form_adds_max_masked_and_the_width_assert() {
     );
     assert!(out.contains("within 7 bits"), "{out}");
     let plain = ranged_out(quote! {
-        #[ranged(error = E, what = "small", valid = |raw| raw < 4)]
+        #[unit(range(what = "small", valid = |raw| raw < 4))]
         struct S(u8);
     });
     assert!(
@@ -866,7 +866,7 @@ fn a_ranged_bits_form_adds_max_masked_and_the_width_assert() {
 #[test]
 fn a_ranged_interval_writes_every_ability() {
     let out = ranged_out(quote! {
-        #[ranged(error = E, min = -1.0, max = 1.0, neutral = 0.0)]
+        #[unit(range(min = -1.0, max = 1.0, neutral = 0.0))]
         struct S(f64);
     });
     for ability in [
@@ -895,7 +895,7 @@ fn a_ranged_interval_writes_every_ability() {
 fn a_ranged_interval_bound_is_a_literal_or_f64_max() {
     for max in [quote!(f64::MIN), quote!(f32::MAX), quote!(MAX)] {
         let msg = ranged_refusal(quote! {
-            #[ranged(error = E, min = 0.0, max = #max, neutral = 0.5)]
+            #[unit(range(min = 0.0, max = #max, neutral = 0.5))]
             struct S(f64);
         });
         assert!(
@@ -909,7 +909,7 @@ fn a_ranged_interval_bound_is_a_literal_or_f64_max() {
 #[test]
 fn a_ranged_interval_may_end_at_f64_max() {
     let out = ranged_out(quote! {
-        #[ranged(error = E, min = 0.0, max = f64::MAX, neutral = 0.0)]
+        #[unit(range(min = 0.0, max = f64::MAX, neutral = 0.0))]
         struct S(f64);
     });
     assert!(out.contains("raw <= f64 :: MAX"), "{out}");
@@ -931,7 +931,7 @@ fn a_ranged_f64_raw_is_stored_as_canonical_zero() {
         quote!(what = "w", valid = |raw| raw >= 0.0),
     ] {
         let out = ranged_out(quote! {
-            #[ranged(error = E, #attr)]
+            #[unit(range(#attr))]
             struct S(f64);
         });
         assert!(out.contains("Some (Self (raw + 0.0))"), "{out}");
@@ -940,7 +940,7 @@ fn a_ranged_f64_raw_is_stored_as_canonical_zero() {
         }
     }
     let int = ranged_out(quote! {
-        #[ranged(error = E, what = "w", valid = |raw| raw < 4)]
+        #[unit(range(what = "w", valid = |raw| raw < 4))]
         struct S(u8);
     });
     assert!(
@@ -954,7 +954,7 @@ fn a_ranged_f64_raw_is_stored_as_canonical_zero() {
 fn a_ranged_interval_negates_only_when_symmetric() {
     let neg = |min: proc_macro2::TokenStream, max: proc_macro2::TokenStream| {
         ranged_out(quote! {
-            #[ranged(error = E, min = #min, max = #max, neutral = 0.5)]
+            #[unit(range(min = #min, max = #max, neutral = 0.5))]
             struct S(f64);
         })
         .contains("Neg for S")
@@ -992,7 +992,7 @@ fn a_ranged_interval_refuses_a_partial_or_inconsistent_range() {
         ),
     ] {
         let msg = ranged_refusal(quote! {
-            #[ranged(error = E, #attr)]
+            #[unit(range(#attr))]
             struct S(#raw);
         });
         assert!(msg.contains("`S`") && msg.contains(want), "{msg}");
@@ -1003,7 +1003,7 @@ fn a_ranged_interval_refuses_a_partial_or_inconsistent_range() {
 #[test]
 fn a_ranged_predicate_keeps_its_binding_and_body() {
     let out = ranged_out(quote! {
-        #[ranged(error = E, what = "ok", valid = |k| k >= 1 && k <= f64 :: MAX as usize, )]
+        #[unit(range(what = "ok", valid = |k| k >= 1 && k <= f64 :: MAX as usize, ))]
         struct S(usize);
     });
     assert!(
@@ -1016,7 +1016,7 @@ fn a_ranged_predicate_keeps_its_binding_and_body() {
 /// naming the type.
 #[test]
 fn a_ranged_derive_refuses_what_it_cannot_write_naming_the_type() {
-    let ok = quote!(#[ranged(error = E, what = "w", valid = |raw| raw < 4)]);
+    let ok = quote!(#[unit(range(what = "w", valid = |raw| raw < 4))]);
     let cases = [
         (quote!(#ok enum T { A }), "only a struct"),
         (quote!(#ok union T { a: u8 }), "only a struct"),
@@ -1034,63 +1034,63 @@ fn a_ranged_derive_refuses_what_it_cannot_write_naming_the_type() {
         (quote!(#ok #ok struct T(u8);), "exactly one"),
         (
             quote!(
-                #[ranged(what = "w", valid = |raw| raw < 4)]
+                #[unit(range(what = "w", valid = |raw| raw < 4))]
                 struct T(u8);
             ),
             "names its error",
         ),
         (
             quote!(
-                #[ranged(error = E, bits = 3, valid = |raw| raw < 4)]
+                #[unit(range(bits = 3, valid = |raw| raw < 4))]
                 struct T(u8);
             ),
             "takes no `what` or `valid`",
         ),
         (
             quote!(
-                #[ranged(error = E, what = "w")]
+                #[unit(range(what = "w"))]
                 struct T(u8);
             ),
             "together",
         ),
         (
             quote!(
-                #[ranged(error = E, bits = 8)]
+                #[unit(range(bits = 8))]
                 struct T(u8);
             ),
             "narrower than its integer",
         ),
         (
             quote!(
-                #[ranged(error = E, bits = 0)]
+                #[unit(range(bits = 0))]
                 struct T(u8);
             ),
             "at least one bit",
         ),
         (
             quote!(
-                #[ranged(error = E, bits = 3)]
+                #[unit(range(bits = 3))]
                 struct T(f64);
             ),
             "integer raw",
         ),
         (
             quote!(
-                #[ranged(error = E, bits = 3)]
+                #[unit(range(bits = 3))]
                 struct T(i16);
             ),
             "unsigned raw",
         ),
         (
             quote!(
-                #[ranged(error = E, bits = 3, bits = 4)]
+                #[unit(range(bits = 3, bits = 4))]
                 struct T(u8);
             ),
             "once",
         ),
         (
             quote!(
-                #[ranged(error = E, min = 0.0, max = 1.0, neutral = 0.5)]
+                #[unit(range(min = 0.0, max = 1.0, neutral = 0.5))]
                 struct T(u8);
             ),
             "`f64` raw",

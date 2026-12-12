@@ -2,7 +2,7 @@
 
 use std::num::{NonZeroU8, NonZeroUsize};
 use std::time::Duration;
-use tutti_units::Ranged;
+use tutti_units::Unit;
 
 /// The shortest a timer is set: no interval or timeout is zero, so no endpoint
 /// asks its driver for the clock in a loop.
@@ -21,23 +21,21 @@ const IDLE_INTERVAL_MAX: Duration = Duration::from_millis(300);
 /// other timers give no bound): no timer is zero, so no endpoint asks its driver
 /// for the clock in a loop, and none is past an hour, so an `Instant` plus
 /// a timer never overflows.
-#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
-#[ranged(
-    error = TimerOutOfRange,
+#[derive(Clone, Copy, Debug, PartialEq, Unit)]
+#[unit(range(
     what = "within 1 ms..=1 h",
     valid = |raw| raw.as_nanos() >= TIMER_MIN.as_nanos() && raw.as_nanos() <= TIMER_MAX.as_nanos()
-)]
+))]
 pub struct Timer(Duration);
 
 /// The interval of the Zero Length UMP Data Commands that declare an idle
 /// period, from 1 ms to the 300 ms M2-124 section 7.2.1 requires of the
 /// first.
-#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
-#[ranged(
-    error = IdleIntervalOutOfRange,
+#[derive(Clone, Copy, Debug, PartialEq, Unit)]
+#[unit(range(
     what = "within 1 ms..=300 ms",
     valid = |raw| raw.as_nanos() >= TIMER_MIN.as_nanos() && raw.as_nanos() <= IDLE_INTERVAL_MAX.as_nanos()
-)]
+))]
 pub struct IdleInterval(Duration);
 
 const BUFFER_DEFAULT: NonZeroUsize = NonZeroUsize::new(256).unwrap();
@@ -121,14 +119,14 @@ impl Default for SessionConfig {
         Self {
             fec: Fec::Repeats(NonZeroU8::MIN.saturating_add(1)),
             retransmit: Retransmit::Buffer(BUFFER_DEFAULT),
-            idle_interval: IdleInterval::of(Duration::from_millis(10)),
-            reorder_wait: Timer::of(Duration::from_millis(10)),
+            idle_interval: IdleInterval::new(Duration::from_millis(10)).unwrap(),
+            reorder_wait: Timer::new(Duration::from_millis(10)).unwrap(),
             requests: Requests::UpTo(REQUESTS_DEFAULT),
-            ping_interval: Timer::of(Duration::from_secs(2)),
-            liveness_timeout: Timer::of(Duration::from_secs(6)),
-            repeat_interval: Timer::of(Duration::from_millis(500)),
-            command_timeout: Timer::of(Duration::from_secs(5)),
-            pending_timeout: Timer::of(Duration::from_secs(60)),
+            ping_interval: Timer::new(Duration::from_secs(2)).unwrap(),
+            liveness_timeout: Timer::new(Duration::from_secs(6)).unwrap(),
+            repeat_interval: Timer::new(Duration::from_millis(500)).unwrap(),
+            command_timeout: Timer::new(Duration::from_secs(5)).unwrap(),
+            pending_timeout: Timer::new(Duration::from_secs(60)).unwrap(),
         }
     }
 }
@@ -231,7 +229,7 @@ mod tests {
         check_range_contract(&RangeContract {
             new: Timer::new,
             get: Timer::get,
-            of: Some(Timer::of),
+            of: Some(|raw| Timer::new(raw).unwrap()),
             valid: &[MS(1), MS(250), TIMER_MAX],
             invalid: &[
                 Duration::ZERO,
@@ -248,7 +246,7 @@ mod tests {
         check_range_contract(&RangeContract {
             new: IdleInterval::new,
             get: IdleInterval::get,
-            of: Some(IdleInterval::of),
+            of: Some(|raw| IdleInterval::new(raw).unwrap()),
             valid: &[MS(1), MS(10), MS(300)],
             invalid: &[Duration::ZERO, MS(301), Duration::from_secs(5)],
         });
@@ -257,7 +255,7 @@ mod tests {
     #[test]
     fn a_repeat_interval_outside_the_recommended_300_ms_to_2_s_is_accepted_and_kept() {
         for value in [MS(100), Duration::from_secs(5)] {
-            let config = SessionConfig::default().repeat_interval(Timer::of(value));
+            let config = SessionConfig::default().repeat_interval(Timer::new(value).unwrap());
             assert_eq!(config.repeat_interval.get(), value);
         }
     }
@@ -265,13 +263,13 @@ mod tests {
     #[test]
     fn an_option_keeps_the_value_it_is_given() {
         let config = SessionConfig::default()
-            .idle_interval(IdleInterval::of(MS(300)))
-            .reorder_wait(Timer::of(MS(1)))
-            .ping_interval(Timer::of(MS(250)))
-            .liveness_timeout(Timer::of(TIMER_MAX))
-            .repeat_interval(Timer::of(MS(300)))
-            .command_timeout(Timer::of(MS(7)))
-            .pending_timeout(Timer::of(MS(9)));
+            .idle_interval(IdleInterval::new(MS(300)).unwrap())
+            .reorder_wait(Timer::new(MS(1)).unwrap())
+            .ping_interval(Timer::new(MS(250)).unwrap())
+            .liveness_timeout(Timer::new(TIMER_MAX).unwrap())
+            .repeat_interval(Timer::new(MS(300)).unwrap())
+            .command_timeout(Timer::new(MS(7)).unwrap())
+            .pending_timeout(Timer::new(MS(9)).unwrap());
         assert_eq!(config.idle_interval.get(), MS(300));
         assert_eq!(config.reorder_wait.get(), MS(1));
         assert_eq!(config.ping_interval.get(), MS(250));
@@ -283,7 +281,7 @@ mod tests {
 
     #[test]
     fn no_timer_is_past_an_hour_so_no_instant_overflows() {
-        let now = tutti_platform::Instant::now();
+        let now = web_time::Instant::now();
         assert!(now.checked_add(TIMER_MAX).is_some());
         assert!(Timer::new(TIMER_MAX + Duration::from_nanos(1)).is_none());
     }

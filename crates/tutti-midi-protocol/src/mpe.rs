@@ -28,6 +28,6 @@ pub use zone::InvalidMpeZones;
 #[cfg(feature = "serde")]
 pub use zone::{InvalidMpeLayout, InvalidProfileZone};
 pub use zone::{
-    Mcm, MemberCount, Mpe11Zone, Mpe11Zones, MpeLayout, MpeMode, MpeZone, NotMemberCount,
+    Mcm, MemberCount, Mpe11Zone, Mpe11Zones, MpeLayout, MpeMode, MpeZone,
     ProfileZone, ProfileZones,
 };

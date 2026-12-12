@@ -1,5 +1,5 @@
 use tutti_fixtures::{RangeContract, check_range_contract};
-use tutti_ump::{CCNumber, MidiChannel, RegisteredPerNoteController, U7, U14};
+use tutti_ump::{ControllerNumber, MidiChannel, RegisteredPerNoteController, U7, U14};
 use tutti_units::Pan;
 
 use super::super::testing::{channel, profile_table};
@@ -141,7 +141,7 @@ fn the_mutually_exclusive_sets_are_the_seven_of_section_4_1() {
         (7, &[29, 30]),
     ];
     for (number, notes) in sets {
-        let set = MutuallyExclusiveSet::of(number);
+        let set = MutuallyExclusiveSet::new(number).unwrap();
         let members: Vec<u8> = set.members().map(|i| i.note().get()).collect();
         assert_eq!(members, notes, "MES {number}");
     }
@@ -155,7 +155,7 @@ fn a_bitmap_position_is_a_bit_of_data_bytes_2_to_10() {
         invalid: &[63, 255],
         new: BitmapPosition::new,
         get: BitmapPosition::get,
-        of: Some(BitmapPosition::of),
+        of: Some(|raw| BitmapPosition::new(raw).unwrap()),
     });
 }
 
@@ -167,7 +167,7 @@ fn a_mutually_exclusive_set_is_numbered_1_to_7() {
         invalid: &[0, 8, 255],
         new: MutuallyExclusiveSet::new,
         get: MutuallyExclusiveSet::get,
-        of: Some(MutuallyExclusiveSet::of),
+        of: Some(|raw| MutuallyExclusiveSet::new(raw).unwrap()),
     });
 }
 
@@ -188,7 +188,7 @@ fn the_controls_are_table_8_and_the_per_note_controllers_of_section_6_1() {
     for (control, number, cc) in rows {
         assert_eq!(control.number().get(), number, "{control:?}");
         assert_eq!(control.per_note().number(), number, "{control:?}");
-        assert_eq!(control.channel_cc(), cc.map(CCNumber::of), "{control:?}");
+        assert_eq!(control.channel_cc(), cc.map(ControllerNumber::of), "{control:?}");
     }
     assert_eq!(
         DrumControl::Volume.per_note(),
@@ -306,7 +306,7 @@ fn the_details_messages_are_tables_9_and_10_with_the_drum_profile_id() {
     // M2-125 Table 9: the inquiry names the Profile and target 0x01.
     let inquiry = CiMessage::ProfileDetailsInquiry {
         header: header_on(channel(1)),
-        to: Muid::of(DST),
+        to: Muid::new(DST).unwrap(),
         profile: DrumNoteMapLevel::MeetsMinimum.profile(),
         target: DrumFeatures::INQUIRY_TARGET,
     };
@@ -324,7 +324,7 @@ fn the_details_messages_are_tables_9_and_10_with_the_drum_profile_id() {
     let data = SevenBitData::<U14>::try_from(features.to_data().to_vec()).unwrap();
     let reply = CiMessage::ProfileDetailsReply {
         header: header_on(channel(1)),
-        to: Muid::of(DST),
+        to: Muid::new(DST).unwrap(),
         profile: DrumNoteMapLevel::MeetsMinimum.profile(),
         target: DrumFeatures::INQUIRY_TARGET,
         data,

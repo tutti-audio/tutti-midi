@@ -1,5 +1,5 @@
 use std::time::Duration;
-use tutti_platform::Instant;
+use web_time::Instant;
 
 use tutti_ump::MidiChannel;
 
@@ -8,24 +8,24 @@ use super::super::*;
 
 fn start() -> (ProcessInitiator, Vec<ProcessAction>, Instant) {
     let now = Instant::now();
-    let (initiator, actions) = ProcessInitiator::new(Muid::of(OURS), Muid::of(PEER), now);
+    let (initiator, actions) = ProcessInitiator::new(Muid::new(OURS).unwrap(), Muid::new(PEER).unwrap(), now);
     (initiator, actions, now)
 }
 
 fn features_reply(features: ProcessFeatures) -> Decoded {
     Decoded::Message(CiMessage::ProcessCapabilitiesReply {
-        source: Muid::of(PEER),
+        source: Muid::new(PEER).unwrap(),
         ci_version: CI_VERSION,
-        to: Muid::of(OURS),
+        to: Muid::new(OURS).unwrap(),
         features,
     })
 }
 
 fn begin(scope: ReportScope) -> Decoded {
     Decoded::Message(CiMessage::MessageReportReply {
-        source: Muid::of(PEER),
+        source: Muid::new(PEER).unwrap(),
         ci_version: CI_VERSION,
-        to: Muid::of(OURS),
+        to: Muid::new(OURS).unwrap(),
         scope,
     })
 }
@@ -33,7 +33,7 @@ fn begin(scope: ReportScope) -> Decoded {
 fn end(address: CiDeviceId) -> Decoded {
     Decoded::Message(CiMessage::MessageReportEnd {
         header: header_from(PEER, address),
-        to: Muid::of(OURS),
+        to: Muid::new(OURS).unwrap(),
     })
 }
 
@@ -75,9 +75,9 @@ fn it_starts_with_a_capabilities_inquiry_to_the_peer_on_the_function_block() {
     };
     let header = inquiry.header();
     assert_eq!(header.device_id, CiDeviceId::FunctionBlock);
-    assert_eq!(header.source, Muid::of(OURS));
-    assert_eq!(*to, Muid::of(PEER));
-    assert_eq!(initiator.peer(), Muid::of(PEER));
+    assert_eq!(header.source, Muid::new(OURS).unwrap());
+    assert_eq!(*to, Muid::new(PEER).unwrap());
+    assert_eq!(initiator.peer(), Muid::new(PEER).unwrap());
     assert_eq!(initiator.features(), None);
     assert_eq!(initiator.deadline(), Some(now + PEER_REPLY_TIMEOUT));
 }
@@ -159,7 +159,7 @@ fn a_report_is_one_inquiry_a_reply_and_an_end_on_the_inquirys_device_id() {
             panic!("one inquiry, got {actions:?}");
         };
         assert_eq!(inquiry.header().device_id, address);
-        assert_eq!(*to, Muid::of(PEER));
+        assert_eq!(*to, Muid::new(PEER).unwrap());
         assert_eq!(*control, DataControl::NonDefault);
         assert_eq!(*scope, request.scope);
         assert!(initiator.is_reporting());
@@ -404,15 +404,15 @@ fn a_message_from_another_source_or_to_another_muid_is_not_this_peers() {
     initiator.report(function_block(), now).unwrap();
     let scope = everything(CiDeviceId::FunctionBlock);
     let from_other = Decoded::Message(CiMessage::MessageReportReply {
-        source: Muid::of(OTHER),
+        source: Muid::new(OTHER).unwrap(),
         ci_version: CI_VERSION,
-        to: Muid::of(OURS),
+        to: Muid::new(OURS).unwrap(),
         scope,
     });
     let to_other = Decoded::Message(CiMessage::MessageReportReply {
-        source: Muid::of(PEER),
+        source: Muid::new(PEER).unwrap(),
         ci_version: CI_VERSION,
-        to: Muid::of(OTHER),
+        to: Muid::new(OTHER).unwrap(),
         scope,
     });
     assert!(initiator.on_message(&from_other, now).is_empty());

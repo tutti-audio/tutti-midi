@@ -17,7 +17,7 @@ use tutti_midi_file::{
     SmfDivision, SmfEvent, SmfParseError, SmfReadError, SmpteFractionalFrames, SmpteOffset,
     StandardMidiFile, SysEx, TextKind, Tick, Timebase, TracksError,
 };
-use tutti_music::{SmpteFrameRate, SmpteTimecode, TimecodeHours, TimecodeMinutes, TimecodeSeconds};
+use tutti_music::{SmpteFrameRate, SmpteTimecode};
 use tutti_ump::{MidiChannel, MidiGroup, NoteNumber, TicksPerQuarterNote, U7, U14, Voice1};
 use tutti_units::{Beat, Bpm, Seconds};
 
@@ -149,7 +149,7 @@ fn every_event_kind_survives_a_read_and_a_write() {
                         SmpteFrameRate::Fps25
                     )
                     .unwrap(),
-                    SmpteFractionalFrames::of(50),
+                    SmpteFractionalFrames::new(50).unwrap(),
                 )
                 .unwrap()
             )
@@ -164,7 +164,7 @@ fn every_event_kind_survives_a_read_and_a_write() {
         assert_eq!(
             at(9).1,
             SmfEvent::Meta(Meta::Tempo {
-                micros_per_quarter: MicrosPerQuarter::of(500_000),
+                micros_per_quarter: MicrosPerQuarter::new(500_000).unwrap(),
                 extra: Box::default(),
             })
         );
@@ -299,9 +299,9 @@ fn format_2_keeps_its_sequences_apart() {
     let sequences: Vec<_> = sequences(&file).sequences().collect();
     let tempos: Vec<Bpm> = sequences
         .iter()
-        .map(|s| s.tempo_map().tempo_at(Beat::new(0.0)))
+        .map(|s| s.tempo_map().tempo_at(Beat::ZERO))
         .collect();
-    assert_eq!(tempos, [Bpm::of(120.0), Bpm::of(60.0)]);
+    assert_eq!(tempos, [Bpm::new(120.0).unwrap(), Bpm::new(60.0).unwrap()]);
     let seconds = |tick: u64| -> Vec<Seconds> {
         sequences
             .iter()
@@ -338,8 +338,8 @@ fn format_2_keeps_its_sequences_apart() {
     assert_eq!(metrical(&parallel).events().count(), 4);
     assert!(parallel.timebase().metrical().is_some());
     assert_eq!(
-        metrical(&parallel).tempo_map().tempo_at(Beat::new(0.0)),
-        Bpm::of(120.0)
+        metrical(&parallel).tempo_map().tempo_at(Beat::ZERO),
+        Bpm::new(120.0).unwrap()
     );
 }
 
@@ -366,16 +366,16 @@ fn a_format_2_sequences_tempo_changes_stay_in_that_sequence() {
     let at = |beats: u64| Tick(beats * u64::from(BEAT));
     assert_eq!(
         sequences[0].tempo_map().tempo_at(Beat::new(5.0)),
-        Bpm::of(120.0)
+        Bpm::new(120.0).unwrap()
     );
     assert_eq!(sequences[0].tempo_map().points().len(), 1);
     assert_eq!(
         sequences[1].tempo_map().tempo_at(Beat::new(0.5)),
-        Bpm::of(120.0)
+        Bpm::new(120.0).unwrap()
     );
     assert_eq!(
         sequences[1].tempo_map().tempo_at(Beat::new(1.0)),
-        Bpm::of(60.0)
+        Bpm::new(60.0).unwrap()
     );
     assert_eq!(sequences[0].seconds_at(at(1)), Seconds::new(0.5));
     assert_eq!(sequences[0].seconds_at(at(3)), Seconds::new(1.5));
@@ -445,11 +445,11 @@ fn the_tempo_map_follows_the_file() {
     close(metrical(&file).seconds_at(metrical(&file).end()), 6.0);
     assert_eq!(
         metrical(&file).tempo_map().tempo_at(Beat::new(3.99)),
-        Bpm::of(120.0)
+        Bpm::new(120.0).unwrap()
     );
     assert_eq!(
         metrical(&file).tempo_map().tempo_at(Beat::new(4.0)),
-        Bpm::of(60.0)
+        Bpm::new(60.0).unwrap()
     );
     assert_eq!(metrical(&file).beat_at(Tick(480)), Beat::new(1.0));
     // And it comes back out: the tempo events are events of the track.
@@ -481,11 +481,11 @@ fn the_tempo_map_pools_every_track() {
     assert_eq!(points.len(), 2);
     assert_eq!(
         (points[0].beat, points[0].tempo),
-        (Beat::new(0.0), Bpm::of(100.0))
+        (Beat::ZERO, Bpm::new(100.0).unwrap())
     );
     assert_eq!(
         (points[1].beat, points[1].tempo),
-        (Beat::new(4.0), Bpm::of(60.0))
+        (Beat::new(4.0), Bpm::new(60.0).unwrap())
     );
 }
 
@@ -497,7 +497,7 @@ fn a_file_with_no_tempo_plays_at_120() {
     let none = read(&smf(0, &[vec![RawEvent::note_on(0, 0, 60, 100)]]));
     assert_eq!(
         metrical(&none).tempo_map().constant_tempo(),
-        Some(Bpm::of(120.0))
+        Some(Bpm::new(120.0).unwrap())
     );
     assert_eq!(
         metrical(&none).seconds_at(Tick(2 * u64::from(BEAT))),
@@ -506,12 +506,12 @@ fn a_file_with_no_tempo_plays_at_120() {
 
     let later = read(&smf(0, &[vec![RawEvent::tempo(2 * BEAT, 1_000_000)]]));
     assert_eq!(
-        metrical(&later).tempo_map().tempo_at(Beat::new(0.0)),
-        Bpm::of(120.0)
+        metrical(&later).tempo_map().tempo_at(Beat::ZERO),
+        Bpm::new(120.0).unwrap()
     );
     assert_eq!(
         metrical(&later).tempo_map().tempo_at(Beat::new(2.0)),
-        Bpm::of(60.0)
+        Bpm::new(60.0).unwrap()
     );
 }
 
@@ -527,8 +527,8 @@ fn the_later_of_two_tempos_on_one_tick_governs() {
     ));
     assert_eq!(metrical(&file).tempo_map().points().len(), 1);
     assert_eq!(
-        metrical(&file).tempo_map().tempo_at(Beat::new(0.0)),
-        Bpm::of(60.0)
+        metrical(&file).tempo_map().tempo_at(Beat::ZERO),
+        Bpm::new(60.0).unwrap()
     );
 }
 
@@ -548,14 +548,14 @@ fn a_zero_tempo_is_not_a_tempo_and_an_absurd_one_is_read_as_written() {
     assert_eq!(
         file.tracks()[0].events()[0].1,
         SmfEvent::Meta(Meta::Tempo {
-            micros_per_quarter: MicrosPerQuarter::of(0),
+            micros_per_quarter: MicrosPerQuarter::new(0).unwrap(),
             extra: Box::default(),
         })
     );
     let points = metrical(&file).tempo_map().points();
     assert_eq!(points.len(), 3);
-    assert_eq!(points[0].tempo, Bpm::of(120.0));
-    assert_eq!(points[1].tempo, Bpm::of(60_000_000.0));
+    assert_eq!(points[0].tempo, Bpm::new(120.0).unwrap());
+    assert_eq!(points[1].tempo, Bpm::new(60_000_000.0).unwrap());
     assert!((points[2].tempo.get() - 60_000_000.0 / 16_777_215.0).abs() < 1e-12);
     // The zero is written back.
     assert_eq!(read(&encoded(&file)), file);
@@ -573,7 +573,7 @@ fn a_tempo_outside_the_24_bit_field_is_refused() {
     assert_eq!(
         micros(16_777_215.0),
         Some(Meta::Tempo {
-            micros_per_quarter: MicrosPerQuarter::of(0xFF_FFFF),
+            micros_per_quarter: MicrosPerQuarter::new(0xFF_FFFF).unwrap(),
             extra: Box::default(),
         })
     );
@@ -582,42 +582,42 @@ fn a_tempo_outside_the_24_bit_field_is_refused() {
     assert_eq!(
         micros(1.0),
         Some(Meta::Tempo {
-            micros_per_quarter: MicrosPerQuarter::of(1),
+            micros_per_quarter: MicrosPerQuarter::new(1).unwrap(),
             extra: Box::default(),
         })
     );
     // A quarter that rounds to 0 us is the wire's no-valid-tempo.
     assert_eq!(micros(0.4), None);
-    assert_eq!(Meta::tempo(Bpm::of(1.0e9)), None);
-    assert_eq!(Meta::tempo(Bpm::of(0.001)), None);
+    assert_eq!(Meta::tempo(Bpm::new(1.0e9).unwrap()), None);
+    assert_eq!(Meta::tempo(Bpm::new(0.001).unwrap()), None);
 }
 
 #[test]
 fn a_tempo_is_microseconds_per_quarter() {
     // SMF 1.0 Set Tempo is microseconds per quarter: 120 BPM is a 0.5 s quarter.
-    let at_120 = Meta::tempo(Bpm::of(120.0)).unwrap();
+    let at_120 = Meta::tempo(Bpm::new(120.0).unwrap()).unwrap();
     assert_eq!(
         at_120,
         Meta::Tempo {
-            micros_per_quarter: MicrosPerQuarter::of(500_000),
+            micros_per_quarter: MicrosPerQuarter::new(500_000).unwrap(),
             extra: Box::default(),
         }
     );
-    assert_eq!(at_120.bpm(), Some(Bpm::of(120.0)));
+    assert_eq!(at_120.bpm(), Some(Bpm::new(120.0).unwrap()));
     // 174 BPM is not a whole microsecond: the wire quantises it.
     let Meta::Tempo {
         micros_per_quarter, ..
-    } = Meta::tempo(Bpm::of(174.0)).unwrap()
+    } = Meta::tempo(Bpm::new(174.0).unwrap()).unwrap()
     else {
         panic!("a tempo");
     };
-    assert_eq!(micros_per_quarter, MicrosPerQuarter::of(344_828));
+    assert_eq!(micros_per_quarter, MicrosPerQuarter::new(344_828).unwrap());
     assert!(
-        !Meta::tempo(Bpm::of(174.0))
+        !Meta::tempo(Bpm::new(174.0).unwrap())
             .unwrap()
             .bpm()
             .unwrap()
-            .differs_from(Bpm::of(174.0), Bpm::of(0.001))
+            .is_apart_by_more_than(Bpm::new(174.0).unwrap(), Bpm::new(0.001).unwrap())
     );
 }
 
@@ -794,7 +794,7 @@ fn a_note_pairs_its_on_and_off_with_16_bit_velocity() {
     let n = notes[0];
     assert_eq!(
         (n.group, n.channel),
-        (MidiGroup::FIRST, MidiChannel::new(2).unwrap())
+        (MidiGroup::MIN, MidiChannel::new(2).unwrap())
     );
     assert_eq!(n.note, NoteNumber::of(60));
     assert_eq!((n.start, n.end), (Tick(0), Tick(720)));
@@ -864,7 +864,7 @@ fn the_writer_frames_a_file_as_the_spec_bytes() {
         vec![
             track(vec![(
                 0,
-                SmfEvent::Meta(Meta::tempo(Bpm::of(90.0)).unwrap()),
+                SmfEvent::Meta(Meta::tempo(Bpm::new(90.0).unwrap()).unwrap()),
             )]),
             track(vec![
                 (0, on(0, 60, 100)),
@@ -909,7 +909,7 @@ fn microseconds_per_quarter_is_0_to_16777215() {
     check_range_contract(&RangeContract {
         new: MicrosPerQuarter::new,
         get: MicrosPerQuarter::get,
-        of: Some(MicrosPerQuarter::of),
+        of: Some(|raw| MicrosPerQuarter::new(raw).unwrap()),
         valid: &[0, 1, 500_000, 0xFF_FFFF],
         invalid: &[0x100_0000, u32::MAX],
     });

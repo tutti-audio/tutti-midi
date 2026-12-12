@@ -319,7 +319,7 @@ fn a_meta_event_longer_than_defined_is_read_for_what_it_defines() {
         metas,
         [
             &Meta::Tempo {
-                micros_per_quarter: MicrosPerQuarter::of(500_000),
+                micros_per_quarter: MicrosPerQuarter::new(500_000).unwrap(),
                 extra: Box::new([0xAA, 0xBB]),
             },
             &Meta::TimeSignature {
@@ -476,7 +476,7 @@ fn a_written_file_reads_back_equal() {
         (
             0,
             SmfEvent::Meta(Meta::Tempo {
-                micros_per_quarter: MicrosPerQuarter::of(500_000),
+                micros_per_quarter: MicrosPerQuarter::new(500_000).unwrap(),
                 extra: Box::default(),
             }),
         ),
@@ -738,7 +738,7 @@ const EXAMPLE_FORMAT_1: [u8; 14 + 28 + 24 + 23 + 29] = [
 
 fn tempo_500000() -> SmfEvent {
     SmfEvent::Meta(Meta::Tempo {
-        micros_per_quarter: MicrosPerQuarter::of(500_000),
+        micros_per_quarter: MicrosPerQuarter::new(500_000).unwrap(),
         extra: Box::default(),
     })
 }

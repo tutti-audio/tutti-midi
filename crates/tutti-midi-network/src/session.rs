@@ -11,7 +11,7 @@ mod host;
 
 use std::collections::VecDeque;
 use std::net::SocketAddr;
-use tutti_platform::Instant;
+use web_time::Instant;
 
 use tutti_ump::Ump;
 use tutti_units::Losses;
@@ -195,7 +195,7 @@ impl<R: Role> Session<R> {
                 outstanding_pings: VecDeque::new(),
                 out: Vec::new(),
                 events: Vec::new(),
-                losses: Losses::NONE,
+                losses: Losses::ZERO,
             },
             role,
         }

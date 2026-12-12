@@ -4,7 +4,7 @@
 
 use std::net::SocketAddr;
 use std::time::Duration;
-use tutti_platform::Instant;
+use web_time::Instant;
 
 use proptest::prelude::*;
 use tutti_midi_network::{

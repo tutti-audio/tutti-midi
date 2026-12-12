@@ -16,7 +16,7 @@ use tutti_midi_file::{
     SmpteFractionalFrames, SmpteOffset, StandardMidiFile, SysEx, TextKind, Tick, Track,
     TracksError,
 };
-use tutti_music::{SmpteFrameRate, SmpteTimecode, TimecodeHours, TimecodeMinutes, TimecodeSeconds};
+use tutti_music::{SmpteFrameRate, SmpteTimecode};
 use tutti_ump::{ManufacturerId, MidiChannel, NoteNumber, U7};
 use tutti_units::{Beat, Bpm};
 
@@ -95,14 +95,14 @@ fn held(event: &SmfEvent) -> (u8, Vec<u8>) {
 }
 
 fn tempo(bpm: f64) -> SmfEvent {
-    ev(Meta::tempo(Bpm::of(bpm)).unwrap())
+    ev(Meta::tempo(Bpm::new(bpm).unwrap()).unwrap())
 }
 
 fn played() -> Track {
     Track::new().note(
         Tick(0),
         Tick(10),
-        MidiChannel::FIRST,
+        MidiChannel::MIN,
         NoteNumber::of(60),
         U7::of(100),
     )
@@ -124,7 +124,7 @@ fn offset(h: u8, m: u8, s: u8, f: u8, rate: SmpteFrameRate, ff: u8) -> SmpteOffs
             rate,
         )
         .unwrap(),
-        SmpteFractionalFrames::of(ff),
+        SmpteFractionalFrames::new(ff).unwrap(),
     )
     .unwrap()
 }
@@ -353,13 +353,13 @@ fn an_smpte_offset_out_of_range_is_kept_as_read() {
         SmpteFrameRate::Fps30,
     ];
     for rate in SmpteFrameRate::ALL {
-        let offset = SmpteOffset::new(SmpteTimecode::origin(rate), SmpteFractionalFrames::of(0));
+        let offset = SmpteOffset::new(SmpteTimecode::zero(rate), SmpteFractionalFrames::new(0).unwrap());
         assert_eq!(offset.is_some(), coded.contains(&rate), "{rate:?}");
     }
     check_range_contract(&RangeContract {
         new: SmpteFractionalFrames::new,
         get: SmpteFractionalFrames::get,
-        of: Some(SmpteFractionalFrames::of),
+        of: Some(|raw| SmpteFractionalFrames::new(raw).unwrap()),
         valid: &[0, 50, 99],
         invalid: &[100, 255],
     });
@@ -508,7 +508,7 @@ fn the_ascii_view_of_a_text_event_leaves_out_non_ascii_bytes() {
         unreachable!()
     };
     assert_eq!(bytes.len(), 6);
-    assert_eq!(Meta::tempo(Bpm::of(120.0)).unwrap().ascii_text(), None);
+    assert_eq!(Meta::tempo(Bpm::new(120.0).unwrap()).unwrap().ascii_text(), None);
 }
 
 /// A track opens with its copyright notice, Sequence Number, Track Name and
@@ -1141,8 +1141,8 @@ fn a_format_1_tempo_map_is_the_first_track() {
         ],
     );
     assert_eq!(
-        metrical(&kept).tempo_map().tempo_at(Beat::new(0.0)),
-        Bpm::of(60.0)
+        metrical(&kept).tempo_map().tempo_at(Beat::ZERO),
+        Bpm::new(60.0).unwrap()
     );
 }
 
@@ -1167,7 +1167,7 @@ fn a_format_0_tempo_map_is_the_scattered_tempos() {
     let at = |beat| map.tempo_at(Beat::new(beat));
     assert_eq!(
         (at(0.5), at(2.5), at(5.5)),
-        (Bpm::of(120.0), Bpm::of(60.0), Bpm::of(240.0))
+        (Bpm::new(120.0).unwrap(), Bpm::new(60.0).unwrap(), Bpm::new(240.0).unwrap())
     );
 }
 
@@ -1228,7 +1228,7 @@ fn a_format_2_file_is_written_with_tempo_and_time_signature_in_each_pattern() {
 /// Spec: smf/formats#11
 #[test]
 fn a_given_tempo_stays_and_the_missing_time_signature_joins_it() {
-    let given = Track::new().meta(Tick(0), Meta::tempo(Bpm::of(90.0)).unwrap());
+    let given = Track::new().meta(Tick(0), Meta::tempo(Bpm::new(90.0).unwrap()).unwrap());
     let bodies = chunk_bodies(&encoded(&lead(LeadTrack::new(given).copyright("c"))));
     // The copyright first, then the 90 BPM (666 667 us), then the signature.
     let mut expected = vec![

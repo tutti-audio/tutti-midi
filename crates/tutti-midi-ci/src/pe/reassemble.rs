@@ -6,8 +6,8 @@
 //! a chunk arrived, [`PeReassembler::expire`] the time now, and what the spec
 //! says to send comes back as a [`PeSignal`].
 
-use tutti_platform::Instant;
-use tutti_units::Ranged;
+use web_time::Instant;
+use tutti_units::Unit;
 
 use super::chunk::{ChunkNo, ChunkPosition, ChunkTotal, PeChunk, PeRequestId};
 use super::flow::{PE_TIMEOUT, PeMessageKind, PeSignal, PeTerminator};
@@ -18,12 +18,11 @@ use tutti_platform::Deadline;
 
 /// The most messages received at once from all peers: 1 to 128, the Request IDs
 /// there are (M2-103 §5.3). A message past it is refused.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Ranged)]
-#[ranged(
-    error = NotAStreamLimit,
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Unit)]
+#[unit(range(
     what = "a stream limit (1 to 128)",
     valid = |raw| raw >= 1 && raw <= 128
-)]
+))]
 pub struct StreamLimit(u8);
 
 impl StreamLimit {
@@ -33,8 +32,8 @@ impl StreamLimit {
 
 /// The most bytes buffered across all the messages being received, Header Data
 /// and Property Data together.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Ranged)]
-#[ranged(error = NotABufferLimit, what = "a buffer limit (at least 1)", valid = |raw| raw >= 1)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Unit)]
+#[unit(range(what = "a buffer limit (at least 1)", valid = |raw| raw >= 1))]
 pub struct BufferLimit(usize);
 
 /// What a [`PeReassembler`] holds at most.

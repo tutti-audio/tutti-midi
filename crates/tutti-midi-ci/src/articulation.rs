@@ -3,7 +3,7 @@
 //! The Profile is a Single Channel Profile (M2-123 §3.1) with one Level
 //! (§3.2.2): [`ArticulationLevel`] is its Profile Id and says whether a peer has
 //! it enabled on a channel. While it is enabled a Note On's attribute is an
-//! articulation, which `tutti_ump::NoteArticulation` types;
+//! articulation, which `tutti_midi_ci::articulation::NoteArticulation` types;
 //! [`ArticulationLevel::read`] reads it only then, because the Profile defines
 //! nothing for a channel it is not enabled on and the receiver chooses the
 //! articulation itself (§5.1).
@@ -16,11 +16,9 @@
 //! Data message. [`SoundSet`] is the two together and applies the fallback of
 //! §6.1 to a requested sound.
 
-use tutti_ump::{
-    Articulation, ArticulationError, Classification, CustomClassification, MidiChannel,
-    NoteArticulation, U4, U7, U14, Voice2,
-};
-use tutti_units::Ranged;
+use tutti_ump::{MidiChannel, U4, U7, U14, Voice2};
+use tutti_midi_ci::articulation::{Articulation, ArticulationError, Classification, CustomClassification, NoteArticulation};
+use tutti_units::Unit;
 
 use super::{
     CiDeviceId, InquiryTarget, ProfileDataError, ProfileId, ProfileState, ProfileTable,
@@ -81,12 +79,11 @@ impl ArticulationLevel {
 
 /// The number of Variations a Subclass has in a receiver, `0..=16`
 /// (M2-123 Tables 23 and 25); zero declares no sound for the Subclass.
-#[derive(Clone, Copy, Debug, PartialEq, Default, Eq, PartialOrd, Ord, Hash, Ranged)]
-#[ranged(
-    error = NotVariationCount,
+#[derive(Clone, Copy, Debug, PartialEq, Default, Eq, PartialOrd, Ord, Hash, Unit)]
+#[unit(range(
     what = "a Variation count within 0..=16",
     valid = |raw| raw <= 16
-)]
+))]
 pub struct VariationCount(u8);
 
 /// The Variation counts of the 16 Subclasses of one Classification (M2-123

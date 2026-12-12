@@ -7,7 +7,7 @@ use std::task::{Context, Poll, Wake, Waker};
 use std::thread::{self, Thread};
 use std::time::Duration;
 
-use tutti_platform::Instant;
+use web_time::Instant;
 
 /// Wakes the thread that waits on the future.
 struct Unpark(Thread);

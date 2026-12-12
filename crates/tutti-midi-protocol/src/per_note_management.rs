@@ -17,7 +17,7 @@ use alloc::boxed::Box;
 use tutti_ump::{Address, MidiChannel, MidiGroup, NoteNumber, PerNoteManagement, Voice2};
 
 /// Every channel of every Group.
-const SLOTS: usize = MidiGroup::COUNT as usize * MidiChannel::COUNT as usize;
+const SLOTS: usize = (MidiGroup::MAX.index() + 1) * (MidiChannel::MAX.index() + 1);
 
 /// When a sender sends Per-Note Management, and which (M2-104 Appendix C).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

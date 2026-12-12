@@ -45,7 +45,7 @@
 
 use crate::NakStatus;
 use std::vec::Vec;
-use tutti_platform::Instant;
+use web_time::Instant;
 
 use super::Initiator;
 use super::handshake::Handshake;

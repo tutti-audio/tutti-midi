@@ -1,10 +1,12 @@
 //! [`Command`]: one Command Packet (M2-124 section 5.4) as a value, with the
 //! one writer and the one reader of its bytes.
 
-use tutti_ump::{EndpointName, InstanceIdError, NameError, ProductInstanceId};
+use tutti_ump::{BoundedTextError};
+
+use tutti_ump::stream::{EndpointName, InstanceIdError, ProductInstanceId};
 use tutti_ump::{Ump, split_stream};
 
-use tutti_units::{Text, TextError};
+use tutti_ump::{BoundedText, BoundedTextError};
 
 use crate::{ByeText, Digest, NakText, Nonce, SequenceNumber, Username};
 
@@ -646,13 +648,13 @@ pub enum ParseError {
     Utf8(#[source] std::str::Utf8Error),
     /// The Endpoint Name is not a valid name.
     #[error("the Endpoint Name is invalid")]
-    Name(#[source] NameError),
+    Name(#[source] BoundedTextError),
     /// The Product Instance Id is not a valid Id.
     #[error("the Product Instance Id is invalid")]
     InstanceId(#[source] InstanceIdError),
     /// A text is empty or too long for its field, or holds a NUL.
     #[error("a text is not valid for its field")]
-    Text(#[source] TextError),
+    Text(#[source] BoundedTextError),
     /// A received nonce is not ASCII.
     #[error("a received nonce is not ASCII")]
     Nonce,
@@ -724,14 +726,14 @@ fn read_identity(name: &[u8], id: &[u8]) -> Result<EndpointIdentity, ParseError>
 /// over-long one cannot occur (the field is the payload, which `MAX` covers).
 /// Constructors of the text types stay strict; only this wire reader is lenient.
 /// The bytes after the cut are counted, so a receiver knows the text is partial.
-fn read_advisory_text<const MAX: usize>(field: &[u8]) -> (Text<0, MAX>, usize) {
+fn read_advisory_text<const MAX: usize>(field: &[u8]) -> (BoundedText<0, MAX>, usize) {
     let field = trimmed(field);
     let valid = match std::str::from_utf8(field) {
         Ok(text) => text,
         Err(e) => std::str::from_utf8(&field[..e.valid_up_to()]).unwrap_or_default(),
     };
     (
-        Text::new(valid).unwrap_or_default(),
+        BoundedText::new(valid).unwrap_or_default(),
         field.len() - valid.len(),
     )
 }

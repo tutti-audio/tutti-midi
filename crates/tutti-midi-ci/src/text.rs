@@ -6,7 +6,7 @@ use std::str::FromStr;
 use std::vec::Vec;
 
 use super::escape::{hex4, is_plain, push_utf16_escapes, utf16_escapes_len};
-use tutti_ump::NameError;
+use tutti_ump::BoundedTextError;
 
 /// The human-readable text of an ACK or NAK, held as the text it says and
 /// written as the pure ASCII the wire carries.
@@ -145,16 +145,16 @@ impl AsRef<str> for MessageText {
 }
 
 impl TryFrom<&str> for MessageText {
-    type Error = NameError;
+    type Error = BoundedTextError;
 
-    /// The text, or [`NameError::TooLong`] with `MAX_ENCODED`
+    /// The text, or [`BoundedTextError::TooLong`] with `MAX_ENCODED`
     /// when its escaped form is longer. A message text has no other refusal:
     /// every character has an escape.
-    fn try_from(text: &str) -> Result<Self, NameError> {
+    fn try_from(text: &str) -> Result<Self, BoundedTextError> {
         if encoded_len(text) <= Self::MAX_ENCODED {
             Ok(Self(text.to_owned()))
         } else {
-            Err(NameError::TooLong {
+            Err(BoundedTextError::TooLong {
                 max: Self::MAX_ENCODED,
             })
         }
@@ -162,9 +162,9 @@ impl TryFrom<&str> for MessageText {
 }
 
 impl FromStr for MessageText {
-    type Err = NameError;
+    type Err = BoundedTextError;
 
-    fn from_str(text: &str) -> Result<Self, NameError> {
+    fn from_str(text: &str) -> Result<Self, BoundedTextError> {
         Self::try_from(text)
     }
 }
@@ -207,7 +207,7 @@ mod tests {
     fn a_message_text_longer_than_its_encoded_bound_is_refused_with_the_bound() {
         assert_eq!(
             MessageText::try_from("a".repeat(104).as_str()),
-            Err(NameError::TooLong { max: 103 })
+            Err(BoundedTextError::TooLong { max: 103 })
         );
     }
 

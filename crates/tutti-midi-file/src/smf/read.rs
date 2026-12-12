@@ -52,7 +52,9 @@ use winnow::combinator::{alt, dispatch, eof, fail, peek, repeat};
 use winnow::error::ContextError;
 use winnow::token::{literal, take};
 
-use tutti_ump::{ManufacturerId, Message, MidiChannel, MidiGroup, U7, Voice1, parse_exact};
+use tutti_ump::{ManufacturerId, Message, MidiChannel, MidiGroup, U7, Voice1};
+
+use tutti_ump::midi1::{parse_exact};
 
 use super::{SmfDivision, SmfParts};
 use crate::file::split_extra;
@@ -192,7 +194,7 @@ fn channel<'a>(status: u8) -> impl Parser<&'a [u8], SmfEvent, ContextError<SmfPa
                 [a, b] => [status, a, b],
                 _ => return None,
             };
-            match parse_exact(MidiGroup::FIRST, &bytes)? {
+            match parse_exact(MidiGroup::MIN, &bytes)? {
                 Message::Midi1(address, message) => Some(SmfEvent::Channel {
                     channel: address.channel,
                     message,

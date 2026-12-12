@@ -9,11 +9,9 @@
 //! zone's master is `0` and the upper zone's is `15`.
 
 use alloc::vec::Vec;
-use tutti_ump::{
-    Address, ControlValue, Message, MidiChannel, MidiGroup, MpeChannels, MpeZoneSet, MpeZoneSpan,
-    Rpn, Ump, Voice2,
-};
-use tutti_units::Ranged;
+use tutti_ump::{Address, ControlValue, Message, MidiChannel, MidiGroup, Rpn, Ump, Voice2};
+use tutti_midi_protocol::{MpeChannels, MpeZoneSet, MpeZoneSpan};
+use tutti_units::Unit;
 
 use crate::{ChannelResponse, MpeFeatures, PitchBendSensitivity};
 
@@ -35,8 +33,8 @@ impl MpeZone {
     #[must_use]
     pub const fn master_channel(self) -> MidiChannel {
         match self {
-            Self::Lower => MidiChannel::FIRST,
-            Self::Upper => MidiChannel::LAST,
+            Self::Lower => MidiChannel::MIN,
+            Self::Upper => MidiChannel::MAX,
         }
     }
 }
@@ -46,10 +44,9 @@ impl MpeZone {
 /// zone: in an MPE Configuration Message it disables one
 /// ([`Mcm::Disable`]). A Profile zone has at most the channels above its
 /// Manager.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Ranged)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(try_from = "u8", into = "u8"))]
-#[ranged(error = NotMemberCount, what = "within 1..=15", valid = |raw| raw >= 1 && raw <= 15)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Unit)]
+#[cfg_attr(feature = "serde", unit(Serde))]
+#[unit(range(what = "within 1..=15", valid = |raw| raw >= 1 && raw <= 15))]
 pub struct MemberCount(u8);
 
 /// An MPE Configuration Message (RP-053, M2-104 section 7.4.7) read off the
@@ -191,8 +188,8 @@ impl MpeLayout {
     ) -> Option<Self> {
         let end = first_member.get() + member_count.get();
         let below = master.get() + 1 == first_member.get();
-        let above = master.get() == MidiChannel::LAST.get() && master.get() == end;
-        if end <= MidiChannel::COUNT && (below || above) {
+        let above = master.get() == MidiChannel::MAX.get() && master.get() == end;
+        if end <= (MidiChannel::MAX.get() + 1) && (below || above) {
             Some(Self::unchecked(master, first_member, member_count))
         } else {
             None
@@ -422,12 +419,12 @@ impl Mpe11Zone {
         match self.side {
             // `MemberCount` holds at most 15, so the channels end by 16.
             MpeZone::Lower => MpeLayout::unchecked(
-                MidiChannel::FIRST,
+                MidiChannel::MIN,
                 MidiChannel::masked(1),
                 self.member_count,
             ),
             MpeZone::Upper => MpeLayout::unchecked(
-                MidiChannel::LAST,
+                MidiChannel::MAX,
                 MidiChannel::masked(15 - self.member_count.get()),
                 self.member_count,
             ),
@@ -606,7 +603,7 @@ impl ProfileZone {
         MpeLayout::unchecked(
             manager,
             MidiChannel::masked(manager.get() + 1),
-            MemberCount::of(self.span.channels().get() - 1),
+            MemberCount::new(self.span.channels().get() - 1).unwrap(),
         )
     }
 }

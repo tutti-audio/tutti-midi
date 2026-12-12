@@ -6,13 +6,14 @@ use tutti_midi_protocol::{
     Universal, UniversalRead, read,
 };
 use tutti_music::PitchClass;
-use tutti_ump::{MidiChannel, NoteNumber, SysexMessage, U7, U14};
+use tutti_ump::{MidiChannel, NoteNumber, U7, U14};
+use tutti_ump::sysex::{Sysex7Message};
 
 fn parse(payload: &[u8]) -> UniversalRead {
     let mut framed = vec![0xF0];
     framed.extend_from_slice(payload);
     framed.push(0xF7);
-    read(SysexMessage::try_from(&framed[..]).expect("a framed message"))
+    read(Sysex7Message::try_from(&framed[..]).expect("a framed message"))
 }
 
 fn tuning(payload: &[u8]) -> TuningMessage {
@@ -45,7 +46,7 @@ fn table_bytes() -> (Vec<u8>, KeyTable) {
             (fraction >> 7) as u8,
             (fraction & 0x7F) as u8,
         ]);
-        words[k as usize] = TuningFrequency::of(semitone << 14 | fraction);
+        words[k as usize] = TuningFrequency::new(semitone << 14 | fraction).unwrap();
     }
     (bytes, KeyTable::new(words))
 }
@@ -408,7 +409,7 @@ fn frequency_data_keeps_the_range_contract() {
     tutti_fixtures::check_range_contract(&tutti_fixtures::RangeContract {
         new: TuningFrequency::new,
         get: TuningFrequency::get,
-        of: Some(TuningFrequency::of),
+        of: Some(|raw| TuningFrequency::new(raw).unwrap()),
         valid: &[0, 1, 0x1F_FFFE, 0x1F_FFFF],
         invalid: &[0x20_0000, u32::MAX],
     });

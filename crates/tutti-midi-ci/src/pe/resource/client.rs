@@ -3,7 +3,7 @@
 
 use std::borrow::Cow;
 use std::num::NonZeroU32;
-use tutti_platform::Instant;
+use web_time::Instant;
 
 use super::super::capabilities::PeCapabilities;
 use super::super::chunk::PeRequestId;

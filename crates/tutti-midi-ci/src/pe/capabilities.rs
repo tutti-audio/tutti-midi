@@ -6,7 +6,7 @@
 //! to the Inquiry holds the same two fields as the Inquiry.
 
 use std::fmt;
-use tutti_units::Ranged;
+use tutti_units::Unit;
 
 use tutti_ump::U7;
 
@@ -27,12 +27,11 @@ pub const SUB_ID2_PE_NOTIFY: u8 = 0x3F;
 /// Request IDs (M2-101 Tables 30 and 32, M2-103 §5.3); a device that supports one
 /// request, the default (§8.4), reports 1. A device uses no more requests than
 /// the other reports (M2-103 §5.3).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Ranged)]
-#[ranged(
-    error = NotASimultaneousRequests,
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Unit)]
+#[unit(range(
     what = "a simultaneous request count (1 to 127)",
     valid = |raw| raw >= 1 && raw <= 127
-)]
+))]
 pub struct SimultaneousRequests(u8);
 
 impl SimultaneousRequests {

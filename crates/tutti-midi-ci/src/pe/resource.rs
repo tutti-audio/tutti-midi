@@ -32,8 +32,8 @@ pub use controllers::{
 pub use data::{OpaqueBody, PeBinary, PeData, PeOpaque};
 pub use entry::{EntryError, PeResourceList, ResourceEntry, ResourceEntryBuilder};
 pub use fields::{
-    ClusterKind, CtrlKind, CtrlValueKind, ExtensionError, InvalidValue, ModeId, NotAPeChannel,
-    NotAPeMidiMode, NotAPriority, NotAStepCount, NotSignificantBits, ParamPath, ParamPathError,
+    ClusterKind, CtrlKind, CtrlValueKind, ExtensionError, InvalidValue, ModeId,
+    NotAPeMidiMode, ParamPath, ParamPathError,
     PeBankProgram, PeChannel, PeDataError, PeDataFault, PeExtensions, PeMidiMode, PeText, Place,
     Priority, RoleName, SignificantBits, StepCount, TypeHint, UnlistedText,
 };
@@ -58,7 +58,7 @@ pub use simple::{
 #[cfg(feature = "serde")]
 pub use state::SavedStateError;
 pub use state::{
-    Arrival, CommonState, GetStateError, NotAStateSize, NotUnixSeconds, PeState, PeStateEntry,
+    Arrival, CommonState, GetStateError, PeState, PeStateEntry,
     RefusedAt, RestoreError, SavedState, StateDevice, StateId, StateRev, StateSize, StateStamp,
     StateVerdict, UnixSeconds, WrongDevice,
 };

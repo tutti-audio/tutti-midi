@@ -2,7 +2,7 @@ use super::super::testing::{DST, SRC, decoded};
 use super::super::*;
 use super::*;
 use tutti_ump::ManufacturerId;
-use tutti_ump::SoftwareRevision;
+use tutti_ump::stream::SoftwareRevision;
 
 fn is_malformed(body: &[u8], is_reply: bool) -> bool {
     if is_reply {
@@ -21,7 +21,7 @@ fn sample_body() -> DeviceBody {
             revision: SoftwareRevision::from([1, 2, 3, 4].map(U7::of)),
         },
         categories: CiCategories::PROFILE_CONFIGURATION | CiCategories::PROPERTY_EXCHANGE,
-        max_sysex_size: MaxSysexSize::of(512),
+        max_sysex_size: MaxSysexSize::new(512).unwrap(),
     }
 }
 
@@ -46,7 +46,7 @@ fn sample_reply() -> ReplyData {
 fn discovery_round_trips() {
     let msg = CiMessage::Discovery {
         device_id: CiDeviceId::FunctionBlock,
-        source: Muid::of(SRC),
+        source: Muid::new(SRC).unwrap(),
         data: sample_discovery(),
     };
     let bytes = msg.encode();
@@ -62,7 +62,7 @@ fn discovery_round_trips() {
 fn discovery_carries_the_special_manufacturer_id_7c() {
     let msg = CiMessage::Discovery {
         device_id: CiDeviceId::FunctionBlock,
-        source: Muid::of(SRC),
+        source: Muid::new(SRC).unwrap(),
         data: DiscoveryData {
             body: DeviceBody {
                 identity: DeviceIdentity {
@@ -174,8 +174,8 @@ fn a_reply_answering_a_discovery_echoes_its_path_id_and_a_version_1_one_is_path_
 fn a_version_1_discovery_reply_message_is_read() {
     let mut bytes = CiMessage::DiscoveryReply {
         device_id: CiDeviceId::FunctionBlock,
-        source: Muid::of(SRC),
-        to: Muid::of(DST),
+        source: Muid::new(SRC).unwrap(),
+        to: Muid::new(DST).unwrap(),
         data: sample_reply(),
     }
     .encode();
@@ -183,7 +183,7 @@ fn a_version_1_discovery_reply_message_is_read() {
     bytes[4] = 0x01;
     match decoded(&bytes) {
         CiMessage::DiscoveryReply { to, data, .. } => {
-            assert_eq!(to, Muid::of(DST));
+            assert_eq!(to, Muid::new(DST).unwrap());
             assert_eq!(data.version_2, None);
             assert_eq!(data.body, sample_body());
         }
@@ -207,8 +207,8 @@ fn a_reply_shorter_than_version_1_is_malformed() {
     assert!(!is_malformed(&body[..17], false));
     let mut bytes = CiMessage::DiscoveryReply {
         device_id: CiDeviceId::FunctionBlock,
-        source: Muid::of(SRC),
-        to: Muid::of(DST),
+        source: Muid::new(SRC).unwrap(),
+        to: Muid::new(DST).unwrap(),
         data: sample_reply(),
     }
     .encode();
@@ -226,15 +226,15 @@ fn a_reply_shorter_than_version_1_is_malformed() {
 fn a_discovery_reply_round_trips() {
     let msg = CiMessage::DiscoveryReply {
         device_id: CiDeviceId::FunctionBlock,
-        source: Muid::of(SRC),
-        to: Muid::of(DST),
+        source: Muid::new(SRC).unwrap(),
+        to: Muid::new(DST).unwrap(),
         data: sample_reply(),
     };
     let bytes = msg.encode();
     assert_eq!(bytes[3], SUB_ID2_DISCOVERY_REPLY);
     match decoded(&bytes) {
         CiMessage::DiscoveryReply { to, data, .. } => {
-            assert_eq!(to, Muid::of(DST));
+            assert_eq!(to, Muid::new(DST).unwrap());
             assert_eq!(data, sample_reply());
         }
         other => panic!("expected Discovery reply, got {other:?}"),
@@ -333,7 +333,7 @@ fn the_receivable_size_is_a_range_checked_value() {
     let c = RangeContract {
         new: MaxSysexSize::new,
         get: MaxSysexSize::get,
-        of: Some(MaxSysexSize::of),
+        of: Some(|raw| MaxSysexSize::new(raw).unwrap()),
         valid: &[128, 512, 0x0FFF_FFFF],
         invalid: &[0, 127, 0x1000_0000, u32::MAX],
     };
@@ -357,12 +357,12 @@ fn the_identity_is_written_in_the_tables_order() {
 /// M2-101 §5.5.3: the size is four 7-bit bytes, least significant first.
 #[test]
 fn a_max_sysex_size_is_four_seven_bit_bytes_least_significant_first() {
-    assert_eq!(MaxSysexSize::of(128).to_le7(), [0x00, 0x01, 0x00, 0x00]);
+    assert_eq!(MaxSysexSize::new(128).unwrap().to_le7(), [0x00, 0x01, 0x00, 0x00]);
     assert_eq!(
-        MaxSysexSize::of(0x0123_4567).to_le7(),
+        MaxSysexSize::new(0x0123_4567).unwrap().to_le7(),
         [0x67, 0x0A, 0x0D, 0x09]
     );
-    assert_eq!(MaxSysexSize::of(MaxSysexSize::MAX).to_le7(), [0x7F; 4]);
+    assert_eq!(MaxSysexSize::new(MaxSysexSize::MAX).unwrap().to_le7(), [0x7F; 4]);
 }
 
 // M2-101 §5.3, §5.4: a message is written in one Message Format Version, and the
@@ -378,7 +378,7 @@ fn a_written_discovery_names_the_version_its_body_has() {
     for (data, version, len) in [(sample_discovery(), 2, 17), (version_1, 1, 16)] {
         let bytes = CiMessage::Discovery {
             device_id: CiDeviceId::FunctionBlock,
-            source: Muid::of(SRC),
+            source: Muid::new(SRC).unwrap(),
             data,
         }
         .encode();
@@ -391,8 +391,8 @@ fn a_written_discovery_names_the_version_its_body_has() {
     for (data, version, len) in [(sample_reply(), 2, 18), (version_1, 1, 16)] {
         let bytes = CiMessage::DiscoveryReply {
             device_id: CiDeviceId::FunctionBlock,
-            source: Muid::of(SRC),
-            to: Muid::of(DST),
+            source: Muid::new(SRC).unwrap(),
+            to: Muid::new(DST).unwrap(),
             data,
         }
         .encode();

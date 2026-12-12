@@ -1,5 +1,5 @@
 use std::time::Duration;
-use tutti_platform::Instant;
+use web_time::Instant;
 
 use super::Retry;
 

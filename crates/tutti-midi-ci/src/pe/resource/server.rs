@@ -3,7 +3,8 @@
 
 use std::borrow::Cow;
 
-use tutti_platform::{Deadline, Instant};
+use tutti_platform::{Deadline};
+use web_time::{Instant};
 
 use super::super::body::{BodyLimit, decode_body, encode_body};
 use super::super::capabilities::{PeCapabilities, PeCiMessage, SimultaneousRequests};

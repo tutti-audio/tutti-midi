@@ -1,9 +1,8 @@
-use tutti_platform::Instant;
+use web_time::Instant;
 
-use tutti_ump::{
-    BlockDirection, FirstGroup, FunctionBlockId, GroupSpan, Midi1Port, MidiChannel, Protocol,
-    StreamConfig,
-};
+use tutti_ump::{FirstGroup, MidiChannel, Protocol};
+
+use tutti_ump::stream::{BlockDirection, FunctionBlockId, GroupSpan, Midi1Port, StreamConfig};
 
 use super::*;
 use crate::endpoint::{Capabilities, FunctionBlock, Supports};
@@ -131,7 +130,7 @@ fn target(address: CiDeviceId, channels: u16) -> ProfileTarget {
     match address {
         CiDeviceId::Channel(channel) => ProfileTarget::Channel {
             channel,
-            channels: ProfileChannels::of(channels),
+            channels: ProfileChannels::new(channels).unwrap(),
         },
         CiDeviceId::Group => ProfileTarget::Group,
         CiDeviceId::FunctionBlock => ProfileTarget::FunctionBlock,
@@ -141,11 +140,11 @@ fn target(address: CiDeviceId, channels: u16) -> ProfileTarget {
 /// The table of a peer that reported each `(address, channels)` as an enabled
 /// MPE Profile, in a version 2 report, or in a version 1 one for `None`.
 fn table(reports: &[(CiDeviceId, Option<u16>)]) -> ProfileTable {
-    let (mut peer, _) = ProfileInitiator::new(Muid::of(OURS), Muid::of(PEER), Instant::now());
+    let (mut peer, _) = ProfileInitiator::new(Muid::new(OURS).unwrap(), Muid::new(PEER).unwrap(), Instant::now());
     for &(address, channels) in reports {
         peer.on_message(
             &Decoded::Message(CiMessage::ProfileEnabled {
-                source: Muid::of(PEER),
+                source: Muid::new(PEER).unwrap(),
                 format: match channels {
                     Some(channels) => ProfileFormat::current(target(address, channels)),
                     None => ProfileFormat::Version1 { address },
@@ -305,10 +304,10 @@ fn mpe_enabled_on_the_group_or_block_is_refused() {
 #[test]
 fn a_disabled_mpe_profile_is_no_zone() {
     // M2-102 §7.3.3: a supported Profile that is not enabled does not apply.
-    let (mut peer, _) = ProfileInitiator::new(Muid::of(OURS), Muid::of(PEER), Instant::now());
+    let (mut peer, _) = ProfileInitiator::new(Muid::new(OURS).unwrap(), Muid::new(PEER).unwrap(), Instant::now());
     peer.on_message(
         &Decoded::Message(CiMessage::ProfileDisabled {
-            source: Muid::of(PEER),
+            source: Muid::new(PEER).unwrap(),
             format: ProfileFormat::current(target(channel(0), 8)),
             profile: ProfileId::MPE,
         }),

@@ -9,11 +9,10 @@
 use core::num::NonZeroU8;
 
 use tutti_midi_ci::is_property_exchange;
-use tutti_ump::{
-    BarAccents, Flex, FlexAddress, FlexTempo, FlexTimeSignature, KeySignature, Letter, Message,
-    Metronome, MidiGroup, PlainTextKind, SharpsFlats, SyllableError, SysexMessage, Text,
-    TicksPerQuarterNote, Ump, flex_text_packets,
-};
+use tutti_ump::{Message, MidiGroup, Text, TicksPerQuarterNote, Ump};
+use tutti_ump::flex::{BarAccents, Flex, FlexAddress, FlexTempo, FlexTimeSignature, KeySignature, Letter, Metronome, SharpsFlats};
+use tutti_ump::sysex::{Sysex7Message};
+use tutti_ump::flex::{PlainTextKind, SyllableError, flex_text_packets};
 
 use unicode_normalization::UnicodeNormalization;
 
@@ -257,7 +256,7 @@ enum Rank {
 }
 
 fn flex(flex: Flex) -> Ump {
-    Message::Flex(MidiGroup::FIRST, flex).into()
+    Message::Flex(MidiGroup::MIN, flex).into()
 }
 
 fn tempo(micros_per_quarter: MicrosPerQuarter) -> Ump {
@@ -340,7 +339,7 @@ fn message_text(bytes: &[u8]) -> std::result::Result<String, DropReason> {
 /// A text as its Flex packets, or why it has none.
 fn text(kind: PlainTextKind, bytes: &[u8]) -> std::result::Result<Vec<Ump>, DropReason> {
     let text = Text::try_from(&*message_text(bytes)?).map_err(|e| DropReason::Text(e.into()))?;
-    let packets = flex_text_packets(MidiGroup::FIRST, FlexAddress::Group, kind, &text);
+    let packets = flex_text_packets(MidiGroup::MIN, FlexAddress::Group, kind, &text);
     Ok(packets.collect())
 }
 
@@ -377,8 +376,8 @@ fn convert(ev: &SmfEvent) -> std::result::Result<(Rank, Vec<Ump>), DropReason> {
             }
             let whole: Vec<u8> = std::iter::once(0xF0).chain(body).chain([0xF7]).collect();
             let message =
-                SysexMessage::try_from(&whole[..]).map_err(|_| DropReason::SysexNotComplete)?;
-            other(message.packets(MidiGroup::FIRST).collect())
+                Sysex7Message::try_from(&whole[..]).map_err(|_| DropReason::SysexNotComplete)?;
+            other(message.packets(MidiGroup::MIN).collect())
         }
         SmfEvent::Escape(_) => Err(DropReason::NoSuccessor),
         SmfEvent::Meta(meta) => match meta {
@@ -466,7 +465,7 @@ impl MetricalView<'_> {
     /// | divisions per quarter | the DCTPQ, and ticks carry over |
     /// | End of Track | End of Clip, at the longest track's end |
     ///
-    /// Texts are split over Flex packets by [`tutti_ump::flex_text_packets`].
+    /// Texts are split over Flex packets by [`tutti_ump::flex::flex_text_packets`].
     ///
     /// A lyric's text is read as karaoke text and written as Lyric Data
     /// (M2-104 section 7.5.10: a syllable a message, and a space, a carriage
@@ -623,7 +622,7 @@ impl MetricalView<'_> {
         };
         let mut placed: Vec<(Tick, Rank, Ump)> = Vec::new();
         if !live_at_start(|m| m.bpm().is_some()) {
-            placed.push((Tick(0), Rank::Tempo, tempo(MicrosPerQuarter::of(500_000))));
+            placed.push((Tick(0), Rank::Tempo, tempo(MicrosPerQuarter::new(500_000).unwrap())));
         }
         if !live_at_start(|m| matches!(m, Meta::TimeSignature { .. })) {
             for ev in signature(FOUR_BEATS, 2, 8, 24) {

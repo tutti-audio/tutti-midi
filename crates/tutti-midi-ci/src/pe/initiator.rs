@@ -64,7 +64,7 @@
 //! A chunk that could not be read never reaches the machine, and its request times
 //! out.
 
-use tutti_platform::Instant;
+use web_time::Instant;
 
 use super::body::{BodyLimit, PeBodyError, decode_body, encode_body};
 use super::capabilities::SimultaneousRequests;
@@ -94,7 +94,7 @@ const MAX_RESENDS: u8 = 3;
 /// The extra time a Notify with the Timeout Wait status adds: the message names
 /// no period, and one more [`PE_TIMEOUT`] keeps the transaction open as long as
 /// a request that was waiting for the first (3 seconds, 30 tenths).
-const NOTIFY_WAIT: TimeoutWait = TimeoutWait::of(30);
+const NOTIFY_WAIT: TimeoutWait = TimeoutWait::new(30).unwrap();
 
 /// What an Initiator holds, fixed for the peer it talks to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

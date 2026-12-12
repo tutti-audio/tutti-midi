@@ -67,7 +67,7 @@
 use crate::{AckStatus, NakStatus};
 use std::collections::{BTreeMap, BTreeSet};
 use std::vec::Vec;
-use tutti_platform::Instant;
+use web_time::Instant;
 
 use super::Initiator;
 use super::TimeoutWait;
@@ -75,7 +75,8 @@ use super::handshake::Handshake;
 use super::link::Link;
 use tutti_platform::Deadline;
 
-use tutti_ump::{MpeChannels, MpeOverlap, MpeZoneSet, MpeZoneSpan, U14, U28};
+use tutti_ump::{U14, U28};
+use tutti_midi_protocol::{MpeChannels, MpeOverlap, MpeZoneSet, MpeZoneSpan};
 
 use super::{
     CiDeviceId, CiHeader, CiMessage, Decoded, Destination, InquiryTarget, Muid, PEER_REPLY_TIMEOUT,

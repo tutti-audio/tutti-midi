@@ -59,7 +59,7 @@ fn a_division_word_with_its_top_bit_set_is_a_frame_rate_and_ticks_per_frame() {
         let file = read(&bytes);
         let division = SmfDivision::Smpte {
             fps,
-            ticks_per_frame: SmfTicksPerFrame::of(ticks_per_frame),
+            ticks_per_frame: SmfTicksPerFrame::new(ticks_per_frame).unwrap(),
         };
         assert_eq!(file.division(), division, "{word:02X?}");
         assert_eq!(division.word(), u16::from_be_bytes(word));
@@ -196,7 +196,7 @@ fn an_smpte_files_events_are_at_seconds_and_no_tempo_applies() {
         ]
     );
     assert_eq!(smpte.fps(), MtcRate::Fps25);
-    assert_eq!(smpte.ticks_per_frame(), SmfTicksPerFrame::of(40));
+    assert_eq!(smpte.ticks_per_frame(), SmfTicksPerFrame::new(40).unwrap());
     assert_eq!(smpte.seconds_at(smpte.end()), Seconds::new(2.5));
     // A quarter-note grid does not exist: no view of it, so no beat, tempo map or timeline.
     assert!(file.timebase().metrical().is_none());
@@ -206,7 +206,7 @@ fn an_smpte_files_events_are_at_seconds_and_no_tempo_applies() {
         SmfEvent::Meta(Meta::Tempo {
             micros_per_quarter,
             ..
-        }) if micros_per_quarter == MicrosPerQuarter::of(1_000_000)
+        }) if micros_per_quarter == MicrosPerQuarter::new(1_000_000).unwrap()
     ));
     assert_eq!(encoded(&file), bytes);
 }
@@ -272,7 +272,7 @@ fn a_format_3_file_reads_as_its_tracks_and_writes_back_exactly() {
     );
     assert_eq!(&bytes[8..10], [0x00, 0x03]);
     let file = read(&bytes);
-    assert_eq!(file.format(), SmfFormat::Other(OtherSmfFormat::of(3)));
+    assert_eq!(file.format(), SmfFormat::Other(OtherSmfFormat::new(3).unwrap()));
     assert_eq!(file.tracks().len(), 2);
     assert_eq!(file.tracks()[1].events()[2].0, Tick(48));
     assert_eq!(encoded(&file), bytes);
@@ -328,7 +328,7 @@ fn an_smpte_files_tracks_are_placed_in_beats_over_the_given_tempo_map() {
             RawEvent::note_on(1000, 0, 60, 100),
         ]
     };
-    let at = |tempo: f64| TempoMap::constant(Bpm::of(tempo));
+    let at = |tempo: f64| TempoMap::constant(Bpm::new(tempo).unwrap());
     let note_beats = |timelines: Vec<tutti_midi_file::SmfTimeline>| -> Vec<Beat> {
         timelines
             .iter()
@@ -362,7 +362,7 @@ fn an_smf_ticks_per_quarter_is_1_to_32767() {
     check_range_contract(&RangeContract {
         new: SmfTicksPerQuarter::new,
         get: SmfTicksPerQuarter::get,
-        of: Some(SmfTicksPerQuarter::of),
+        of: Some(|raw| SmfTicksPerQuarter::new(raw).unwrap()),
         valid: &[1, 96, 480, 0x7FFF],
         invalid: &[0, 0x8000, 0xFFFF],
     });
@@ -374,7 +374,7 @@ fn an_smf_ticks_per_frame_is_1_to_255() {
     check_range_contract(&RangeContract {
         new: SmfTicksPerFrame::new,
         get: SmfTicksPerFrame::get,
-        of: Some(SmfTicksPerFrame::of),
+        of: Some(|raw| SmfTicksPerFrame::new(raw).unwrap()),
         valid: &[1, 4, 40, 80, 255],
         invalid: &[0],
     });
@@ -386,7 +386,7 @@ fn an_other_smf_format_is_3_and_up() {
     check_range_contract(&RangeContract {
         new: OtherSmfFormat::new,
         get: OtherSmfFormat::get,
-        of: Some(OtherSmfFormat::of),
+        of: Some(|raw| OtherSmfFormat::new(raw).unwrap()),
         valid: &[3, 4, 0x1234, u16::MAX],
         invalid: &[0, 1, 2],
     });

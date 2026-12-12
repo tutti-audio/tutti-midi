@@ -19,10 +19,10 @@
 //! travel on, the first Group of the block. Several zones are several enabled
 //! Profiles on channels that do not overlap (M2-120 §3.4).
 
-use tutti_ump::{
-    BlockDirection, FunctionBlockId, Midi1Port, MidiChannel, MpeChannels, MpeOverlap, MpeZoneSet,
-    MpeZoneSpan, Protocol,
-};
+use tutti_ump::{MidiChannel, Protocol};
+
+use tutti_ump::stream::{BlockDirection, FunctionBlockId, Midi1Port};
+use tutti_midi_protocol::{MpeChannels, MpeOverlap, MpeZoneSet, MpeZoneSpan};
 
 use crate::endpoint::Endpoint;
 use tutti_midi_ci::{CiDeviceId, ProfileChannels, ProfileId, ProfileState, ProfileTable};

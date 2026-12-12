@@ -26,7 +26,7 @@ fn reply(text: &str) -> PeReply {
 }
 
 fn big() -> MaxSysexSize {
-    MaxSysexSize::of(MaxSysexSize::MAX)
+    MaxSysexSize::new(MaxSysexSize::MAX).unwrap()
 }
 
 fn name(text: &str) -> PropertyName {
@@ -573,7 +573,7 @@ fn a_header_is_held_to_the_receivable_sysex_size() {
         PeHeader::Request(request)
     };
     let base = with(0).encode(big()).unwrap().len();
-    let small = MaxSysexSize::of(128);
+    let small = MaxSysexSize::new(128).unwrap();
     let fits = with(128 - 24 - base).encode(small).unwrap();
     assert_eq!(fits.len(), 104);
     assert_eq!(

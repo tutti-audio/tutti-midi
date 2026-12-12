@@ -16,8 +16,10 @@
 //! on or off by them reports the change with Profile Enabled or Disabled
 //! (M2-118 §3.2.1), which is the device's side.
 
-use tutti_ump::{GroupSpan, MidiChannel};
-use tutti_units::Ranged;
+use tutti_ump::{MidiChannel};
+
+use tutti_ump::stream::{GroupSpan};
+use tutti_units::Unit;
 
 use super::{CiDeviceId, ProfileId, ProfileState, ProfileTable};
 
@@ -33,12 +35,11 @@ pub enum Gm2Role {
 
 /// How many Channels a Function Block gives the Profile: a multiple of 16
 /// from 16 to 256, one set of 16 per Group (M2-118 §3.3).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Ranged)]
-#[ranged(
-    error = NotAGm2ChannelCount,
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Unit)]
+#[unit(range(
     what = "a Channel count (a multiple of 16, 16 to 256)",
     valid = |raw| raw >= 16 && raw <= 256 && raw.is_multiple_of(16)
-)]
+))]
 pub struct Gm2ChannelCount(u16);
 
 impl Gm2ChannelCount {

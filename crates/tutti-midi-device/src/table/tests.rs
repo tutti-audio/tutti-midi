@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, HashMap};
 use proptest::prelude::*;
 
 use super::*;
-use tutti_ump::ProductInstanceId;
+use tutti_ump::stream::ProductInstanceId;
 
 fn handle(n: u64) -> EndpointId {
     EndpointId::from_raw(n)

@@ -1,4 +1,5 @@
-use tutti_ump::{DeviceIdentity, ManufacturerId, SoftwareRevision, U7};
+use tutti_ump::{ManufacturerId, U7};
+use tutti_ump::stream::{DeviceIdentity, SoftwareRevision};
 
 use super::*;
 

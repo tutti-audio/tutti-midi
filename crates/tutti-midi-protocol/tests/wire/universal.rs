@@ -1,21 +1,20 @@
 //! Universal System Exclusive: the grammar of M1 pp.40, 52 and 57 and CA-025,
 //! and the instrument's edge that reassembles, filters by device id and reads.
 
+use tutti_units::OutOfRange;
 use tutti_midi_protocol::{
-    Addressed, Addressee, GeneralMidiMode, Heard, MtcFullMessage, MtcRate, MtcTimeCode,
-    NotSysexDeviceId, QuarterFrame, Recipient, SysexDeviceId, Universal, UniversalRead,
+    Addressed, Addressee, GeneralMidiMode, Heard, MtcFullMessage, MtcRate, MtcTimeCode, QuarterFrame, Recipient, SysexDeviceId, Universal, UniversalRead,
     UniversalReader, read,
 };
-use tutti_music::{SmpteFrameRate, SmpteTimecode, TimecodeHours, TimecodeMinutes, TimecodeSeconds};
+use tutti_music::{SmpteFrameRate, SmpteTimecode};
 use tutti_ump::Voice1;
-use tutti_ump::{
-    Address, DeviceIdentity, ManufacturerId, Message, MidiChannel, MidiGroup, NoteNumber,
-    SoftwareRevision, Sysex7Packets, Sysex7Payload, SysexMessage, U7, Ump,
-};
+use tutti_ump::{Address, ManufacturerId, Message, MidiChannel, MidiGroup, NoteNumber, U7, Ump};
+use tutti_ump::stream::{DeviceIdentity, SoftwareRevision};
+use tutti_ump::sysex::{Sysex7Packets, Sysex7Payload, Sysex7Message};
 use tutti_units::{Losses, Seconds};
 
 fn parse(bytes: &[u8]) -> UniversalRead {
-    read(SysexMessage::try_from(bytes).expect("a framed message"))
+    read(Sysex7Message::try_from(bytes).expect("a framed message"))
 }
 
 fn heard(bytes: &[u8]) -> Addressed {
@@ -36,7 +35,7 @@ fn an_identity_request_is_the_inquiry_of_p40() {
     assert_eq!(a.message, Universal::IdentityRequest);
     assert_eq!(a.to, Recipient::AllCall);
     let a = heard(&[0xF0, 0x7E, 0x05, 0x06, 0x01, 0xF7]);
-    assert_eq!(a.to, Recipient::Device(SysexDeviceId::of(5)));
+    assert_eq!(a.to, Recipient::Device(SysexDeviceId::new(5).unwrap()));
 }
 
 /// M1 p.40: `06 02 mm ff ff dd dd ss ss ss ss`, the 14-bit family and member
@@ -452,14 +451,14 @@ fn what_is_not_read_is_foreign_or_unread() {
 }
 
 fn packets(group: u8, bytes: &[u8]) -> Vec<Ump> {
-    SysexMessage::try_from(bytes)
+    Sysex7Message::try_from(bytes)
         .unwrap()
         .packets(MidiGroup::of(group))
         .collect()
 }
 
 fn reader(own: u8) -> UniversalReader {
-    UniversalReader::new(MidiGroup::of(0), SysexDeviceId::of(own))
+    UniversalReader::new(MidiGroup::of(0), SysexDeviceId::new(own).unwrap())
 }
 
 fn feed(reader: &mut UniversalReader, umps: impl IntoIterator<Item = Ump>) -> Vec<Heard> {
@@ -573,7 +572,7 @@ fn a_tuning_dump_crosses_the_reader_and_a_corrupt_one_is_counted() {
     let heard = feed(&mut r, packets(0, &framed));
     assert_eq!(heard.len(), 1);
     assert!(matches!(heard[0].message, Universal::Tuning(_)));
-    assert_eq!(r.losses(), Losses::NONE);
+    assert_eq!(r.losses(), Losses::ZERO);
 
     // The checksum is wrong, for all devices: counted, not passed on.
     let n = framed.len();
@@ -592,12 +591,12 @@ fn a_tuning_dump_crosses_the_reader_and_a_corrupt_one_is_counted() {
 #[test]
 fn the_all_call_is_no_devices_own_id() {
     assert_eq!(SysexDeviceId::new(0x7F), None);
-    assert_eq!(SysexDeviceId::try_from(0x7F), Err(NotSysexDeviceId(0x7F)));
+    assert_eq!(SysexDeviceId::try_from(0x7F), Err(OutOfRange::<SysexDeviceId>(0x7F)));
     assert_eq!(SysexDeviceId::new(0x7E).map(SysexDeviceId::get), Some(0x7E));
     assert_eq!(Recipient::of_byte(U7::of(0x7F)), Recipient::AllCall);
     assert_eq!(
         Recipient::of_byte(U7::of(0x7E)),
-        Recipient::Device(SysexDeviceId::of(0x7E))
+        Recipient::Device(SysexDeviceId::new(0x7E).unwrap())
     );
 }
 
@@ -720,12 +719,12 @@ mod machine_control {
         assert_eq!(to_commands(0x7F, &[0x02]).0, Recipient::AllCall);
         assert_eq!(
             to_commands(0x01, &[0x02]).0,
-            Recipient::Device(SysexDeviceId::of(1))
+            Recipient::Device(SysexDeviceId::new(1).unwrap())
         );
         let mut list = MmcCommands::new();
         list.push(&MmcCommand::Play).unwrap();
         assert_eq!(
-            list.payload(Recipient::Device(SysexDeviceId::of(0x21))),
+            list.payload(Recipient::Device(SysexDeviceId::new(0x21).unwrap())),
             [0x7F, 0x21, 0x06, 0x02]
         );
         assert_eq!(list.payload(Recipient::AllCall), [0x7F, 0x7F, 0x06, 0x02]);
@@ -736,7 +735,7 @@ mod machine_control {
     #[test]
     fn a_message_holds_several_commands_in_order() {
         let (to, commands) = to_commands(0x01, &[0x07, 0x03]);
-        assert_eq!(to, Recipient::Device(SysexDeviceId::of(1)));
+        assert_eq!(to, Recipient::Device(SysexDeviceId::new(1).unwrap()));
         assert_eq!(commands, [MmcCommand::RecordExit, MmcCommand::DeferredPlay]);
     }
 
@@ -749,7 +748,7 @@ mod machine_control {
             zero,
             MmcCommand::Locate(MmcLocate::Target(MmcPosition {
                 label: label(0, 0, 0, 0),
-                subframes: MmcSubframes::of(0),
+                subframes: MmcSubframes::new(0).unwrap(),
             }))
         );
         let review = one_command(&[0x44, 0x06, 0x01, 0x61, 0x02, 0x08, 0x14, 0x00]);
@@ -942,12 +941,12 @@ mod machine_control {
         else {
             panic!()
         };
-        assert_eq!(group, SysexDeviceId::of(0x21));
+        assert_eq!(group, SysexDeviceId::new(0x21).unwrap());
         assert_eq!(
             devices.iter().collect::<Vec<_>>(),
             [
-                Recipient::Device(SysexDeviceId::of(1)),
-                Recipient::Device(SysexDeviceId::of(2))
+                Recipient::Device(SysexDeviceId::new(1).unwrap()),
+                Recipient::Device(SysexDeviceId::new(2).unwrap())
             ]
         );
         let MmcCommand::Group(MmcGroup::DisAssign { group, devices }) =
@@ -976,7 +975,7 @@ mod machine_control {
         else {
             panic!()
         };
-        assert_eq!(procedure, MmcSlot::of(5));
+        assert_eq!(procedure, MmcSlot::new(5).unwrap());
         assert_eq!(commands.iter().count(), 1);
         assert_eq!(
             one_command(&[0x50, 0x02, 0x01, 0x7F]),
@@ -984,7 +983,7 @@ mod machine_control {
         );
         assert_eq!(
             one_command(&[0x50, 0x02, 0x03, 0x05]),
-            MmcCommand::Procedure(MmcProcedure::Execute(MmcSlot::of(5)))
+            MmcCommand::Procedure(MmcProcedure::Execute(MmcSlot::new(5).unwrap()))
         );
         assert_eq!(
             parse(&framed(0x7F, 0x06, &[0x50, 0x02, 0x03, 0x7F])),
@@ -1076,13 +1075,13 @@ mod machine_control {
         let mut list = MmcCommands::new();
         list.push(&MmcCommand::Locate(MmcLocate::Target(MmcPosition {
             label: label(1, 2, 8, 20),
-            subframes: MmcSubframes::of(0),
+            subframes: MmcSubframes::new(0).unwrap(),
         })))
         .unwrap();
-        let payload = list.payload(Recipient::Device(SysexDeviceId::of(1)));
+        let payload = list.payload(Recipient::Device(SysexDeviceId::new(1).unwrap()));
         assert_eq!(payload.len(), 11);
         let packets: Vec<Ump> = Sysex7Packets::from_payload(
-            MidiGroup::FIRST,
+            MidiGroup::MIN,
             Sysex7Payload::try_from(&payload[..]).unwrap(),
         )
         .collect();
@@ -1096,7 +1095,7 @@ mod machine_control {
     fn a_response_has_a_source_device() {
         assert_eq!(fields(5, &[0x7C]), [MmcInfoField::Wait]);
         assert_eq!(fields(5, &[0x7F]), [MmcInfoField::Resume]);
-        assert_eq!(response(5, &[0x7C]).0, SysexDeviceId::of(5));
+        assert_eq!(response(5, &[0x7C]).0, SysexDeviceId::new(5).unwrap());
         assert_eq!(parse(&framed(0x7F, 0x07, &[0x7C])), UniversalRead::Unread);
     }
 
@@ -1132,7 +1131,7 @@ mod machine_control {
         };
         assert_eq!(name, MmcTimeCodeName::SelectedTimeCode);
         assert_eq!(short.frames(), 5);
-        assert_eq!(short.tail(), MmcTimeTail::Subframes(MmcSubframes::of(0x32)));
+        assert_eq!(short.tail(), MmcTimeTail::Subframes(MmcSubframes::new(0x32).unwrap()));
     }
 
     /// RP-013 pp.56 and 57, with p.79's tally: `48 03 05 44 01` is REWIND while
@@ -1256,7 +1255,7 @@ mod machine_control {
     #[test]
     fn a_track_bitmap_places_each_track() {
         use tutti_midi_protocol::{MmcAudioTrack, MmcTrack, MmcTrackBitmap};
-        let audio = |n| MmcTrack::Audio(MmcAudioTrack::of(n));
+        let audio = |n| MmcTrack::Audio(MmcAudioTrack::new(n).unwrap());
         let [MmcInfoField::TrackRecordReady(bitmap)] =
             fields(1, &[0x4F, 0x02, 0b0100000, 0b0000001])[..]
         else {
@@ -1304,7 +1303,7 @@ mod machine_control {
                 n.push(&MmcName::of(0x48)).unwrap();
                 n
             })),
-            MmcCommand::Step(MmcStep::new(MmcDirection::Reverse, MmcStepCount::of(3))),
+            MmcCommand::Step(MmcStep::new(MmcDirection::Reverse, MmcStepCount::new(3).unwrap())),
             MmcCommand::AssignSystemMaster(tutti_midi_protocol::MmcSystemMaster::Nobody),
             MmcCommand::GeneratorCommand(tutti_midi_protocol::GeneratorAction::CopyJam),
             MmcCommand::MtcCommand(tutti_midi_protocol::MtcAction::Follow),
@@ -1318,7 +1317,7 @@ mod machine_control {
                 second: MmcName::of(0x0A),
             }),
             MmcCommand::DropFrameAdjust(MmcName::of(0x09)),
-            MmcCommand::Event(tutti_midi_protocol::MmcEvent::Test(MmcSlot::of(1))),
+            MmcCommand::Event(tutti_midi_protocol::MmcEvent::Test(MmcSlot::new(1).unwrap())),
         ];
         for command in commands {
             let mut list = MmcCommands::new();
@@ -1336,11 +1335,11 @@ mod machine_control {
         assert_eq!(MmcDirection::Reverse.wire(), 1);
         let mut list = MmcCommands::new();
         for direction in [MmcDirection::Forward, MmcDirection::Reverse] {
-            let speed = MmcSpeed::new(direction, MmcShift::of(0), MmcMantissa::of(1 << 14));
+            let speed = MmcSpeed::new(direction, MmcShift::new(0).unwrap(), MmcMantissa::new(1 << 14).unwrap());
             list.push(&MmcCommand::Shuttle(speed)).unwrap();
             list.push(&MmcCommand::Step(MmcStep::new(
                 direction,
-                MmcStepCount::of(3),
+                MmcStepCount::new(3).unwrap(),
             )))
             .unwrap();
         }
@@ -1367,7 +1366,7 @@ mod machine_control {
         let mut list = MmcCommands::new();
         list.push(&MmcCommand::Locate(MmcLocate::Target(MmcPosition {
             label: negative,
-            subframes: MmcSubframes::of(0),
+            subframes: MmcSubframes::new(0).unwrap(),
         })))
         .unwrap();
         assert_eq!(list.as_bytes()[6], 0x44);
@@ -1383,7 +1382,7 @@ mod machine_control {
     fn segment(place: MmcSegmentPlace, remaining: u8, bytes: &[u8]) -> MmcSegment {
         MmcSegment::new(
             place,
-            MmcSegmentCount::of(remaining),
+            MmcSegmentCount::new(remaining).unwrap(),
             MmcSegmentBytes::new(bytes).unwrap(),
         )
     }
@@ -1482,8 +1481,8 @@ mod machine_control {
         assert_eq!(
             reassemble(&mut r, &[first, third]),
             Err(MmcSegmentError::OutOfOrder {
-                expected: MmcSegmentCount::of(1),
-                got: MmcSegmentCount::of(0)
+                expected: MmcSegmentCount::new(1).unwrap(),
+                got: MmcSegmentCount::new(0).unwrap()
             })
         );
         assert!(!r.in_progress());
@@ -1492,8 +1491,8 @@ mod machine_control {
         assert_eq!(
             r.push(third).unwrap_err(),
             MmcSegmentError::OutOfOrder {
-                expected: MmcSegmentCount::of(1),
-                got: MmcSegmentCount::of(0)
+                expected: MmcSegmentCount::new(1).unwrap(),
+                got: MmcSegmentCount::new(0).unwrap()
             }
         );
         // The string was cancelled, so the second now has no first.
@@ -1745,7 +1744,7 @@ fn a_subframe_count_keeps_the_range_contract() {
     tutti_fixtures::check_range_contract(&tutti_fixtures::RangeContract {
         new: MmcSubframes::new,
         get: MmcSubframes::get,
-        of: Some(MmcSubframes::of),
+        of: Some(|raw| MmcSubframes::new(raw).unwrap()),
         valid: &[0, 50, 99],
         invalid: &[100, 127, 255],
     });
@@ -1760,7 +1759,7 @@ fn a_device_id_and_a_slot_keep_the_range_contract() {
     let ids = RangeContract {
         new: SysexDeviceId::new,
         get: SysexDeviceId::get,
-        of: Some(SysexDeviceId::of),
+        of: Some(|raw| SysexDeviceId::new(raw).unwrap()),
         valid: &[0, 1, 0x7E],
         invalid: &[0x7F, 0x80, 0xFF],
     };
@@ -1769,7 +1768,7 @@ fn a_device_id_and_a_slot_keep_the_range_contract() {
     let slots = RangeContract {
         new: MmcSlot::new,
         get: MmcSlot::get,
-        of: Some(MmcSlot::of),
+        of: Some(|raw| MmcSlot::new(raw).unwrap()),
         valid: &[0, 1, 0x7E],
         invalid: &[0x7F, 0x80, 0xFF],
     };
@@ -1788,35 +1787,35 @@ fn the_machine_control_fields_keep_the_range_contract() {
     check_range_contract(&RangeContract {
         new: MmcShift::new,
         get: MmcShift::get,
-        of: Some(MmcShift::of),
+        of: Some(|raw| MmcShift::new(raw).unwrap()),
         valid: &[0, 7],
         invalid: &[8, 255],
     });
     check_range_contract(&RangeContract {
         new: MmcMantissa::new,
         get: MmcMantissa::get,
-        of: Some(MmcMantissa::of),
+        of: Some(|raw| MmcMantissa::new(raw).unwrap()),
         valid: &[0, 1 << 14, 0x1_FFFF],
         invalid: &[0x2_0000, u32::MAX],
     });
     check_range_contract(&RangeContract {
         new: MmcStepCount::new,
         get: MmcStepCount::get,
-        of: Some(MmcStepCount::of),
+        of: Some(|raw| MmcStepCount::new(raw).unwrap()),
         valid: &[0, 63],
         invalid: &[64, 255],
     });
     check_range_contract(&RangeContract {
         new: MmcSegmentCount::new,
         get: MmcSegmentCount::get,
-        of: Some(MmcSegmentCount::of),
+        of: Some(|raw| MmcSegmentCount::new(raw).unwrap()),
         valid: &[0, 63],
         invalid: &[64, 255],
     });
     check_range_contract(&RangeContract {
         new: MmcAudioTrack::new,
         get: MmcAudioTrack::get,
-        of: Some(MmcAudioTrack::of),
+        of: Some(|raw| MmcAudioTrack::new(raw).unwrap()),
         valid: &[1, 2, 317],
         invalid: &[0, 318, u16::MAX],
     });
@@ -1858,7 +1857,7 @@ mod write {
         );
         assert_eq!(
             payload(
-                Recipient::Device(SysexDeviceId::of(2)),
+                Recipient::Device(SysexDeviceId::new(2).unwrap()),
                 Universal::MasterBalance(U14::of(0x2001))
             ),
             [0x7F, 0x02, 0x04, 0x02, 0x01, 0x40]
@@ -1887,7 +1886,7 @@ mod write {
     fn identity_replies_read_back_with_one_and_three_byte_manufacturers() {
         for manufacturer in [ManufacturerId::of(0x41), ManufacturerId::of(0x8021)] {
             reads_back(
-                Recipient::Device(SysexDeviceId::of(9)),
+                Recipient::Device(SysexDeviceId::new(9).unwrap()),
                 Universal::IdentityReply(DeviceIdentity {
                     manufacturer,
                     family: u7s([1, 2]),
@@ -1975,7 +1974,7 @@ mod write {
                 .push(&tutti_midi_protocol::MmcInfoField::Wait)
                 .is_ok()
         );
-        let source = SysexDeviceId::of(5);
+        let source = SysexDeviceId::new(5).unwrap();
         let mut framed = vec![0xF0];
         framed.extend(fields.payload(source).as_bytes());
         framed.push(0xF7);

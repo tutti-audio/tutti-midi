@@ -1,11 +1,12 @@
 //! The Flex Data values the transport follows, as the project's unit types:
 //! Set Time Signature (M2-104 section 7.5.4) as a [`tutti_music::TimeSignature`]; [`flex_metronome`] is the
-//! Set Metronome (section 7.5.5) of a click on every beat of a meter. [`tutti_ump::Flex`]
+//! Set Metronome (section 7.5.5) of a click on every beat of a meter. [`tutti_ump::flex::Flex`]
 //! holds the wire's integers; this is the one reading of them as units.
 
 use core::num::NonZeroU8;
 use tutti_music::{BeatsPerBar, NoteValue};
-use tutti_ump::{BarAccents, FlexTimeSignature, Metronome, System};
+use tutti_ump::{System};
+use tutti_ump::flex::{BarAccents, FlexTimeSignature, Metronome};
 
 /// The meter a Set Time Signature message declares: the numerator field is the
 /// beats per bar, the denominator field a negative power of 2 (2 is a quarter
@@ -21,13 +22,13 @@ use tutti_ump::{BarAccents, FlexTimeSignature, Metronome, System};
 /// ```
 /// use tutti_midi_protocol::flex_time_signature;
 /// use tutti_music::TimeSignature;
-/// use tutti_ump::FlexTimeSignature as Wire;
+/// use tutti_ump::flex::FlexTimeSignature as Wire;
 ///
 /// let seven_eight = Wire { numerator: 7, denominator: 3, thirty_seconds: 8 };
-/// assert_eq!(flex_time_signature(seven_eight), Some(TimeSignature::of(7, 8)));
+/// assert_eq!(TimeSignature::try_from(seven_eight).ok(), Some(TimeSignature::from_numbers(7, 8).unwrap()));
 /// ```
 #[must_use]
-pub fn flex_time_signature(wire: FlexTimeSignature) -> Option<tutti_music::TimeSignature> {
+pub fn TimeSignature::try_from(wire: FlexTimeSignature).ok() -> Option<tutti_music::TimeSignature> {
     let beats = BeatsPerBar::new(u32::from(wire.numerator))?;
     // The field is an exponent, so a shift past the word is no note value.
     let value = 1u32
@@ -51,15 +52,15 @@ pub fn flex_time_signature(wire: FlexTimeSignature) -> Option<tutti_music::TimeS
 /// use tutti_midi_protocol::{flex_time_signature, flex_time_signature_wire};
 /// use tutti_music::TimeSignature;
 ///
-/// let seven_eight = TimeSignature::of(7, 8);
-/// let wire = flex_time_signature_wire(seven_eight).unwrap();
+/// let seven_eight = TimeSignature::from_numbers(7, 8).unwrap();
+/// let wire = FlexTimeSignature::try_from(seven_eight).ok().unwrap();
 /// assert_eq!((wire.numerator, wire.denominator, wire.thirty_seconds), (7, 3, 8));
-/// assert_eq!(flex_time_signature(wire), Some(seven_eight));
+/// assert_eq!(TimeSignature::try_from(wire).ok(), Some(seven_eight));
 /// ```
 #[must_use]
-pub fn flex_time_signature_wire(
+pub fn FlexTimeSignature::try_from(
     signature: tutti_music::TimeSignature,
-) -> Option<FlexTimeSignature> {
+).ok() -> Option<FlexTimeSignature> {
     let denominator = signature.note_value().get().trailing_zeros() as u8;
     (denominator != 0).then(|| FlexTimeSignature {
         // A numerator is at most 64 and a note value a power of two at most 64:
@@ -84,13 +85,13 @@ pub fn flex_time_signature_wire(
 /// use tutti_midi_protocol::flex_metronome;
 /// use tutti_music::TimeSignature;
 ///
-/// let six_eight = flex_metronome(TimeSignature::of(6, 8)).unwrap();
+/// let six_eight = Metronome::from_time_signature(TimeSignature::from_numbers(6, 8).unwrap()).unwrap();
 /// assert_eq!(six_eight.clocks_per_click, 12);
 /// assert_eq!(six_eight.accents.parts(), [6, 0, 0]);
-/// assert_eq!(flex_metronome(TimeSignature::of(4, 64)), None);
+/// assert_eq!(Metronome::from_time_signature(TimeSignature::from_numbers(4, 64).unwrap()), None);
 /// ```
 #[must_use]
-pub fn flex_metronome(signature: tutti_music::TimeSignature) -> Option<Metronome> {
+pub fn Metronome::from_time_signature(signature: tutti_music::TimeSignature) -> Option<Metronome> {
     let clocks = 4 * System::TIMING_CLOCKS_PER_QUARTER;
     let value = signature.note_value().get();
     if !clocks.is_multiple_of(value) {

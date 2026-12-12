@@ -24,7 +24,7 @@
 //! writable.
 
 use std::vec::Vec;
-use tutti_units::Ranged;
+use tutti_units::Unit;
 
 use tutti_ump::{ManufacturerId, MidiChannel, MidiGroup, U7, U14, U28, Ump};
 
@@ -236,8 +236,8 @@ impl ProfileId {
 /// address 0x7E or 0x7F, the number of Channels is the
 /// width of the Group or Function Block, and the field is then 0
 /// (`BY_ADDRESS`).
-#[derive(Clone, Copy, Debug, PartialEq, Default, Eq, PartialOrd, Ord, Hash, Ranged)]
-#[ranged(error = NotProfileChannels, what = "a 14-bit Channel count", valid = |raw| raw <= 0x3FFF)]
+#[derive(Clone, Copy, Debug, PartialEq, Default, Eq, PartialOrd, Ord, Hash, Unit)]
+#[unit(range(what = "a 14-bit Channel count", valid = |raw| raw <= 0x3FFF))]
 pub struct ProfileChannels(u16);
 
 impl ProfileChannels {
@@ -588,12 +588,11 @@ impl ProfileTarget {
 /// A Message Format Version that has the Number of Channels field of Set
 /// Profile On, Profile Enabled and Profile Disabled (§7.8, §7.10, §7.11):
 /// `0x02` to `0x1F`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Ranged)]
-#[ranged(
-    error = NotCountedVersion,
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Unit)]
+#[unit(range(
     what = "a Message Format Version with a Number of Channels (0x02 to 0x1F)",
     valid = |raw| raw >= 2 && raw & 0xE0 == 0
-)]
+))]
 pub struct CountedVersion(u8);
 
 impl From<CountedVersion> for CiVersion {
@@ -631,7 +630,7 @@ impl ProfileFormat {
     #[must_use]
     pub const fn current(target: ProfileTarget) -> Self {
         Self::Counted {
-            ci_version: CountedVersion::of(CI_VERSION.get()),
+            ci_version: CountedVersion::new(CI_VERSION.get()).unwrap(),
             target,
         }
     }
@@ -707,8 +706,8 @@ impl ProfileFormat {
 ///
 /// let on = ProfileOnRequest {
 ///     target: ProfileTarget::Channel {
-///         channel: MidiChannel::FIRST,
-///         channels: ProfileChannels::of(15),
+///         channel: MidiChannel::MIN,
+///         channels: ProfileChannels::new(15).unwrap(),
 ///     },
 ///     profile: ProfileId::MPE,
 /// };

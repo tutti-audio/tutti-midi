@@ -20,7 +20,7 @@
 //! assert_eq!(mcoded7::decode_vec(&wire), Ok(vec![0x80, 0x01, 0xFF]));
 //! ```
 
-use tutti_ump::first_non_seven_bit;
+use tutti_ump::sysex::first_non_seven_bit;
 
 /// The data bytes in a full group.
 const GROUP: usize = 7;

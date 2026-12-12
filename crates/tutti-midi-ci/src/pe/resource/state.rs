@@ -5,13 +5,14 @@ use super::list::{EntryList, ListEntry};
 use std::fmt;
 use std::num::NonZeroU32;
 use tutti_derive::CheckedText;
-use tutti_platform::Instant;
+use web_time::Instant;
 
-use tutti_ump::DeviceIdentity;
+use tutti_ump::stream::DeviceIdentity;
 
 use super::super::body::BodyLimit;
 use super::super::header::PeEncoding;
-use tutti_units::{Ranged, Text};
+use tutti_units::{Unit};
+use tutti_ump::{BoundedText};
 
 use super::super::limits::{Held, MediaType, PeTextError, PropertyName, ResourceId, alphabet};
 use super::super::tree::{PeJson, PeObject};
@@ -30,23 +31,20 @@ use super::store::{ResourceStore, StoreError};
 /// A time as Unix seconds: seconds since 1 January 1970 UTC, leap seconds not
 /// counted, as the `timestamp` of a state is (M2-111 §2.3). The
 /// largest value is the largest JSON integer the crate reads.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Ranged)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(try_from = "u64", into = "u64"))]
-#[ranged(
-    error = NotUnixSeconds,
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Unit)]
+#[cfg_attr(feature = "serde", unit(Serde))]
+#[unit(range(
     what = "a time in Unix seconds (below 2^63)",
     valid = |raw| raw <= 0x7FFF_FFFF_FFFF_FFFF
-)]
+))]
 pub struct UnixSeconds(u64);
 
 /// The size of a state in bytes, the `size` of a StateList entry (M2-111 §2.3).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Ranged)]
-#[ranged(
-    error = NotAStateSize,
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Unit)]
+#[unit(range(
     what = "a state size (below 2^63)",
     valid = |raw| raw <= 0x7FFF_FFFF_FFFF_FFFF
-)]
+))]
 pub struct StateSize(u64);
 
 /// The id of a state: 1 to 36 characters of letters, digits and `_`. The spec's
@@ -60,7 +58,7 @@ pub struct StateSize(u64);
     serde(try_from = "String", into = "String")
 )]
 #[checked_text(error = PeTextError, held = Held, check = |t| alphabet(t, |b| b.is_ascii_alphanumeric() || b == b'_', "ASCII letters, digits and `_`"))]
-pub struct StateId(Text<1, 36>);
+pub struct StateId(BoundedText<1, 36>);
 
 /// The device's own mark of the content of a state, the `stateRev` of a
 /// StateList entry and of a State reply (M2-111 §2.3, §3.1.1). Any text,
@@ -105,7 +103,7 @@ impl fmt::Display for StateRev {
 impl StateId {
     /// `fullState`: the state that holds the whole of a device's settings
     /// (M2-111 Appendix A).
-    pub const FULL_STATE: Self = Self(Text::of("fullState"));
+    pub const FULL_STATE: Self = Self(BoundedText::of("fullState"));
 
     /// The `resId` an inquiry for the State names.
     #[must_use]
@@ -719,7 +717,7 @@ mod wire {
 
     use super::{PeState, SavedState, SavedStateError, StateId, StateRev, UnixSeconds};
     use crate::pe::limits::MediaType;
-    use tutti_ump::DeviceIdentity;
+    use tutti_ump::stream::DeviceIdentity;
 
     #[derive(serde::Serialize, serde::Deserialize)]
     pub(super) struct Wire {

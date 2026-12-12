@@ -3,18 +3,17 @@
 //! meta event the reader could not type.
 
 use tutti_midi_protocol::{MtcRate, MtcTimeCode};
-use tutti_music::{SmpteTimecode, TimecodeHours, TimecodeMinutes, TimecodeSeconds};
-use tutti_units::Ranged;
+use tutti_music::{SmpteTimecode};
+use tutti_units::Unit;
 
 /// Microseconds per quarter note as a Set Tempo holds it: 24 bits,
 /// `0..=0xFF_FFFF` (SMF 1.0 section 3.3, `FF 51 03 tttttt`). Zero is no
 /// valid tempo and is kept so a file writes back as it was read.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Ranged)]
-#[ranged(
-    error = MicrosPerQuarterOutOfRange,
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Unit)]
+#[unit(range(
     what = "within 0..=16777215",
     valid = |raw| raw <= 0xFF_FFFF
-)]
+))]
 pub struct MicrosPerQuarter(u32);
 
 impl MicrosPerQuarter {
@@ -32,8 +31,8 @@ impl MicrosPerQuarter {
 
 /// The fractional frames of an SMPTE Offset, `0..=99`: the `ff` field is in
 /// 100ths of a frame (SMF 1.0 section 3.3, `FF 54 05 hr mn se fr ff`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Ranged)]
-#[ranged(error = SmpteFractionalFramesOutOfRange, what = "within 0..=99", valid = |raw| raw <= 99)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Unit)]
+#[unit(range(what = "within 0..=99", valid = |raw| raw <= 99))]
 pub struct SmpteFractionalFrames(u8);
 
 /// The SMPTE time a track starts at: the five data bytes of `FF 54 05 hr mn se
@@ -79,9 +78,9 @@ impl SmpteOffset {
         let (rate, hours) = MtcRate::from_hours_byte(hours);
         let time = MtcTimeCode::new(
             rate,
-            TimecodeHours::new(hours)?,
-            TimecodeMinutes::new(minutes)?,
-            TimecodeSeconds::new(seconds)?,
+            hours,
+            minutes,
+            seconds,
             frames,
         )?;
         Some(Self {
@@ -118,12 +117,11 @@ const fn is_typed(kind: u8) -> bool {
 /// `20`, `2F`, `51`, `54`, `58`, `59`, `7F`) is refused, so an `Other` is
 /// never read back as the variant of its kind, and a type byte has no top
 /// bit (SMF 1.0 section 3.3).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Ranged)]
-#[ranged(
-    error = OtherMetaKindOutOfRange,
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Unit)]
+#[unit(range(
     what = "a meta type byte below 128 that has no Meta variant",
     valid = |raw| raw < 0x80 && !is_typed(raw)
-)]
+))]
 pub struct OtherMetaKind(u8);
 
 /// A meta event whose type the model types but whose data is not what the type

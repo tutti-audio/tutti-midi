@@ -14,12 +14,9 @@ use std::time::Duration;
 use tutti_midi_protocol::{
     MemberCount, Mpe11Zone, Mpe11Zones, MpeMode, MpeZone, PitchBendSensitivity,
 };
-use tutti_ump::{
-    Address, Attribute, Bank, BendValue, BlockDirection, CCNumber, ControlValue, DeviceIdentity,
-    ManufacturerId, Message, Midi1Port, MidiChannel, MidiGroup, NoteNumber, NoteVelocity, Protocol,
-    Rpn, SoftwareRevision, Stream, Sysex7Packet, SysexMessage, SysexStatus, U7, Ump, Voice1,
-    Voice2,
-};
+use tutti_ump::{Address, Attribute, Bank, BendValue, ControllerNumber, ControlValue, ManufacturerId, Message, MidiChannel, MidiGroup, NoteNumber, NoteVelocity, Protocol, Rpn, Form, U7, Ump, Voice1, Voice2};
+use tutti_ump::stream::{BlockDirection, DeviceIdentity, Midi1Port, SoftwareRevision, Stream};
+use tutti_ump::sysex::{Sysex7Packet, Sysex7Message};
 use tutti_units::Semitones;
 
 /// The MPE Configuration Message of `zone` in the first Group.
@@ -29,7 +26,7 @@ use tutti_units::Semitones;
 /// If a zone that starts is no message, which it never is.
 pub fn mcm(zone: Mpe11Zone) -> Ump {
     let configured =
-        Mpe11Zones::configuration(None, Some(Mpe11Zones::single(zone)), MidiGroup::FIRST);
+        Mpe11Zones::configuration(None, Some(Mpe11Zones::single(zone)), MidiGroup::MIN);
     configured
         .into_iter()
         .next()
@@ -69,9 +66,9 @@ pub fn ms(n: u64) -> Duration {
 /// # Panics
 ///
 /// When `data` is more than six bytes.
-pub fn sysex7(status: SysexStatus, data: &[u8]) -> Ump {
+pub fn sysex7(status: Form, data: &[u8]) -> Ump {
     Ump::from(Message::Sysex7(
-        MidiGroup::FIRST,
+        MidiGroup::MIN,
         Sysex7Packet::new(status, data).unwrap(),
     ))
 }
@@ -82,7 +79,7 @@ pub fn sysex7(status: SysexStatus, data: &[u8]) -> Ump {
 ///
 /// When `bytes` is not a framed message or `group` is above 15.
 pub fn sysex_packets(group: u8, bytes: &[u8]) -> Vec<Ump> {
-    SysexMessage::try_from(bytes)
+    Sysex7Message::try_from(bytes)
         .expect("a framed message")
         .packets(MidiGroup::of(group))
         .collect()
@@ -107,7 +104,7 @@ pub fn note_off(address: impl Into<Address>, n: u8, velocity: u16) -> Ump {
 }
 
 /// A MIDI 2.0 Control Change.
-pub fn cc(address: impl Into<Address>, controller: CCNumber, value: u32) -> Ump {
+pub fn cc(address: impl Into<Address>, controller: ControllerNumber, value: u32) -> Ump {
     Message::midi2(
         address,
         Voice2::control_change(controller, ControlValue::new(value)),
@@ -165,7 +162,7 @@ pub fn m1_note_off(address: impl Into<Address>, n: u8, velocity: U7) -> Ump {
 }
 
 /// A MIDI 1.0 Control Change.
-pub fn m1_cc(address: impl Into<Address>, controller: CCNumber, value: U7) -> Ump {
+pub fn m1_cc(address: impl Into<Address>, controller: ControllerNumber, value: U7) -> Ump {
     Message::midi1(address, Voice1::control_change(controller, value)).into()
 }
 
@@ -308,7 +305,7 @@ pub fn reserved_protocol(raw: u8) -> Protocol {
     }
 }
 
-fn reserved_block_info(word0: u32) -> tutti_ump::FunctionBlockInfo {
+fn reserved_block_info(word0: u32) -> tutti_ump::stream::FunctionBlockInfo {
     let packet = Ump([0xF011_0000 | word0, 0x0001_0000, 0, 0]);
     match packet.decode() {
         Ok(Message::Stream(Stream::FunctionBlockInfo(info))) => info,
@@ -338,15 +335,15 @@ mod tests {
         let off = Ump::from(Message::midi1(c, Voice1::note_off(n, tutti_ump::U7::of(0))));
         assert_eq!(key_of(&off), Some((c, n, false)));
         let on2 = Ump::from(Message::midi2(
-            MidiChannel::FIRST,
+            MidiChannel::MIN,
             Voice2::note_on(NoteNumber::of(61), tutti_ump::NoteVelocity::new(1)),
         ));
         assert_eq!(
             key_of(&on2),
-            Some((MidiChannel::FIRST, NoteNumber::of(61), true))
+            Some((MidiChannel::MIN, NoteNumber::of(61), true))
         );
         let clock = Ump::from(Message::System(
-            tutti_ump::MidiGroup::FIRST,
+            tutti_ump::MidiGroup::MIN,
             tutti_ump::System::TimingClock,
         ));
         assert_eq!(key_of(&clock), None);

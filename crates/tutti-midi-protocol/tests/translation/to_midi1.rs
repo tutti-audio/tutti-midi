@@ -3,7 +3,7 @@
 //! and the round trip through `Voice2::from` for every 7-bit and 14-bit value.
 
 use tutti_ump::{BendValue, ControlValue, Voice2};
-use tutti_ump::{CCNumber, NoteNumber, NoteVelocity, U7, U14, Voice1};
+use tutti_ump::{ControllerNumber, NoteNumber, NoteVelocity, U7, U14, Voice1};
 
 /// Table 8, downscale 16 to 7 bits. `0x15FF` is not in the table: it is the
 /// value Table 10's rounding method sends to 11, which the plain shift of
@@ -84,7 +84,7 @@ fn to_midi2_then_to_midi1_returns_every_seven_bit_value() {
         assert_eq!(velocity.to_u7(), U7::of(v), "velocity {v}");
 
         let cc = Voice2::from(Voice1::ControlChange {
-            controller: CCNumber::of(7),
+            controller: ControllerNumber::of(7),
             value: U7::of(v),
         });
         let Voice2::ControlChange { value, .. } = cc else {
@@ -132,13 +132,11 @@ fn a_note_on_velocity_never_translates_to_a_note_off() {
 #[test]
 fn translate_keeps_values_off_the_extremes_only_when_avoided() {
     use tutti_ump::Voice2;
-    use tutti_ump::{
-        BendValue, CCNumber, ControlValue, ExtremeValues, NoMidi1Form, NoteNumber, NoteVelocity,
-        U7, U14, Voice1,
-    };
+    use tutti_ump::{BendValue, ControllerNumber, ControlValue, NoteNumber, NoteVelocity, U7, U14, Voice1};
+    use tutti_ump::midi1::{ExtremeValues, NoMidi1FormError};
 
     let cc = |value: u32| Voice2::ControlChange {
-        controller: CCNumber::MOD_WHEEL,
+        controller: ControllerNumber::MOD_WHEEL,
         value: ControlValue::new(value),
     };
     let cc_of = |voice| match voice {
@@ -207,6 +205,6 @@ fn translate_keeps_values_off_the_extremes_only_when_avoided() {
     };
     assert_eq!(
         ExtremeValues::Avoided.translate(parameter),
-        Err(NoMidi1Form::Parameter)
+        Err(NoMidi1FormError::Parameter)
     );
 }

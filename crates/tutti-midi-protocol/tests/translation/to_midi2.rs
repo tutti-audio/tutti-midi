@@ -3,10 +3,7 @@
 //! core rules of section 3.2, each over every value (128 seven-bit values and
 //! 16,384 fourteen-bit values).
 
-use tutti_ump::{
-    Address, Attribute, BendValue, CCNumber, ControlValue, Message, NoteNumber, NoteVelocity, U7,
-    U14, Ump, Voice1, Voice2,
-};
+use tutti_ump::{Address, Attribute, BendValue, ControllerNumber, ControlValue, Message, NoteNumber, NoteVelocity, U7, U14, Ump, Voice1, Voice2};
 
 /// M2-115 section 3.3 stated bit by bit: up to the centre a left shift; above
 /// it, the low `src - 1` bits repeated, most significant first, into the
@@ -39,7 +36,7 @@ fn velocity(v: u8) -> u16 {
 }
 fn value(v: u8) -> u32 {
     match Voice2::from(Voice1::ControlChange {
-        controller: CCNumber::of(74),
+        controller: ControllerNumber::of(74),
         value: U7::of(v),
     }) {
         Voice2::ControlChange { value, .. } => value.get(),
@@ -241,11 +238,11 @@ fn every_variant_translates_and_keeps_its_fields() {
         for v in [0u8, 1, 63, 64, 65, 127] {
             assert_eq!(
                 Voice2::from(Voice1::ControlChange {
-                    controller: CCNumber::of(c),
+                    controller: ControllerNumber::of(c),
                     value: U7::of(v)
                 }),
                 Voice2::ControlChange {
-                    controller: CCNumber::of(c),
+                    controller: ControllerNumber::of(c),
                     value: ControlValue::new(value(v))
                 },
                 "CC {c} = {v}"

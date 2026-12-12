@@ -10,7 +10,7 @@
 //! - The session machines: [`Client`] and [`Host`] hold the session states of
 //!   section 6, authentication, keep-alive Pings, Session Reset, forward error
 //!   correction, retransmit and the idle declaration. They take datagrams and
-//!   an [`Instant`](tutti_platform::Instant), and hand back [`Transmit`]s and
+//!   an [`Instant`](web_time::Instant), and hand back [`Transmit`]s and
 //!   [`Event`]s ([`NetworkEndpoint`]); they own no socket and read no clock.
 //! - [`NetworkLink`] runs a [`NetworkEndpoint`] over a `std::net::UdpSocket` on an
 //!   executor's socket task; its events are a `Stream`.
@@ -18,7 +18,7 @@
 //!
 //! ```
 //! use std::net::SocketAddr;
-//! use tutti_platform::Instant;
+//! use web_time::Instant;
 //! use tutti_ump::{EndpointName, ProductInstanceId};
 //! use tutti_midi_network::{
 //!     Client, Credentials, EndpointIdentity, Event, Host, HostConfig, NetworkEndpoint,
@@ -84,8 +84,7 @@ pub use command::{
     UserAuthentication,
 };
 pub use config::{
-    Fec, IdleInterval, IdleIntervalOutOfRange, Requests, Retransmit, SessionConfig, Timer,
-    TimerOutOfRange,
+    Fec, IdleInterval, Requests, Retransmit, SessionConfig, Timer,
 };
 pub use datagram::{
     Commands, DatagramBuilder, MAX_DATAGRAM_BYTES, Refused, SIGNATURE, SignatureError, parse,

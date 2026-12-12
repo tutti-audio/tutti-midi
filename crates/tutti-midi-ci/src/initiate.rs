@@ -1,6 +1,6 @@
 //! [`Initiator`]: what the Initiators of MIDI-CI categories have in common.
 
-use tutti_platform::Instant;
+use web_time::Instant;
 
 use super::Decoded;
 

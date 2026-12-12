@@ -31,8 +31,8 @@ fn number_of_channels_is_read_for_any_profile_by_the_registered_target() {
     // M2-102 §2.5.1 Table 8: in use then maximum, each 14 bits LSB first.
     let reply = data(&[0x01, 0x00, 0x04, 0x00]);
     let want = Some(ProfileDetails::Channels(ChannelsDetail {
-        in_use: ProfileChannels::of(1),
-        max: ProfileChannels::of(4),
+        in_use: ProfileChannels::new(1).unwrap(),
+        max: ProfileChannels::new(4).unwrap(),
     }));
     assert_eq!(
         reply.decode(
@@ -90,7 +90,7 @@ fn an_articulation_reply_is_130_bytes_and_its_custom_reply_96() {
     };
     assert!(details.features.mute_type && details.features.playing_position);
     assert!(!details.features.mute_amount && !details.features.note_off_velocity);
-    let core = details.counts(tutti_ump::Classification::Core).unwrap();
+    let core = details.counts(tutti_midi_ci::articulation::Classification::Core).unwrap();
     assert_eq!(core.get(tutti_ump::U4::of(0)).get(), 3);
     assert_eq!(core.get(tutti_ump::U4::of(1)).get(), 0);
 

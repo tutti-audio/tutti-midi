@@ -30,7 +30,7 @@ pub(crate) use write::{measure, write};
 
 use tutti_midi_protocol::MtcRate;
 use tutti_ump::TicksPerQuarterNote;
-use tutti_units::Ranged;
+use tutti_units::Unit;
 
 use crate::SmfParseError;
 use crate::file::{Opening, ReadRepair, SmfFormat, Track};
@@ -38,18 +38,17 @@ use crate::file::{Opening, ReadRepair, SmfFormat, Track};
 /// A metrical division in ticks per quarter note, `1..=0x7FFF`: the
 /// header's division word has 15 bits for it, and its top bit says SMPTE
 /// timing (SMF 1.0 section 2.1). Zero is no division.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Ranged)]
-#[ranged(
-    error = SmfTicksPerQuarterOutOfRange,
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Unit)]
+#[unit(range(
     what = "within 1..=32767",
     valid = |raw| raw >= 1 && raw <= 0x7FFF
-)]
+))]
 pub struct SmfTicksPerQuarter(u16);
 
 /// An SMPTE division's resolution within a frame, `1..=255`: the low byte
 /// of the division word (SMF 1.0 section 2.1). Zero is no resolution.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Ranged)]
-#[ranged(error = SmfTicksPerFrameOutOfRange, what = "within 1..=255", valid = |raw| raw >= 1)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Unit)]
+#[unit(range(what = "within 1..=255", valid = |raw| raw >= 1))]
 pub struct SmfTicksPerFrame(u8);
 
 impl From<SmfTicksPerQuarter> for TicksPerQuarterNote {
@@ -73,7 +72,7 @@ impl From<SmfTicksPerQuarter> for TicksPerQuarterNote {
 /// use tutti_midi_protocol::MtcRate;
 ///
 /// // The specification's millisecond file: 25 frames a second, 40 ticks a frame.
-/// let ms = SmfDivision::Smpte { fps: MtcRate::Fps25, ticks_per_frame: SmfTicksPerFrame::of(40) };
+/// let ms = SmfDivision::Smpte { fps: MtcRate::Fps25, ticks_per_frame: SmfTicksPerFrame::new(40).unwrap() };
 /// assert_eq!(ms.word(), 0xE728);
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -100,7 +99,7 @@ impl SmfDivision {
     #[must_use]
     #[track_caller]
     pub const fn per_quarter(ticks_per_quarter: u16) -> Self {
-        Self::Metrical(SmfTicksPerQuarter::of(ticks_per_quarter))
+        Self::Metrical(SmfTicksPerQuarter::new(ticks_per_quarter).unwrap())
     }
 
     /// The division the header word names.

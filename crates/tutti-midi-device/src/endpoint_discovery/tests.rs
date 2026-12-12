@@ -1,17 +1,15 @@
 use std::time::Duration;
-use tutti_platform::Instant;
+use web_time::Instant;
 
 use tutti_ump::ManufacturerId;
-use tutti_ump::{
-    BlockDirection, CiVersion, DeviceIdentity, FirstGroup, Form, FunctionBlockCount,
-    FunctionBlockId, FunctionBlockInfo, GroupSpan, Message, Midi1Port, Protocol, SoftwareRevision,
-    Stream, StreamConfig, Sysex8StreamCount, U7, UiHint, Ump,
-};
+use tutti_ump::{CiVersion, FirstGroup, Form, Message, Protocol, U7, Ump};
+use tutti_ump::stream::{BlockDirection, DeviceIdentity, FunctionBlockCount, FunctionBlockId, FunctionBlockInfo, GroupSpan, Midi1Port, SoftwareRevision, Stream, StreamConfig, UiHint};
+use tutti_ump::sysex::{Sysex8StreamCount};
 
 use super::*;
 use crate::endpoint::{Capabilities, Endpoint, FunctionBlock, FunctionBlockBuilder, Supports};
 use tutti_fixtures::midi;
-use tutti_ump::{BlockName, EndpointName, ProductInstanceId};
+use tutti_ump::stream::{BlockName, EndpointName, ProductInstanceId};
 
 fn at(base: Instant, ms: u64) -> Instant {
     base + Duration::from_millis(ms)
@@ -294,7 +292,7 @@ fn requested(t0: Instant) -> EndpointDiscovery {
     let _ = peer.reply(
         stream(Stream::EndpointDiscovery {
             version: UMP_VERSION,
-            filter: tutti_ump::DiscoveryFilter {
+            filter: tutti_ump::stream::DiscoveryFilter {
                 endpoint_info: true,
                 device_identity: false,
                 endpoint_name: false,
@@ -415,7 +413,7 @@ fn a_peer_that_never_notifies_its_configuration_is_midi1() {
     let _ = peer.reply(
         stream(Stream::EndpointDiscovery {
             version: UMP_VERSION,
-            filter: tutti_ump::DiscoveryFilter {
+            filter: tutti_ump::stream::DiscoveryFilter {
                 endpoint_info: true,
                 device_identity: false,
                 endpoint_name: true,
@@ -475,7 +473,7 @@ fn in_blocks_declaring(t0: Instant, n: u8, is_static: bool) -> EndpointDiscovery
     };
     let (mut c, _) = EndpointDiscovery::with_wanted(wanted, t0);
     c.on_message(
-        stream(Stream::EndpointInfo(tutti_ump::EndpointInfoNotification {
+        stream(Stream::EndpointInfo(tutti_ump::stream::EndpointInfoNotification {
             version: UMP_VERSION,
             static_function_blocks: is_static,
             function_blocks: FunctionBlockCount::new(n).unwrap().into(),

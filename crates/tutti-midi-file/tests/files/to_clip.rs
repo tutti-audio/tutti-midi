@@ -18,11 +18,10 @@ use tutti_midi_file::{
     StandardMidiFile, TextKind, Tick, Track,
 };
 use tutti_music::{SmpteFrameRate, SmpteTimecode};
-use tutti_ump::{
-    BarAccents, Flex, FlexAddress, FlexTempo, FlexTextError, FlexTextKind, FlexTimeSignature, Form,
-    KeySignature, Letter, ManufacturerId, Message, Metronome, MidiChannel, MidiGroup, SharpsFlats,
-    Stream, SysexStatus, Ump, Utility, split_stream,
-};
+use tutti_ump::{BoundedTextError, Form, ManufacturerId, Message, MidiChannel, MidiGroup, Form, Ump, Utility, split_stream};
+use tutti_ump::flex::{BarAccents, Flex, FlexAddress, FlexTempo, FlexTimeSignature, KeySignature, Letter, Metronome, SharpsFlats};
+use tutti_ump::stream::{Stream};
+use tutti_ump::flex::{FlexTextKind};
 use tutti_units::{Beat, Seconds};
 
 const TPQ: u16 = 480;
@@ -37,7 +36,7 @@ fn text(kind: TextKind, s: &str) -> SmfEvent {
 }
 
 fn flex(f: Flex) -> Ump {
-    Message::Flex(MidiGroup::FIRST, f).into()
+    Message::Flex(MidiGroup::MIN, f).into()
 }
 
 fn format0(events: Vec<(u64, SmfEvent)>) -> StandardMidiFile {
@@ -98,7 +97,7 @@ fn a_set_tempo_is_ten_ns_units_per_quarter() {
         (
             0,
             meta(Meta::Tempo {
-                micros_per_quarter: MicrosPerQuarter::of(500_000),
+                micros_per_quarter: MicrosPerQuarter::new(500_000).unwrap(),
                 extra: Box::default(),
             }),
         ),
@@ -113,7 +112,7 @@ fn a_set_tempo_is_ten_ns_units_per_quarter() {
     let slow = format0(vec![(
         0,
         meta(Meta::Tempo {
-            micros_per_quarter: MicrosPerQuarter::of(0xFF_FFFF),
+            micros_per_quarter: MicrosPerQuarter::new(0xFF_FFFF).unwrap(),
             extra: Box::default(),
         }),
     )]);
@@ -136,7 +135,7 @@ fn a_time_signature_is_a_signature_and_a_metronome() {
         (
             0,
             meta(Meta::Tempo {
-                micros_per_quarter: MicrosPerQuarter::of(500_000),
+                micros_per_quarter: MicrosPerQuarter::new(500_000).unwrap(),
                 extra: Box::default(),
             }),
         ),
@@ -280,7 +279,7 @@ fn the_first_set_tempo_has_the_delta_clockstamp_of_start_of_clip() {
         (
             0,
             meta(Meta::Tempo {
-                micros_per_quarter: MicrosPerQuarter::of(500_000),
+                micros_per_quarter: MicrosPerQuarter::new(500_000).unwrap(),
                 extra: Box::default(),
             }),
         ),
@@ -330,8 +329,8 @@ fn a_complete_sysex_is_sysex7_packets() {
     assert_eq!(
         packets,
         [
-            (5, SysexStatus::Start, vec![0x7E, 1, 2, 3, 4, 5]),
-            (5, SysexStatus::End, vec![6]),
+            (5, Form::Start, vec![0x7E, 1, 2, 3, 4, 5]),
+            (5, Form::End, vec![6]),
         ]
     );
 }
@@ -424,7 +423,7 @@ fn the_first_tempo_and_signature_lead_the_clip() {
                 (
                     0,
                     meta(Meta::Tempo {
-                        micros_per_quarter: MicrosPerQuarter::of(1_000_000),
+                        micros_per_quarter: MicrosPerQuarter::new(1_000_000).unwrap(),
                         extra: Box::default(),
                     }),
                 ),
@@ -455,7 +454,7 @@ fn a_file_with_no_tempo_or_signature_gets_the_smf_defaults() {
         (
             960,
             meta(Meta::Tempo {
-                micros_per_quarter: MicrosPerQuarter::of(250_000),
+                micros_per_quarter: MicrosPerQuarter::new(250_000).unwrap(),
                 extra: Box::default(),
             }),
         ),
@@ -483,7 +482,7 @@ fn a_tempo_at_tick_zero_is_not_defaulted() {
     let smf = format0(vec![(
         0,
         meta(Meta::Tempo {
-            micros_per_quarter: MicrosPerQuarter::of(1_000_000),
+            micros_per_quarter: MicrosPerQuarter::new(1_000_000).unwrap(),
             extra: Box::default(),
         }),
     )]);
@@ -525,14 +524,14 @@ fn the_division_and_the_end_carry_over() {
 fn what_has_no_successor_is_reported_with_its_tick() {
     let other = |kind: u8| {
         meta(Meta::Other {
-            kind: OtherMetaKind::of(kind),
+            kind: OtherMetaKind::new(kind).unwrap(),
             data: vec![1, 2].into(),
         })
     };
     let escape = SmfEvent::Escape(vec![0xF3, 1].into());
     let offset = SmpteOffset::new(
-        SmpteTimecode::origin(SmpteFrameRate::Fps25),
-        SmpteFractionalFrames::of(0),
+        SmpteTimecode::zero(SmpteFrameRate::Fps25),
+        SmpteFractionalFrames::new(0).unwrap(),
     )
     .unwrap();
     let whole_note = meta(Meta::TimeSignature {
@@ -721,7 +720,7 @@ fn text_that_flex_cannot_carry_is_reported() {
     assert_eq!(
         reasons,
         [
-            DropReason::Text(FlexTextError::Nul.into()),
+            DropReason::Text(BoundedTextError::Nul.into()),
             DropReason::TextNotUtf8,
         ]
     );
@@ -810,7 +809,7 @@ fn the_clip_round_trips_through_its_bytes() {
                 (
                     0,
                     meta(Meta::Tempo {
-                        micros_per_quarter: MicrosPerQuarter::of(500_000),
+                        micros_per_quarter: MicrosPerQuarter::new(500_000).unwrap(),
                         extra: Box::default(),
                     }),
                 ),
@@ -843,7 +842,7 @@ fn the_clip_round_trips_through_its_bytes() {
 
 fn tempo_event(micros: u32) -> SmfEvent {
     meta(Meta::Tempo {
-        micros_per_quarter: MicrosPerQuarter::of(micros),
+        micros_per_quarter: MicrosPerQuarter::new(micros).unwrap(),
         extra: Box::default(),
     })
 }
@@ -1225,11 +1224,11 @@ fn a_lyric_that_cannot_be_a_message_is_reported() {
     assert_eq!(
         reasons,
         [
-            DropReason::Text(FlexTextError::TooLong.into()),
+            DropReason::Text(BoundedTextError::TooLong.into()),
             DropReason::LyricWithoutSyllable,
             DropReason::LyricWithoutSyllable,
-            DropReason::Text(FlexTextError::TooLong.into()),
-            DropReason::Text(FlexTextError::Nul.into()),
+            DropReason::Text(BoundedTextError::TooLong.into()),
+            DropReason::Text(BoundedTextError::Nul.into()),
         ]
     );
 }

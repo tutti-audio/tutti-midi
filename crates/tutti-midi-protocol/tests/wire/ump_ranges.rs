@@ -2,9 +2,9 @@
 //! names no other workspace crate, so the check runs from here.
 
 use tutti_fixtures::{RangeContract, check_range_contract};
-use tutti_ump::{
-    ChordType, FirstGroup, FunctionBlockCount, FunctionBlockId, GroupSpan, TicksPerQuarterNote,
-};
+use tutti_ump::{FirstGroup, TicksPerQuarterNote};
+use tutti_ump::flex::{ChordType};
+use tutti_ump::stream::{FunctionBlockCount, FunctionBlockId, GroupSpan};
 
 /// Ticks per quarter note run 1 to 65535, with 0 reserved (M2-104 §7.2.3.1);
 /// the type holds exactly that range, so a sender cannot write the reserved 0.

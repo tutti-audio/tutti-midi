@@ -1,14 +1,10 @@
 use tutti_ump::ManufacturerId;
-use tutti_ump::{
-    BlockDirection, BlockFilter, BlockSelect, CiVersion, DeviceIdentity, DiscoveryFilter,
-    FirstGroup, FunctionBlockId, FunctionBlockInfo, GroupSpan, Message, MessageType, Midi1Port,
-    OsFunctionBlock, Protocol, SoftwareRevision, Stream, StreamConfig, U7, UiHint, Ump,
-    read_function_block,
-};
+use tutti_ump::{CiVersion, FirstGroup, Message, MessageType, Protocol, U7, Ump};
+use tutti_ump::stream::{BlockDirection, BlockFilter, BlockSelect, DeviceIdentity, DiscoveryFilter, FunctionBlockId, FunctionBlockInfo, GroupSpan, Midi1Port, OsFunctionBlock, SoftwareRevision, Stream, StreamConfig, UiHint, read_function_block};
 
 use super::*;
 use tutti_fixtures::midi;
-use tutti_ump::{BlockName, EndpointName, ProductInstanceId};
+use tutti_ump::stream::{BlockName, EndpointName, ProductInstanceId};
 
 const ALL: DiscoveryFilter = DiscoveryFilter {
     endpoint_info: true,
@@ -198,7 +194,7 @@ fn a_part_an_endpoint_lacks_is_left_out() {
 #[test]
 fn a_discovery_of_another_version_is_answered() {
     let newer = Stream::EndpointDiscovery {
-        version: tutti_ump::UmpVersion { major: 1, minor: 9 },
+        version: tutti_ump::stream::UmpVersion { major: 1, minor: 9 },
         filter: ALL,
     };
     assert_eq!(ask(&mut device(), newer).len(), 7);
@@ -214,7 +210,7 @@ fn a_discovery_of_another_version_is_answered() {
 fn a_discovery_of_a_lower_version_is_read_as_that_version_defines_it() {
     for (major, minor) in [(1, 0), (0, 255), (0, 0)] {
         let older = Stream::EndpointDiscovery {
-            version: tutti_ump::UmpVersion { major, minor },
+            version: tutti_ump::stream::UmpVersion { major, minor },
             filter: ALL,
         };
         let mut out = Vec::new();
@@ -987,7 +983,8 @@ fn a_changed_identity_name_or_instance_id_is_sent() {
 /// ID. Returns the Stream IDs read off the wire words and what a receiver
 /// assembles.
 fn merge(ids: &Sysex8StreamIds, sources: &[Vec<u8>]) -> (Vec<u8>, Vec<Vec<u8>>) {
-    use tutti_ump::{MidiGroup, Sysex8Assembler, Sysex8Step};
+    use tutti_ump::{MidiGroup, Sysex8Step};
+    use tutti_ump::sysex::{Sysex8Assembler};
 
     let mut waiting: Vec<&Vec<u8>> = sources.iter().rev().collect();
     let mut running = Vec::new();
@@ -996,13 +993,13 @@ fn merge(ids: &Sysex8StreamIds, sources: &[Vec<u8>]) -> (Vec<u8>, Vec<Vec<u8>>) 
     while !waiting.is_empty() || !running.is_empty() {
         while let Some(&payload) = waiting.last() {
             let Some(stream) = ids.open() else { break };
-            running.push(stream.packets(MidiGroup::FIRST, payload));
+            running.push(stream.packets(MidiGroup::MIN, payload));
             waiting.pop();
         }
         for packets in &mut running {
             let ump = packets.next().expect("a running message has a packet");
             on_wire.push(((ump.0[0] >> 8) & 0xFF) as u8);
-            if let Sysex8Step::Complete(m) = receiver.push(ump) {
+            if let Step::Complete(m) = receiver.push(ump) {
                 done.push(m.payload.to_vec());
             }
         }
@@ -1172,15 +1169,15 @@ fn from_info_refuses_what_the_block_cannot_hold() {
     );
     assert_eq!(
         FunctionBlock::from_info(&info(), Some("a\0b")),
-        Err(BlockError::Name(NameError::Nul))
+        Err(BlockError::Name(BoundedTextError::Nul))
     );
     assert_eq!(
         FunctionBlock::from_info(&info(), Some("\u{FEFF}a")),
-        Err(BlockError::Name(NameError::Bom))
+        Err(BlockError::Name(BoundedTextError::Bom))
     );
     assert_eq!(
         FunctionBlock::from_info(&info(), Some(&"x".repeat(92))),
-        Err(BlockError::Name(NameError::TooLong { max: 91 }))
+        Err(BlockError::Name(BoundedTextError::TooLong { max: 91 }))
     );
 }
 

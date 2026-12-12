@@ -9,7 +9,7 @@ use tutti_midi_network::{
     Username, parse,
 };
 use tutti_ump::Ump;
-use tutti_ump::{EndpointName, ProductInstanceId};
+use tutti_ump::stream::{EndpointName, ProductInstanceId};
 
 use crate::sim::identity;
 

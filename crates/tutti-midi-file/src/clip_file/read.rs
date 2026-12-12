@@ -39,10 +39,11 @@ use winnow::combinator::{alt, cut_err, fail, opt, peek, repeat};
 use winnow::error::{ContextError, ModalResult};
 use winnow::token::any;
 
-use tutti_ump::{
-    Flex, Message, MessageType, Stream, SysexStatus, TicksPerQuarterNote, Ump, Utility,
-    split_stream,
-};
+use tutti_ump::{Message, MessageType, Form, TicksPerQuarterNote, Ump, Utility, split_stream};
+
+use tutti_ump::flex::{Flex};
+
+use tutti_ump::stream::{Stream};
 
 use super::{ClipFileError, ParsedClip, property_exchange};
 use crate::{ClipReadError, Tick};
@@ -196,15 +197,15 @@ fn gap(input: &mut Input<'_>) -> Res<Gap> {
 
 /// Whether `message` is the first packet of a Set Profile On message (MIDI-CI
 /// sub-ID 2 `0x22`: Universal SysEx `7E <device> 0D 22 ...`), and which.
-fn profile_on_status(message: &Message) -> Option<SysexStatus> {
+fn profile_on_status(message: &Message) -> Option<Form> {
     let Message::Sysex7(_, packet) = message else {
         return None;
     };
-    let first = matches!(packet.status(), SysexStatus::Complete | SysexStatus::Start);
+    let first = matches!(packet.status(), Form::Complete | Form::Start);
     (first && is_set_profile_on(packet.data())).then(|| packet.status())
 }
 
-fn sysex_part(status: SysexStatus) -> impl FnMut(&mut Input<'_>) -> Res<Ump> {
+fn sysex_part(status: Form) -> impl FnMut(&mut Input<'_>) -> Res<Ump> {
     move |input| {
         any.verify_map(|p: Packet| match p.kind {
             Kind::Message(Message::Sysex7(_, packet)) if packet.status() == status => Some(p.ump),
@@ -215,7 +216,7 @@ fn sysex_part(status: SysexStatus) -> impl FnMut(&mut Input<'_>) -> Res<Ump> {
 }
 
 /// The first packet of a Set Profile On message.
-fn profile_first(input: &mut Input<'_>) -> Res<(Ump, SysexStatus)> {
+fn profile_first(input: &mut Input<'_>) -> Res<(Ump, Form)> {
     any.verify_map(|p: Packet| match p.kind {
         Kind::Message(message) => profile_on_status(&message).map(|status| (p.ump, status)),
         _ => None,
@@ -227,11 +228,11 @@ fn profile_first(input: &mut Input<'_>) -> Res<(Ump, SysexStatus)> {
 /// End, adjacent.
 fn set_profile_on(input: &mut Input<'_>) -> Res<Vec<Ump>> {
     let (first, status) = profile_first.parse_next(input)?;
-    if status == SysexStatus::Complete {
+    if status == Form::Complete {
         return Ok(vec![first]);
     }
-    let rest: Vec<Ump> = repeat(0.., sysex_part(SysexStatus::Continue)).parse_next(input)?;
-    let end = sysex_part(SysexStatus::End).parse_next(input)?;
+    let rest: Vec<Ump> = repeat(0.., sysex_part(Form::Continue)).parse_next(input)?;
+    let end = sysex_part(Form::End).parse_next(input)?;
     Ok([vec![first], rest, vec![end]].concat())
 }
 

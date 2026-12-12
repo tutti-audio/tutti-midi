@@ -3,7 +3,7 @@
 
 use core::fmt;
 
-use tutti_ump::ProductInstanceId;
+use tutti_ump::stream::ProductInstanceId;
 
 /// The OS's handle to one endpoint, opaque and backend-owned.
 ///
@@ -192,7 +192,7 @@ impl fmt::Display for MidiDeviceId {
 /// Which way MIDI flows through a device, from the host's side: `Input` is a
 /// port the engine reads from, `Output` one it writes to.
 ///
-/// A Function Block's [`BlockDirection`](tutti_ump::BlockDirection) is the same
+/// A Function Block's [`BlockDirection`](tutti_ump::stream::BlockDirection) is the same
 /// flow from the device's side, so the two are opposite words for one fact: a
 /// port the engine reads from belongs to a block that transmits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

@@ -1,7 +1,8 @@
 //! A saved state is the value an app stores: the device it came from, the state's
 //! id, and what the device gave (M2-111 §3.1.1).
 use tutti_midi_ci::{MediaType, PeJson, PeState, SavedState, StateId, StateRev, UnixSeconds};
-use tutti_ump::{DeviceIdentity, ManufacturerId, SoftwareRevision, U7};
+use tutti_ump::{ManufacturerId, U7};
+use tutti_ump::stream::{DeviceIdentity, SoftwareRevision};
 
 fn device() -> DeviceIdentity {
     DeviceIdentity {
@@ -24,7 +25,7 @@ fn round_trip(saved: &SavedState) -> SavedState {
 fn a_binary_state_reads_back_with_its_device_revision_and_time() {
     let state = PeState::octets(vec![0, 127, 128, 255])
         .revised(StateRev::new("buui890adj"))
-        .stamped(UnixSeconds::of(1_586_786_400));
+        .stamped(UnixSeconds::new(1_586_786_400).unwrap());
     let saved = saved(state);
     assert_eq!(round_trip(&saved), saved);
 }
@@ -42,7 +43,7 @@ fn a_json_state_reads_back_as_json() {
 fn the_document_names_each_part() {
     let state = PeState::binary(MediaType::new("audio/wav").unwrap(), vec![9])
         .unwrap()
-        .stamped(UnixSeconds::of(5));
+        .stamped(UnixSeconds::new(5).unwrap());
     assert_eq!(
         serde_json::to_string(&saved(state)).unwrap(),
         r#"{"device":{"manufacturer":66,"family":[1,0],"model":[7,0],"revision":[1,2,3,4]},"state_id":"fullState","rev":null,"timestamp":5,"media_type":"audio/wav","bytes":[9]}"#

@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use core::fmt;
 use core::marker::PhantomData;
 
-use tutti_ump::first_non_seven_bit;
+use tutti_ump::sysex::first_non_seven_bit;
 
 use super::field::{MmcSegment, MmcSegmentCount, MmcSegmentPlace};
 use super::values::{MMC_SEGMENT_BYTES, MmcSegmentBytes};

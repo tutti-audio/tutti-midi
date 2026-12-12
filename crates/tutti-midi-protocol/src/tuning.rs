@@ -16,10 +16,11 @@
 //! reserved to mean no change rather than a frequency: it is
 //! [`TuningFrequency::NO_CHANGE`], a value of the same type, and has no pitch.
 
+use tutti_units::OutOfRange;
 use alloc::vec::Vec;
 use tutti_music::PitchClass;
 use tutti_ump::{MidiChannel, NoteNumber, U7, U14};
-use tutti_units::{Cents, Ranged, Semitones};
+use tutti_units::{Cents, Unit, Semitones};
 
 /// Steps of a [`TuningFrequency`] in a semitone: the 14-bit fraction.
 const FRACTION_STEPS: u32 = 1 << 14;
@@ -30,14 +31,12 @@ const FRACTION_STEPS: u32 = 1 << 14;
 /// `new` refuses a raw with a bit above the 21st; the raw is `semitone << 14 |
 /// fraction`. [`NO_CHANGE`](Self::NO_CHANGE) (`7F 7F 7F`, the raw `0x1F_FFFF`)
 /// is a value like any other; [`pitch`](Self::pitch) is `None` for it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Ranged)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(try_from = "u32", into = "u32"))]
-#[ranged(
-    error = NotFrequencyData,
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Unit)]
+#[cfg_attr(feature = "serde", unit(Serde))]
+#[unit(range(
     what = "frequency data (21 bits)",
     valid = |raw| raw <= 0x1F_FFFF
-)]
+))]
 pub struct TuningFrequency(u32);
 
 impl TuningFrequency {
@@ -507,7 +506,7 @@ mod tests {
         let key = NoteNumber::of(61);
         table.set(key, TuningFrequency::NO_CHANGE);
         assert_eq!(table.get(key), TuningFrequency::equal(key));
-        table.set(key, TuningFrequency::of(0x10_0001));
+        table.set(key, TuningFrequency::new(0x10_0001).unwrap());
         assert_eq!(table.get(key).get(), 0x10_0001);
     }
 
@@ -533,9 +532,9 @@ mod tests {
         assert!(TuningFrequency::new(0x20_0000).is_none());
         assert_eq!(
             TuningFrequency::try_from(0x20_0000),
-            Err(NotFrequencyData(0x20_0000))
+            Err(OutOfRange::<TuningFrequency>(0x20_0000))
         );
-        assert_eq!(u32::from(TuningFrequency::of(5)), 5);
+        assert_eq!(u32::from(TuningFrequency::new(5).unwrap()), 5);
     }
 
     /// CA-021: 1 byte `00` is -64 cents, `40` is 0, `7F` is +63; 2 byte `00 00`
@@ -544,11 +543,11 @@ mod tests {
     fn octave_offsets_follow_the_stated_scales() {
         let one = OctaveOffsets::Cents([0, 0x40, 0x7F, 0, 0, 0, 0, 0, 0, 0, 0, 0].map(U7::of));
         assert_eq!(one.offset(PitchClass::C), Cents::new(-64.0));
-        assert_eq!(one.offset(PitchClass::CSharp), Cents::new(0.0));
+        assert_eq!(one.offset(PitchClass::CSharp), Cents::ZERO);
         assert_eq!(one.offset(PitchClass::D), Cents::new(63.0));
         let two = OctaveOffsets::Fine([0, 0x2000, 0x3FFF, 0, 0, 0, 0, 0, 0, 0, 0, 0].map(U14::of));
         assert_eq!(two.offset(PitchClass::C), Cents::new(-100.0));
-        assert_eq!(two.offset(PitchClass::CSharp), Cents::new(0.0));
+        assert_eq!(two.offset(PitchClass::CSharp), Cents::ZERO);
         assert!((two.offset(PitchClass::D).get() - 8191.0 * 0.012207).abs() < 1e-2);
     }
 

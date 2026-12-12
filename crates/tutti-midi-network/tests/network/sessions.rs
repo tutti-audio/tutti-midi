@@ -4,7 +4,7 @@
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
 use tutti_fixtures::midi::ms;
-use tutti_platform::Instant;
+use web_time::Instant;
 use tutti_units::Losses;
 
 use tutti_midi_network::{
@@ -829,7 +829,7 @@ fn a_retransmit_request_the_sender_cannot_serve_reports_the_data_lost() {
     let mut sim = lossy_sim(
         no_fec()
             .retransmit(Retransmit::Buffer(std::num::NonZeroUsize::MIN))
-            .idle_interval(IdleInterval::of(ms(300))),
+            .idle_interval(IdleInterval::new(ms(300)).unwrap()),
         vec![2, 3],
     );
     let notes: Vec<_> = (60..64).map(note_on).collect();
@@ -918,10 +918,10 @@ fn the_wait_between_retransmit_requests_stops_doubling_at_the_timer_ceiling() {
     let hour = Duration::from_secs(60 * 60);
     let mut host = HostConfig::new(identity("Studio", "HOST-1"));
     host.session = no_fec()
-        .reorder_wait(Timer::of(hour))
+        .reorder_wait(Timer::new(hour).unwrap())
         .requests(Requests::UpTo(std::num::NonZeroU8::MAX))
-        .ping_interval(Timer::of(hour))
-        .liveness_timeout(Timer::of(hour));
+        .ping_interval(Timer::new(hour).unwrap())
+        .liveness_timeout(Timer::new(hour).unwrap());
     // Every retransmission is lost as well, so the gap stays open.
     let mut sim = lossy_sim_with(host, no_fec(), std::iter::once(2).chain(4..60).collect());
     for n in (60..63).map(note_on) {
@@ -1192,7 +1192,7 @@ fn a_queue_of_session_events_evicts_its_oldest_for_the_newest() {
         deliver(&mut host, &mut client);
     }
     assert_eq!(client.state(), SessionState::Idle);
-    assert_eq!(client.losses(), Losses::NONE);
+    assert_eq!(client.losses(), Losses::ZERO);
     // One more session-life event: the oldest (the first Established) goes.
     client.connect(now);
     deliver(&mut host, &mut client);
@@ -1274,7 +1274,7 @@ fn the_first_zero_length_command_comes_within_300_ms_at_the_longest_idle_interva
     let mut sim = Sim::new(
         HostConfig::new(identity("Studio", "HOST-1")),
         Credentials::none(),
-        SessionConfig::default().idle_interval(IdleInterval::of(ms(300))),
+        SessionConfig::default().idle_interval(IdleInterval::new(ms(300)).unwrap()),
     );
     sim.connect();
     sim.log.clear();
@@ -1496,7 +1496,7 @@ fn a_bye_whose_message_is_whole_is_not_counted_as_lost() {
     let mut sim = established();
     sim.client
         .on_message(host_addr(), &raw_bye(b"all of it"), sim.now);
-    assert_eq!(sim.client.losses(), Losses::NONE);
+    assert_eq!(sim.client.losses(), Losses::ZERO);
 }
 
 /// Spec: m2-124/6.16#4

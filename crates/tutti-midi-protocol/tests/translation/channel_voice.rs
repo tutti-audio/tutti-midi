@@ -4,10 +4,8 @@
 //! On, M2-104 §7.4.2), and nothing else reads as channel voice.
 
 use tutti_midi_protocol::channel_voice;
-use tutti_ump::{
-    Address, Attribute, Message, MessageType, MidiChannel, MidiGroup, NoteNumber, NoteVelocity,
-    System, U7, Ump, Voice1, Voice2, parse_exact,
-};
+use tutti_ump::{Address, Attribute, Message, MessageType, MidiChannel, MidiGroup, NoteNumber, NoteVelocity, System, U7, Ump, Voice1, Voice2};
+use tutti_ump::midi1::{parse_exact};
 
 /// The MIDI 2.0 packet of the one MIDI 1.0 message at the start of `bytes`.
 fn packet_of(group: MidiGroup, bytes: &[u8]) -> Option<Ump> {
@@ -61,7 +59,7 @@ fn the_address_is_kept() {
 
 #[test]
 fn other_messages_are_not_channel_voice() {
-    let clock = Ump::from(Message::System(MidiGroup::FIRST, System::TimingClock));
+    let clock = Ump::from(Message::System(MidiGroup::MIN, System::TimingClock));
     assert_eq!(channel_voice(clock), None);
     // A reserved message type (0x6): `decode` cannot frame it.
     assert_eq!(channel_voice(Ump([0x6000_0000, 0, 0, 0])), None);

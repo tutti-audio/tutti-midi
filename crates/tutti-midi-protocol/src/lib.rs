@@ -27,7 +27,7 @@
 //! translated, or `None`. [`Message::to_midi2`](tutti_ump::Message::to_midi2)
 //! translates a whole [`Message`](tutti_ump::Message) and passes every other
 //! kind through, for an edge that forwards what it does not read (a plugin
-//! host's MIDI output). [`parse_exact`](tutti_ump::parse_exact) reads the wire
+//! host's MIDI output). [`parse_exact`](tutti_ump::midi1::parse_exact) reads the wire
 //! bytes of one MIDI 1.0 message, which `to_midi2` then translates.
 //!
 //! [`read()`](fn@read) parses one whole System Exclusive message as a Universal one
@@ -164,7 +164,7 @@ pub use midi2_translator::Midi2Translator;
 pub use mpe::InvalidMpeZones;
 pub use mpe::{
     ChannelResponse, ControllerSupport, Mcm, MemberCount, Mpe11Zone, Mpe11Zones, MpeExpression,
-    MpeFeatures, MpeLayout, MpeMode, MpeZone, NotMemberCount, PitchBendSupport, ProfileZone,
+    MpeFeatures, MpeLayout, MpeMode, MpeZone, PitchBendSupport, ProfileZone,
     ProfileZones,
 };
 #[cfg(feature = "serde")]
@@ -175,7 +175,7 @@ pub use smpte::{MtcRate, NoMtcRate};
 pub use song_position::song_position;
 pub use tuning::{
     ChannelMask, InvalidKeyChanges, InvalidKeyTable, KeyChange, KeyChanges, KeyTable,
-    MAX_KEY_CHANGES, NotFrequencyData, OctaveOffsets, Timing, TuningFrequency, TuningMessage,
+    MAX_KEY_CHANGES, OctaveOffsets, Timing, TuningFrequency, TuningMessage,
     TuningName,
 };
 #[cfg(feature = "serde")]
@@ -199,9 +199,7 @@ pub use universal::{
     MmcSupportBitmap, MmcSystemMaster, MmcTimeCode, MmcTimeCodeName, MmcTimeCodeSource,
     MmcTimeLabel, MmcTimeTail, MmcTrack, MmcTrackBitmap, MmcUpdate, MmcUserBitFlags, MmcUserBits,
     MotionControlState, MotionControlTally, MotionProcess, MtcAction, MtcFlags, MtcFullMessage,
-    MtcSetUp, MtcTally, MtcTimeCode, NotMmcAudioTrack, NotMmcMantissa, NotMmcPosition,
-    NotMmcSegmentCount, NotMmcShift, NotMmcSlot, NotMmcStepCount, NotMmcSubframes,
-    NotQuarterFramePiece, NotSysexDeviceId, QuarterFrame, QuarterFrameCycle, QuarterFramePiece,
+    MtcSetUp, MtcTally, MtcTimeCode, NotMmcPosition, QuarterFrame, QuarterFrameCycle, QuarterFramePiece,
     Recipient, RunReference, SysexDeviceId, UNIVERSAL_MAX_PAYLOAD, Universal, UniversalPayload,
     UniversalRead, UniversalReader, VitcInsert, read,
 };

@@ -1,7 +1,5 @@
-use tutti_ump::{
-    Articulation, Classification, CoreSound, CustomClassification, MidiChannel, NoteArticulation,
-    NoteNumber, NoteVelocity, ShortSound, U4, U14, Voice2,
-};
+use tutti_ump::{MidiChannel, NoteNumber, NoteVelocity, U4, U14, Voice2};
+use tutti_midi_ci::articulation::{Articulation, Classification, CoreSound, CustomClassification, NoteArticulation, ShortSound};
 
 use super::super::testing::{self, channel, header_on};
 use super::super::*;
@@ -11,7 +9,7 @@ fn u4(raw: u8) -> U4 {
 }
 
 fn counts(raw: [u8; 16]) -> SubclassCounts {
-    SubclassCounts::new(raw.map(VariationCount::of))
+    SubclassCounts::new(raw.map(|raw| VariationCount::new(raw).unwrap()))
 }
 
 fn table(address: CiDeviceId, enabled: bool) -> ProfileTable {
@@ -72,7 +70,7 @@ fn an_attribute_is_read_as_an_articulation_only_while_the_profile_is_enabled() {
     let plain = Voice2::note_on(NoteNumber::of(60), NoteVelocity::new(0x8000));
     assert_eq!(
         ArticulationLevel::read(&table(channel(5), true), ch, &plain),
-        Some(Err(tutti_ump::ArticulationError::NotAnArticulation(0x00)))
+        Some(Err(tutti_midi_ci::articulation::ArticulationError::NotAnArticulation(0x00)))
     );
 }
 
@@ -217,8 +215,8 @@ fn the_custom_reply_is_96_bytes_one_declaration_per_custom_classification() {
     assert_eq!(CustomSounds::LEN, 96);
     let mut sounds = [SubclassCounts::default(); 6];
     // Classification 0x1C (third) Subclass 5, and 0x1F (sixth) Subclass 0xF.
-    sounds[2].set(u4(5), VariationCount::of(9));
-    sounds[5].set(u4(0xF), VariationCount::of(16));
+    sounds[2].set(u4(5), VariationCount::new(9).unwrap());
+    sounds[5].set(u4(0xF), VariationCount::new(16).unwrap());
     let custom = CustomSounds::new(sounds);
     let data = custom.to_data();
     let mut expected = vec![0u8; 96];
@@ -265,7 +263,7 @@ fn the_details_reply_travels_in_the_profile_details_message() {
     // M2-101 §7.7: the reply carries the target and its data.
     let reply = CiMessage::ProfileDetailsReply {
         header: header_on(channel(2)),
-        to: Muid::of(testing::PEER),
+        to: Muid::new(testing::PEER).unwrap(),
         profile: ProfileId::ARTICULATION,
         target: ArticulationDetails::TARGET,
         data: details(ArticulationFeatures::default()).to_data(),
@@ -284,14 +282,14 @@ fn the_details_reply_travels_in_the_profile_details_message() {
 fn set(core: &[(u8, u8)], shorts: &[(u8, u8)], custom: &[(u8, u8)]) -> SoundSet {
     let mut standard = [SubclassCounts::default(); 8];
     for &(subclass, n) in core {
-        standard[0].set(u4(subclass), VariationCount::of(n));
+        standard[0].set(u4(subclass), VariationCount::new(n).unwrap());
     }
     for &(subclass, n) in shorts {
-        standard[1].set(u4(subclass), VariationCount::of(n));
+        standard[1].set(u4(subclass), VariationCount::new(n).unwrap());
     }
     let mut sounds = [SubclassCounts::default(); 6];
     for &(subclass, n) in custom {
-        sounds[1].set(u4(subclass), VariationCount::of(n));
+        sounds[1].set(u4(subclass), VariationCount::new(n).unwrap());
     }
     SoundSet::new(
         ArticulationDetails::new(ArticulationFeatures::default(), standard),

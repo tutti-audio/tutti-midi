@@ -15,10 +15,10 @@
 //! [`DeviceTable::resolve`](crate::DeviceTable::resolve) is unchanged: it works
 //! over the listing, before anything is opened, and this check runs after.
 
-use tutti_ump::DeviceIdentity;
+use tutti_ump::stream::DeviceIdentity;
 
 use crate::id::DeviceInfo;
-use tutti_ump::ProductInstanceId;
+use tutti_ump::stream::ProductInstanceId;
 
 /// Holds what a device has said about itself so far: either field is `None`
 /// until a message carries it.

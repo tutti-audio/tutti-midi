@@ -3,7 +3,8 @@
 
 use std::time::Duration;
 
-use tutti_platform::{Deadline, Instant};
+use tutti_platform::{Deadline};
+use web_time::{Instant};
 
 /// A request sent `attempts` times, the last of them ending its wait at `wait`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

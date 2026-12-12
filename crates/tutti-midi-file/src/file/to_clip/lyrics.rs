@@ -22,9 +22,10 @@
 //!   be told from the mark and is lost with it.
 //! - An event of several words is several messages at its tick, one a word.
 
-use tutti_ump::{
-    FlexAddress, LyricKind, MidiGroup, Syllable, SyllableBody, SyllableEnd, Ump, flex_lyric_packets,
-};
+use tutti_ump::{MidiGroup, Ump};
+
+use tutti_ump::flex::{FlexAddress};
+use tutti_ump::flex::{LyricKind, Syllable, SyllableBody, SyllableEnd, flex_lyric_packets};
 
 use super::{DropReason, LyricChange};
 
@@ -87,7 +88,7 @@ impl Lyrics {
                     .into_iter()
                     .flat_map(|Piece { body, end }| {
                         flex_lyric_packets(
-                            MidiGroup::FIRST,
+                            MidiGroup::MIN,
                             FlexAddress::Group,
                             LyricKind::Lyrics,
                             &Syllable { body, end },

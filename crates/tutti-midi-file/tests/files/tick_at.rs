@@ -39,7 +39,7 @@ fn whole_and_fractional_beats_land_on_their_analytic_ticks() {
         metrical(&file(100)).tick_at(Beat::new(0.25)),
         Some(Tick(25))
     );
-    assert_eq!(Tick::from_beat(Beat::new(0.0), tpq(480)), Some(Tick(0)));
+    assert_eq!(Tick::from_beat(Beat::ZERO, tpq(480)), Some(Tick(0)));
     assert_eq!(Tick::from_beat(Beat::new(-0.0), tpq(480)), Some(Tick(0)));
 }
 

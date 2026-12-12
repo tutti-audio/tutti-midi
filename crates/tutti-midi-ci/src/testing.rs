@@ -25,7 +25,7 @@ pub(super) fn target_at(address: CiDeviceId, channels: u16) -> ProfileTarget {
     match address {
         CiDeviceId::Channel(channel) => ProfileTarget::Channel {
             channel,
-            channels: ProfileChannels::of(channels),
+            channels: ProfileChannels::new(channels).unwrap(),
         },
         CiDeviceId::Group => ProfileTarget::Group,
         CiDeviceId::FunctionBlock => ProfileTarget::FunctionBlock,
@@ -36,7 +36,7 @@ pub(super) fn target_at(address: CiDeviceId, channels: u16) -> ProfileTarget {
 pub(super) fn header_from(source: u32, address: CiDeviceId) -> CiHeader {
     CiHeader {
         device_id: address,
-        ..CiHeader::new(Muid::of(source))
+        ..CiHeader::new(Muid::new(source).unwrap())
     }
 }
 
@@ -47,19 +47,19 @@ pub(super) fn header_on(address: CiDeviceId) -> CiHeader {
 
 /// A header from [`SRC`] to the Function Block.
 pub(super) fn header() -> CiHeader {
-    CiHeader::new(Muid::of(SRC))
+    CiHeader::new(Muid::new(SRC).unwrap())
 }
 
 /// The Destination bytes of [`DST`].
 pub(super) fn to_dst() -> [u8; 4] {
-    Muid::of(DST).to_bytes()
+    Muid::new(DST).unwrap().to_bytes()
 }
 
 /// `7E <id> 0D <sub> 02 src dst`, the preamble of a Version 2 message from
 /// [`SRC`].
 pub(super) fn preamble(device_id: u8, sub: u8, destination: [u8; 4]) -> Vec<u8> {
     let mut bytes = vec![0x7E, device_id, 0x0D, sub, 0x02];
-    bytes.extend(Muid::of(SRC).to_bytes());
+    bytes.extend(Muid::new(SRC).unwrap().to_bytes());
     bytes.extend(destination);
     bytes
 }
@@ -95,7 +95,7 @@ pub(super) fn nak_with(
 ) -> Decoded {
     Decoded::Message(CiMessage::Nak {
         header: header_from(PEER, address),
-        to: Muid::of(OURS),
+        to: Muid::new(OURS).unwrap(),
         nak: StatusMessage::new(U7::of(original), status).details(details.map(U7::of)),
     })
 }
@@ -115,10 +115,10 @@ pub(super) fn wait_with(
 ) -> Decoded {
     Decoded::Message(CiMessage::Ack {
         header: header_from(PEER, address),
-        to: Muid::of(OURS),
+        to: Muid::new(OURS).unwrap(),
         ack: StatusMessage::new(
             U7::of(original),
-            AckStatus::TimeoutWait(TimeoutWait::of(tenths)),
+            AckStatus::TimeoutWait(TimeoutWait::new(tenths).unwrap()),
         )
         .details(details.map(U7::of)),
     })
@@ -176,9 +176,9 @@ pub(super) fn profile_table(
 ) -> super::ProfileTable {
     use super::{CiMessage, Decoded, Initiator, Muid, ProfileInitiator};
     let (mut peer, _) = ProfileInitiator::new(
-        Muid::of(OURS),
-        Muid::of(PEER),
-        tutti_platform::Instant::now(),
+        Muid::new(OURS).unwrap(),
+        Muid::new(PEER).unwrap(),
+        web_time::Instant::now(),
     );
     let header = header_from(PEER, address);
     let target = target_at(address, 1);
@@ -196,7 +196,7 @@ pub(super) fn profile_table(
                 profile,
             }
         }),
-        tutti_platform::Instant::now(),
+        web_time::Instant::now(),
     );
     peer.table().clone()
 }

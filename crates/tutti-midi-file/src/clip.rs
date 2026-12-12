@@ -10,10 +10,10 @@ use tutti_midi_ci::ProfileOnRequest;
 use tutti_music::MeterMap;
 use tutti_platform::WriteTarget;
 use tutti_tempo::TempoMap;
-use tutti_ump::{
-    Address, Flex, FlexAddress, FlexTextKind, Form, Message, MidiGroup, NoteNumber, Stream, System,
-    TicksPerQuarterNote, U7, Ump, Unknown, Voice1,
-};
+use tutti_ump::{Address, Form, Message, MidiGroup, NoteNumber, System, TicksPerQuarterNote, U7, Ump, Unknown, Voice1};
+use tutti_ump::flex::{Flex, FlexAddress};
+use tutti_ump::stream::{Stream};
+use tutti_ump::flex::{FlexTextKind};
 use tutti_units::{Beat, Bpm, Seconds};
 
 use crate::file::{Stated, meter_of, pair_notes, tempo_map_of};
@@ -175,8 +175,8 @@ impl ClipSequence {
     /// use tutti_ump::{MidiChannel, NoteNumber, U7};
     ///
     /// let sequence = ClipSequence::new()
-    ///     .note(Tick(0), Tick(96), MidiChannel::FIRST, NoteNumber::of(60), U7::of(100))
-    ///     .note(Tick(96), Tick(192), MidiChannel::FIRST, NoteNumber::of(64), U7::of(100));
+    ///     .note(Tick(0), Tick(96), MidiChannel::MIN, NoteNumber::of(60), U7::of(100))
+    ///     .note(Tick(96), Tick(192), MidiChannel::MIN, NoteNumber::of(64), U7::of(100));
     /// assert_eq!(sequence.end(), Tick(192));
     /// assert_eq!(sequence.events().len(), 4);
     /// ```
@@ -303,7 +303,7 @@ impl Extend<(Tick, Ump)> for ClipSequence {
 /// use tutti_ump::{MidiChannel, NoteNumber, TicksPerQuarterNote, U7};
 ///
 /// let sequence = ClipSequence::new()
-///     .note(Tick(0), Tick(96), MidiChannel::FIRST, NoteNumber::of(60), U7::of(100));
+///     .note(Tick(0), Tick(96), MidiChannel::MIN, NoteNumber::of(60), U7::of(100));
 /// let clip = ClipFile::new(TicksPerQuarterNote::of(96), ClipHeader::new(), sequence)?;
 ///
 /// let mut bytes = Vec::new();
@@ -520,7 +520,7 @@ impl ClipFile {
             .header
             .messages()
             .iter()
-            .map(|&(_, ump)| (Beat::new(0.0), ump));
+            .map(|&(_, ump)| (Beat::ZERO, ump));
         let sequence = self
             .sequence
             .events()

@@ -9,7 +9,8 @@ use std::pin::Pin;
 use std::sync::{Arc, MutexGuard};
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
-use tutti_platform::{Executor, Instant, Task};
+use tutti_platform::{Executor, Task};
+use web_time::{Instant};
 use tutti_rt::Mutex;
 use tutti_units::Losses;
 
@@ -218,7 +219,7 @@ impl<E: NetworkEndpoint + Send + 'static> NetworkLink<E> {
             state: Mutex::new(State {
                 endpoint,
                 events: VecDeque::new(),
-                losses: Losses::NONE,
+                losses: Losses::ZERO,
                 sends_failed: 0,
                 wakers: Vec::new(),
                 next_id: 0,

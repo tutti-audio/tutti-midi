@@ -38,7 +38,8 @@
 use std::collections::BTreeMap;
 use std::vec::Vec;
 
-use tutti_ump::{MidiChannel, MpeChannels, MpeOverlap, MpeZoneSet, MpeZoneSpan};
+use tutti_ump::{MidiChannel};
+use tutti_midi_protocol::{MpeChannels, MpeOverlap, MpeZoneSet, MpeZoneSpan};
 
 use super::{
     CI_VERSION, ChannelsDetail, CiAction, CiDeviceId, CiHeader, CiMessage, InquiryTarget, Muid,
@@ -66,7 +67,7 @@ pub struct ProfileOfferEntry {
 
 impl ProfileOfferEntry {
     /// A disabled Profile that can use at most `max` Channels (M2-102 §2.5.1): 1
-    /// for a Profile on one Channel, [`ProfileChannels::of`]`(0)` on a Group or
+    /// for a Profile on one Channel, [`|raw| ProfileChannels::new(raw).unwrap()`]`(0)` on a Group or
     /// Function Block, whose width is the address's.
     #[must_use]
     pub const fn new(max: ProfileChannels) -> Self {

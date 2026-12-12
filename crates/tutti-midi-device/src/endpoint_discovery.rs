@@ -24,20 +24,15 @@
 
 use std::time::Duration;
 
-use tutti_platform::Instant;
+use web_time::Instant;
 
 use bitflags::bitflags;
-use tutti_ump::{
-    BlockFilter, BlockSelect, DiscoveryFilter, Field, FunctionBlockSet, Message, Protocol, Stream,
-    StreamConfig, StreamTextAssembler, Ump,
-};
+use tutti_ump::{Field, Message, Protocol, Ump};
+use tutti_ump::stream::{BlockFilter, BlockSelect, DiscoveryFilter, FunctionBlockSet, Stream, StreamConfig, StreamTextAssembler};
 
 use crate::deadline::Retry;
 use crate::endpoint::{Endpoint, MAX_FUNCTION_BLOCKS, UMP_VERSION};
-use tutti_ump::{
-    BLOCK_NAME_BYTES, BlockName, ENDPOINT_NAME_BYTES, EndpointName, INSTANCE_ID_BYTES,
-    ProductInstanceId,
-};
+use tutti_ump::stream::{BLOCK_NAME_BYTES, BlockName, ENDPOINT_NAME_BYTES, EndpointName, INSTANCE_ID_BYTES, ProductInstanceId};
 
 /// How long a step waits for its answer before it is sent again.
 ///

@@ -2,7 +2,8 @@
 //! [`Midi1Translator`] an output edge runs.
 
 use crate::midi1;
-use tutti_ump::{CCNumber, ExtremeValues, Message, Midi1Bytes, U7, U14, Ump, Voice1, Voice2};
+use tutti_ump::{ControllerNumber, Message, U7, U14, Ump, Voice1, Voice2};
+use tutti_ump::midi1::{ExtremeValues, Midi1Bytes};
 
 /// MIDI 2.0 in, MIDI 1.0 out: the translation an output edge runs, per group
 /// and channel (M2-104 Appendix D.2). The inverse of [`Midi2Translator`](crate::Midi2Translator).
@@ -45,7 +46,7 @@ use tutti_ump::{CCNumber, ExtremeValues, Message, Midi1Bytes, U7, U14, Ump, Voic
 /// use tutti_midi_protocol::Midi1Translator;
 /// use tutti_ump::{Address, ControlValue, Message, MidiChannel, MidiGroup, U7, Voice2};
 ///
-/// let address = Address { group: MidiGroup::FIRST, channel: MidiChannel::FIRST };
+/// let address = Address { group: MidiGroup::MIN, channel: MidiChannel::MIN };
 /// // Pitch bend sensitivity (RPN 0/0), 12 semitones, zero-extended.
 /// let bend_range = Message::Midi2(address, Voice2::Registered {
 ///     bank: U7::of(0),
@@ -115,23 +116,23 @@ impl Midi1Translator {
                 out(voice.bytes(address.channel));
             }
         };
-        let mut cc = |controller: CCNumber, value: U7| {
+        let mut cc = |controller: ControllerNumber, value: U7| {
             out(Voice1::ControlChange { controller, value }.bytes(address.channel));
         };
         match voice {
             Voice2::Registered { bank, index, value } => {
                 let data = extremes.registered(index, value);
                 run(
-                    (CCNumber::RPN_MSB, bank),
-                    (CCNumber::RPN_LSB, index),
+                    (ControllerNumber::RPN_MSB, bank),
+                    (ControllerNumber::RPN_LSB, index),
                     data,
                     &mut cc,
                 );
             }
             Voice2::Assignable { bank, index, value } => {
                 run(
-                    (CCNumber::NRPN_MSB, bank),
-                    (CCNumber::NRPN_LSB, index),
+                    (ControllerNumber::NRPN_MSB, bank),
+                    (ControllerNumber::NRPN_LSB, index),
                     extremes.assignable(value),
                     &mut cc,
                 );
@@ -140,8 +141,8 @@ impl Midi1Translator {
                 program,
                 bank: Some(bank),
             } => {
-                cc(CCNumber::BANK_SELECT, bank.msb);
-                cc(CCNumber::BANK_SELECT_LSB, bank.lsb);
+                cc(ControllerNumber::BANK_SELECT, bank.msb);
+                cc(ControllerNumber::BANK_SELECT_LSB, bank.lsb);
                 out(Voice1::ProgramChange(program).bytes(address.channel));
             }
             _ => plain(&mut out),
@@ -152,13 +153,13 @@ impl Midi1Translator {
 /// One controller as D.2.3's four Control Changes: the two selects, then the
 /// data's MSB and LSB.
 fn run(
-    (msb_select, msb): (CCNumber, U7),
-    (lsb_select, lsb): (CCNumber, U7),
+    (msb_select, msb): (ControllerNumber, U7),
+    (lsb_select, lsb): (ControllerNumber, U7),
     data: U14,
-    cc: &mut impl FnMut(CCNumber, U7),
+    cc: &mut impl FnMut(ControllerNumber, U7),
 ) {
     cc(msb_select, msb);
     cc(lsb_select, lsb);
-    cc(CCNumber::DATA_ENTRY, data.msb());
-    cc(CCNumber::DATA_ENTRY_LSB, data.lsb());
+    cc(ControllerNumber::DATA_ENTRY, data.msb());
+    cc(ControllerNumber::DATA_ENTRY_LSB, data.lsb());
 }

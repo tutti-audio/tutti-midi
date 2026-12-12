@@ -2,13 +2,11 @@
 //! here from the spec, never read from the code under test.
 
 use tutti_midi_protocol::{Midi1Translator, Midi2Translator};
-use tutti_ump::{
-    Address, Bank, CCNumber, ExtremeValues, Message, Midi1Bytes, MidiChannel, MidiGroup,
-    NoteNumber, NoteVelocity, U7, Ump, Voice1, Voice2,
-};
+use tutti_ump::{Address, Bank, ControllerNumber, Message, MidiChannel, MidiGroup, NoteNumber, NoteVelocity, U7, Ump, Voice1, Voice2};
+use tutti_ump::midi1::{ExtremeValues, Midi1Bytes};
 use tutti_ump::{BendValue, ControlValue};
 
-const A: Address = Address::first(MidiChannel::FIRST);
+const A: Address = Address::from(MidiChannel::MIN);
 
 fn feed(n: &Midi1Translator, message: Message) -> Vec<Vec<u8>> {
     let mut out = Vec::new();
@@ -64,7 +62,7 @@ fn an_assignable_controller_selects_with_nrpn_controllers() {
     let out = feed(
         &n,
         nrpn(
-            Address::new(MidiGroup::of(0), MidiChannel::of(3)),
+            Address { group: MidiGroup::of(0), channel: MidiChannel::of(3) },
             5,
             9,
             0x8000_0000,
@@ -111,7 +109,7 @@ fn every_controller_is_the_full_sequence_of_four() {
     assert_eq!(
         feed(
             &n,
-            rpn(Address::new(MidiGroup::of(0), MidiChannel::of(1)), 0, 1, 0)
+            rpn(Address { group: MidiGroup::of(0), channel: MidiChannel::of(1) }, 0, 1, 0)
         )
         .len(),
         4,
@@ -120,7 +118,7 @@ fn every_controller_is_the_full_sequence_of_four() {
     assert_eq!(
         feed(
             &n,
-            rpn(Address::new(MidiGroup::of(1), MidiChannel::of(0)), 0, 1, 0)
+            rpn(Address { group: MidiGroup::of(1), channel: MidiChannel::of(0) }, 0, 1, 0)
         )
         .len(),
         4,
@@ -140,7 +138,7 @@ fn a_passing_select_or_reset_leaves_the_sequence_whole() {
             vec![0xB0, 38, 0],
         ]
     };
-    for moved in [CCNumber::RPN_LSB, CCNumber::RESET_ALL] {
+    for moved in [ControllerNumber::RPN_LSB, ControllerNumber::RESET_ALL] {
         let n = Midi1Translator::new();
         feed(&n, rpn(A, 0, 0, 0));
         feed(
@@ -273,9 +271,9 @@ fn relative_controllers_send_nothing() {
 /// (every 14-bit value of an NRPN and of RPN 0/40).
 #[test]
 fn the_round_trip_returns_the_controller_sequence() {
-    let cc = |n: u8, c: CCNumber, v: u8| -> Ump {
+    let cc = |n: u8, c: ControllerNumber, v: u8| -> Ump {
         Message::Midi1(
-            Address::new(MidiGroup::of(0), MidiChannel::of(n)),
+            Address { group: MidiGroup::of(0), channel: MidiChannel::of(n) },
             Voice1::ControlChange {
                 controller: c,
                 value: U7::of(v),
@@ -284,9 +282,9 @@ fn the_round_trip_returns_the_controller_sequence() {
         .into()
     };
     let selects = [
-        (CCNumber::RPN_MSB, 0, CCNumber::RPN_LSB, 0),
-        (CCNumber::RPN_MSB, 0, CCNumber::RPN_LSB, 40),
-        (CCNumber::NRPN_MSB, 3, CCNumber::NRPN_LSB, 4),
+        (ControllerNumber::RPN_MSB, 0, ControllerNumber::RPN_LSB, 0),
+        (ControllerNumber::RPN_MSB, 0, ControllerNumber::RPN_LSB, 40),
+        (ControllerNumber::NRPN_MSB, 3, ControllerNumber::NRPN_LSB, 4),
     ];
     for (hi, hv, lo, lv) in selects {
         for data in (0..=0x3FFFu16).step_by(7).chain([0x3FFF]) {
@@ -294,8 +292,8 @@ fn the_round_trip_returns_the_controller_sequence() {
             let sent = [
                 cc(0, hi, hv),
                 cc(0, lo, lv),
-                cc(0, CCNumber::DATA_ENTRY, msb),
-                cc(0, CCNumber::DATA_ENTRY_LSB, lsb),
+                cc(0, ControllerNumber::DATA_ENTRY, msb),
+                cc(0, ControllerNumber::DATA_ENTRY_LSB, lsb),
             ];
             let mut t = Midi2Translator::new();
             let n = Midi1Translator::new();
@@ -308,8 +306,8 @@ fn the_round_trip_returns_the_controller_sequence() {
             let want: Vec<Vec<u8>> = [
                 (hi, hv),
                 (lo, lv),
-                (CCNumber::DATA_ENTRY, msb),
-                (CCNumber::DATA_ENTRY_LSB, lsb),
+                (ControllerNumber::DATA_ENTRY, msb),
+                (ControllerNumber::DATA_ENTRY_LSB, lsb),
             ]
             .iter()
             .map(|&(c, v)| vec![0xB0, c.get(), v])
@@ -327,7 +325,7 @@ fn cc_value(value: u32) -> Message {
     Message::Midi2(
         A,
         Voice2::ControlChange {
-            controller: CCNumber::of(7),
+            controller: ControllerNumber::of(7),
             value: ControlValue::new(value),
         },
     )

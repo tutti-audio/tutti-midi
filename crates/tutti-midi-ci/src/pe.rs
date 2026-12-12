@@ -45,7 +45,7 @@
 //! use tutti_midi_ci::{PeHeader, MaxSysexSize, PeRequest, ResourceName};
 //!
 //! let request = PeRequest::new(ResourceName::new("ChannelList").unwrap());
-//! let bytes = PeHeader::Request(request.clone()).encode(MaxSysexSize::of(512)).unwrap();
+//! let bytes = PeHeader::Request(request.clone()).encode(MaxSysexSize::new(512).unwrap()).unwrap();
 //! assert_eq!(bytes, br#"{"resource":"ChannelList"}"#);
 //! assert_eq!(PeHeader::try_from(bytes.as_slice()), Ok(PeHeader::Request(request)));
 //! ```
@@ -53,7 +53,7 @@
 //! A message sent in chunks, and received:
 //!
 //! ```
-//! use tutti_platform::Instant;
+//! use web_time::Instant;
 //! use tutti_midi_ci::{
 //!     BufferLimit, MaxSysexSize, Muid, PeEncoding, PeFlowControl, PeHeader, PeMessageKind,
 //!     PeReassembler, PeReassemblyLimits, PeRequest, PeRequestId, PeStep, ResourceName,
@@ -64,14 +64,14 @@
 //! let body: Vec<u8> = (0..=255).cycle().take(400).collect();
 //! let wire = encode_body(PeEncoding::Mcoded7, &body).unwrap();
 //! let chunks =
-//!     split_message(PeRequestId::of(1), &header, &wire, MaxSysexSize::of(128)).unwrap();
+//!     split_message(PeRequestId::new(1).unwrap(), &header, &wire, MaxSysexSize::new(128).unwrap()).unwrap();
 //! assert!(chunks.len() > 1);
 //!
 //! let mut inbox = PeReassembler::new(PeReassemblyLimits {
 //!     streams: StreamLimit::new(4).unwrap(),
 //!     bytes: BufferLimit::new(1 << 16).unwrap(),
 //! });
-//! let (peer, now) = (Muid::of(7), Instant::now());
+//! let (peer, now) = (Muid::new(7).unwrap(), Instant::now());
 //! let mut done = None;
 //! for chunk in chunks {
 //!     let step = inbox.push(peer, PeMessageKind::SET_INQUIRY, chunk, PeFlowControl::Off, now);
@@ -104,14 +104,13 @@ mod tree;
 mod value;
 mod write;
 
-pub use body::{BodyLimit, NotABodyLimit, PeBodyError, decode_body, encode_body};
-pub use capabilities::{
-    NotASimultaneousRequests, PeCapabilities, PeCiMessage, PeVersion,
+pub use body::{BodyLimit, PeBodyError, decode_body, encode_body};
+pub use capabilities::{ PeCapabilities, PeCiMessage, PeVersion,
     SUB_ID2_PE_CAPABILITIES_INQUIRY, SUB_ID2_PE_CAPABILITIES_REPLY, SUB_ID2_PE_NOTIFY,
     SimultaneousRequests,
 };
 pub use chunk::{
-    ChunkNo, ChunkPosition, ChunkTotal, NotAChunkNo, NotARequestId, PE_MAX_CHUNK_DATA_LEN, PeChunk,
+    ChunkNo, ChunkPosition, ChunkTotal, PE_MAX_CHUNK_DATA_LEN, PeChunk,
     PeChunkError, PeRequestId, split_message,
 };
 pub use flow::{PE_TIMEOUT, PeAnswer, PeMessageKind, PeSignal, PeTerminator, PeTransaction};
@@ -130,7 +129,7 @@ pub use limits::{
 };
 pub use partial::{JsonPointer, PartialError, PartialUpdate, PartialValue};
 pub use reassemble::{
-    BufferLimit, NotABufferLimit, NotAStreamLimit, PeBuffered, PeExpired, PeFlowControl, PeHeld,
+    BufferLimit, PeBuffered, PeExpired, PeFlowControl, PeHeld,
     PeReassembler, PeReassemblyError, PeReassemblyLimits, PeReceived, PeRefused, PeStep,
     StreamLimit,
 };
@@ -140,8 +139,8 @@ pub use resource::{
     ActionError, Arrival, CallError, CallId, CanSet, CcIndex, ClusterKind, ColumnSource,
     CommonState, ConfirmIcon, ConfirmType, Confirmation, ControllerIndexError, CtrlControl,
     CtrlKind, CtrlRange, CtrlValueKind, CustomResource, EntryError, EntryList, ExtensionError,
-    GetStateError, InvalidValue, LinkRole, ListedTwice, MAX_LIST_ENTRIES, ModeId, NotAPeChannel,
-    NotAPeMidiMode, NotAPriority, NotAStateSize, NotAStepCount, NotSignificantBits, NotUnixSeconds,
+    GetStateError, InvalidValue, LinkRole, ListedTwice, MAX_LIST_ENTRIES, ModeId,
+    NotAPeMidiMode,
     OpaqueBody, PaginationFault, ParamPath, ParamPathError, PeAllCtrlEntry, PeBankProgram,
     PeBasicChannelRx, PeBasicChannelTx, PeBinary, PeCacheScope, PeChCtrlEntry, PeChannel,
     PeChannelEntry, PeChannelMode, PeCluster, PeColumn, PeController, PeCtrl, PeCtrlMapEntry,

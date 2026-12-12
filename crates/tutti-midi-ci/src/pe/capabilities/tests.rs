@@ -12,7 +12,7 @@ use crate::{CiHeader, CiMessage, CiVersion, Decoded, Muid, Unread, UnreadReason}
 fn pe(header: CiHeader, message: PeCiMessage) -> CiMessage {
     CiMessage::PropertyExchange {
         header,
-        to: Muid::of(2),
+        to: Muid::new(2).unwrap(),
         message,
     }
 }
@@ -23,9 +23,9 @@ fn pe(header: CiHeader, message: PeCiMessage) -> CiMessage {
 #[test]
 fn the_capabilities_inquiry_lays_out_table_30() {
     let message = pe(
-        CiHeader::new(Muid::of(1)),
+        CiHeader::new(Muid::new(1).unwrap()),
         PeCiMessage::CapabilitiesInquiry(PeCapabilities {
-            requests: SimultaneousRequests::of(4),
+            requests: SimultaneousRequests::new(4).unwrap(),
             version: Some(PeVersion::COMMON_RULES_1_1),
         }),
     );
@@ -43,8 +43,8 @@ fn the_capabilities_inquiry_lays_out_table_30() {
 #[test]
 fn the_capabilities_reply_lays_out_table_32() {
     let message = pe(
-        CiHeader::new(Muid::of(1)),
-        PeCiMessage::CapabilitiesReply(PeCapabilities::new(SimultaneousRequests::of(127))),
+        CiHeader::new(Muid::new(1).unwrap()),
+        PeCiMessage::CapabilitiesReply(PeCapabilities::new(SimultaneousRequests::new(127).unwrap())),
     );
     let bytes = message.encode();
     assert_eq!(bytes[3], 0x31);
@@ -59,12 +59,12 @@ fn the_capabilities_reply_lays_out_table_32() {
 fn a_version_1_capabilities_message_has_no_version() {
     let header = CiHeader {
         ci_version: CiVersion::of(1),
-        ..CiHeader::new(Muid::of(1))
+        ..CiHeader::new(Muid::new(1).unwrap())
     };
     let message = pe(
         header,
         PeCiMessage::CapabilitiesReply(PeCapabilities {
-            requests: SimultaneousRequests::of(2),
+            requests: SimultaneousRequests::new(2).unwrap(),
             version: None,
         }),
     );
@@ -78,8 +78,8 @@ fn a_version_1_capabilities_message_has_no_version() {
 #[test]
 fn fields_a_later_version_appends_are_ignored() {
     let mut bytes = pe(
-        CiHeader::new(Muid::of(1)),
-        PeCiMessage::CapabilitiesReply(PeCapabilities::new(SimultaneousRequests::of(2))),
+        CiHeader::new(Muid::new(1).unwrap()),
+        PeCiMessage::CapabilitiesReply(PeCapabilities::new(SimultaneousRequests::new(2).unwrap())),
     )
     .encode();
     bytes.extend([5, 6]);
@@ -90,7 +90,7 @@ fn fields_a_later_version_appends_are_ignored() {
     else {
         panic!("not a reply");
     };
-    assert_eq!(caps, PeCapabilities::new(SimultaneousRequests::of(2)));
+    assert_eq!(caps, PeCapabilities::new(SimultaneousRequests::new(2).unwrap()));
 }
 
 // The count is 1 to 127 (a device supports at least the one request of §8.4),
@@ -98,8 +98,8 @@ fn fields_a_later_version_appends_are_ignored() {
 #[test]
 fn a_capabilities_body_of_no_requests_or_half_a_version_is_malformed() {
     let base = pe(
-        CiHeader::new(Muid::of(1)),
-        PeCiMessage::CapabilitiesInquiry(PeCapabilities::new(SimultaneousRequests::of(2))),
+        CiHeader::new(Muid::new(1).unwrap()),
+        PeCiMessage::CapabilitiesInquiry(PeCapabilities::new(SimultaneousRequests::new(2).unwrap())),
     )
     .encode();
     for body in [vec![], vec![0], vec![0, 0, 0], vec![2, 0], vec![2, 0x80, 0]] {
@@ -125,15 +125,15 @@ fn a_get_inquiry_lays_out_table_33() {
     let header = PeHeader::Request(PeRequest::new(ResourceName::new("State").unwrap()));
     let text = br#"{"resource":"State"}"#;
     let chunk = PeChunk::new(
-        PeRequestId::of(9),
+        PeRequestId::new(9).unwrap(),
         ChunkTotal::Known(ChunkNo::FIRST),
         ChunkPosition::Number(ChunkNo::FIRST),
-        header.encode(MaxSysexSize::of(512)).unwrap(),
+        header.encode(MaxSysexSize::new(512).unwrap()).unwrap(),
         vec![],
     )
     .unwrap();
     let message = pe(
-        CiHeader::new(Muid::of(1)),
+        CiHeader::new(Muid::new(1).unwrap()),
         PeCiMessage::Chunk {
             kind: PeMessageKind::GET_INQUIRY,
             chunk,
@@ -169,7 +169,7 @@ fn each_chunked_message_is_sent_under_its_sub_id2() {
     for sub_id2 in 0x34..=0x39u8 {
         let kind = PeMessageKind::from_sub_id2(sub_id2).unwrap();
         let chunk = PeChunk::new(
-            PeRequestId::of(0),
+            PeRequestId::new(0).unwrap(),
             ChunkTotal::Known(ChunkNo::FIRST),
             ChunkPosition::Number(ChunkNo::FIRST),
             vec![],
@@ -177,7 +177,7 @@ fn each_chunked_message_is_sent_under_its_sub_id2() {
         )
         .unwrap();
         let bytes = pe(
-            CiHeader::new(Muid::of(1)),
+            CiHeader::new(Muid::new(1).unwrap()),
             PeCiMessage::Chunk { kind, chunk },
         )
         .encode();
@@ -191,7 +191,7 @@ fn each_chunked_message_is_sent_under_its_sub_id2() {
 #[test]
 fn an_unused_sub_id2_is_unsupported_and_a_broadcast_pe_message_is_misaddressed() {
     let mut bytes = pe(
-        CiHeader::new(Muid::of(1)),
+        CiHeader::new(Muid::new(1).unwrap()),
         PeCiMessage::CapabilitiesInquiry(PeCapabilities::new(SimultaneousRequests::ONE)),
     )
     .encode();
@@ -220,7 +220,7 @@ fn the_request_count_is_a_range_checked_value() {
     check_range_contract(&RangeContract {
         new: SimultaneousRequests::new,
         get: SimultaneousRequests::get,
-        of: Some(SimultaneousRequests::of),
+        of: Some(|raw| SimultaneousRequests::new(raw).unwrap()),
         valid: &[1, 2, 127],
         invalid: &[0, 128, 255],
     });
@@ -232,9 +232,9 @@ fn the_request_count_is_a_range_checked_value() {
 /// Spec: m2-101/3.3.3#3
 #[test]
 fn notify_lays_out_table_39_and_goes_to_one_device() {
-    let chunk = PeChunk::notify(PeRequestId::of(5), PeStatus::Terminate);
+    let chunk = PeChunk::notify(PeRequestId::new(5).unwrap(), PeStatus::Terminate);
     let message = pe(
-        CiHeader::new(Muid::of(1)),
+        CiHeader::new(Muid::new(1).unwrap()),
         PeCiMessage::Notify(chunk.clone()),
     );
     let text = br#"{"status":144}"#;
@@ -284,12 +284,12 @@ fn a_notify_status_is_read_back_from_its_header_data() {
         PeStatus::TimedOut,
     ] {
         assert_eq!(
-            PeChunk::notify(PeRequestId::of(0), status).notified(),
+            PeChunk::notify(PeRequestId::new(0).unwrap(), status).notified(),
             Some(status)
         );
     }
     let junk = PeChunk::new(
-        PeRequestId::of(0),
+        PeRequestId::new(0).unwrap(),
         ChunkTotal::Known(ChunkNo::FIRST),
         ChunkPosition::Number(ChunkNo::FIRST),
         br#"{"status":777}"#.to_vec(),

@@ -20,11 +20,11 @@ use tutti_midi_protocol::{MtcRate, channel_voice};
 use tutti_music::{MeterChange, MeterMap, TimeSignature};
 use tutti_platform::WriteTarget;
 use tutti_tempo::{TempoMap, TempoPoint, Transition};
-use tutti_ump::{
-    Address, FlexTimeSignature, ManufacturerId, Message, MidiChannel, MidiGroup, NoteKeyEvent,
-    NoteNumber, NoteVelocity, Sysex7Packets, SysexPart, TicksPerQuarterNote, U7, Ump, Voice2,
-};
-use tutti_units::{Beat, Bpm, Ranged, Seconds};
+use tutti_ump::{Address, ManufacturerId, Message, MidiChannel, MidiGroup, NoteNumber, NoteVelocity, TicksPerQuarterNote, U7, Ump, Voice2};
+use tutti_midi_protocol::{NoteKeyEvent};
+use tutti_ump::flex::{FlexTimeSignature};
+use tutti_ump::sysex::{Sysex7Packets, Sysex7Part};
+use tutti_units::{Beat, Bpm, Unit, Seconds};
 
 use crate::midi_file::write_bytes;
 use crate::ordered::Ordered;
@@ -35,8 +35,7 @@ mod meta_kind;
 mod to_clip;
 
 pub use meta_kind::{
-    MalformedMeta, MicrosPerQuarter, MicrosPerQuarterOutOfRange, OtherMetaKind,
-    OtherMetaKindOutOfRange, SmpteFractionalFrames, SmpteFractionalFramesOutOfRange, SmpteOffset,
+    MalformedMeta, MicrosPerQuarter, OtherMetaKind, SmpteFractionalFrames, SmpteOffset,
 };
 pub(crate) use meta_kind::{split_extra, with_extra};
 pub use to_clip::{
@@ -174,8 +173,8 @@ pub enum SmfFormat {
 /// The format word of an SMF whose format the specification does not
 /// define: `3..=65535`. The words 0, 1 and 2 are [`SmfFormat`]'s named
 /// formats, so one format is never spelled two ways.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Ranged)]
-#[ranged(error = OtherSmfFormatOutOfRange, what = "within 3..=65535", valid = |raw| raw >= 3)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Unit)]
+#[unit(range(what = "within 3..=65535", valid = |raw| raw >= 3))]
 pub struct OtherSmfFormat(u16);
 
 impl SmfFormat {
@@ -195,7 +194,7 @@ impl SmfFormat {
             0 => Self::SingleTrack,
             1 => Self::Parallel,
             2 => Self::Sequential,
-            other => Self::Other(OtherSmfFormat::of(other)),
+            other => Self::Other(OtherSmfFormat::new(other).unwrap()),
         }
     }
 
@@ -359,7 +358,7 @@ impl Meta {
     /// valid tempo. That is a tempo above about 120 million BPM or below about 3.6.
     #[must_use]
     pub fn tempo(bpm: Bpm) -> Option<Self> {
-        let micros = (bpm.beat_period().get() * MICROS_PER_SECOND).round();
+        let micros = (bpm.to_beat_period().get() * MICROS_PER_SECOND).round();
         // `as` saturates, and a value past the field fails `new` below.
         let micros = MicrosPerQuarter::new(micros as u32).filter(|m| m.get() != 0)?;
         Some(Self::Tempo {
@@ -864,9 +863,9 @@ impl Track {
     /// use tutti_ump::{MidiChannel, NoteNumber, U7};
     ///
     /// let track = Track::new()
-    ///     .meta(Tick(0), Meta::tempo(Bpm::of(90.0)).unwrap())
-    ///     .note(Tick(0), Tick(480), MidiChannel::FIRST, NoteNumber::of(60), U7::of(100))
-    ///     .note(Tick(480), Tick(960), MidiChannel::FIRST, NoteNumber::of(64), U7::of(100));
+    ///     .meta(Tick(0), Meta::tempo(Bpm::new(90.0).unwrap()).unwrap())
+    ///     .note(Tick(0), Tick(480), MidiChannel::MIN, NoteNumber::of(60), U7::of(100))
+    ///     .note(Tick(480), Tick(960), MidiChannel::MIN, NoteNumber::of(64), U7::of(100));
     /// assert_eq!(track.end(), Tick(960));
     /// assert_eq!(track.events().len(), 5);
     /// ```
@@ -913,7 +912,7 @@ impl Track {
     /// use tutti_midi_file::{Tick, Track};
     /// use tutti_ump::{Address, MidiChannel, MidiGroup, NoteNumber, U7};
     ///
-    /// let second_group = Address::new(MidiGroup::of(1), MidiChannel::FIRST);
+    /// let second_group = Address { group: MidiGroup::of(1), channel: MidiChannel::MIN };
     /// let _ = Track::new().note(Tick(0), Tick(1), second_group, NoteNumber::of(60), U7::of(64));
     /// ```
     #[must_use]
@@ -956,7 +955,7 @@ impl Track {
     /// use tutti_midi_file::{Meta, Tick, Track};
     /// use tutti_units::Bpm;
     ///
-    /// let track = Track::new().meta(Tick(0), Meta::tempo(Bpm::of(90.0)).unwrap());
+    /// let track = Track::new().meta(Tick(0), Meta::tempo(Bpm::new(90.0).unwrap()).unwrap());
     /// assert_eq!(track.events().len(), 1);
     /// ```
     #[must_use]
@@ -1231,8 +1230,8 @@ pub(crate) fn leads(
 /// use tutti_ump::{MidiChannel, NoteNumber, U7};
 ///
 /// let track = Track::new()
-///     .meta(Tick(0), Meta::tempo(Bpm::of(120.0)).unwrap())
-///     .note(Tick(0), Tick(480), MidiChannel::FIRST, NoteNumber::of(60), U7::of(100));
+///     .meta(Tick(0), Meta::tempo(Bpm::new(120.0).unwrap()).unwrap())
+///     .note(Tick(0), Tick(480), MidiChannel::MIN, NoteNumber::of(60), U7::of(100));
 /// let file = StandardMidiFile::new(SmfDivision::per_quarter(480), Layout::Format0(LeadTrack::new(track)))?;
 ///
 /// let mut bytes = Vec::new();
@@ -1730,7 +1729,7 @@ impl<'a> MetricalView<'a> {
     /// use tutti_units::Beat;
     /// use tutti_ump::{MidiChannel, NoteNumber, U7};
     ///
-    /// let track = Track::new().note(Tick(480), Tick(960), MidiChannel::FIRST, NoteNumber::of(60), U7::of(100));
+    /// let track = Track::new().note(Tick(480), Tick(960), MidiChannel::MIN, NoteNumber::of(60), U7::of(100));
     /// let file = StandardMidiFile::new(SmfDivision::per_quarter(480), Layout::Format0(LeadTrack::new(track)))?;
     /// let clip = file.timebase().metrical().unwrap().timeline();
     /// assert_eq!(clip.packets.len(), 2);
@@ -2245,12 +2244,12 @@ impl SmfTimeline {
         let last = payloads.len() - 1;
         for (i, (beat, bytes)) in payloads.iter().enumerate() {
             let part = match i {
-                0 if last == 0 => SysexPart::Only,
-                0 => SysexPart::First,
-                i if i == last => SysexPart::Last,
-                _ => SysexPart::Middle,
+                0 if last == 0 => Sysex7Part::Only,
+                0 => Sysex7Part::First,
+                i if i == last => Sysex7Part::Last,
+                _ => Sysex7Part::Middle,
             };
-            for packet in Sysex7Packets::part(MidiGroup::FIRST, bytes, part) {
+            for packet in Sysex7Packets::part(MidiGroup::MIN, bytes, part) {
                 self.packets.push((*beat, packet));
             }
         }
@@ -2362,12 +2361,12 @@ fn specify_tempo_and_meter(format: SmfFormat, tracks: &mut [Track]) -> Vec<ReadR
 }
 
 /// The tempo SMF 1.0 section 2.2 assumes when a file gives none.
-const DEFAULT_TEMPO: Bpm = Bpm::of(120.0);
+const DEFAULT_TEMPO: Bpm = Bpm::new(120.0).unwrap();
 
 /// The Set Tempo for [`DEFAULT_TEMPO`]: 500 000 us per quarter.
 fn default_tempo() -> Meta {
     Meta::Tempo {
-        micros_per_quarter: MicrosPerQuarter::of(500_000),
+        micros_per_quarter: MicrosPerQuarter::new(500_000).unwrap(),
         extra: Box::default(),
     }
 }

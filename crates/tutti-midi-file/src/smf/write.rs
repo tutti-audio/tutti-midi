@@ -8,7 +8,7 @@
 //! it); a chunk's length is computed from the body it frames ([`chunk`]),
 //! never patched in afterwards.
 
-use tutti_ump::Midi1Bytes;
+use tutti_ump::midi1::Midi1Bytes;
 
 use super::SmfDivision;
 use crate::TracksError;

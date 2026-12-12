@@ -3,11 +3,11 @@
 //! [`ProfileOnRequest`]'s.
 
 use tutti_midi_ci::{NotSetProfileOn, ProfileOnRequest};
-use tutti_ump::{Message, MidiGroup, SysexStatus, Ump};
+use tutti_ump::{Message, MidiGroup, Form, Ump};
 
 /// `request` as the packets a header holds it in, on the first Group.
 pub(crate) fn profile_packets(request: ProfileOnRequest) -> impl Iterator<Item = Ump> {
-    request.packets(MidiGroup::FIRST)
+    request.packets(MidiGroup::MIN)
 }
 
 /// The Set Profile On messages in `packets`, the leading packets of a header
@@ -22,11 +22,11 @@ pub(crate) fn profiles(
             let Ok(Message::Sysex7(_, packet)) = ump.decode() else {
                 return Some(None);
             };
-            if matches!(packet.status(), SysexStatus::Complete | SysexStatus::Start) {
+            if matches!(packet.status(), Form::Complete | Form::Start) {
                 payload.clear();
             }
             payload.extend_from_slice(packet.data());
-            let done = matches!(packet.status(), SysexStatus::Complete | SysexStatus::End);
+            let done = matches!(packet.status(), Form::Complete | Form::End);
             Some(done.then(|| ProfileOnRequest::try_from(payload.as_slice())))
         })
         .flatten()

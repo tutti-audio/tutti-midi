@@ -3,7 +3,7 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
-use tutti_platform::Instant;
+use web_time::Instant;
 
 use super::{Core, Phase, Role, Session};
 use crate::challenge::{Because, Challenge, Verdict};

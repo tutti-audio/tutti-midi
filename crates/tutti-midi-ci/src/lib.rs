@@ -17,8 +17,8 @@
 //! ```
 //!
 //! [`CiMessage::encode`] returns those bytes (without `F0` and `F7`); frame them
-//! with `tutti_ump::frame` for a byte stream, or into SysEx7 packets, and hand
-//! the bytes a `tutti_ump::SysexAssembler` completes to [`CiMessage::decode`].
+//! with `tutti_ump::midi1::frame` for a byte stream, or into SysEx7 packets, and hand
+//! the bytes a `tutti_ump::sysex::Sysex7Assembler` completes to [`CiMessage::decode`].
 //! A message the codec cannot read comes back as an [`Unread`] that keeps what
 //! its header said, so the NAK that §5.3 and §5.11 require can be addressed.
 //! The codec holds no state and no transport; the state machine over it is
@@ -34,12 +34,14 @@
 #![forbid(unsafe_code)]
 
 use std::vec::Vec;
-use tutti_units::Ranged;
+use tutti_units::Unit;
 
-use tutti_ump::{
-    CiVersion, MidiChannel, MidiGroup, ProductInstanceId, Sysex7Packets, Sysex7Payload, SysexError,
-    U7, U14, U28, UNIVERSAL_NON_REAL_TIME, Ump,
-};
+use tutti_ump::{CiVersion, MidiChannel, MidiGroup, U7, U14, U28, Ump};
+
+use tutti_ump::stream::{ProductInstanceId};
+
+use tutti_ump::sysex::{Sysex7Packets, Sysex7Payload, Sysex7Error};
+use tutti_midi_protocol::{UNIVERSAL_NON_REAL_TIME};
 
 mod action;
 mod articulation;
@@ -73,26 +75,26 @@ mod wait;
 pub use action::CiAction;
 pub use articulation::{
     ArticulationDetails, ArticulationDetailsError, ArticulationFeatures, ArticulationLevel,
-    CustomSounds, NotVariationCount, Sound, SoundSet, SubclassCounts, VariationCount,
+    CustomSounds, Sound, SoundSet, SubclassCounts, VariationCount,
 };
 pub use curve::{send_level, volume_gain};
 pub use default_cc::{CcFunction, CcPart, CcReset, CcValue, DefaultCcLevel, SuggestedCc};
 pub use device::{CiDevice, CiPeer, DISCOVERY_WINDOW};
 pub use discovery::{
-    CiCategories, DeviceBody, DiscoveryData, MaxSysexSize, NotASysexSize, ReplyData, ReplyVersion2,
+    CiCategories, DeviceBody, DiscoveryData, MaxSysexSize, ReplyData, ReplyVersion2,
     SUB_ID2_ACK, SUB_ID2_DISCOVERY, SUB_ID2_DISCOVERY_REPLY, SUB_ID2_ENDPOINT_INQUIRY,
     SUB_ID2_ENDPOINT_REPLY, SUB_ID2_INVALIDATE_MUID, SUB_ID2_NAK,
 };
 pub use drawbar::{
-    Drawbar, DrawbarSetting, NotADrawbarSetting, ORGAN_HIGHEST_NOTE, ORGAN_LOWEST_NOTE,
+    Drawbar, DrawbarSetting, ORGAN_HIGHEST_NOTE, ORGAN_LOWEST_NOTE,
     ORGAN_REFERENCE_NOTE, OrganFeatures, OrganLevel, OrganOption, OrganValue, VibratoChorus,
 };
 pub use drum_map::{
     BitmapPosition, DrumControl, DrumFeatures, DrumInstrument, DrumNoteMapLevel, DrumSounds,
-    MutuallyExclusiveSet, NotABitmapPosition, NotAMutuallyExclusiveSet,
+    MutuallyExclusiveSet,
 };
 pub use endpoint::{EndpointInfo, EndpointStatus};
-pub use gm2::{Gm2ChannelCount, Gm2FunctionBlock, Gm2Role, Gm2SingleChannel, NotAGm2ChannelCount};
+pub use gm2::{Gm2ChannelCount, Gm2FunctionBlock, Gm2Role, Gm2SingleChannel};
 pub use initiate::Initiator;
 pub use initiator::{
     EnabledMpeZones, ProfileAction, ProfileChange, ProfileEntry, ProfileInitiator, ProfileOutcome,
@@ -105,10 +107,7 @@ pub use pe::{
     ChunkPosition, ChunkTotal, ClusterKind, ColumnSource, CommonState, ConfirmIcon, ConfirmType,
     Confirmation, ControllerIndexError, CtrlControl, CtrlKind, CtrlRange, CtrlValueKind,
     CustomResource, EntryError, EntryList, ExtensionError, GetStateError, InvalidValue,
-    JsonPointer, LinkRole, ListedTwice, MAX_LIST_ENTRIES, MediaType, ModeId, NotABodyLimit,
-    NotABufferLimit, NotAChunkNo, NotAPeChannel, NotAPeMidiMode, NotAPriority, NotARequestId,
-    NotASimultaneousRequests, NotAStateSize, NotAStepCount, NotAStreamLimit, NotSignificantBits,
-    NotUnixSeconds, OpaqueBody, PE_JSON_MAX_DEPTH, PE_MAX_CHUNK_DATA_LEN, PE_MAX_HEADER_LEN,
+    JsonPointer, LinkRole, ListedTwice, MAX_LIST_ENTRIES, MediaType, ModeId, NotAPeMidiMode, OpaqueBody, PE_JSON_MAX_DEPTH, PE_MAX_CHUNK_DATA_LEN, PE_MAX_HEADER_LEN,
     PE_TIMEOUT, PaginationFault, ParamPath, ParamPathError, PartialError, PartialUpdate,
     PartialValue, PeAction, PeAllCtrlEntry, PeAnswer, PeBankProgram, PeBasicChannelRx,
     PeBasicChannelTx, PeBinary, PeBodyError, PeBuffered, PeCacheScope, PeCacheTime, PeCall,
@@ -141,8 +140,7 @@ pub use process::{
 };
 pub use process_initiator::{ProcessAction, ProcessError, ProcessInitiator, ReportRequest};
 pub use profile::{
-    ChannelsDetail, CountedVersion, InquiryTarget, ListTooLong, ManufacturerProfile,
-    NotCountedVersion, NotProfileChannels, NotSetProfileOn, ProfileChannels, ProfileFormat,
+    ChannelsDetail, CountedVersion, InquiryTarget, ListTooLong, ManufacturerProfile, NotSetProfileOn, ProfileChannels, ProfileFormat,
     ProfileId, ProfileList, ProfileLists, ProfileOnRequest, ProfileSpecific, ProfileState,
     ProfileTarget, SUB_ID2_PROFILE_ADDED, SUB_ID2_PROFILE_DETAILS_INQUIRY,
     SUB_ID2_PROFILE_DETAILS_REPLY, SUB_ID2_PROFILE_DISABLED, SUB_ID2_PROFILE_ENABLED,
@@ -157,7 +155,7 @@ pub use seven_bit::{LengthField, ProfileDataError, SevenBitData};
 pub use status::{AckStatus, NakStatus, StatusCode, StatusMessage};
 pub use text::MessageText;
 pub use two_state::{SwitchMeaning, TwoState};
-pub use wait::{NotATimeoutWait, PEER_REPLY_TIMEOUT, TimeoutWait};
+pub use wait::{ PEER_REPLY_TIMEOUT, TimeoutWait};
 
 /// Sub-ID#1 identifying a MIDI-CI message (M2-101 §5.2.1).
 pub const CI_SUB_ID_1: u8 = 0x0D;
@@ -303,12 +301,11 @@ impl From<CiDeviceId> for u8 {
 /// value `0x0FFF_FFFF` are refused. The broadcast
 /// address is a [`Destination`], not a `Muid`. A MUID is drawn from an OS random
 /// source by whoever owns the device; this type only checks one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Ranged)]
-#[ranged(
-    error = NotAMuid,
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Unit)]
+#[unit(range(
     what = "a MUID (past 28 bits, reserved, or broadcast)",
     valid = |raw| raw < 0x0FFF_FF00
-)]
+))]
 pub struct Muid(u32);
 
 impl Muid {
@@ -418,7 +415,7 @@ impl CiHeader {
 /// Every byte a CI message encodes is 7-bit (the fields are `U7`, the MUIDs
 /// and sizes are cut to 7-bit bytes and a text is ASCII), so a refusal is a
 /// codec fault, and it is returned rather than sent short.
-fn sysex7_packets(group: MidiGroup, payload: &[u8]) -> Result<std::vec::IntoIter<Ump>, SysexError> {
+fn sysex7_packets(group: MidiGroup, payload: &[u8]) -> Result<std::vec::IntoIter<Ump>, Sysex7Error> {
     Ok(
         Sysex7Packets::from_payload(group, Sysex7Payload::try_from(payload)?)
             .collect::<Vec<_>>()
@@ -924,18 +921,18 @@ impl CiMessage {
     /// send on a UMP stream: the payload of [`encode`](Self::encode) cut into a
     /// `Complete`, or a `Start`, `Continue`s and an `End`. It allocates once,
     /// for the payload; a MIDI 1.0 byte stream frames
-    /// [`encode`](Self::encode)'s bytes with `tutti_ump::frame` instead.
+    /// [`encode`](Self::encode)'s bytes with `tutti_ump::midi1::frame` instead.
     ///
     /// # Errors
     ///
-    /// [`SysexError::NotSevenBit`] when a byte of the encoding is 128 or more,
+    /// [`Sysex7Error::NotSevenBit`] when a byte of the encoding is 128 or more,
     /// which no message of this type encodes: a message is never sent short.
-    pub fn packets(&self, group: MidiGroup) -> Result<std::vec::IntoIter<Ump>, SysexError> {
+    pub fn packets(&self, group: MidiGroup) -> Result<std::vec::IntoIter<Ump>, Sysex7Error> {
         sysex7_packets(group, &self.encode())
     }
 
     /// Decodes a CI byte payload (as [`encode`](Self::encode) produces, or a
-    /// `tutti_ump::SysexAssembler` completed) into a typed message, or into
+    /// `tutti_ump::sysex::Sysex7Assembler` completed) into a typed message, or into
     /// what could be read of one that is not ([`Decoded`]).
     pub fn decode(bytes: &[u8]) -> Decoded {
         // Not a CI message at all, or too short to hold the preamble: there is

@@ -6,14 +6,15 @@
 //! over a received message, with no allocation. The asking side is
 //! [`EndpointDiscovery`](crate::EndpointDiscovery).
 
-use tutti_ump::{
-    BlockDirection, BlockFilter, BlockSelect, CiVersion, DeviceIdentity, DiscoveryFilter,
-    FirstGroup, FunctionBlockCount, FunctionBlockId, FunctionBlockInfo, GroupSpan, Message,
-    Midi1Port, Protocol, Stream, StreamConfig, Sysex8StreamCount, Sysex8StreamIds, UiHint, Ump,
-    UmpVersion, text_packets,
-};
+use tutti_ump::{CiVersion, FirstGroup, Message, Protocol, Ump};
 
-use tutti_ump::{BlockName, EndpointName, NameError, ProductInstanceId};
+use tutti_ump::stream::{BlockDirection, BlockFilter, BlockSelect, DeviceIdentity, DiscoveryFilter, FunctionBlockCount, FunctionBlockId, FunctionBlockInfo, GroupSpan, Midi1Port, Stream, StreamConfig, UiHint, UmpVersion, text_packets};
+
+use tutti_ump::sysex::{Sysex8StreamCount, Sysex8StreamIds};
+
+use tutti_ump::{BoundedTextError};
+
+use tutti_ump::stream::{BlockName, EndpointName, ProductInstanceId};
 
 /// How many Function Blocks an Endpoint holds (M2-104 §7.1.7: numbers `0..=31`).
 pub const MAX_FUNCTION_BLOCKS: usize = 32;
@@ -178,7 +179,7 @@ pub enum BlockError {
     },
     /// The block's name is not a [`BlockName`].
     #[error("the block's name is refused: {0}")]
-    Name(NameError),
+    Name(BoundedTextError),
 }
 
 /// A field of a [`FunctionBlockInfo`] that holds a range-checked number.
@@ -921,7 +922,7 @@ impl Endpoint {
     fn send_info(&self, out: &mut impl Extend<Ump>) {
         send(
             out,
-            Stream::EndpointInfo(tutti_ump::EndpointInfoNotification {
+            Stream::EndpointInfo(tutti_ump::stream::EndpointInfoNotification {
                 version: self.version,
                 static_function_blocks: self.static_function_blocks,
                 function_blocks: self.declared_blocks.into(),
@@ -1106,7 +1107,7 @@ impl Endpoint {
     /// nothing is folded): the numbers are 0 to 31, so there is no Endpoint
     /// with more.
     #[must_use]
-    pub(crate) fn apply_info(&mut self, info: &tutti_ump::EndpointInfoNotification) -> bool {
+    pub(crate) fn apply_info(&mut self, info: &tutti_ump::stream::EndpointInfoNotification) -> bool {
         let Some(declared) = info.function_blocks.count() else {
             return false;
         };
@@ -1193,15 +1194,16 @@ mod wire {
     //! The documents of a block and an Endpoint: plain fields that read back
     //! through the checks of their parts.
 
-    use tutti_ump::{
-        BlockDirection, CiVersion, DeviceIdentity, FirstGroup, FunctionBlockCount, FunctionBlockId,
-        GroupSpan, Midi1Port, StreamConfig, Sysex8StreamCount, UiHint, UmpVersion,
-    };
+    use tutti_ump::{CiVersion, FirstGroup};
+
+    use tutti_ump::stream::{BlockDirection, DeviceIdentity, FunctionBlockCount, FunctionBlockId, GroupSpan, Midi1Port, StreamConfig, UiHint, UmpVersion};
+
+    use tutti_ump::sysex::{Sysex8StreamCount};
 
     use super::{
         BlockError, Capabilities, Endpoint, FunctionBlock, MAX_FUNCTION_BLOCKS, NotAnEndpoint,
     };
-    use tutti_ump::{BlockName, EndpointName, ProductInstanceId};
+    use tutti_ump::stream::{BlockName, EndpointName, ProductInstanceId};
 
     #[derive(serde::Serialize, serde::Deserialize)]
     pub(super) struct BlockDocument {

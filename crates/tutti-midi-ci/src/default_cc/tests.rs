@@ -1,11 +1,11 @@
-use tutti_ump::{CCNumber, MidiChannel, U7};
+use tutti_ump::{ControllerNumber, MidiChannel, U7};
 
 use super::super::testing::{channel, profile_table};
 use super::super::*;
 use CcFunction as F;
 
 fn cc(n: u8) -> SuggestedCc {
-    SuggestedCc::of(CCNumber::of(n))
+    SuggestedCc::of(ControllerNumber::of(n))
 }
 
 #[test]
@@ -861,40 +861,40 @@ fn every_row_is_the_one_appendix_a_gives() {
 
 #[test]
 fn a_function_has_the_name_cc_number_gives_its_number() {
-    // One name per concept: a number `CCNumber` names has the function of the same name.
+    // One name per concept: a number `ControllerNumber` names has the function of the same name.
     for (number, function) in [
-        (CCNumber::BANK_SELECT, F::BankSelect),
-        (CCNumber::MOD_WHEEL, F::ModWheel),
-        (CCNumber::BREATH, F::Breath),
-        (CCNumber::FOOT, F::Foot),
-        (CCNumber::PORTAMENTO_TIME, F::PortamentoTime),
-        (CCNumber::DATA_ENTRY, F::DataEntry),
-        (CCNumber::VOLUME, F::Volume),
-        (CCNumber::BALANCE, F::Balance),
-        (CCNumber::PAN, F::Pan),
-        (CCNumber::EXPRESSION, F::Expression),
-        (CCNumber::BANK_SELECT_LSB, F::BankSelect),
-        (CCNumber::DATA_ENTRY_LSB, F::DataEntry),
-        (CCNumber::RESONANCE, F::Resonance),
-        (CCNumber::RELEASE_TIME, F::ReleaseTime),
-        (CCNumber::ATTACK_TIME, F::AttackTime),
-        (CCNumber::BRIGHTNESS, F::Brightness),
-        (CCNumber::SUSTAIN, F::Sustain),
-        (CCNumber::PORTAMENTO_SWITCH, F::PortamentoSwitch),
-        (CCNumber::SOSTENUTO, F::Sostenuto),
-        (CCNumber::SOFT_PEDAL, F::SoftPedal),
-        (CCNumber::LEGATO, F::Legato),
-        (CCNumber::PORTAMENTO_CONTROL, F::PortamentoControl),
-        (CCNumber::VELOCITY_PREFIX, F::VelocityPrefix),
-        (CCNumber::ALL_SOUND_OFF, F::AllSoundOff),
-        (CCNumber::RESET_ALL, F::ResetAll),
-        (CCNumber::ALL_NOTES_OFF, F::AllNotesOff),
-        (CCNumber::REVERB_SEND, F::ReverbSend),
-        (CCNumber::CHORUS_SEND, F::ChorusSend),
-        (CCNumber::NRPN_LSB, F::NrpnSelect),
-        (CCNumber::NRPN_MSB, F::NrpnSelect),
-        (CCNumber::RPN_LSB, F::RpnSelect),
-        (CCNumber::RPN_MSB, F::RpnSelect),
+        (ControllerNumber::BANK_SELECT, F::BankSelect),
+        (ControllerNumber::MOD_WHEEL, F::ModWheel),
+        (ControllerNumber::BREATH, F::Breath),
+        (ControllerNumber::FOOT, F::Foot),
+        (ControllerNumber::PORTAMENTO_TIME, F::PortamentoTime),
+        (ControllerNumber::DATA_ENTRY, F::DataEntry),
+        (ControllerNumber::VOLUME, F::Volume),
+        (ControllerNumber::BALANCE, F::Balance),
+        (ControllerNumber::PAN, F::Pan),
+        (ControllerNumber::EXPRESSION, F::Expression),
+        (ControllerNumber::BANK_SELECT_LSB, F::BankSelect),
+        (ControllerNumber::DATA_ENTRY_LSB, F::DataEntry),
+        (ControllerNumber::RESONANCE, F::Resonance),
+        (ControllerNumber::RELEASE_TIME, F::ReleaseTime),
+        (ControllerNumber::ATTACK_TIME, F::AttackTime),
+        (ControllerNumber::BRIGHTNESS, F::Brightness),
+        (ControllerNumber::SUSTAIN, F::Sustain),
+        (ControllerNumber::PORTAMENTO_SWITCH, F::PortamentoSwitch),
+        (ControllerNumber::SOSTENUTO, F::Sostenuto),
+        (ControllerNumber::SOFT_PEDAL, F::SoftPedal),
+        (ControllerNumber::LEGATO, F::Legato),
+        (ControllerNumber::PORTAMENTO_CONTROL, F::PortamentoControl),
+        (ControllerNumber::VELOCITY_PREFIX, F::VelocityPrefix),
+        (ControllerNumber::ALL_SOUND_OFF, F::AllSoundOff),
+        (ControllerNumber::RESET_ALL, F::ResetAll),
+        (ControllerNumber::ALL_NOTES_OFF, F::AllNotesOff),
+        (ControllerNumber::REVERB_SEND, F::ReverbSend),
+        (ControllerNumber::CHORUS_SEND, F::ChorusSend),
+        (ControllerNumber::NRPN_LSB, F::NrpnSelect),
+        (ControllerNumber::NRPN_MSB, F::NrpnSelect),
+        (ControllerNumber::RPN_LSB, F::RpnSelect),
+        (ControllerNumber::RPN_MSB, F::RpnSelect),
     ] {
         assert_eq!(SuggestedCc::of(number).function(), function, "{number:?}");
     }
@@ -903,7 +903,7 @@ fn a_function_has_the_name_cc_number_gives_its_number() {
 #[test]
 fn the_part_of_a_fine_control_follows_cc_number_lsb() {
     for n in 0..32 {
-        let msb = CCNumber::of(n);
+        let msb = ControllerNumber::of(n);
         let lsb = msb.lsb().unwrap();
         assert_eq!(SuggestedCc::of(msb).part(), CcPart::Msb);
         assert_eq!(SuggestedCc::of(lsb).part(), CcPart::Lsb);

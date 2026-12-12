@@ -2,10 +2,11 @@
 //! of: time code, speeds, track bitmaps, user bits and names (RP-013 pp.8 to 12).
 
 use tutti_derive::WireEnum;
-use tutti_ump::{U4, U7, first_non_seven_bit};
+use tutti_ump::{U4, U7};
+use tutti_ump::sysex::{first_non_seven_bit};
 
 use super::MmcBytes;
-use tutti_units::{Ranged, TimecodeFrames};
+use tutti_units::{Unit, TimecodeFrames};
 
 use crate::smpte::MtcRate;
 use crate::universal::MtcTimeCode;
@@ -34,8 +35,8 @@ pub enum MmcSign {
 }
 
 /// A fraction of a frame in hundredths, `0` to `99` (RP-013 p.8).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Ranged)]
-#[ranged(error = NotMmcSubframes, what = "a subframe count (0 to 99)", valid = |raw| raw < 100)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Unit)]
+#[unit(range(what = "a subframe count (0 to 99)", valid = |raw| raw < 100))]
 pub struct MmcSubframes(u8);
 
 /// The hours, minutes, seconds and frames of a time code with the flags that
@@ -274,7 +275,7 @@ impl MmcPosition {
         Some(Self {
             label: MmcTimeLabel::new(MtcTimeCode::from_frame_count(count, rate)),
             // `hundredths` is a whole number in 0..=99 (a NaN reads 0).
-            subframes: MmcSubframes::new(hundredths as u8).unwrap_or(MmcSubframes::of(0)),
+            subframes: MmcSubframes::new(hundredths as u8).unwrap_or(MmcSubframes::new(0).unwrap()),
         })
     }
 }
@@ -347,13 +348,13 @@ impl MmcShortTimeCode {
 }
 
 /// The shift left count of a speed, `0` to `7`: three bits (RP-013 p.11).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Ranged)]
-#[ranged(error = NotMmcShift, bits = 3)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Unit)]
+#[unit(range(bits = 3))]
 pub struct MmcShift(u8);
 
 /// The mantissa of a speed: 17 bits, `0` to `0x1_FFFF` (RP-013 p.11).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Ranged)]
-#[ranged(error = NotMmcMantissa, bits = 17)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Unit)]
+#[unit(range(bits = 17))]
 pub struct MmcMantissa(u32);
 
 /// A speed and direction in the standard three bytes (RP-013 p.11): a 17 bit
@@ -370,8 +371,8 @@ impl MmcSpeed {
     /// Forward play speed: one times, shift 0.
     pub const PLAY: Self = Self {
         direction: MmcDirection::Forward,
-        shift: MmcShift::of(0),
-        mantissa: MmcMantissa::of(1 << 14),
+        shift: MmcShift::new(0).unwrap(),
+        mantissa: MmcMantissa::new(1 << 14).unwrap(),
     };
 
     /// The speed of `mantissa` at `shift` in `direction`.
@@ -430,8 +431,8 @@ impl MmcSpeed {
 }
 
 /// A count of step lengths, `0` to `63`: six bits (RP-013 p.30).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Ranged)]
-#[ranged(error = NotMmcStepCount, bits = 6)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Unit)]
+#[unit(range(bits = 6))]
 pub struct MmcStepCount(u8);
 
 /// A signed count of step lengths for STEP (RP-013 p.30).
@@ -477,12 +478,11 @@ impl MmcStep {
 
 /// An audio track of the track bitmap, counted from 1: `1` to `317`
 /// (RP-013 p.11).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Ranged)]
-#[ranged(
-    error = NotMmcAudioTrack,
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Unit)]
+#[unit(range(
     what = "an audio track (1 to 317)",
     valid = |raw| raw >= 1 && raw <= 317
-)]
+))]
 pub struct MmcAudioTrack(u16);
 
 /// One track of the standard track bitmap (RP-013 p.11).
@@ -666,14 +666,12 @@ impl MmcName {
 
 /// A procedure or event name: `00` to `7E` (`7F` is reserved,
 /// RP-013 pp.34 to 38).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Ranged)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(try_from = "u8", into = "u8"))]
-#[ranged(
-    error = NotMmcSlot,
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Unit)]
+#[cfg_attr(feature = "serde", unit(Serde))]
+#[unit(range(
     what = "a procedure or event name (00 to 7E, 7F is reserved)",
     valid = |raw| raw <= 0x7E
-)]
+))]
 pub struct MmcSlot(u8);
 
 /// One slot or all of them: `7F` selects every procedure, event or group.

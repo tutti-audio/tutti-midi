@@ -1,5 +1,5 @@
 //! The Universal System Exclusive grammar: the payload bytes of a checked
-//! [`SysexMessage`](tutti_ump::SysexMessage) into a [`Universal`], built from
+//! [`Sysex7Message`](tutti_ump::sysex::Sysex7Message) into a [`Universal`], built from
 //! `winnow` combinators.
 //!
 //! ```text
@@ -26,7 +26,7 @@
 //! ```
 //!
 //! Every parser is `fn(&mut &[u8]) -> Res<T>`. A data byte is 7-bit before it
-//! gets here (`SysexMessage` checked it), and a field is read as the unit type
+//! gets here (`Sysex7Message` checked it), and a field is read as the unit type
 //! that holds it, so no rule masks or shifts a byte. A message that matches no
 //! rule is not an error to the caller: [`parse`] returns `None`, and
 //! [`read()`](fn@super::read) says whether it was Universal at all.
@@ -36,10 +36,10 @@ use winnow::combinator::{alt, eof, fail, preceded, seq};
 use winnow::error::ContextError;
 use winnow::token::{any, literal};
 
-use tutti_ump::{
-    DeviceIdentity, ManufacturerId, NoteNumber, SoftwareRevision, U7, U14, UNIVERSAL_NON_REAL_TIME,
-    UNIVERSAL_REAL_TIME,
-};
+use tutti_ump::{ManufacturerId, NoteNumber, U7, U14};
+
+use tutti_ump::stream::{DeviceIdentity, SoftwareRevision};
+use tutti_midi_protocol::{UNIVERSAL_NON_REAL_TIME, UNIVERSAL_REAL_TIME};
 
 use super::{
     Addressed, BadChecksum, GeneralMidiMode, MtcFullMessage, Recipient, Universal, UniversalRead,

@@ -1,7 +1,7 @@
 //! The Client role: it invites a Host and answers what the Host replies.
 
 use std::net::SocketAddr;
-use tutti_platform::Instant;
+use web_time::Instant;
 
 use super::{Core, Phase, Repeat, Role, Session};
 use crate::{

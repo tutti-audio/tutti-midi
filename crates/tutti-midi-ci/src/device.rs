@@ -86,9 +86,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 use std::vec::Vec;
-use tutti_platform::Instant;
+use web_time::Instant;
 
-use tutti_ump::{DeviceIdentity, MpeZoneSet};
+use tutti_ump::stream::{DeviceIdentity};
+use tutti_midi_protocol::{MpeZoneSet};
 
 use super::{
     CI_VERSION, CiCategories, CiDeviceId, CiHeader, CiMessage, Decoded, Destination, DeviceBody,
@@ -97,9 +98,9 @@ use super::{
 };
 use crate::action::CiAction;
 use crate::profile_responder::ProfileResponder;
-use tutti_ump::FunctionBlockId;
+use tutti_ump::stream::FunctionBlockId;
 
-use tutti_ump::ProductInstanceId;
+use tutti_ump::stream::ProductInstanceId;
 
 /// How long a Discovery waits for its replies: at least 3 seconds (§5.5.5).
 pub const DISCOVERY_WINDOW: Duration = Duration::from_secs(3);

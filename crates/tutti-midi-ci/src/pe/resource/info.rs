@@ -1,6 +1,8 @@
 //! DeviceInfo and JSONSchema (M2-105 §3, §5).
 
-use tutti_ump::{DeviceIdentity, ManufacturerId, SoftwareRevision, U7};
+use tutti_ump::{ManufacturerId, U7};
+
+use tutti_ump::stream::{DeviceIdentity, SoftwareRevision};
 
 use super::super::tree::{PeJson, PeObject};
 use super::fields::{

@@ -64,7 +64,7 @@ const TABLE_6: [(u8, u32, u32, u32); 9] = [
 #[test]
 fn each_setting_matches_its_row_of_table_6() {
     for (setting, first, last, discrete) in TABLE_6 {
-        let s = DrawbarSetting::of(setting);
+        let s = DrawbarSetting::new(setting).unwrap();
         assert_eq!(
             s.range(),
             ControlValue::new(first)..=ControlValue::new(last),
@@ -100,7 +100,7 @@ fn a_drawbar_setting_is_0_to_8() {
         invalid: &[9, 255],
         new: DrawbarSetting::new,
         get: DrawbarSetting::get,
-        of: Some(DrawbarSetting::of),
+        of: Some(|raw| DrawbarSetting::new(raw).unwrap()),
     });
 }
 
@@ -267,7 +267,7 @@ fn the_details_reply_carries_the_one_byte_bitmap_of_table_5() {
     };
     let reply = CiMessage::ProfileDetailsReply {
         header: header_on(channel(0)),
-        to: Muid::of(DST),
+        to: Muid::new(DST).unwrap(),
         profile: OrganLevel::Extended.profile(),
         target: OrganFeatures::INQUIRY_TARGET,
         data: SevenBitData::<U14>::try_from(features.to_data().to_vec()).unwrap(),

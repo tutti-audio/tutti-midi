@@ -12,7 +12,8 @@ use std::task::{Context, Poll};
 use futures_core::Stream;
 
 use mdns_sd::{ResolvedService, ServiceDaemon, ServiceEvent, ServiceInfo};
-use tutti_ump::{InstanceIdError, NameError};
+use tutti_ump::{BoundedTextError};
+use tutti_ump::stream::{InstanceIdError};
 
 use crate::EndpointIdentity;
 
@@ -52,7 +53,7 @@ pub enum DiscoveryError {
     },
     /// The Endpoint Name in the TXT record is not a valid name.
     #[error("the UMPEndpointName is invalid")]
-    EndpointName(#[source] NameError),
+    EndpointName(#[source] BoundedTextError),
     /// The Product Instance Id in the TXT record is not a valid Id.
     #[error("the ProductInstanceId is invalid")]
     InstanceId(#[source] InstanceIdError),
@@ -82,7 +83,7 @@ pub fn txt_properties(identity: &EndpointIdentity) -> [(&'static str, String); 2
 /// A DNS-SD service instance name: one DNS label of 1 to 63 octets of UTF-8
 /// (RFC 6763 section 4.1.1, RFC 1035 section 2.3.4).
 ///
-/// It has the workspace's range-checked shape written by hand: `#[derive(Ranged)]`
+/// It has the workspace's range-checked shape written by hand: `#[derive(Unit)]`
 /// and its contract test take a `Copy` raw, and a `String` is not one.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct InstanceName(String);

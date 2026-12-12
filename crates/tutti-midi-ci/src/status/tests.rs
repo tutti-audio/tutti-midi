@@ -28,7 +28,7 @@ fn nak_of(bytes: &[u8]) -> StatusMessage<NakStatus> {
 fn nak_round_trips() {
     let msg = CiMessage::Nak {
         header: header(),
-        to: Muid::of(DST),
+        to: Muid::new(DST).unwrap(),
         nak: StatusMessage::new(U7::of(SUB_ID2_DISCOVERY), NakStatus::VersionNotSupported),
     };
     assert_eq!(CiMessage::decode(&msg.encode()), Decoded::Message(msg));
@@ -40,13 +40,13 @@ fn nak_carries_its_version_2_details_and_text() {
     // length, then that many text bytes. All of it must survive.
     let nak = StatusMessage::new(
         U7::of(SUB_ID2_DISCOVERY),
-        NakStatus::Busy(TimeoutWait::of(9)),
+        NakStatus::Busy(TimeoutWait::new(9).unwrap()),
     )
     .details([1, 2, 3, 4, 5].map(U7::of))
     .message(text("body one byte short"));
     let msg = CiMessage::Nak {
         header: header(),
-        to: Muid::of(DST),
+        to: Muid::new(DST).unwrap(),
         nak: nak.clone(),
     };
     assert_eq!(nak_of(&msg.encode()), nak);
@@ -98,7 +98,7 @@ fn the_statuses_are_the_tables_codes_and_data() {
         (NakStatus::Retry, 0x40, 0x00),
         (NakStatus::Malformed, 0x41, 0x00),
         (NakStatus::Timeout, 0x42, 0x00),
-        (NakStatus::Busy(TimeoutWait::of(127)), 0x43, 127),
+        (NakStatus::Busy(TimeoutWait::new(127).unwrap()), 0x43, 127),
     ];
     for (status, code, data) in nak {
         assert_eq!((status.code().get(), status.data().get()), (code, data));
@@ -106,7 +106,7 @@ fn the_statuses_are_the_tables_codes_and_data() {
     }
     let ack = [
         (AckStatus::Ack, 0x00, 0x00),
-        (AckStatus::TimeoutWait(TimeoutWait::of(25)), 0x10, 25),
+        (AckStatus::TimeoutWait(TimeoutWait::new(25).unwrap()), 0x10, 25),
         (AckStatus::FlowControlNextChunks, 0x11, 0x00),
     ];
     for (status, code, data) in ack {
@@ -146,12 +146,12 @@ fn a_terminate_nak_with_other_data_is_not_a_terminate() {
 // §5.10, Table 13: sub-ID#2 0x7D, then the body NAK has.
 #[test]
 fn an_ack_round_trips_with_its_sub_id_and_body() {
-    let ack = StatusMessage::new(U7::of(0x34), AckStatus::TimeoutWait(TimeoutWait::of(25))) // 2.5 s
+    let ack = StatusMessage::new(U7::of(0x34), AckStatus::TimeoutWait(TimeoutWait::new(25).unwrap())) // 2.5 s
         .details([7, 0, 3, 0, 0].map(U7::of))
         .message(text("Accepted Beat"));
     let msg = CiMessage::Ack {
         header: header(),
-        to: Muid::of(DST),
+        to: Muid::new(DST).unwrap(),
         ack: ack.clone(),
     };
     let bytes = msg.encode();
@@ -261,7 +261,7 @@ fn a_text_round_trips_through_a_nak() {
         let nak = StatusMessage::new(U7::of(1), NakStatus::Nak).message(text(s));
         let msg = CiMessage::Nak {
             header: header(),
-            to: Muid::of(DST),
+            to: Muid::new(DST).unwrap(),
             nak,
         };
         assert_eq!(nak_of(&msg.encode()).message.as_str(), s);
@@ -271,7 +271,7 @@ fn a_text_round_trips_through_a_nak() {
 #[test]
 fn an_ack_body_is_table_13_and_both_kinds_display_their_status() {
     // Sub-ID#2, status code, status data, 5 details, 14-bit length LSB first, text.
-    let ack = StatusMessage::new(U7::of(0x34), AckStatus::TimeoutWait(TimeoutWait::of(25)))
+    let ack = StatusMessage::new(U7::of(0x34), AckStatus::TimeoutWait(TimeoutWait::new(25).unwrap()))
         .details([1, 2, 3, 4, 5].map(U7::of))
         .message(text("hi"));
     let mut body = Vec::new();

@@ -7,7 +7,10 @@
 //! grammar of the reader. The payload is held inline, so writing one allocates
 //! nothing.
 
-use tutti_ump::{DeviceIdentity, U7, U14, UNIVERSAL_NON_REAL_TIME, UNIVERSAL_REAL_TIME};
+use tutti_ump::{U7, U14};
+
+use tutti_ump::stream::{DeviceIdentity};
+use tutti_midi_protocol::{UNIVERSAL_NON_REAL_TIME, UNIVERSAL_REAL_TIME};
 
 use super::{Addressed, GeneralMidiMode, Universal};
 use crate::tuning::{
@@ -29,7 +32,7 @@ pub struct UniversalPayload {
 
 impl UniversalPayload {
     /// The bytes, each seven-bit by type:
-    /// [`Sysex7Packets::part`](tutti_ump::Sysex7Packets::part) packs them as they are.
+    /// [`Sysex7Packets::part`](tutti_ump::sysex::Sysex7Packets::part) packs them as they are.
     #[must_use]
     pub fn as_bytes(&self) -> &[U7] {
         &self.buf[..self.len]
@@ -243,7 +246,7 @@ const fn class(timing: Timing) -> u8 {
 impl Addressed {
     /// The payload of the message (the bytes between `F0` and `F7`), the
     /// inverse of [`read()`](fn@super::read). It goes out as SysEx7 through
-    /// [`Sysex7Packets::part`](tutti_ump::Sysex7Packets::part) (`SysexPart::Only`).
+    /// [`Sysex7Packets::part`](tutti_ump::sysex::Sysex7Packets::part) (`Sysex7Part::Only`).
     pub fn payload(&self) -> UniversalPayload {
         let mut out = UniversalPayload::new();
         let device = self.to.device_byte();
@@ -323,8 +326,9 @@ mod tests {
     use super::*;
     use crate::UniversalRead;
     use crate::{MmcCommands, MtcFullMessage, MtcRate, Recipient, SysexDeviceId, read};
-    use tutti_music::{TimecodeHours, TimecodeMinutes, TimecodeSeconds};
-    use tutti_ump::{ManufacturerId, SoftwareRevision, SysexMessage};
+    use tutti_ump::{ManufacturerId};
+    use tutti_ump::stream::{SoftwareRevision};
+    use tutti_ump::sysex::{Sysex7Message};
 
     /// A distinct index for each variant: the match is exhaustive here, so a
     /// variant added to `Universal` fails to compile until it has a sample.
@@ -381,12 +385,12 @@ mod tests {
         let mut seen = [false; 10];
         for message in samples {
             seen[index(&message)] = true;
-            for to in [Recipient::AllCall, Recipient::Device(SysexDeviceId::of(5))] {
+            for to in [Recipient::AllCall, Recipient::Device(SysexDeviceId::new(5).unwrap())] {
                 let payload = Addressed { to, message }.payload();
                 let mut framed = alloc::vec![0xF0];
                 framed.extend(payload.as_bytes().iter().map(|b| b.get()));
                 framed.push(0xF7);
-                let read = read(SysexMessage::try_from(&framed[..]).unwrap());
+                let read = read(Sysex7Message::try_from(&framed[..]).unwrap());
                 assert_eq!(read, UniversalRead::Universal(Addressed { to, message }));
             }
         }

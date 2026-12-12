@@ -10,8 +10,8 @@
 //! nothing; an application binds it. [`DrumNoteMapLevel::enabled_on`] says
 //! whether a peer has the Profile enabled on a channel.
 
-use tutti_ump::{CCNumber, MidiChannel, RegisteredPerNoteController, U7};
-use tutti_units::{Pan, Ranged};
+use tutti_ump::{ControllerNumber, MidiChannel, RegisteredPerNoteController, U7};
+use tutti_units::{Pan, Unit};
 
 use super::{CiDeviceId, InquiryTarget, ProfileId, ProfileState, ProfileTable, StandardProfile};
 
@@ -68,12 +68,11 @@ impl DrumNoteMapLevel {
 /// A Mutually Exclusive Set (M2-125 §4.1), numbered `1..=7` as Table 5
 /// numbers them: when any sound of a set starts, the other sounds of the
 /// same set are muted.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Ranged)]
-#[ranged(
-    error = NotAMutuallyExclusiveSet,
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Unit)]
+#[unit(range(
     what = "a Mutually Exclusive Set (1 to 7)",
     valid = |raw| raw >= 1 && raw <= 7
-)]
+))]
 pub struct MutuallyExclusiveSet(u8);
 
 impl MutuallyExclusiveSet {
@@ -234,7 +233,7 @@ impl DrumInstrument {
     #[must_use]
     pub const fn bitmap_position(self) -> BitmapPosition {
         // The index is at most 61, inside the position's range.
-        BitmapPosition::of(self.index() as u8)
+        BitmapPosition::new(self.index() as u8).unwrap()
     }
 }
 
@@ -242,8 +241,8 @@ impl DrumInstrument {
 /// the bit's index counted from `D0` of data byte 2, seven bits to a byte, so
 /// `0..=62` (data bytes 2 to 10). The data byte, counted from 1, and the bit
 /// in it, `D0` to `D6`, are [`byte`](Self::byte) and [`bit`](Self::bit).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Ranged)]
-#[ranged(error = NotABitmapPosition, what = "a bit index within 0..=62", valid = |raw| raw <= 62)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Unit)]
+#[unit(range(what = "a bit index within 0..=62", valid = |raw| raw <= 62))]
 pub struct BitmapPosition(u8);
 
 impl BitmapPosition {
@@ -331,10 +330,10 @@ impl DrumControl {
     /// The Control Change that sets it for the whole Channel, for the two the
     /// Profile defines per Channel (§5.1, §5.2).
     #[must_use]
-    pub const fn channel_cc(self) -> Option<CCNumber> {
+    pub const fn channel_cc(self) -> Option<ControllerNumber> {
         match self {
-            Self::Volume => Some(CCNumber::of(7)),
-            Self::ReverbSend => Some(CCNumber::of(91)),
+            Self::Volume => Some(ControllerNumber::of(7)),
+            Self::ReverbSend => Some(ControllerNumber::of(91)),
             _ => None,
         }
     }

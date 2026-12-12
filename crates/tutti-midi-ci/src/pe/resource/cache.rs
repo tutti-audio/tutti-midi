@@ -1,7 +1,7 @@
 //! The Property Data a Get got, kept for the `cacheTime` of its reply
 //! (M2-103 §7.4.3). Every method takes the `now` it is asked at.
 
-use tutti_platform::Instant;
+use web_time::Instant;
 
 use super::super::header::{PeCacheTime, PePage};
 use super::data::PeData;

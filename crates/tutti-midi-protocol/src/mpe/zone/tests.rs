@@ -1,11 +1,12 @@
 use super::*;
 use crate::{ControllerSupport, PitchBendSupport};
-use tutti_ump::{MpeChannels, NoteNumber, NoteVelocity, U7, Voice2};
+use tutti_ump::{NoteNumber, NoteVelocity, U7, Voice2};
+use tutti_midi_protocol::{MpeChannels};
 
 /// The MPE Configuration Message of `zone` in the first Group.
 fn mcm_of(zone: Mpe11Zone) -> Ump {
     let zones = Some(Mpe11Zones::single(zone));
-    Mpe11Zones::configuration(None, zones, MidiGroup::FIRST)
+    Mpe11Zones::configuration(None, zones, MidiGroup::MIN)
         .next()
         .unwrap()
 }
@@ -32,13 +33,13 @@ fn ranged(
     master: PitchBendSensitivity,
     member: PitchBendSensitivity,
 ) -> Mpe11Zone {
-    Mpe11Zone::new(z, MemberCount::of(n), master, member)
+    Mpe11Zone::new(z, MemberCount::new(n).unwrap(), master, member)
 }
 
 fn registered(channel: MidiChannel, rpn: Rpn, value: u32) -> Ump {
     Message::Midi2(
         Address {
-            group: MidiGroup::FIRST,
+            group: MidiGroup::MIN,
             channel,
         },
         Voice2::Registered {
@@ -64,12 +65,12 @@ fn a_zone_has_one_to_fifteen_members() {
         }
     }
     assert_eq!(
-        Mpe11Zone::lower(MemberCount::of(7), MASTER, MEMBER),
-        Mpe11Zone::new(MpeZone::Lower, MemberCount::of(7), MASTER, MEMBER)
+        Mpe11Zone::lower(MemberCount::new(7).unwrap(), MASTER, MEMBER),
+        Mpe11Zone::new(MpeZone::Lower, MemberCount::new(7).unwrap(), MASTER, MEMBER)
     );
     assert_eq!(
-        Mpe11Zone::upper(MemberCount::of(7), MASTER, MEMBER),
-        Mpe11Zone::new(MpeZone::Upper, MemberCount::of(7), MASTER, MEMBER)
+        Mpe11Zone::upper(MemberCount::new(7).unwrap(), MASTER, MEMBER),
+        Mpe11Zone::new(MpeZone::Upper, MemberCount::new(7).unwrap(), MASTER, MEMBER)
     );
 }
 
@@ -193,7 +194,7 @@ fn zones_default_to_rp053_ranges_per_role() {
 fn from_mcm_rejects_non_mcm() {
     let note: Ump = Message::Midi2(
         Address {
-            group: MidiGroup::FIRST,
+            group: MidiGroup::MIN,
             channel: ch(0),
         },
         Voice2::NoteOn {
@@ -210,11 +211,11 @@ fn from_mcm_rejects_non_mcm() {
     // A MIDI 1.0 Control Change on the MCM's channel is not one either.
     let cc: Ump = Message::Midi1(
         Address {
-            group: MidiGroup::FIRST,
+            group: MidiGroup::MIN,
             channel: ch(0),
         },
         tutti_ump::Voice1::ControlChange {
-            controller: tutti_ump::CCNumber::RPN_LSB,
+            controller: tutti_ump::ControllerNumber::RPN_LSB,
             value: U7::of(6),
         },
     )
@@ -250,7 +251,7 @@ fn an_mcm_ignores_the_low_25_bits_of_its_data() {
             Mpe11Zone::from_mcm(&mcm),
             Some(Mcm::Configure {
                 zone: MpeZone::Lower,
-                members: MemberCount::of(7)
+                members: MemberCount::new(7).unwrap()
             })
         );
         let upper = registered(ch(15), Rpn::MPE_CONFIGURATION, 4 << 25 | below);
@@ -258,7 +259,7 @@ fn an_mcm_ignores_the_low_25_bits_of_its_data() {
             Mpe11Zone::from_mcm(&upper),
             Some(Mcm::Configure {
                 zone: MpeZone::Upper,
-                members: MemberCount::of(4)
+                members: MemberCount::new(4).unwrap()
             })
         );
     }
@@ -272,7 +273,7 @@ fn an_mcm_round_trips_and_zero_disables() {
                 Mpe11Zone::from_mcm(&mcm_of(zone(z, n))),
                 Some(Mcm::Configure {
                     zone: z,
-                    members: MemberCount::of(n)
+                    members: MemberCount::new(n).unwrap()
                 })
             );
         }

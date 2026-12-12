@@ -1,5 +1,6 @@
 use tutti_fixtures::{RangeContract, check_range_contract};
-use tutti_ump::{GroupSpan, MidiChannel};
+use tutti_ump::{MidiChannel};
+use tutti_ump::stream::{GroupSpan};
 
 use super::super::testing::{channel, profile_table};
 use super::super::*;
@@ -55,10 +56,10 @@ fn a_channel_count_is_a_multiple_of_16_up_to_256() {
         invalid: &[0, 1, 15, 17, 24, 255, 257, 272],
         new: Gm2ChannelCount::new,
         get: Gm2ChannelCount::get,
-        of: Some(Gm2ChannelCount::of),
+        of: Some(|raw| Gm2ChannelCount::new(raw).unwrap()),
     });
-    assert_eq!(Gm2ChannelCount::of(48).groups(), GroupSpan::of(3));
-    assert_eq!(Gm2ChannelCount::of(256).groups(), GroupSpan::of(16));
+    assert_eq!(Gm2ChannelCount::new(48).unwrap().groups(), GroupSpan::of(3));
+    assert_eq!(Gm2ChannelCount::new(256).unwrap().groups(), GroupSpan::of(16));
 }
 
 #[test]

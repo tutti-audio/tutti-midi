@@ -5,18 +5,15 @@
 
 use tutti_fixtures::midi;
 use tutti_midi_protocol::midi1;
-use tutti_ump::{
-    Address, Attribute, Bank, CCNumber, DeltaTicks, ExtremeValues, JrTicks, ManufacturerId,
-    MdsChunkUmps, MdsIdentity, Message, MidiChannel, MidiGroup, MixedDataSet, NoMidi1Form,
-    NoteNumber, NoteVelocity, PerNoteManagement, Pitch, RegisteredPerNoteController, Sysex7Packet,
-    Sysex8StreamIds, SysexStatus, System, TicksPerQuarterNote, U4, U7, U14, Utility, Voice1,
-    Voice2,
-};
+use tutti_ump::{Address, Attribute, Bank, ControllerNumber, DeltaClockstamp, JrTicks, ManufacturerId, Message, MidiChannel, MidiGroup, NoteNumber, NoteVelocity, PerNoteManagement, Pitch, RegisteredPerNoteController, Form, System, TicksPerQuarterNote, U4, U7, U14, Utility, Voice1, Voice2};
+use tutti_ump::midi1::{ExtremeValues, NoMidi1FormError};
+use tutti_ump::sysex::{Sysex7Packet, Sysex8StreamIds};
+use tutti_ump::mds::{MixedDataChunkUmps, MixedDataIdentity, MixedDataSet};
 use tutti_ump::{BendValue, ControlValue};
 
 fn address(channel: u8) -> Address {
     Address {
-        group: MidiGroup::FIRST,
+        group: MidiGroup::MIN,
         channel: MidiChannel::of(channel),
     }
 }
@@ -138,7 +135,7 @@ fn a_bank_is_three_messages() {
 fn the_other_messages_are_their_bytes() {
     let channel = MidiChannel::of(1);
     let cc = Voice1::ControlChange {
-        controller: CCNumber::of(7),
+        controller: ControllerNumber::of(7),
         value: U7::of(100),
     };
     assert_eq!(
@@ -147,7 +144,7 @@ fn the_other_messages_are_their_bytes() {
     );
     assert_eq!(
         bytes(Message::System(
-            MidiGroup::FIRST,
+            MidiGroup::MIN,
             System::SongPosition(U14::of(0x101))
         )),
         [[0xF2, 0x01, 0x02]]
@@ -156,7 +153,7 @@ fn the_other_messages_are_their_bytes() {
         bytes(Message::Midi2(
             address(1),
             Voice2::ControlChange {
-                controller: CCNumber::of(7),
+                controller: ControllerNumber::of(7),
                 value: ControlValue::new(0x8000_0000)
             }
         )),
@@ -217,8 +214,8 @@ fn messages_without_a_midi1_form_send_nothing() {
             "{voice:?}"
         );
     }
-    let packet = Sysex7Packet::new(SysexStatus::Complete, &[1, 2]).unwrap();
-    assert!(bytes(Message::Sysex7(MidiGroup::FIRST, packet)).is_empty());
+    let packet = Sysex7Packet::new(Form::Complete, &[1, 2]).unwrap();
+    assert!(bytes(Message::Sysex7(MidiGroup::MIN, packet)).is_empty());
 }
 
 /// Translating a MIDI 1.0 voice message to MIDI 2.0 and back returns it, for
@@ -234,7 +231,7 @@ fn to_midi1_returns_what_to_midi2_was_given() {
                 Voice1::NoteOff { note, velocity: v },
                 Voice1::PolyPressure { note, pressure: v },
                 Voice1::ControlChange {
-                    controller: CCNumber::of(d1),
+                    controller: ControllerNumber::of(d1),
                     value: v,
                 },
                 Voice1::ProgramChange(U7::of(d1)),
@@ -277,7 +274,7 @@ fn a_refusal_names_why_there_is_no_midi1_message() {
             note,
             value: BendValue::new(0)
         }),
-        Err(NoMidi1Form::PerNote)
+        Err(NoMidi1FormError::PerNote)
     );
     assert_eq!(
         ExtremeValues::Scaled.translate(Voice2::Registered {
@@ -285,14 +282,14 @@ fn a_refusal_names_why_there_is_no_midi1_message() {
             index: U7::of(0),
             value: ControlValue::new(0)
         }),
-        Err(NoMidi1Form::Parameter)
+        Err(NoMidi1FormError::Parameter)
     );
     assert_eq!(
         ExtremeValues::Scaled.translate(Voice2::PerNoteManagement {
             note,
             management: PerNoteManagement::Detach
         }),
-        Err(NoMidi1Form::PerNoteManagement)
+        Err(NoMidi1FormError::PerNoteManagement)
     );
 }
 
@@ -302,7 +299,7 @@ fn a_refusal_names_why_there_is_no_midi1_message() {
 /// it came.
 #[test]
 fn to_midi1_keeps_the_address() {
-    let to = Address::new(MidiGroup::of(2), MidiChannel::of(5));
+    let to = Address { group: MidiGroup::of(2), channel: MidiChannel::of(5) };
     let note = NoteNumber::of(60);
     let on2 = Message::Midi2(to, Voice2::note_on(note, NoteVelocity::from(U7::of(100))));
     assert_eq!(
@@ -326,7 +323,7 @@ fn to_midi1_refuses_what_try_from_refuses() {
             value: BendValue::CENTER,
         },
     );
-    assert_eq!(bend.to_midi1(), Err(NoMidi1Form::PerNote));
+    assert_eq!(bend.to_midi1(), Err(NoMidi1FormError::PerNote));
 }
 
 /// **SysEx 8, Mixed Data Set and Utility messages have no MIDI 1.0 bytes.**
@@ -337,7 +334,7 @@ fn to_midi1_refuses_what_try_from_refuses() {
 /// Spec: m2-104/d.2.9#1
 #[test]
 fn sysex8_mixed_data_and_utility_have_no_midi1_bytes() {
-    let g = MidiGroup::FIRST;
+    let g = MidiGroup::MIN;
     let ids = Sysex8StreamIds::undiscovered();
     let sysex8: Vec<_> = ids.open().unwrap().packets(g, &[0x80; 30]).collect();
     assert!(sysex8.len() > 1, "a message of several packets");
@@ -345,7 +342,7 @@ fn sysex8_mixed_data_and_utility_have_no_midi1_bytes() {
     let set = MixedDataSet {
         group: g,
         mds_id: U4::of(1),
-        identity: MdsIdentity {
+        identity: MixedDataIdentity {
             manufacturer: ManufacturerId::NON_COMMERCIAL,
             device: 0xFFFF,
             sub_id_1: 1,
@@ -353,14 +350,14 @@ fn sysex8_mixed_data_and_utility_have_no_midi1_bytes() {
         },
         data: &data,
     };
-    let mixed: Vec<_> = set.packets(MdsChunkUmps::of(1)).unwrap().collect();
+    let mixed: Vec<_> = set.packets(MixedDataChunkUmps::of(1)).unwrap().collect();
     assert!(mixed.len() > 2, "a set of several chunks");
     let utility = [
         Utility::Noop,
         Utility::JrClock(JrTicks::new(0x1234)),
         Utility::JrTimestamp(JrTicks::new(0x0100)),
         Utility::TicksPerQuarterNote(TicksPerQuarterNote::of(96)),
-        Utility::DeltaClockstamp(DeltaTicks::masked(5)),
+        Utility::DeltaClockstamp(DeltaClockstamp::masked(5)),
     ]
     .map(|u| tutti_ump::Ump::from(Message::Utility(u)));
     for packet in sysex8.into_iter().chain(mixed).chain(utility) {

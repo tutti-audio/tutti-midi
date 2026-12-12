@@ -1,8 +1,9 @@
+use tutti_units::OutOfRange;
 use super::testing::{SRC, decoded, header, unread};
 use super::*;
-use tutti_ump::DeviceIdentity;
+use tutti_ump::stream::DeviceIdentity;
 use tutti_ump::ManufacturerId;
-use tutti_ump::SoftwareRevision;
+use tutti_ump::stream::SoftwareRevision;
 
 /// Spec: m2-101/3.3#1
 #[test]
@@ -12,23 +13,23 @@ fn muid_refuses_the_reserved_range_and_the_broadcast_value() {
     // The reserved range, both ends, and the broadcast value (§3.3).
     for raw in [0x0FFF_FF00, 0x0FFF_FF01, 0x0FFF_FFFE, Muid::BROADCAST_RAW] {
         assert_eq!(Muid::new(raw), None, "{raw:#x}");
-        assert_eq!(Muid::try_from(raw), Err(NotAMuid(raw)));
+        assert_eq!(Muid::try_from(raw), Err(OutOfRange::<Muid>(raw)));
     }
     // Past 28 bits.
     assert_eq!(Muid::new(0x1000_0000), None);
     assert_eq!(Muid::new(u32::MAX), None);
-    assert_eq!(u32::from(Muid::of(0x0123_4567)), 0x0123_4567);
+    assert_eq!(u32::from(Muid::new(0x0123_4567).unwrap()), 0x0123_4567);
     assert_eq!(Muid::try_from(7), Ok(Muid(7)));
 }
 
 #[test]
 fn muid_round_trips_through_wire_bytes() {
     for raw in [0u32, 1, 0x0123_4567, 0x0FFF_FEFF] {
-        let m = Muid::of(raw);
+        let m = Muid::new(raw).unwrap();
         assert_eq!(Muid::from_bytes(m.to_bytes()), Some(m));
     }
     // Least significant seven bits first.
-    assert_eq!(Muid::of(0x0123_4567).to_bytes(), [0x67, 0x0A, 0x0D, 0x09]);
+    assert_eq!(Muid::new(0x0123_4567).unwrap().to_bytes(), [0x67, 0x0A, 0x0D, 0x09]);
     // A byte with its top bit set, and the reserved range, are not a MUID.
     assert_eq!(Muid::from_bytes([0x80, 0, 0, 0]), None);
     assert_eq!(Muid::from_bytes([0x7F, 0x7F, 0x7F, 0x7F]), None);
@@ -44,7 +45,7 @@ fn sample_body() -> DeviceBody {
             revision: SoftwareRevision::from([1, 2, 3, 4].map(U7::of)),
         },
         CiCategories::PROFILE_CONFIGURATION,
-        MaxSysexSize::of(512),
+        MaxSysexSize::new(512).unwrap(),
     )
 }
 
@@ -60,7 +61,7 @@ fn sample_reply() -> ReplyData {
 fn invalidate() -> Vec<u8> {
     CiMessage::InvalidateMuid {
         header: header(),
-        target: Muid::of(5),
+        target: Muid::new(5).unwrap(),
     }
     .encode()
 }
@@ -69,7 +70,7 @@ fn invalidate() -> Vec<u8> {
 fn invalidate_muid_round_trips() {
     let msg = CiMessage::InvalidateMuid {
         header: header(),
-        target: Muid::of(0x0ABC_DEF0 & 0x0FFF_FFFF),
+        target: Muid::new(0x0ABC_DEF0 & 0x0FFF_FFFF).unwrap(),
     };
     let bytes = msg.encode();
     assert_eq!(
@@ -85,13 +86,13 @@ fn invalidate_muid_round_trips() {
 fn a_reply_keeps_the_device_it_goes_to() {
     let msg = CiMessage::Nak {
         header: header(),
-        to: Muid::of(0x0042_4242),
+        to: Muid::new(0x0042_4242).unwrap(),
         nak: StatusMessage::new(U7::of(0x20), NakStatus::MessageNotSupported),
     };
     let bytes = msg.encode();
-    assert_eq!(&bytes[9..13], Muid::of(0x0042_4242).to_bytes());
+    assert_eq!(&bytes[9..13], Muid::new(0x0042_4242).unwrap().to_bytes());
     assert_eq!(decoded(&bytes), msg);
-    assert_eq!(msg.destination(), Destination::Muid(Muid::of(0x0042_4242)));
+    assert_eq!(msg.destination(), Destination::Muid(Muid::new(0x0042_4242).unwrap()));
 }
 
 #[test]
@@ -121,23 +122,23 @@ fn a_message_that_is_not_read_keeps_its_header() {
             device_id: 0x03,
             sub_id2: 0x3E,
             version: 0x01,
-            source: Some(Muid::of(SRC)),
+            source: Some(Muid::new(SRC).unwrap()),
             destination: Some(Destination::Broadcast),
             reason: UnreadReason::UnsupportedMessage,
         }
     );
     // The NAK is addressed to the sender, from `own`, on the same Device ID,
     // naming the message, with the message-not-supported status (Table 16 0x01).
-    let reply = got.nak(Muid::of(0x77)).expect("the sender is known");
+    let reply = got.nak(Muid::new(0x77).unwrap()).expect("the sender is known");
     assert_eq!(
         reply,
         CiMessage::Nak {
             header: CiHeader {
                 device_id: CiDeviceId::Channel(MidiChannel::of(3)),
                 ci_version: CI_VERSION,
-                source: Muid::of(0x77),
+                source: Muid::new(0x77).unwrap(),
             },
-            to: Muid::of(SRC),
+            to: Muid::new(SRC).unwrap(),
             nak: StatusMessage::new(U7::of(0x3E), NakStatus::MessageNotSupported),
         }
     );
@@ -160,7 +161,7 @@ fn reserved_version_bits_are_nakked_with_0x02_in_the_receivers_version() {
             "{version:#x}"
         );
         assert_eq!(got.version, version, "the version as sent is kept");
-        let CiMessage::Nak { header, nak, .. } = got.nak(Muid::of(9)).unwrap() else {
+        let CiMessage::Nak { header, nak, .. } = got.nak(Muid::new(9).unwrap()).unwrap() else {
             panic!("a NAK")
         };
         assert_eq!(nak.status, NakStatus::VersionNotSupported);
@@ -190,7 +191,7 @@ fn a_higher_version_is_read_and_its_appended_fields_ignored() {
         panic!("Invalidate MUID")
     };
     assert_eq!(header.ci_version, CiVersion::of(5));
-    assert_eq!(target, Muid::of(5));
+    assert_eq!(target, Muid::new(5).unwrap());
 }
 
 // §3.2.1 Table 5: Device IDs 0x10 to 0x7D are reserved.
@@ -202,7 +203,7 @@ fn a_reserved_device_id_is_refused() {
         let got = unread(&bytes);
         assert_eq!(got.reason, UnreadReason::ReservedDeviceId, "{id:#x}");
         // The NAK still goes out, on the Function Block.
-        let CiMessage::Nak { header, nak, .. } = got.nak(Muid::of(9)).unwrap() else {
+        let CiMessage::Nak { header, nak, .. } = got.nak(Muid::new(9).unwrap()).unwrap() else {
             panic!("a NAK")
         };
         assert_eq!(header.device_id, CiDeviceId::FunctionBlock);
@@ -227,14 +228,14 @@ fn a_source_no_device_can_own_is_unread_with_nobody_to_answer() {
     let got = unread(&bytes);
     assert_eq!(got.reason, UnreadReason::BadSource);
     assert_eq!(got.source, None);
-    assert_eq!(got.nak(Muid::of(9)), None);
+    assert_eq!(got.nak(Muid::new(9).unwrap()), None);
     // A reserved value as the invalidated target is malformed too, but the
     // header is fine, so it can be answered.
     let mut bytes = invalidate();
     bytes[13..17].copy_from_slice(&[0x00, 0x7E, 0x7F, 0x7F]);
     let got = unread(&bytes);
     assert_eq!(got.reason, UnreadReason::Malformed);
-    assert!(got.nak(Muid::of(9)).is_some());
+    assert!(got.nak(Muid::new(9).unwrap()).is_some());
     // A reserved destination.
     let mut bytes = invalidate();
     bytes[9..13].copy_from_slice(&[0x00, 0x7E, 0x7F, 0x7F]);
@@ -250,18 +251,18 @@ fn a_source_no_device_can_own_is_unread_with_nobody_to_answer() {
 fn the_broadcast_rule_is_held_in_both_directions() {
     let mut discovery_to_one = CiMessage::Discovery {
         device_id: CiDeviceId::FunctionBlock,
-        source: Muid::of(SRC),
+        source: Muid::new(SRC).unwrap(),
         data: sample(),
     }
     .encode();
-    discovery_to_one[9..13].copy_from_slice(&Muid::of(7).to_bytes());
+    discovery_to_one[9..13].copy_from_slice(&Muid::new(7).unwrap().to_bytes());
     assert_eq!(
         unread(&discovery_to_one).reason,
         UnreadReason::WrongDestination
     );
 
     let mut invalidate_to_one = invalidate();
-    invalidate_to_one[9..13].copy_from_slice(&Muid::of(7).to_bytes());
+    invalidate_to_one[9..13].copy_from_slice(&Muid::new(7).unwrap().to_bytes());
     assert_eq!(
         unread(&invalidate_to_one).reason,
         UnreadReason::WrongDestination
@@ -270,18 +271,18 @@ fn the_broadcast_rule_is_held_in_both_directions() {
     for msg in [
         CiMessage::DiscoveryReply {
             device_id: CiDeviceId::FunctionBlock,
-            source: Muid::of(SRC),
-            to: Muid::of(7),
+            source: Muid::new(SRC).unwrap(),
+            to: Muid::new(7).unwrap(),
             data: sample_reply(),
         },
         CiMessage::Ack {
             header: header(),
-            to: Muid::of(7),
+            to: Muid::new(7).unwrap(),
             ack: StatusMessage::new(U7::of(0x34), AckStatus::Ack),
         },
         CiMessage::Nak {
             header: header(),
-            to: Muid::of(7),
+            to: Muid::new(7).unwrap(),
             nak: StatusMessage::new(U7::of(0x34), NakStatus::Nak),
         },
     ] {
@@ -303,11 +304,11 @@ fn an_unreadable_ack_or_nak_is_not_nakked() {
         let mut bytes = invalidate();
         bytes[3] = kind;
         bytes.truncate(13); // a unicast body is missing: malformed
-        bytes[9..13].copy_from_slice(&Muid::of(7).to_bytes());
+        bytes[9..13].copy_from_slice(&Muid::new(7).unwrap().to_bytes());
         bytes.extend_from_slice(&[0x01, 0x00, 0x00, 0, 0, 0, 0, 0, 0x05, 0x00]); // ml 5, no text
         let got = unread(&bytes);
         assert_eq!(got.reason, UnreadReason::Malformed);
-        assert_eq!(got.nak(Muid::of(9)), None);
+        assert_eq!(got.nak(Muid::new(9).unwrap()), None);
     }
 }
 
@@ -347,84 +348,84 @@ fn the_ci_ranged_values_keep_the_range_contract() {
     check_range_contract(&RangeContract {
         new: Muid::new,
         get: Muid::get,
-        of: Some(Muid::of),
+        of: Some(|raw| Muid::new(raw).unwrap()),
         valid: &[0, 1, 0x0FFF_FEFF],
         invalid: &[0x0FFF_FF00, 0x0FFF_FFFF, 0x1000_0000, u32::MAX],
     });
     check_range_contract(&RangeContract {
         new: MaxSysexSize::new,
         get: MaxSysexSize::get,
-        of: Some(MaxSysexSize::of),
+        of: Some(|raw| MaxSysexSize::new(raw).unwrap()),
         valid: &[128, 512, 0x0FFF_FFFF],
         invalid: &[0, 127, 0x1000_0000],
     });
     check_range_contract(&RangeContract {
         new: TimeoutWait::new,
         get: TimeoutWait::get,
-        of: Some(TimeoutWait::of),
+        of: Some(|raw| TimeoutWait::new(raw).unwrap()),
         valid: &[0, 1, 127],
         invalid: &[128, 255],
     });
     check_range_contract(&RangeContract {
         new: PeRequestId::new,
         get: PeRequestId::get,
-        of: Some(PeRequestId::of),
+        of: Some(|raw| PeRequestId::new(raw).unwrap()),
         valid: &[0, 127],
         invalid: &[128, 255],
     });
     check_range_contract(&RangeContract {
         new: ChunkNo::new,
         get: ChunkNo::get,
-        of: Some(ChunkNo::of),
+        of: Some(|raw| ChunkNo::new(raw).unwrap()),
         valid: &[1, 0x3FFF],
         invalid: &[0, 0x4000],
     });
     check_range_contract(&RangeContract {
         new: PeChannel::new,
         get: PeChannel::get,
-        of: Some(PeChannel::of),
+        of: Some(|raw| PeChannel::new(raw).unwrap()),
         valid: &[1, 256],
         invalid: &[0, 257, u16::MAX],
     });
     check_range_contract(&RangeContract {
         new: Priority::new,
         get: Priority::get,
-        of: Some(Priority::of),
+        of: Some(|raw| Priority::new(raw).unwrap()),
         valid: &[1, 5],
         invalid: &[0, 6],
     });
     check_range_contract(&RangeContract {
         new: SignificantBits::new,
         get: SignificantBits::get,
-        of: Some(SignificantBits::of),
+        of: Some(|raw| SignificantBits::new(raw).unwrap()),
         valid: &[1, 32],
         invalid: &[0, 33],
     });
     check_range_contract(&RangeContract {
         new: StepCount::new,
         get: StepCount::get,
-        of: Some(StepCount::of),
+        of: Some(|raw| StepCount::new(raw).unwrap()),
         valid: &[1, u32::MAX],
         invalid: &[0],
     });
     check_range_contract(&RangeContract {
         new: UnixSeconds::new,
         get: UnixSeconds::get,
-        of: Some(UnixSeconds::of),
+        of: Some(|raw| UnixSeconds::new(raw).unwrap()),
         valid: &[0, 0x7FFF_FFFF_FFFF_FFFF],
         invalid: &[0x8000_0000_0000_0000, u64::MAX],
     });
     check_range_contract(&RangeContract {
         new: StateSize::new,
         get: StateSize::get,
-        of: Some(StateSize::of),
+        of: Some(|raw| StateSize::new(raw).unwrap()),
         valid: &[0, 0x7FFF_FFFF_FFFF_FFFF],
         invalid: &[0x8000_0000_0000_0000, u64::MAX],
     });
     check_range_contract(&RangeContract {
         new: ProfileChannels::new,
         get: ProfileChannels::get,
-        of: Some(ProfileChannels::of),
+        of: Some(|raw| ProfileChannels::new(raw).unwrap()),
         valid: &[0, 1, 0x3FFF],
         invalid: &[0x4000, u16::MAX],
     });
@@ -433,8 +434,8 @@ fn the_ci_ranged_values_keep_the_range_contract() {
 fn long_message() -> CiMessage {
     CiMessage::DiscoveryReply {
         device_id: CiDeviceId::FunctionBlock,
-        source: Muid::of(SRC),
-        to: Muid::of(2),
+        source: Muid::new(SRC).unwrap(),
+        to: Muid::new(2).unwrap(),
         data: sample_reply(),
     }
 }
@@ -443,7 +444,7 @@ fn long_message() -> CiMessage {
 /// Continues and an End; reassembled they are the payload.
 #[test]
 fn packets_carry_the_payload_in_sysex7_packets() {
-    use tutti_ump::{Message, MidiGroup, SysexStatus};
+    use tutti_ump::{Message, MidiGroup, Form};
     let message = long_message();
     let payload = message.encode();
     let packets: Vec<_> = message.packets(MidiGroup::of(3)).unwrap().collect();
@@ -455,10 +456,10 @@ fn packets_carry_the_payload_in_sysex7_packets() {
         };
         assert_eq!(group, MidiGroup::of(3));
         let want = match (i, packets.len()) {
-            (0, 1) => SysexStatus::Complete,
-            (0, _) => SysexStatus::Start,
-            (i, n) if i + 1 == n => SysexStatus::End,
-            _ => SysexStatus::Continue,
+            (0, 1) => Form::Complete,
+            (0, _) => Form::Start,
+            (i, n) if i + 1 == n => Form::End,
+            _ => Form::Continue,
         };
         assert_eq!(packet.status(), want);
         bytes.extend_from_slice(packet.data());
@@ -472,7 +473,7 @@ fn the_muid_is_a_range_checked_value() {
     check_range_contract(&RangeContract {
         new: Muid::new,
         get: Muid::get,
-        of: Some(Muid::of),
+        of: Some(|raw| Muid::new(raw).unwrap()),
         valid: &[0, 1, 0x0FFF_FEFF],
         invalid: &[
             0x0FFF_FF00,
@@ -520,7 +521,7 @@ fn a_payload_that_is_not_seven_bit_is_refused_not_sent_short() {
     let group = MidiGroup::of(3);
     assert_eq!(
         sysex7_packets(group, &[0x01, 0x80, 0x02]).err(),
-        Some(tutti_ump::SysexError::NotSevenBit { index: 1 })
+        Some(tutti_ump::sysex::Sysex7Error::NotSevenBit { index: 1 })
     );
     assert_eq!(sysex7_packets(group, &[0x01, 0x7F]).unwrap().count(), 1);
 }

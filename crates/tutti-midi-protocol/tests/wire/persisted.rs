@@ -5,7 +5,6 @@ use tutti_midi_protocol::{
     ChannelMask, KeyChange, KeyChanges, KeyTable, MtcRate, MtcTimeCode, OctaveOffsets,
     PerNotePolicy, Timing, TuningFrequency, TuningName,
 };
-use tutti_music::{TimecodeHours, TimecodeMinutes, TimecodeSeconds};
 use tutti_ump::{NoteNumber, PerNoteManagement, U7, U14};
 
 fn round_trip<T>(value: &T) -> T
@@ -116,7 +115,7 @@ fn a_member_count_keeps_the_range_contract() {
     let counts = RangeContract {
         new: MemberCount::new,
         get: MemberCount::get,
-        of: Some(MemberCount::of),
+        of: Some(|raw| MemberCount::new(raw).unwrap()),
         valid: &[1, 7, 15],
         invalid: &[0, 16, 255],
     };

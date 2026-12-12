@@ -1,7 +1,9 @@
 use std::time::Duration;
-use tutti_platform::Instant;
-use tutti_ump::DeviceIdentity;
-use tutti_ump::{MidiChannel, MpeChannels, MpeOverlap, MpeZoneSpan, SoftwareRevision, U7};
+use web_time::Instant;
+use tutti_ump::stream::DeviceIdentity;
+use tutti_ump::{MidiChannel, U7};
+use tutti_ump::stream::{SoftwareRevision};
+use tutti_midi_protocol::{MpeChannels, MpeOverlap, MpeZoneSpan};
 
 use super::super::testing::{
     OTHER, OURS, PEER, channel, header_from, nak_with, target_at, wait, wait_with,
@@ -14,7 +16,7 @@ fn profile(n: u8) -> ProfileId {
 
 fn start() -> (ProfileInitiator, Vec<ProfileAction>, Instant) {
     let now = Instant::now();
-    let (initiator, actions) = ProfileInitiator::new(Muid::of(OURS), Muid::of(PEER), now);
+    let (initiator, actions) = ProfileInitiator::new(Muid::new(OURS).unwrap(), Muid::new(PEER).unwrap(), now);
     (initiator, actions, now)
 }
 
@@ -39,7 +41,7 @@ fn reply_from(
 ) -> Decoded {
     Decoded::Message(CiMessage::ProfileReply {
         header: header_from(source, address),
-        to: Muid::of(to),
+        to: Muid::new(to).unwrap(),
         profiles: ProfileLists::new(
             ProfileList::try_from(enabled.to_vec()).unwrap(),
             ProfileList::try_from(disabled.to_vec()).unwrap(),
@@ -53,7 +55,7 @@ fn reply(address: CiDeviceId, enabled: &[ProfileId], disabled: &[ProfileId]) -> 
 
 fn enabled(address: CiDeviceId, p: ProfileId, channels: u16) -> Decoded {
     Decoded::Message(CiMessage::ProfileEnabled {
-        source: Muid::of(PEER),
+        source: Muid::new(PEER).unwrap(),
         format: ProfileFormat::current(target_at(address, channels)),
         profile: p,
     })
@@ -61,7 +63,7 @@ fn enabled(address: CiDeviceId, p: ProfileId, channels: u16) -> Decoded {
 
 fn disabled(address: CiDeviceId, p: ProfileId, channels: u16) -> Decoded {
     Decoded::Message(CiMessage::ProfileDisabled {
-        source: Muid::of(PEER),
+        source: Muid::new(PEER).unwrap(),
         format: ProfileFormat::current(target_at(address, channels)),
         profile: p,
     })
@@ -80,8 +82,8 @@ fn it_starts_with_a_profile_inquiry_to_the_function_block_from_us_to_the_peer() 
         panic!("one Inquiry, got {actions:?}");
     };
     assert_eq!(header.device_id, CiDeviceId::FunctionBlock);
-    assert_eq!(header.source, Muid::of(OURS));
-    assert_eq!(*to, Muid::of(PEER));
+    assert_eq!(header.source, Muid::new(OURS).unwrap());
+    assert_eq!(*to, Muid::new(PEER).unwrap());
     assert_eq!(initiator.deadline(), Some(now + PEER_REPLY_TIMEOUT));
     assert!(!initiator.is_known());
 }
@@ -231,7 +233,7 @@ fn a_nak_of_the_inquiry_ends_it() {
     let (mut i, _, _) = start();
     let refusal = Decoded::Message(CiMessage::Nak {
         header: header_from(PEER, CiDeviceId::FunctionBlock),
-        to: Muid::of(OURS),
+        to: Muid::new(OURS).unwrap(),
         nak: StatusMessage::new(U7::of(0x20), NakStatus::MessageNotSupported),
     });
     let actions = i.on_message(&refusal, Instant::now());
@@ -274,7 +276,7 @@ fn the_reports_update_the_table_and_say_what_changed() {
     let entry = *i.table().get(channel(1), p).unwrap();
     assert_eq!(
         (entry.state(), entry.channels()),
-        (ProfileState::Enabled, Some(ProfileChannels::of(3)))
+        (ProfileState::Enabled, Some(ProfileChannels::new(3).unwrap()))
     );
     assert!(
         i.on_message(&enabled(channel(1), p, 3), Instant::now())
@@ -325,7 +327,7 @@ fn a_report_of_a_profile_the_table_lacks_adds_it() {
 fn a_report_from_another_source_is_not_this_peers() {
     let (mut i, _, _) = start();
     let other = Decoded::Message(CiMessage::ProfileEnabled {
-        source: Muid::of(OTHER),
+        source: Muid::new(OTHER).unwrap(),
         format: ProfileFormat::current(target_at(channel(0), 1)),
         profile: profile(1),
     });
@@ -355,12 +357,12 @@ fn a_version_1_peers_report_has_no_channel_count() {
     let (mut i, _, now) = start();
     let target = ProfileTarget::Channel {
         channel: MidiChannel::of(0),
-        channels: ProfileChannels::of(1),
+        channels: ProfileChannels::new(1).unwrap(),
     };
     i.set_on(target, profile(1), now).unwrap();
     let actions = i.on_message(
         &Decoded::Message(CiMessage::ProfileEnabled {
-            source: Muid::of(PEER),
+            source: Muid::new(PEER).unwrap(),
             format: ProfileFormat::Version1 {
                 address: channel(0),
             },
@@ -391,7 +393,7 @@ fn set_on_a_channel_sends_the_request_with_its_channel_count() {
     let (mut i, _, now) = start();
     let target = ProfileTarget::Channel {
         channel: MidiChannel::of(6),
-        channels: ProfileChannels::of(7),
+        channels: ProfileChannels::new(7).unwrap(),
     };
     let actions = i.set_on(target, profile(1), now).unwrap();
     let [
@@ -408,7 +410,7 @@ fn set_on_a_channel_sends_the_request_with_its_channel_count() {
     };
     assert_eq!(
         (*source, *to, *p),
-        (Muid::of(OURS), Muid::of(PEER), profile(1))
+        (Muid::new(OURS).unwrap(), Muid::new(PEER).unwrap(), profile(1))
     );
     assert_eq!(*sent, ProfileFormat::current(target));
 }
@@ -437,7 +439,7 @@ fn set_on_resolves_on_the_enabled_report_of_that_profile_at_that_address() {
     let (mut i, now) = known();
     let target = ProfileTarget::Channel {
         channel: MidiChannel::of(0),
-        channels: ProfileChannels::of(2),
+        channels: ProfileChannels::new(2).unwrap(),
     };
     i.set_on(target, profile(1), now).unwrap();
     let request = ProfileRequest::SetOn {
@@ -463,7 +465,7 @@ fn set_on_resolves_on_the_enabled_report_of_that_profile_at_that_address() {
         request,
         outcome: ProfileOutcome::Reported {
             state: ProfileState::Enabled,
-            channels: Some(ProfileChannels::of(2)),
+            channels: Some(ProfileChannels::new(2).unwrap()),
         },
     }));
     assert_eq!(i.deadline(), None);
@@ -512,7 +514,7 @@ fn set_off_resolves_on_the_disabled_report_or_the_enabled_one_if_the_peer_could_
             },
             outcome: ProfileOutcome::Reported {
                 state,
-                channels: Some(ProfileChannels::of(1)),
+                channels: Some(ProfileChannels::new(1).unwrap()),
             },
         }));
     }
@@ -523,7 +525,7 @@ fn a_report_from_another_muid_does_not_resolve_a_request() {
     let (mut i, _, now) = start();
     i.set_off(channel(0), profile(1), now).unwrap();
     let other = Decoded::Message(CiMessage::ProfileDisabled {
-        source: Muid::of(OTHER),
+        source: Muid::new(OTHER).unwrap(),
         format: ProfileFormat::current(target_at(channel(0), 1)),
         profile: profile(1),
     });
@@ -535,7 +537,7 @@ fn a_report_from_another_muid_does_not_resolve_a_request() {
 fn a_nak_of_a_set_resolves_it_as_refused_whatever_its_status() {
     for status in [
         NakStatus::ProfileNotSupported,
-        NakStatus::Busy(TimeoutWait::of(30)),
+        NakStatus::Busy(TimeoutWait::new(30).unwrap()),
     ] {
         let (mut i, now) = known();
         i.set_on(ProfileTarget::FunctionBlock, profile(1), now)
@@ -606,7 +608,7 @@ fn a_nak_from_another_muid_resolves_nothing() {
     i.set_on(ProfileTarget::Group, profile(1), now).unwrap();
     let foreign = Decoded::Message(CiMessage::Nak {
         header: header_from(OTHER, CiDeviceId::Group),
-        to: Muid::of(OURS),
+        to: Muid::new(OURS).unwrap(),
         nak: StatusMessage::new(U7::of(0x22), NakStatus::ProfileNotSupported)
             .details(profile(1).to_bytes().map(U7::of)),
     });
@@ -671,18 +673,18 @@ fn details_resolves_on_the_reply_that_echoes_the_profile_and_target() {
     };
     assert_eq!(
         (header.device_id, *to, *p, *t),
-        (channel(2), Muid::of(PEER), profile(1), target)
+        (channel(2), Muid::new(PEER).unwrap(), profile(1), target)
     );
 
     let data = ChannelsDetail {
-        in_use: ProfileChannels::of(0),
-        max: ProfileChannels::of(6),
+        in_use: ProfileChannels::new(0).unwrap(),
+        max: ProfileChannels::new(6).unwrap(),
     }
     .to_data();
     let answer = |address, p, target, to| {
         Decoded::Message(CiMessage::ProfileDetailsReply {
             header: from_peer(address),
-            to: Muid::of(to),
+            to: Muid::new(to).unwrap(),
             profile: p,
             target,
             data: data.clone(),
@@ -749,7 +751,7 @@ fn details_is_refused_by_a_nak_0x04_and_times_out() {
 fn profile_specific_data_from_the_peer_is_handed_out_whole() {
     let (mut i, _, _) = start();
     let data = SevenBitData::<U28>::try_from(vec![1, 2, 3]).unwrap();
-    for to in [Destination::Broadcast, Destination::Muid(Muid::of(OURS))] {
+    for to in [Destination::Broadcast, Destination::Muid(Muid::new(OURS).unwrap())] {
         let message = Decoded::Message(CiMessage::ProfileSpecificData(
             ProfileSpecific::new(header_from(PEER, channel(9)), to, profile(1), data.clone())
                 .unwrap(),
@@ -772,7 +774,7 @@ fn profile_specific_data_for_another_muid_or_from_another_source_is_not_ours() {
         let message = Decoded::Message(CiMessage::ProfileSpecificData(
             ProfileSpecific::new(
                 header_from(source, channel(0)),
-                Destination::Muid(Muid::of(to)),
+                Destination::Muid(Muid::new(to).unwrap()),
                 profile(1),
                 SevenBitData::<U28>::default(),
             )
@@ -797,7 +799,7 @@ fn the_wire_of_what_it_sends_decodes_back() {
         i.set_on(
             ProfileTarget::Channel {
                 channel: MidiChannel::of(1),
-                channels: ProfileChannels::of(2),
+                channels: ProfileChannels::new(2).unwrap(),
             },
             profile(1),
             now,
@@ -869,14 +871,14 @@ fn a_timeout_wait_that_is_not_for_the_set_extends_nothing() {
         wait_with(CiDeviceId::Group, 0x23, 100, profile(1).to_bytes()),
         Decoded::Message(CiMessage::Ack {
             header: header_from(OTHER, CiDeviceId::Group),
-            to: Muid::of(OURS),
-            ack: StatusMessage::new(U7::of(0x22), AckStatus::TimeoutWait(TimeoutWait::of(100)))
+            to: Muid::new(OURS).unwrap(),
+            ack: StatusMessage::new(U7::of(0x22), AckStatus::TimeoutWait(TimeoutWait::new(100).unwrap()))
                 .details(profile(1).to_bytes().map(U7::of)),
         }),
         Decoded::Message(CiMessage::Ack {
             header: header_from(PEER, CiDeviceId::Group),
-            to: Muid::of(OTHER),
-            ack: StatusMessage::new(U7::of(0x22), AckStatus::TimeoutWait(TimeoutWait::of(100)))
+            to: Muid::new(OTHER).unwrap(),
+            ack: StatusMessage::new(U7::of(0x22), AckStatus::TimeoutWait(TimeoutWait::new(100).unwrap()))
                 .details(profile(1).to_bytes().map(U7::of)),
         }),
     ] {
@@ -913,7 +915,7 @@ fn a_success_ack_does_not_end_a_set() {
     i.set_on(ProfileTarget::Group, profile(1), now).unwrap();
     let ack = Decoded::Message(CiMessage::Ack {
         header: header_from(PEER, CiDeviceId::Group),
-        to: Muid::of(OURS),
+        to: Muid::new(OURS).unwrap(),
         ack: StatusMessage::new(U7::of(0x22), AckStatus::Ack)
             .details(profile(1).to_bytes().map(U7::of)),
     });
@@ -989,12 +991,12 @@ fn an_inquiry_of_tuttis_own_responder_completes_with_an_empty_table() {
     let (mut device, _) = CiDevice::new(
         identity,
         CiCategories::empty(),
-        MaxSysexSize::of(512),
+        MaxSysexSize::new(512).unwrap(),
         || 0x0200_0002,
         now,
     );
-    assert_eq!(device.muid(), Muid::of(PEER));
-    let (mut initiator, mut to_device) = ProfileInitiator::new(Muid::of(OURS), device.muid(), now);
+    assert_eq!(device.muid(), Muid::new(PEER).unwrap());
+    let (mut initiator, mut to_device) = ProfileInitiator::new(Muid::new(OURS).unwrap(), device.muid(), now);
 
     let mut events = Vec::new();
     for _ in 0..4 {
@@ -1098,12 +1100,12 @@ fn asked_for_the_maximum() -> (ProfileInitiator, Instant) {
 fn maximum_is(max: u16) -> Decoded {
     Decoded::Message(CiMessage::ProfileDetailsReply {
         header: from_peer(channel(2)),
-        to: Muid::of(OURS),
+        to: Muid::new(OURS).unwrap(),
         profile: profile(1),
         target: InquiryTarget::NUMBER_OF_CHANNELS,
         data: ChannelsDetail {
-            in_use: ProfileChannels::of(0),
-            max: ProfileChannels::of(max),
+            in_use: ProfileChannels::new(0).unwrap(),
+            max: ProfileChannels::new(max).unwrap(),
         }
         .to_data(),
     })
@@ -1130,13 +1132,13 @@ fn set_on_asks_for_no_more_channels_than_the_declared_maximum() {
         i.table()
             .get(channel(2), profile(1))
             .and_then(ProfileEntry::max),
-        Some(ProfileChannels::of(6))
+        Some(ProfileChannels::new(6).unwrap())
     );
     assert_eq!(
         i.set_on(target_at(channel(2), 7), profile(1), now),
         Err(ProfileRequestError::OverMaximum {
-            requested: ProfileChannels::of(7),
-            max: ProfileChannels::of(6),
+            requested: ProfileChannels::new(7).unwrap(),
+            max: ProfileChannels::new(6).unwrap(),
         })
     );
     assert!(i.set_on(target_at(channel(2), 6), profile(1), now).is_ok());
@@ -1151,7 +1153,7 @@ fn a_reported_state_keeps_the_declared_maximum() {
         i.table()
             .get(channel(2), profile(1))
             .and_then(ProfileEntry::max),
-        Some(ProfileChannels::of(6))
+        Some(ProfileChannels::new(6).unwrap())
     );
 }
 

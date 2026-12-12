@@ -5,7 +5,7 @@ use super::*;
 use crate::pe::{PeRequest, ResourceName};
 
 /// The smallest Receivable Maximum SysEx Message Size.
-const SMALLEST: MaxSysexSize = MaxSysexSize::of(128);
+const SMALLEST: MaxSysexSize = MaxSysexSize::new(128).unwrap();
 
 fn header() -> PeHeader {
     PeHeader::Request(PeRequest::new(ResourceName::new("State").unwrap()))
@@ -15,7 +15,7 @@ fn header() -> PeHeader {
 const HEADER_LEN: usize = 20;
 
 fn id() -> PeRequestId {
-    PeRequestId::of(5)
+    PeRequestId::new(5).unwrap()
 }
 
 fn body(len: usize) -> Vec<u8> {
@@ -39,7 +39,7 @@ fn a_request_id_is_0_to_127() {
     assert_eq!(PeRequestId::new(127).map(PeRequestId::get), Some(127));
     assert_eq!(PeRequestId::new(128), None);
     assert!(PeRequestId::try_from(128).is_err());
-    assert_eq!(u8::from(PeRequestId::of(9)), 9);
+    assert_eq!(u8::from(PeRequestId::new(9).unwrap()), 9);
 }
 
 // M2-101 §8.3, Table 33: a chunk count and number are 14-bit, and count from 1.
@@ -50,7 +50,7 @@ fn chunk_numbers_count_from_1_in_14_bits() {
     assert_eq!(ChunkNo::new(1), Some(ChunkNo::FIRST));
     assert_eq!(ChunkNo::new(0x3FFF).map(ChunkNo::get), Some(16383));
     assert_eq!(ChunkNo::new(0x4000), None);
-    assert_eq!(ChunkNo::of(0x3FFF).next(), None);
+    assert_eq!(ChunkNo::new(0x3FFF).unwrap().next(), None);
 }
 
 // M2-101 §8.3, Table 29: 0 is the unknown count, and a final chunk numbered 0
@@ -63,7 +63,7 @@ fn zero_is_the_unknown_count_and_the_abandoning_number() {
     assert_eq!(ChunkPosition::from_wire(0), Some(ChunkPosition::Abandoned));
     assert_eq!(
         ChunkTotal::from_wire(6),
-        Some(ChunkTotal::Known(ChunkNo::of(6)))
+        Some(ChunkTotal::Known(ChunkNo::new(6).unwrap()))
     );
     assert_eq!(ChunkTotal::from_wire(0x4000), None);
 }
@@ -75,7 +75,7 @@ fn a_body_that_fits_exactly_is_one_chunk() {
     let chunks = split_message(id(), &header(), &body(FIRST_ROOM), SMALLEST).unwrap();
     assert_eq!(chunks.len(), 1);
     assert_eq!(chunks[0].sysex_len(), 128);
-    assert_eq!(chunks[0].total(), ChunkTotal::Known(ChunkNo::of(1)));
+    assert_eq!(chunks[0].total(), ChunkTotal::Known(ChunkNo::new(1).unwrap()));
     assert_eq!(chunks[0].position(), ChunkPosition::Number(ChunkNo::FIRST));
 }
 
@@ -88,10 +88,10 @@ fn a_body_one_byte_over_is_two_chunks() {
     let chunks = split_message(id(), &header(), &body, SMALLEST).unwrap();
     assert_eq!(chunks.len(), 2);
     for (i, chunk) in chunks.iter().enumerate() {
-        assert_eq!(chunk.total(), ChunkTotal::Known(ChunkNo::of(2)));
+        assert_eq!(chunk.total(), ChunkTotal::Known(ChunkNo::new(2).unwrap()));
         assert_eq!(
             chunk.position(),
-            ChunkPosition::Number(ChunkNo::of(i as u16 + 1))
+            ChunkPosition::Number(ChunkNo::new(i as u16 + 1).unwrap())
         );
         assert_eq!(chunk.request_id(), id());
     }
@@ -121,10 +121,10 @@ fn many_chunks_each_fit_and_are_numbered_in_order() {
     assert_eq!(chunks.len(), 10);
     for (i, chunk) in chunks.iter().enumerate() {
         assert!(chunk.sysex_len() <= 128);
-        assert_eq!(chunk.total(), ChunkTotal::Known(ChunkNo::of(10)));
+        assert_eq!(chunk.total(), ChunkTotal::Known(ChunkNo::new(10).unwrap()));
         assert_eq!(
             chunk.position(),
-            ChunkPosition::Number(ChunkNo::of(i as u16 + 1))
+            ChunkPosition::Number(ChunkNo::new(i as u16 + 1).unwrap())
         );
     }
     assert_eq!(joined(&chunks), body);
@@ -188,7 +188,7 @@ fn a_message_may_take_16383_chunks_and_no_more() {
     assert_eq!(chunks.len(), 16383);
     assert_eq!(
         chunks.last().unwrap().position(),
-        ChunkPosition::Number(ChunkNo::of(16383))
+        ChunkPosition::Number(ChunkNo::new(16383).unwrap())
     );
     assert_eq!(
         split_message(id(), &header(), &body(most + 1), SMALLEST),
@@ -200,7 +200,7 @@ fn a_message_may_take_16383_chunks_and_no_more() {
 // peer's maximum.
 #[test]
 fn a_chunk_holds_at_most_16383_data_bytes() {
-    let huge = MaxSysexSize::of(MaxSysexSize::MAX);
+    let huge = MaxSysexSize::new(MaxSysexSize::MAX).unwrap();
     let chunks = split_message(id(), &header(), &body(16383), huge).unwrap();
     assert_eq!(chunks.len(), 1);
     let chunks = split_message(id(), &header(), &body(16384), huge).unwrap();
@@ -236,7 +236,7 @@ fn a_later_chunk_with_a_header_cannot_be_made_or_read() {
     let made = PeChunk::new(
         id(),
         ChunkTotal::Unknown,
-        ChunkPosition::Number(ChunkNo::of(2)),
+        ChunkPosition::Number(ChunkNo::new(2).unwrap()),
         b"{}".to_vec(),
         vec![],
     );
@@ -296,14 +296,14 @@ fn the_numbers_are_range_checked_values() {
     check_range_contract(&RangeContract {
         new: PeRequestId::new,
         get: PeRequestId::get,
-        of: Some(PeRequestId::of),
+        of: Some(|raw| PeRequestId::new(raw).unwrap()),
         valid: &[0, 1, 127],
         invalid: &[128, 255],
     });
     check_range_contract(&RangeContract {
         new: ChunkNo::new,
         get: ChunkNo::get,
-        of: Some(ChunkNo::of),
+        of: Some(|raw| ChunkNo::new(raw).unwrap()),
         valid: &[1, 2, 0x3FFF],
         invalid: &[0, 0x4000, u16::MAX],
     });

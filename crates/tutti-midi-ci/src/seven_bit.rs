@@ -3,7 +3,9 @@
 
 use std::vec::Vec;
 
-use tutti_ump::{U7, U14, U28, first_non_seven_bit};
+use tutti_ump::{U7, U14, U28};
+
+use tutti_ump::sysex::{first_non_seven_bit};
 
 /// Why bytes are not Profile data.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, thiserror::Error)]

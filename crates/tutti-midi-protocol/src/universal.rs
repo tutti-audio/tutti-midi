@@ -1,8 +1,8 @@
 //! Universal System Exclusive messages (M1 pp.34 to 57): the ones an instrument
 //! or a device inquiry reads, as typed values.
 //!
-//! [`read()`](fn@read) turns a whole SysEx message ([`SysexMessage`], which
-//! `tutti_ump::SysexAssembler` hands out) into a [`UniversalRead`]. It is a pure parse of
+//! [`read()`](fn@read) turns a whole SysEx message ([`Sysex7Message`], which
+//! `tutti_ump::sysex::Sysex7Assembler` hands out) into a [`UniversalRead`]. It is a pure parse of
 //! one message: no state, no allocation. [`UniversalReader`] is the instrument's
 //! edge: it takes every UMP of one Group, reassembles the SysEx7 packets, reads
 //! the message and answers only the ones addressed to the instrument
@@ -47,28 +47,28 @@ mod write;
 use crate::smpte::MtcRate;
 use crate::tuning::TuningMessage;
 use alloc::boxed::Box;
-use tutti_music::{SmpteTimecode, TimecodeHours, TimecodeMinutes, TimecodeSeconds};
+use tutti_music::{SmpteTimecode};
 
 pub use machine_control::*;
 pub use write::{UNIVERSAL_MAX_PAYLOAD, UniversalPayload};
 
-use tutti_ump::{
-    DeviceIdentity, Message, MidiGroup, Sysex7Packet, SysexAssembler, SysexMessage, SysexStatus,
-    SysexStep, U4, U7, U14, UNIVERSAL_NON_REAL_TIME, UNIVERSAL_REAL_TIME, Ump,
-};
-use tutti_units::{Losses, Ranged};
+use tutti_ump::{Message, MidiGroup, Form, SysexStep, U4, U7, U14, Ump};
+
+use tutti_ump::stream::{DeviceIdentity};
+
+use tutti_ump::sysex::{Sysex7Packet, Sysex7Assembler, Sysex7Message};
+use tutti_midi_protocol::{UNIVERSAL_NON_REAL_TIME, UNIVERSAL_REAL_TIME};
+use tutti_units::{Losses, Unit};
 
 /// A device's own Universal System Exclusive id: `00` to `7E`. `7F` is the
 /// all-call (M1 p.40), which every device answers and none has as its own, so
 /// [`new`](Self::new) refuses it; a message's header is a [`Recipient`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Ranged)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(try_from = "u8", into = "u8"))]
-#[ranged(
-    error = NotSysexDeviceId,
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Unit)]
+#[cfg_attr(feature = "serde", unit(Serde))]
+#[unit(range(
     what = "a device's own id (00 to 7E, not the all-call 7F)",
     valid = |raw| raw <= 0x7E
-)]
+))]
 pub struct SysexDeviceId(u8);
 
 impl SysexDeviceId {
@@ -78,8 +78,8 @@ impl SysexDeviceId {
 
 /// Which of the eight pieces of an MTC cycle a Quarter Frame carries: `0` to
 /// `7`, the three bits above its nibble (M1 p.53).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Ranged)]
-#[ranged(error = NotQuarterFramePiece, bits = 3)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Unit)]
+#[unit(range(bits = 3))]
 pub struct QuarterFramePiece(u8);
 
 /// One MTC Quarter Frame (System Common `F1`, data byte `0nnn dddd`): the piece
@@ -220,7 +220,7 @@ impl MtcTimeCode {
     pub const fn origin(rate: MtcRate) -> Self {
         Self {
             rate,
-            timecode: SmpteTimecode::origin(rate.frame_rate()),
+            timecode: SmpteTimecode::zero(rate.frame_rate()),
         }
     }
 
@@ -408,8 +408,8 @@ impl MtcFullMessage {
     pub fn packets(self, group: MidiGroup) -> [Ump; 2] {
         let [a, b, c, d, e, f, g, h] = self.payload().map(U7::masked);
         [
-            Sysex7Packet::from_bytes(SysexStatus::Start, [a, b, c, d, e, f]),
-            Sysex7Packet::from_bytes(SysexStatus::End, [g, h]),
+            Sysex7Packet::from_bytes(Form::Start, [a, b, c, d, e, f]),
+            Sysex7Packet::from_bytes(Form::End, [g, h]),
         ]
         .map(|packet| Ump::from(Message::Sysex7(group, packet)))
     }
@@ -603,16 +603,16 @@ pub enum UniversalRead {
 ///
 /// ```
 /// use tutti_midi_protocol::{UniversalRead, Universal, read};
-/// use tutti_ump::SysexMessage;
+/// use tutti_ump::sysex::Sysex7Message;
 ///
 /// // Master Volume, all-call, 0x3FFF (lsb first).
 /// let bytes = [0xF0, 0x7F, 0x7F, 0x04, 0x01, 0x7F, 0x7F, 0xF7];
-/// let UniversalRead::Universal(heard) = read(SysexMessage::try_from(&bytes[..]).unwrap()) else { panic!() };
+/// let UniversalRead::Universal(heard) = read(Sysex7Message::try_from(&bytes[..]).unwrap()) else { panic!() };
 /// assert_eq!(heard.to, tutti_midi_protocol::Recipient::AllCall);
 /// assert!(matches!(heard.message, Universal::MasterVolume(v) if v.get() == 0x3FFF));
 /// ```
 #[must_use]
-pub fn read(message: SysexMessage<'_>) -> UniversalRead {
+pub fn read(message: Sysex7Message<'_>) -> UniversalRead {
     let payload = message.payload().bytes();
     match payload.first() {
         Some(&(UNIVERSAL_NON_REAL_TIME | UNIVERSAL_REAL_TIME)) => read::parse(payload),
@@ -648,12 +648,12 @@ const MAX_MESSAGE: usize = 528;
 ///
 /// It owns its reassembly buffer, sized once, and allocates nothing after
 /// [`new`](Self::new). A message longer than it reads is dropped whole and
-/// counted ([`losses`](Self::losses)), as `SysexAssembler` does.
+/// counted ([`losses`](Self::losses)), as `Sysex7Assembler` does.
 #[derive(Debug)]
 pub struct UniversalReader {
     group: MidiGroup,
     device: SysexDeviceId,
-    assembler: SysexAssembler<Box<[u8]>>,
+    assembler: Sysex7Assembler<Box<[u8]>>,
     corrupt: u64,
 }
 
@@ -664,7 +664,7 @@ impl UniversalReader {
         Self {
             group,
             device,
-            assembler: SysexAssembler::boxed(MAX_MESSAGE, 1, 1),
+            assembler: Sysex7Assembler::boxed(MAX_MESSAGE, 1, 1),
             corrupt: 0,
         }
     }
@@ -686,7 +686,7 @@ impl UniversalReader {
             return None;
         }
         self.assembler.begin_block();
-        let SysexStep::Complete(done) = self.assembler.push(ump) else {
+        let Step::Complete(done) = self.assembler.push(ump) else {
             return None;
         };
         let (recipient, message) = match read(self.assembler.message(done)) {

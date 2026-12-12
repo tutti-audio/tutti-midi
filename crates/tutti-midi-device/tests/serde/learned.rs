@@ -1,6 +1,7 @@
 use tutti_midi_device::{DeviceInfo, Learned, Match, MidiDeviceId, PortDirection, SavedDevice};
-use tutti_ump::ProductInstanceId;
-use tutti_ump::{DeviceIdentity, ManufacturerId, SoftwareRevision, U7};
+use tutti_ump::stream::ProductInstanceId;
+use tutti_ump::{ManufacturerId, U7};
+use tutti_ump::stream::{DeviceIdentity, SoftwareRevision};
 
 fn said() -> Learned {
     Learned::new()

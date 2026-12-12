@@ -2,7 +2,7 @@ use tutti_midi_device::{
     DeviceEvent, DeviceInfo, DeviceTable, EndpointId, OsChange, OsDevice, OsEndpointIdentity,
     PortDirection, Resolved, WinMmDevice,
 };
-use tutti_ump::ProductInstanceId;
+use tutti_ump::stream::ProductInstanceId;
 
 fn listed(identity: OsEndpointIdentity, count: u64) -> (DeviceTable, Vec<DeviceInfo>) {
     let mut table = DeviceTable::default();

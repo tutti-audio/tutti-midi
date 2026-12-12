@@ -1,4 +1,4 @@
-//! `#[derive(Ranged)]`.
+//! `#[derive(Unit)]`.
 
 use proc_macro2::{Span, TokenStream as TokenStream2};
 use quote::{ToTokens, quote};
@@ -88,14 +88,14 @@ impl Bound {
     }
 }
 
-/// `#[ranged(error = Err, ..)]`, read.
+/// `#[unit(range(..))]`, read.
 struct Attr {
     error: Ident,
     range: Range,
 }
 
 fn refusal(span: impl Spanned, ty: &Ident, why: &str) -> syn::Error {
-    syn::Error::new(span.span(), format!("`{ty}` cannot derive Ranged: {why}"))
+    syn::Error::new(span.span(), format!("`{ty}` cannot derive Unit: {why}"))
 }
 
 /// `|raw| expr`: the predicate's one binding and its body.
@@ -113,7 +113,7 @@ fn attr_of(input: &DeriveInput) -> syn::Result<Attr> {
         return Err(refusal(
             ty,
             ty,
-            "it needs exactly one `#[ranged(error = Name, what = \"..\", valid = |raw| ..)]` or `#[ranged(error = Name, bits = W)]`",
+            "it needs exactly one `#[ranged(error = Name, what = \"..\", valid = |raw| ..)]` or `#[unit(range(bits = W))]`",
         ));
     };
     let (mut error, mut what, mut valid, mut bits) = (None, None, None, None);
@@ -158,7 +158,7 @@ fn attr_of(input: &DeriveInput) -> syn::Result<Attr> {
         return Err(refusal(
             attr,
             ty,
-            "`#[ranged(error = Name)]` names its error type",
+            "`#[unit(range(error = Name))]` names its error type",
         ));
     };
     let range = match (what, valid, bits, min, max, neutral) {

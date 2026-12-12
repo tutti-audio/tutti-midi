@@ -3,7 +3,7 @@
 
 use std::net::SocketAddr;
 use std::num::NonZeroUsize;
-use tutti_platform::Instant;
+use web_time::Instant;
 
 use tutti_midi_network::{
     Admission, AuthMethods, Bye, ByeReason, Client, Command, Credentials, DatagramBuilder, Digest,

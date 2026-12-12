@@ -5,7 +5,7 @@ use std::fmt;
 
 use tutti_derive::CheckedText;
 
-use tutti_units::{Text, TextError};
+use tutti_ump::{BoundedText, BoundedTextError};
 
 use super::write::escaped_len;
 
@@ -36,15 +36,15 @@ pub enum PeTextError {
     },
 }
 
-impl From<TextError> for PeTextError {
-    fn from(error: TextError) -> Self {
+impl From<BoundedTextError> for PeTextError {
+    fn from(error: BoundedTextError) -> Self {
         match error {
-            TextError::TooShort { .. } => Self::Empty,
-            TextError::TooLong { max } => Self::TooLong { max },
-            TextError::Nul => Self::Character {
+            BoundedTextError::TooShort { .. } => Self::Empty,
+            BoundedTextError::TooLong { max } => Self::TooLong { max },
+            BoundedTextError::Nul => Self::Character {
                 allowed: "text without a NUL",
             },
-            TextError::Bom => Self::Character {
+            BoundedTextError::Bom => Self::Character {
                 allowed: "text without a leading byte order mark",
             },
         }
@@ -62,8 +62,8 @@ pub enum PropertyNameError {
     AllDigits,
 }
 
-impl From<TextError> for PropertyNameError {
-    fn from(error: TextError) -> Self {
+impl From<BoundedTextError> for PropertyNameError {
+    fn from(error: BoundedTextError) -> Self {
         Self::Text(error.into())
     }
 }
@@ -71,17 +71,17 @@ impl From<TextError> for PropertyNameError {
 /// How a text type holds its characters, so one derive writes them all.
 pub(crate) trait Held: Sized + AsRef<str> {
     /// The text held, or why its length or bytes are refused.
-    fn hold(text: &str) -> Result<Self, TextError>;
+    fn hold(text: &str) -> Result<Self, BoundedTextError>;
 }
 
-impl<const MIN: usize, const MAX: usize> Held for Text<MIN, MAX> {
-    fn hold(text: &str) -> Result<Self, TextError> {
+impl<const MIN: usize, const MAX: usize> Held for BoundedText<MIN, MAX> {
+    fn hold(text: &str) -> Result<Self, BoundedTextError> {
         Self::try_from(text)
     }
 }
 
 impl Held for String {
-    fn hold(text: &str) -> Result<Self, TextError> {
+    fn hold(text: &str) -> Result<Self, BoundedTextError> {
         Ok(text.to_owned())
     }
 }
@@ -113,7 +113,7 @@ fn alphanumeric(body: &str) -> Result<(), PeTextError> {
     serde(try_from = "String", into = "String")
 )]
 #[checked_text(error = PeTextError, held = Held, check = |t| alphanumeric(t.strip_prefix("X-").unwrap_or(t)))]
-pub struct ResourceName(Text<1, 36>);
+pub struct ResourceName(BoundedText<1, 36>);
 
 /// A Resource ID (§8.5): 1 to 36 ASCII alphanumeric or `_` characters
 /// (Table 13).
@@ -124,7 +124,7 @@ pub struct ResourceName(Text<1, 36>);
     serde(try_from = "String", into = "String")
 )]
 #[checked_text(error = PeTextError, held = Held, check = |t| alphabet(t, |b| b.is_ascii_alphanumeric() || b == b'_', "ASCII letters, digits and `_`"))]
-pub struct ResourceId(Text<1, 36>);
+pub struct ResourceId(BoundedText<1, 36>);
 
 /// A Subscription Id (§11.1, Table 39): 1 to 8 characters of `a-z`, `0-9` and `_`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, CheckedText)]
@@ -134,7 +134,7 @@ pub struct ResourceId(Text<1, 36>);
     serde(try_from = "String", into = "String")
 )]
 #[checked_text(error = PeTextError, held = Held, check = |t| alphabet(t, |b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'_'), "`a-z`, `0-9` and `_`"))]
-pub struct SubscribeId(Text<1, 8>);
+pub struct SubscribeId(BoundedText<1, 8>);
 
 /// `text` made only of the bytes `allowed` accepts, which `named` describes in
 /// the error.
@@ -171,7 +171,7 @@ pub(super) fn alphabet(
     Ok(())
 }
 )]
-pub struct PropertyName(Text<1, 20>);
+pub struct PropertyName(BoundedText<1, 20>);
 
 /// A Media Type, as `mediaType` carries it (§7.5, Table 16): 1 to 75 printable
 /// ASCII characters.
@@ -182,7 +182,7 @@ pub struct PropertyName(Text<1, 20>);
     serde(try_from = "String", into = "String")
 )]
 #[checked_text(error = PeTextError, held = Held, check = |t| alphabet(t, |b| matches!(b, b' '..=b'~'), "printable ASCII"))]
-pub struct MediaType(Text<1, 75>);
+pub struct MediaType(BoundedText<1, 75>);
 
 const fn media_type_valid(text: &str) -> bool {
     let bytes = text.as_bytes();
@@ -209,7 +209,7 @@ impl MediaType {
     #[must_use]
     pub const fn of(text: &'static str) -> Self {
         assert!(media_type_valid(text), "not a media type");
-        Self(Text::of(text))
+        Self(BoundedText::of(text))
     }
 
     /// `application/json`, the media type of Property Data unless a Resource
@@ -497,19 +497,19 @@ mod tests {
     #[test]
     fn a_text_refusal_reads_as_a_pe_refusal() {
         assert_eq!(
-            PeTextError::from(TextError::TooShort { min: 1 }),
+            PeTextError::from(BoundedTextError::TooShort { min: 1 }),
             PeTextError::Empty
         );
         assert_eq!(
-            PeTextError::from(TextError::TooLong { max: 9 }),
+            PeTextError::from(BoundedTextError::TooLong { max: 9 }),
             PeTextError::TooLong { max: 9 }
         );
         assert!(matches!(
-            PeTextError::from(TextError::Nul),
+            PeTextError::from(BoundedTextError::Nul),
             PeTextError::Character { .. }
         ));
         assert!(matches!(
-            PeTextError::from(TextError::Bom),
+            PeTextError::from(BoundedTextError::Bom),
             PeTextError::Character { .. }
         ));
     }

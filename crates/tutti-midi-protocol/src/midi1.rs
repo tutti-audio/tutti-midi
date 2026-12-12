@@ -1,6 +1,8 @@
 //! The MIDI 1.0 messages a [`Message`] stands for.
 
-use tutti_ump::{ExtremeValues, Message, Midi1Bytes, Ump, Voice1, Voice2};
+use tutti_ump::{Message, Ump, Voice1, Voice2};
+
+use tutti_ump::midi1::{ExtremeValues, Midi1Bytes};
 
 /// The Default Translation; [`Midi1Translator`](crate::Midi1Translator) is it with the choices it leaves open.
 ///

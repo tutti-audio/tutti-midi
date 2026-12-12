@@ -3,11 +3,10 @@
 
 use serde_json::{Value, json};
 use tutti_midi_device::{Capabilities, Endpoint, FunctionBlock, Supports};
-use tutti_ump::{
-    BlockDirection, CiVersion, DeviceIdentity, FirstGroup, FunctionBlockId, GroupSpan,
-    ManufacturerId, Midi1Port, SoftwareRevision, Sysex8StreamCount, U7, UiHint,
-};
-use tutti_ump::{BlockName, EndpointName, FunctionBlockCount, ProductInstanceId};
+use tutti_ump::{CiVersion, FirstGroup, ManufacturerId, U7};
+use tutti_ump::stream::{BlockDirection, DeviceIdentity, FunctionBlockId, GroupSpan, Midi1Port, SoftwareRevision, UiHint};
+use tutti_ump::sysex::{Sysex8StreamCount};
+use tutti_ump::stream::{BlockName, EndpointName, FunctionBlockCount, ProductInstanceId};
 
 fn block(id: u8, direction: BlockDirection) -> FunctionBlock {
     FunctionBlock::builder(

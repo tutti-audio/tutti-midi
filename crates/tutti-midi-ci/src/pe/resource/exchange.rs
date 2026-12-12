@@ -4,7 +4,7 @@
 
 use std::collections::VecDeque;
 use std::num::NonZeroU32;
-use tutti_platform::Instant;
+use web_time::Instant;
 
 use tutti_ump::{Bank, U7};
 
@@ -224,8 +224,8 @@ pub(super) fn initiator_settings(max: u32) -> PeSettings {
 /// Settings of an Initiator that takes `requests` Subscription messages at once.
 pub(super) fn initiator_settings_taking(max: u32, requests: u8) -> PeSettings {
     PeSettings {
-        capabilities: PeCapabilities::new(SimultaneousRequests::of(requests)),
-        peer_max_sysex: MaxSysexSize::of(max),
+        capabilities: PeCapabilities::new(SimultaneousRequests::new(requests).unwrap()),
+        peer_max_sysex: MaxSysexSize::new(max).unwrap(),
         reassembly: PeReassemblyLimits {
             streams: StreamLimit::new(8).unwrap(),
             bytes: BufferLimit::new(1 << 20).unwrap(),
@@ -236,7 +236,7 @@ pub(super) fn initiator_settings_taking(max: u32, requests: u8) -> PeSettings {
 
 pub(super) fn responder_settings() -> ResponderSettings {
     ResponderSettings {
-        capabilities: PeCapabilities::new(SimultaneousRequests::of(4)),
+        capabilities: PeCapabilities::new(SimultaneousRequests::new(4).unwrap()),
         reassembly: PeReassemblyLimits {
             streams: StreamLimit::new(8).unwrap(),
             bytes: BufferLimit::new(1 << 20).unwrap(),
@@ -285,16 +285,16 @@ impl Link {
     ) -> Self {
         let now = Instant::now();
         let (init, actions) = ResourceInitiator::new(
-            Muid::of(OURS),
-            Muid::of(PEER),
+            Muid::new(OURS).unwrap(),
+            Muid::new(PEER).unwrap(),
             initiator_settings_taking(max, requests),
             now,
         );
-        let mut resp = ResourceResponder::new(Muid::of(PEER), responder_settings());
+        let mut resp = ResourceResponder::new(Muid::new(PEER).unwrap(), responder_settings());
         if let Some(device) = device {
             resp = resp.state_device(device);
         }
-        resp.accept(Muid::of(OURS), MaxSysexSize::of(max));
+        resp.accept(Muid::new(OURS).unwrap(), MaxSysexSize::new(max).unwrap());
         let mut link = Self {
             init,
             resp,
@@ -584,9 +584,9 @@ impl Raw {
     pub(super) fn new() -> Self {
         let now = Instant::now();
         let (init, actions) =
-            PeInitiator::new(Muid::of(OURS), Muid::of(PEER), initiator_settings(256), now);
-        let mut resp = ResourceResponder::new(Muid::of(PEER), responder_settings());
-        resp.accept(Muid::of(OURS), MaxSysexSize::of(256));
+            PeInitiator::new(Muid::new(OURS).unwrap(), Muid::new(PEER).unwrap(), initiator_settings(256), now);
+        let mut resp = ResourceResponder::new(Muid::new(PEER).unwrap(), responder_settings());
+        resp.accept(Muid::new(OURS).unwrap(), MaxSysexSize::new(256).unwrap());
         let mut raw = Self {
             init,
             resp,
@@ -868,7 +868,7 @@ impl Script {
     pub(super) fn new(list: &PeResourceList) -> Self {
         let now = Instant::now();
         let (init, actions) =
-            ResourceInitiator::new(Muid::of(OURS), Muid::of(PEER), initiator_settings(512), now);
+            ResourceInitiator::new(Muid::new(OURS).unwrap(), Muid::new(PEER).unwrap(), initiator_settings(512), now);
         let mut script = Self {
             init,
             start: now,
@@ -877,7 +877,7 @@ impl Script {
             sent: Vec::new(),
         };
         script.take(actions);
-        let caps = PeCiMessage::CapabilitiesReply(PeCapabilities::new(SimultaneousRequests::of(4)));
+        let caps = PeCiMessage::CapabilitiesReply(PeCapabilities::new(SimultaneousRequests::new(4).unwrap()));
         script.peer_sends(caps);
         let request = script.last_request_id();
         script.reply(
@@ -915,8 +915,8 @@ impl Script {
 
     pub(super) fn peer_sends(&mut self, message: PeCiMessage) {
         let decoded = Decoded::Message(CiMessage::PropertyExchange {
-            header: CiHeader::new(Muid::of(PEER)),
-            to: Muid::of(OURS),
+            header: CiHeader::new(Muid::new(PEER).unwrap()),
+            to: Muid::new(OURS).unwrap(),
             message,
         });
         let actions = self.init.on_message(&decoded, self.now);
@@ -973,7 +973,7 @@ impl Script {
         body: Vec<u8>,
     ) {
         let chunks =
-            split_message(id, &PeHeader::Reply(header), &body, MaxSysexSize::of(512)).unwrap();
+            split_message(id, &PeHeader::Reply(header), &body, MaxSysexSize::new(512).unwrap()).unwrap();
         for chunk in chunks {
             self.peer_sends(PeCiMessage::Chunk { kind, chunk });
         }
@@ -982,10 +982,10 @@ impl Script {
     /// A Subscription message of the peer, with `body`.
     pub(super) fn subscription(&mut self, id: u8, header: PeSubscription, body: &[u8]) {
         let chunks = split_message(
-            PeRequestId::of(id),
+            PeRequestId::new(id).unwrap(),
             &PeHeader::Subscription(header),
             body,
-            MaxSysexSize::of(512),
+            MaxSysexSize::new(512).unwrap(),
         )
         .unwrap();
         for chunk in chunks {
@@ -1193,9 +1193,9 @@ fn serving_a_peer_again_keeps_its_subscriptions() {
         .init
         .subscribe(&get(StandardResource::ChannelList), link.now);
     let _ = link.call(made);
-    let peer = Muid::of(OURS);
+    let peer = Muid::new(OURS).unwrap();
     assert_eq!(link.resp.subscriptions().count(), 1);
-    link.resp.accept(peer, MaxSysexSize::of(512));
+    link.resp.accept(peer, MaxSysexSize::new(512).unwrap());
     assert_eq!(link.resp.subscriptions().count(), 1);
     assert!(link.resp.serves(peer));
     link.resp.forget(peer);
@@ -1730,14 +1730,14 @@ fn a_failed_reply_to_an_update_ends_the_subscription() {
         request_id,
         &PeHeader::Reply(reply),
         &[],
-        MaxSysexSize::of(256),
+        MaxSysexSize::new(256).unwrap(),
     )
     .unwrap();
     let mut out = Vec::new();
     for chunk in chunks {
         let message = CiMessage::PropertyExchange {
-            header: CiHeader::new(Muid::of(OURS)),
-            to: Muid::of(PEER),
+            header: CiHeader::new(Muid::new(OURS).unwrap()),
+            to: Muid::new(PEER).unwrap(),
             message: PeCiMessage::Chunk {
                 kind: PeMessageKind::SUBSCRIPTION_REPLY,
                 chunk,
@@ -1764,9 +1764,9 @@ fn a_failed_reply_to_an_update_ends_the_subscription() {
 fn a_responder_serves_only_the_peers_it_accepted() {
     let mut link = Link::new(store(), 256);
     let stranger = CiMessage::PropertyExchange {
-        header: CiHeader::new(Muid::of(0x0400_0004)),
-        to: Muid::of(PEER),
-        message: PeCiMessage::CapabilitiesInquiry(PeCapabilities::new(SimultaneousRequests::of(1))),
+        header: CiHeader::new(Muid::new(0x0400_0004).unwrap()),
+        to: Muid::new(PEER).unwrap(),
+        message: PeCiMessage::CapabilitiesInquiry(PeCapabilities::new(SimultaneousRequests::new(1).unwrap())),
     };
     assert!(
         link.resp
@@ -1778,7 +1778,7 @@ fn a_responder_serves_only_the_peers_it_accepted() {
         .subscribe(&get(StandardResource::ChannelList), link.now);
     link.call(made);
     assert_eq!(link.resp.subscriptions().count(), 1);
-    link.resp.forget(Muid::of(OURS));
+    link.resp.forget(Muid::new(OURS).unwrap());
     assert_eq!(link.resp.subscriptions().count(), 0);
 }
 

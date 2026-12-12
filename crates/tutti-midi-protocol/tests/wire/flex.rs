@@ -3,8 +3,8 @@
 
 use tutti_midi_protocol::{flex_metronome, flex_time_signature, flex_time_signature_wire};
 use tutti_music::TimeSignature;
-use tutti_ump::FlexTimeSignature as Wire;
-use tutti_ump::{BarAccents, FlexTempo};
+use tutti_ump::flex::FlexTimeSignature as Wire;
+use tutti_ump::flex::{BarAccents, FlexTempo};
 use tutti_units::Bpm;
 
 fn wire(numerator: u8, denominator: u8) -> Wire {
@@ -40,20 +40,20 @@ fn the_field_has_a_slowest_tempo_and_zero_is_none() {
 #[test]
 fn the_denominator_is_a_power_of_two_exponent() {
     assert_eq!(
-        flex_time_signature(wire(4, 2)),
-        Some(TimeSignature::of(4, 4))
+        TimeSignature::try_from(wire(4, 2)).ok(),
+        Some(TimeSignature::from_numbers(4, 4).unwrap())
     );
     assert_eq!(
-        flex_time_signature(wire(7, 3)),
-        Some(TimeSignature::of(7, 8))
+        TimeSignature::try_from(wire(7, 3)).ok(),
+        Some(TimeSignature::from_numbers(7, 8).unwrap())
     );
     assert_eq!(
-        flex_time_signature(wire(3, 1)),
-        Some(TimeSignature::of(3, 2))
+        TimeSignature::try_from(wire(3, 1)).ok(),
+        Some(TimeSignature::from_numbers(3, 2).unwrap())
     );
     assert_eq!(
-        flex_time_signature(wire(6, 6)),
-        Some(TimeSignature::of(6, 64))
+        TimeSignature::try_from(wire(6, 6)).ok(),
+        Some(TimeSignature::from_numbers(6, 64).unwrap())
     );
 }
 
@@ -63,11 +63,11 @@ fn the_denominator_is_a_power_of_two_exponent() {
 #[test]
 fn what_the_meter_cannot_hold_is_refused() {
     for (n, d) in [(4, 0), (0, 2), (65, 2), (4, 7), (4, 31), (4, 32), (4, 255)] {
-        assert_eq!(flex_time_signature(wire(n, d)), None, "{n}/{d}");
+        assert_eq!(TimeSignature::try_from(wire(n, d)).ok(), None, "{n}/{d}");
     }
     assert_eq!(
-        flex_time_signature(wire(64, 2)),
-        Some(TimeSignature::of(64, 4))
+        TimeSignature::try_from(wire(64, 2)).ok(),
+        Some(TimeSignature::from_numbers(64, 4).unwrap())
     );
 }
 
@@ -76,18 +76,18 @@ fn what_the_meter_cannot_hold_is_refused() {
 /// slowest and fastest the field holds are its two ends.
 #[test]
 fn a_tempo_writes_its_ten_ns_units_per_quarter() {
-    assert_eq!(FlexTempo::from_bpm(Bpm::of(120.0)).get(), 50_000_000);
-    assert_eq!(FlexTempo::from_bpm(Bpm::of(60.0)).get(), 100_000_000);
-    assert_eq!(FlexTempo::from_bpm(Bpm::of(1.0)).get(), u32::MAX);
-    assert_eq!(FlexTempo::from_bpm(Bpm::of(6.0e9)).get(), 1);
-    assert_eq!(FlexTempo::from_bpm(Bpm::of(1.0e12)).get(), 1);
+    assert_eq!(FlexTempo::from_bpm(Bpm::new(120.0).unwrap()).get(), 50_000_000);
+    assert_eq!(FlexTempo::from_bpm(Bpm::new(60.0).unwrap()).get(), 100_000_000);
+    assert_eq!(FlexTempo::from_bpm(Bpm::new(1.0).unwrap()).get(), u32::MAX);
+    assert_eq!(FlexTempo::from_bpm(Bpm::new(6.0e9).unwrap()).get(), 1);
+    assert_eq!(FlexTempo::from_bpm(Bpm::new(1.0e12).unwrap()).get(), 1);
     for bpm in [20.0, 93.7, 128.0, 300.0] {
-        let bpm = Bpm::of(bpm);
+        let bpm = Bpm::new(bpm).unwrap();
         let back = FlexTempo::from_bpm(bpm).bpm().unwrap().get();
         assert!((back - bpm.get()).abs() < 1e-6, "{bpm:?} -> {back}");
         // The tempo read back writes the same field: within one field step.
         assert_eq!(
-            FlexTempo::from_bpm(Bpm::of(back)).get(),
+            FlexTempo::from_bpm(Bpm::new(back).unwrap()).get(),
             FlexTempo::from_bpm(bpm).get()
         );
     }
@@ -121,22 +121,22 @@ fn the_tempo_field_is_read_to_the_unit() {
 /// Spec: m2-104/msg/d/00.01
 #[test]
 fn a_time_signature_writes_its_numerator_and_exponent() {
-    let wire = flex_time_signature_wire(TimeSignature::of(7, 8)).unwrap();
+    let wire = flex_time_signature_wire(TimeSignature::from_numbers(7, 8).unwrap()).unwrap();
     assert_eq!(
         (wire.numerator, wire.denominator, wire.thirty_seconds),
         (7, 3, 8)
     );
     for beats in 1..=64 {
         for exponent in 1..=6 {
-            let signature = TimeSignature::of(beats, 1 << exponent);
-            let wire = flex_time_signature_wire(signature).unwrap();
+            let signature = TimeSignature::from_numbers(beats, 1 << exponent).unwrap();
+            let wire = FlexTimeSignature::try_from(signature).ok().unwrap();
             assert_eq!(u32::from(wire.numerator), beats);
             assert_eq!(u32::from(wire.denominator), exponent);
-            assert_eq!(flex_time_signature(wire), Some(signature));
+            assert_eq!(TimeSignature::try_from(wire).ok(), Some(signature));
         }
     }
     // A whole-note denominator would be exponent 0, non-standard: no message.
-    assert_eq!(flex_time_signature_wire(TimeSignature::of(4, 1)), None);
+    assert_eq!(flex_time_signature_wire(TimeSignature::from_numbers(4, 1).unwrap()), None);
 }
 
 /// Section 7.5.5: a click on every beat is `4 * 24 / note value` clocks (a
@@ -147,12 +147,12 @@ fn a_time_signature_writes_its_numerator_and_exponent() {
 #[test]
 fn a_metronome_clicks_each_beat_with_an_undivided_bar() {
     for (beats, value, clocks) in [(4, 4, 24), (6, 8, 12), (3, 2, 48), (1, 1, 96), (5, 16, 6)] {
-        let m = flex_metronome(TimeSignature::of(beats, value)).unwrap();
+        let m = Metronome::from_time_signature(TimeSignature::from_numbers(beats, value).unwrap()).unwrap();
         assert_eq!(u32::from(m.clocks_per_click), clocks, "{beats}/{value}");
         assert_eq!(m.accents.parts(), [beats as u8, 0, 0]);
         assert!(matches!(m.accents, BarAccents::Undivided(_)));
         assert_eq!(u32::from(m.accents.beats()), beats);
         assert_eq!((m.subdivision_1, m.subdivision_2), (0, 0));
     }
-    assert_eq!(flex_metronome(TimeSignature::of(4, 64)), None);
+    assert_eq!(Metronome::from_time_signature(TimeSignature::from_numbers(4, 64).unwrap()), None);
 }

@@ -4,7 +4,7 @@ use super::{OfferError, ProfileResponder};
 use tutti_ump::MidiChannel;
 
 fn own() -> Muid {
-    Muid::of(OURS)
+    Muid::new(OURS).unwrap()
 }
 
 fn piano() -> ProfileId {
@@ -16,7 +16,7 @@ fn strings() -> ProfileId {
 }
 
 fn one() -> ProfileOfferEntry {
-    ProfileOfferEntry::new(ProfileChannels::of(1))
+    ProfileOfferEntry::new(ProfileChannels::new(1).unwrap())
 }
 
 fn inquiry(address: CiDeviceId) -> CiMessage {
@@ -28,7 +28,7 @@ fn inquiry(address: CiDeviceId) -> CiMessage {
 
 fn set_on(address: CiDeviceId, channels: u16, profile: ProfileId) -> CiMessage {
     CiMessage::SetProfileOn {
-        source: Muid::of(PEER),
+        source: Muid::new(PEER).unwrap(),
         format: ProfileFormat::current(target_at(address, channels)),
         to: own(),
         profile,
@@ -98,10 +98,10 @@ fn an_inquiry_on_the_function_block_is_answered_with_channels_then_the_group_the
         (
             CiDeviceId::Group,
             piano(),
-            one().enabled(ProfileChannels::of(1)),
+            one().enabled(ProfileChannels::new(1).unwrap()),
         ),
         (channel(5), piano(), one()),
-        (channel(2), piano(), one().enabled(ProfileChannels::of(1))),
+        (channel(2), piano(), one().enabled(ProfileChannels::new(1).unwrap())),
         (channel(2), strings(), one()),
     ])
     .unwrap();
@@ -119,7 +119,7 @@ fn an_inquiry_on_the_function_block_is_answered_with_channels_then_the_group_the
     );
     for message in sent(&actions) {
         assert_eq!(message.header().source, own());
-        assert_eq!(message.destination(), Destination::Muid(Muid::of(PEER)));
+        assert_eq!(message.destination(), Destination::Muid(Muid::new(PEER).unwrap()));
     }
 }
 
@@ -157,7 +157,7 @@ fn set_on_and_set_off_are_reported_to_everyone_with_the_channels_and_tell_the_ap
     let offer = ProfileOffer::try_from(vec![(
         channel(3),
         piano(),
-        ProfileOfferEntry::new(ProfileChannels::of(4)),
+        ProfileOfferEntry::new(ProfileChannels::new(4).unwrap()),
     )])
     .unwrap();
     let mut responder = responder(&offer);
@@ -169,7 +169,7 @@ fn set_on_and_set_off_are_reported_to_everyone_with_the_channels_and_tell_the_ap
             ProfileState::Enabled,
             channel(3),
             piano(),
-            ProfileChannels::of(4)
+            ProfileChannels::new(4).unwrap()
         )]
     );
     let [CiMessage::ProfileEnabled { source, .. }] = sent(&on)[..] else {
@@ -180,7 +180,7 @@ fn set_on_and_set_off_are_reported_to_everyone_with_the_channels_and_tell_the_ap
     assert_eq!(
         on[1],
         CiAction::ProfileSwitched {
-            peer: Muid::of(PEER),
+            peer: Muid::new(PEER).unwrap(),
             profile: piano(),
             target: target_at(channel(3), 4),
             state: ProfileState::Enabled,
@@ -201,7 +201,7 @@ fn set_on_and_set_off_are_reported_to_everyone_with_the_channels_and_tell_the_ap
             ProfileState::Disabled,
             channel(3),
             piano(),
-            ProfileChannels::of(4)
+            ProfileChannels::new(4).unwrap()
         )]
     );
     assert_eq!(sent(&off)[0].destination(), Destination::Broadcast);
@@ -222,7 +222,7 @@ fn a_fixed_profile_answers_with_the_state_it_keeps_and_tells_no_one() {
         (
             channel(1),
             strings(),
-            one().enabled(ProfileChannels::of(1)).fixed(),
+            one().enabled(ProfileChannels::new(1).unwrap()).fixed(),
         ),
     ])
     .unwrap();
@@ -235,7 +235,7 @@ fn a_fixed_profile_answers_with_the_state_it_keeps_and_tells_no_one() {
             ProfileState::Disabled,
             channel(0),
             piano(),
-            ProfileChannels::of(1)
+            ProfileChannels::new(1).unwrap()
         )]
     );
     assert_eq!(on.len(), 1, "no switch to tell");
@@ -246,7 +246,7 @@ fn a_fixed_profile_answers_with_the_state_it_keeps_and_tells_no_one() {
             ProfileState::Enabled,
             channel(1),
             strings(),
-            ProfileChannels::of(1)
+            ProfileChannels::new(1).unwrap()
         )]
     );
     assert_eq!(off.len(), 1);
@@ -273,7 +273,7 @@ fn a_profile_not_offered_at_that_address_is_nakked_with_its_id() {
         let [CiMessage::Nak { header, to, nak }] = sent(&actions)[..] else {
             panic!("a NAK, got {actions:?}");
         };
-        assert_eq!(*to, Muid::of(PEER));
+        assert_eq!(*to, Muid::new(PEER).unwrap());
         assert_eq!(header.device_id, message.header().device_id);
         assert_eq!(nak.original_sub_id2.get(), sub);
         assert_eq!(nak.status, NakStatus::ProfileNotSupported);
@@ -293,7 +293,7 @@ fn a_set_on_for_more_channels_than_the_maximum_is_refused_with_the_state_kept() 
     let offer = ProfileOffer::try_from(vec![(
         channel(0),
         piano(),
-        ProfileOfferEntry::new(ProfileChannels::of(4)),
+        ProfileOfferEntry::new(ProfileChannels::new(4).unwrap()),
     )])
     .unwrap();
     let mut responder = responder(&offer);
@@ -304,7 +304,7 @@ fn a_set_on_for_more_channels_than_the_maximum_is_refused_with_the_state_kept() 
             ProfileState::Disabled,
             channel(0),
             piano(),
-            ProfileChannels::of(4)
+            ProfileChannels::new(4).unwrap()
         )]
     );
     assert_eq!(actions.len(), 1);
@@ -315,13 +315,13 @@ fn a_set_on_for_more_channels_than_the_maximum_is_refused_with_the_state_kept() 
             ProfileState::Enabled,
             channel(0),
             piano(),
-            ProfileChannels::of(4)
+            ProfileChannels::new(4).unwrap()
         )]
     );
 }
 
 fn mpe() -> ProfileOfferEntry {
-    ProfileOfferEntry::new(ProfileChannels::of(15))
+    ProfileOfferEntry::new(ProfileChannels::new(15).unwrap())
 }
 
 /// Spec: m2-120/3.4#2
@@ -344,7 +344,7 @@ fn an_mpe_zone_that_shares_a_channel_with_an_enabled_zone_is_refused() {
             ProfileState::Disabled,
             channel(7),
             ProfileId::MPE,
-            ProfileChannels::of(15)
+            ProfileChannels::new(15).unwrap()
         )]
     );
     assert_eq!(second.len(), 1);
@@ -374,7 +374,7 @@ fn details_name_the_channels_in_use_and_the_maximum() {
     let offer = ProfileOffer::try_from(vec![(
         channel(0),
         piano(),
-        ProfileOfferEntry::new(ProfileChannels::of(6)),
+        ProfileOfferEntry::new(ProfileChannels::new(6).unwrap()),
     )])
     .unwrap();
     let mut responder = responder(&offer);
@@ -403,9 +403,9 @@ fn a_message_for_another_device_is_not_answered() {
     let offer = ProfileOffer::try_from(vec![(channel(0), piano(), one())]).unwrap();
     let mut responder = responder(&offer);
     let to_other = CiMessage::SetProfileOn {
-        source: Muid::of(PEER),
+        source: Muid::new(PEER).unwrap(),
         format: ProfileFormat::current(target_at(channel(0), 1)),
-        to: Muid::of(OTHER),
+        to: Muid::new(OTHER).unwrap(),
         profile: piano(),
     };
     assert!(responder.on_message(own(), &to_other).is_empty());
@@ -416,7 +416,7 @@ fn a_message_for_another_device_is_not_answered() {
 fn an_added_profile_that_is_enabled_is_followed_at_once_by_its_enabled_report() {
     let mut responder = ProfileResponder::default();
     let offer = ProfileOffer::try_from(vec![
-        (channel(1), piano(), one().enabled(ProfileChannels::of(1))),
+        (channel(1), piano(), one().enabled(ProfileChannels::new(1).unwrap())),
         (channel(2), strings(), one()),
     ])
     .unwrap();
@@ -444,7 +444,7 @@ fn an_added_profile_that_is_enabled_is_followed_at_once_by_its_enabled_report() 
 #[test]
 fn removing_an_enabled_profile_sends_disabled_before_removed() {
     let offer = ProfileOffer::try_from(vec![
-        (channel(1), piano(), one().enabled(ProfileChannels::of(1))),
+        (channel(1), piano(), one().enabled(ProfileChannels::new(1).unwrap())),
         (channel(2), strings(), one()),
     ])
     .unwrap();
@@ -475,7 +475,7 @@ fn the_app_switching_a_profile_is_reported_like_a_peer_switch() {
         &ProfileOffer::try_from(vec![(
             channel(1),
             piano(),
-            one().enabled(ProfileChannels::of(1)),
+            one().enabled(ProfileChannels::new(1).unwrap()),
         )])
         .unwrap(),
     );
@@ -485,7 +485,7 @@ fn the_app_switching_a_profile_is_reported_like_a_peer_switch() {
             ProfileState::Enabled,
             channel(1),
             piano(),
-            ProfileChannels::of(1)
+            ProfileChannels::new(1).unwrap()
         )]
     );
     let off = responder.offer(own(), &offer);
@@ -495,7 +495,7 @@ fn the_app_switching_a_profile_is_reported_like_a_peer_switch() {
             ProfileState::Disabled,
             channel(1),
             piano(),
-            ProfileChannels::of(1)
+            ProfileChannels::new(1).unwrap()
         )]
     );
 }
@@ -505,7 +505,7 @@ fn an_equal_offer_sends_nothing() {
     let offer = ProfileOffer::try_from(vec![(
         channel(1),
         piano(),
-        one().enabled(ProfileChannels::of(1)),
+        one().enabled(ProfileChannels::new(1).unwrap()),
     )])
     .unwrap();
     let mut responder = responder(&offer);
@@ -529,7 +529,7 @@ fn an_entry_left_equal_keeps_the_peers_switch_and_a_changed_one_drops_it() {
         (
             channel(2),
             strings(),
-            ProfileOfferEntry::new(ProfileChannels::of(2)),
+            ProfileOfferEntry::new(ProfileChannels::new(2).unwrap()),
         ),
     ])
     .unwrap();
@@ -540,7 +540,7 @@ fn an_entry_left_equal_keeps_the_peers_switch_and_a_changed_one_drops_it() {
             ProfileState::Disabled,
             channel(2),
             strings(),
-            ProfileChannels::of(1)
+            ProfileChannels::new(1).unwrap()
         )],
         "strings goes back to the app's value, and only strings is reported"
     );
@@ -554,17 +554,17 @@ fn a_peer_switch_tells_the_app_with_the_channel_it_switched() {
     let offer = ProfileOffer::try_from(vec![(
         channel(0),
         piano(),
-        ProfileOfferEntry::new(ProfileChannels::of(2)),
+        ProfileOfferEntry::new(ProfileChannels::new(2).unwrap()),
     )])
     .unwrap();
     let mut responder = responder(&offer);
     let actions = responder.on_message(own(), &set_on(channel(0), 2, piano()));
     assert!(actions.contains(&CiAction::ProfileSwitched {
-        peer: Muid::of(PEER),
+        peer: Muid::new(PEER).unwrap(),
         profile: piano(),
         target: ProfileTarget::Channel {
             channel: MidiChannel::of(0),
-            channels: ProfileChannels::of(2),
+            channels: ProfileChannels::new(2).unwrap(),
         },
         state: ProfileState::Enabled,
     }));
@@ -573,19 +573,19 @@ fn a_peer_switch_tells_the_app_with_the_channel_it_switched() {
 /// Spec: m2-102/2.5.1#4
 #[test]
 fn an_offer_refuses_an_entry_enabled_with_more_channels_than_its_maximum() {
-    let entry = ProfileOfferEntry::new(ProfileChannels::of(4)).enabled(ProfileChannels::of(5));
+    let entry = ProfileOfferEntry::new(ProfileChannels::new(4).unwrap()).enabled(ProfileChannels::new(5).unwrap());
     assert_eq!(
         ProfileOffer::try_from(vec![(channel(0), piano(), entry)]),
         Err(OfferError::OverMaximum {
-            enabled: ProfileChannels::of(5),
-            max: ProfileChannels::of(4),
+            enabled: ProfileChannels::new(5).unwrap(),
+            max: ProfileChannels::new(4).unwrap(),
         })
     );
     assert!(
         ProfileOffer::try_from(vec![(
             channel(0),
             piano(),
-            entry.enabled(ProfileChannels::of(4))
+            entry.enabled(ProfileChannels::new(4).unwrap())
         )])
         .is_ok()
     );
@@ -594,7 +594,7 @@ fn an_offer_refuses_an_entry_enabled_with_more_channels_than_its_maximum() {
 /// Spec: m2-120/3.4#1
 #[test]
 fn an_offer_refuses_an_mpe_zone_that_is_no_zone_or_overlaps_an_enabled_one() {
-    let mpe = |n| mpe().enabled(ProfileChannels::of(n));
+    let mpe = |n| mpe().enabled(ProfileChannels::new(n).unwrap());
     let mpe_at = |zones: &[(u8, u16)]| {
         ProfileOffer::try_from(
             zones
@@ -620,7 +620,7 @@ fn an_offer_refuses_an_mpe_zone_that_is_no_zone_or_overlaps_an_enabled_one() {
             (
                 channel(7),
                 ProfileId::MPE,
-                ProfileOfferEntry::new(ProfileChannels::of(15))
+                ProfileOfferEntry::new(ProfileChannels::new(15).unwrap())
             ),
         ])
         .is_ok()
@@ -633,13 +633,13 @@ fn a_group_or_function_block_entry_has_no_count_so_counts_never_tell_entries_apa
         let a = ProfileOffer::try_from(vec![(
             address,
             piano(),
-            ProfileOfferEntry::new(ProfileChannels::of(9)).enabled(ProfileChannels::of(7)),
+            ProfileOfferEntry::new(ProfileChannels::new(9).unwrap()).enabled(ProfileChannels::new(7).unwrap()),
         )])
         .unwrap();
         let b = ProfileOffer::try_from(vec![(
             address,
             piano(),
-            ProfileOfferEntry::new(ProfileChannels::of(0)).enabled(ProfileChannels::of(0)),
+            ProfileOfferEntry::new(ProfileChannels::new(0).unwrap()).enabled(ProfileChannels::new(0).unwrap()),
         )])
         .unwrap();
         assert_eq!(a, b, "{address:?}");
@@ -650,12 +650,12 @@ fn a_group_or_function_block_entry_has_no_count_so_counts_never_tell_entries_apa
 
 #[test]
 fn a_disabled_entry_keeps_the_channels_it_last_used() {
-    let on = ProfileOfferEntry::new(ProfileChannels::of(8)).enabled(ProfileChannels::of(3));
+    let on = ProfileOfferEntry::new(ProfileChannels::new(8).unwrap()).enabled(ProfileChannels::new(3).unwrap());
     let offer = |entry| ProfileOffer::try_from(vec![(channel(0), piano(), entry)]).unwrap();
     let mut responder = responder(&offer(on));
     let off = responder.offer(
         own(),
-        &offer(ProfileOfferEntry::new(ProfileChannels::of(8))),
+        &offer(ProfileOfferEntry::new(ProfileChannels::new(8).unwrap())),
     );
     assert_eq!(
         reports(&off),
@@ -663,7 +663,7 @@ fn a_disabled_entry_keeps_the_channels_it_last_used() {
             ProfileState::Disabled,
             channel(0),
             piano(),
-            ProfileChannels::of(3)
+            ProfileChannels::new(3).unwrap()
         )]
     );
     // A Set On naming no Channels takes the last count, not the maximum.
@@ -674,7 +674,7 @@ fn a_disabled_entry_keeps_the_channels_it_last_used() {
             ProfileState::Enabled,
             channel(0),
             piano(),
-            ProfileChannels::of(3)
+            ProfileChannels::new(3).unwrap()
         )]
     );
 }
@@ -718,7 +718,7 @@ fn a_refusal_the_table_already_holds_never_blocks_a_zone_that_is_clear() {
             ProfileId::MPE,
             ProfileEntry::new(
                 ProfileState::Enabled,
-                Some(ProfileChannels::of(count)),
+                Some(ProfileChannels::new(count).unwrap()),
                 None,
             ),
         );
@@ -730,7 +730,7 @@ fn a_refusal_the_table_already_holds_never_blocks_a_zone_that_is_clear() {
 
 #[test]
 fn a_channel_entry_needs_at_least_one_channel_but_a_group_entry_has_none() {
-    let zero = ProfileChannels::of(0);
+    let zero = ProfileChannels::new(0).unwrap();
     let offer = |address, entry| ProfileOffer::try_from(vec![(address, piano(), entry)]);
     // The count is the Manager plus Members: 0 on a Channel is neither a maximum nor an
     // enabled count.
@@ -741,7 +741,7 @@ fn a_channel_entry_needs_at_least_one_channel_but_a_group_entry_has_none() {
     assert_eq!(
         offer(
             channel(0),
-            ProfileOfferEntry::new(ProfileChannels::of(2)).enabled(zero)
+            ProfileOfferEntry::new(ProfileChannels::new(2).unwrap()).enabled(zero)
         ),
         Err(OfferError::NoChannels)
     );
@@ -752,5 +752,5 @@ fn a_channel_entry_needs_at_least_one_channel_but_a_group_entry_has_none() {
         )
         .is_ok()
     );
-    assert!(offer(channel(0), one().enabled(ProfileChannels::of(1))).is_ok());
+    assert!(offer(channel(0), one().enabled(ProfileChannels::new(1).unwrap())).is_ok());
 }

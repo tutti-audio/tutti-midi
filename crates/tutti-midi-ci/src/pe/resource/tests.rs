@@ -2,8 +2,9 @@
 //! M2-112, M2-117). Each test names the property of the spec it holds, and the
 //! Property Data of a figure is the figure's.
 
+use tutti_units::OutOfRange;
 use std::num::NonZeroU32;
-use tutti_platform::Instant;
+use web_time::Instant;
 
 use tutti_ump::{ControlValue, ManufacturerBytesError, ManufacturerId, MidiChannel, U7};
 
@@ -431,7 +432,7 @@ const ALL_CTRL: &str = r#"[
      "paramPath":"/filter/cutoff","ctrlIndex":[0,55],"recognize":"both","ctrlMapId":"freq"},
     {"title":"Hold Pedal","ctrlType":"cc","channel":1,"default":0,"ctrlIndex":[67],
      "typeHint":"momentary"},
-    {"title":"LFO Wave type","ctrlType":"cc","channel":2,"default":0,"paramPath":"/lfo/waveType",
+    {"title":"LFO AudioBuf type","ctrlType":"cc","channel":2,"default":0,"paramPath":"/lfo/waveType",
      "ctrlIndex":[14],"ctrlMapId":"lfoWaveType","typeHint":"valueSelect"}]"#;
 
 // M2-117 §2.1.2 Table 6: AllCtrlList.
@@ -1119,7 +1120,7 @@ fn only_a_list_resource_is_asked_for_a_page() {
 fn a_page_of_a_non_list_resource_is_refused_before_the_resource_list_is_known() {
     let now = Instant::now();
     let (mut init, _) =
-        ResourceInitiator::new(Muid::of(OURS), Muid::of(PEER), initiator_settings(512), now);
+        ResourceInitiator::new(Muid::new(OURS).unwrap(), Muid::new(PEER).unwrap(), initiator_settings(512), now);
     let paged = ResourceGet::new(ResourceTarget::try_from(StandardResource::LocalOn).unwrap())
         .paged(PePage {
             offset: 0,
@@ -1142,7 +1143,7 @@ fn a_page_of_a_non_list_resource_is_refused_before_the_resource_list_is_known() 
 fn the_initiator_refuses_resource_list_what_it_does_not_declare() {
     let now = Instant::now();
     let (mut init, _) =
-        ResourceInitiator::new(Muid::of(OURS), Muid::of(PEER), initiator_settings(512), now);
+        ResourceInitiator::new(Muid::new(OURS).unwrap(), Muid::new(PEER).unwrap(), initiator_settings(512), now);
     let target = || ResourceTarget::try_from(StandardResource::ResourceList).unwrap();
     let page = PePage {
         offset: 0,
@@ -1422,7 +1423,7 @@ fn a_priority_fault_carries_the_range_error() {
     let error = fails(StandardResource::AllCtrlList, &entry(r#""priority":9"#));
     assert_eq!(
         error.fault,
-        PeDataFault::NotValid(InvalidValue::Priority(NotAPriority(9)))
+        PeDataFault::NotValid(InvalidValue::Priority(OutOfRange::<Priority>(9)))
     );
     let error = fails(StandardResource::AllCtrlList, &entry(r#""priority":300"#));
     assert!(matches!(
@@ -1567,7 +1568,7 @@ fn a_channel_fault_carries_the_function_block_channel_error() {
     );
     assert_eq!(
         error.fault,
-        PeDataFault::NotValid(InvalidValue::FunctionBlockChannel(NotAPeChannel(257)))
+        PeDataFault::NotValid(InvalidValue::FunctionBlockChannel(OutOfRange::<PeChannel>(257)))
     );
 }
 

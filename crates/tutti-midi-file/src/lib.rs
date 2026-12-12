@@ -139,9 +139,9 @@
 //! // 120 BPM, then 60 from beat 4, at 480 ticks per quarter.
 //! let four_quarters = Tick(4 * 480);
 //! let track = Track::new()
-//!     .meta(Tick(0), Meta::tempo(Bpm::of(120.0)).unwrap())
-//!     .note(Tick(0), Tick(1_440), MidiChannel::FIRST, NoteNumber::of(60), U7::of(100))
-//!     .meta(four_quarters, Meta::tempo(Bpm::of(60.0)).unwrap());
+//!     .meta(Tick(0), Meta::tempo(Bpm::new(120.0).unwrap()).unwrap())
+//!     .note(Tick(0), Tick(1_440), MidiChannel::MIN, NoteNumber::of(60), U7::of(100))
+//!     .meta(four_quarters, Meta::tempo(Bpm::new(60.0).unwrap()).unwrap());
 //! let file = StandardMidiFile::new(SmfDivision::per_quarter(480), Layout::Format0(LeadTrack::new(track)))?;
 //!
 //! let mut bytes = Vec::new();
@@ -194,7 +194,7 @@
 //! use tutti_midi_file::{ClipSequence, Meta, Tick};
 //! use tutti_units::Bpm;
 //!
-//! let _ = ClipSequence::new().push(Tick(0), Meta::tempo(Bpm::of(120.0)).unwrap());
+//! let _ = ClipSequence::new().push(Tick(0), Meta::tempo(Bpm::new(120.0).unwrap()).unwrap());
 //! ```
 //!
 //! A Clip File is already a clip, so it has no conversion to one:
@@ -261,16 +261,13 @@ pub use error::{
 pub use fault::SmfParseError;
 pub use file::{
     Altered, Converted, DropReason, Dropped, Layout, Lead, LeadRepair, LeadTrack, LyricChange,
-    MalformedMeta, Meta, MetricalSequence, MetricalSequences, MetricalView, MicrosPerQuarter,
-    MicrosPerQuarterOutOfRange, Moved, OtherMetaKind, OtherMetaKindOutOfRange, OtherSmfFormat,
-    OtherSmfFormatOutOfRange, PairedNote, Pattern, ReadRepair, RefusedTimeSignature, SmfEvent,
-    SmfFormat, SmfPart, SmfTimeline, SmpteFractionalFrames, SmpteFractionalFramesOutOfRange,
+    MalformedMeta, Meta, MetricalSequence, MetricalSequences, MetricalView, MicrosPerQuarter, Moved, OtherMetaKind, OtherSmfFormat, PairedNote, Pattern, ReadRepair, RefusedTimeSignature, SmfEvent,
+    SmfFormat, SmfPart, SmfTimeline, SmpteFractionalFrames,
     SmpteOffset, SmpteSequence, SmpteSequences, SmpteView, StandardMidiFile, SysEx, TextKind, Tick,
     Timebase, TimelineDrop, ToClipError, Track,
 };
 pub use kind::MidiFileKind;
 pub use midi_file::MidiFile;
 pub use smf::{
-    SmfDivision, SmfTicksPerFrame, SmfTicksPerFrameOutOfRange, SmfTicksPerQuarter,
-    SmfTicksPerQuarterOutOfRange,
+    SmfDivision, SmfTicksPerFrame, SmfTicksPerQuarter,
 };

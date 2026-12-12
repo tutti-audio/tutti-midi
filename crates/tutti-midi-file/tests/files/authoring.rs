@@ -14,9 +14,7 @@ use tutti_midi_file::{
     Meta, MidiFile, OutOfOrder, ReadError, SmfDivision, SmfEvent, StandardMidiFile, TextKind, Tick,
     TimelineDrop, Track, TracksError,
 };
-use tutti_ump::{
-    Message, MidiChannel, MidiGroup, NoteNumber, SysexStatus, TicksPerQuarterNote, U7, Ump, Voice1,
-};
+use tutti_ump::{Message, MidiChannel, MidiGroup, NoteNumber, Form, TicksPerQuarterNote, U7, Ump, Voice1};
 use tutti_units::{Beat, Bpm};
 
 const TPQ: u16 = 480;
@@ -27,7 +25,7 @@ fn on(tick: u64, key: u8) -> (Tick, SmfEvent) {
     (
         Tick(tick),
         SmfEvent::Channel {
-            channel: MidiChannel::FIRST,
+            channel: MidiChannel::MIN,
             message: Voice1::note_on(NoteNumber::of(key), U7::of(100)),
         },
     )
@@ -106,7 +104,7 @@ fn a_note_ending_before_it_starts_has_no_length() {
     let track = Track::new().note(
         Tick(100),
         Tick(40),
-        MidiChannel::FIRST,
+        MidiChannel::MIN,
         NoteNumber::of(60),
         U7::of(100),
     );
@@ -119,7 +117,7 @@ fn a_note_ending_before_it_starts_has_no_length() {
 /// events in non-decreasing tick order, which the file layer requires.
 #[test]
 fn notes_in_any_order_leave_the_events_in_tick_order() {
-    let ch = MidiChannel::FIRST;
+    let ch = MidiChannel::MIN;
     let n = |k| NoteNumber::of(k);
     let track = Track::new()
         .note(Tick(480), Tick(960), ch, n(64), U7::of(100))
@@ -138,11 +136,11 @@ fn notes_in_any_order_leave_the_events_in_tick_order() {
 fn a_tempo_is_a_meta_event_at_its_tick() {
     let track = Track::new()
         .meta(Tick(960), Meta::text(TextKind::Marker, "B"))
-        .meta(Tick(0), Meta::tempo(Bpm::of(90.0)).unwrap());
+        .meta(Tick(0), Meta::tempo(Bpm::new(90.0).unwrap()).unwrap());
     assert_eq!(
         track.events(),
         [
-            (Tick(0), SmfEvent::Meta(Meta::tempo(Bpm::of(90.0)).unwrap())),
+            (Tick(0), SmfEvent::Meta(Meta::tempo(Bpm::new(90.0).unwrap()).unwrap())),
             (Tick(960), SmfEvent::Meta(Meta::text(TextKind::Marker, "B"))),
         ]
     );
@@ -157,18 +155,18 @@ fn push_refuses_an_event_before_the_last() {
         .push(
             Tick(10),
             SmfEvent::Channel {
-                channel: MidiChannel::FIRST,
+                channel: MidiChannel::MIN,
                 message: Voice1::note_on(NoteNumber::of(60), U7::of(1)),
             },
         )
         .unwrap()
-        .push(Tick(10), Meta::tempo(Bpm::of(100.0)).unwrap())
+        .push(Tick(10), Meta::tempo(Bpm::new(100.0).unwrap()).unwrap())
         .unwrap();
     assert_eq!(track.events().len(), 2);
     assert_eq!(track.end(), Tick(10));
     let err = track
         .clone()
-        .push(Tick(9), Meta::tempo(Bpm::of(100.0)).unwrap())
+        .push(Tick(9), Meta::tempo(Bpm::new(100.0).unwrap()).unwrap())
         .unwrap_err();
     assert_eq!(
         err,
@@ -203,13 +201,13 @@ fn collecting_events_sorts_them_by_tick_keeping_ties_in_order() {
 #[test]
 fn the_timeline_is_the_messages_at_their_beats_and_not_the_meta_events() {
     let tempo_track = Track::new()
-        .meta(Tick(0), Meta::tempo(Bpm::of(60.0)).unwrap())
+        .meta(Tick(0), Meta::tempo(Bpm::new(60.0).unwrap()).unwrap())
         .named("tempo");
     let notes = Track::new()
         .note(
             Tick(480),
             Tick(720),
-            MidiChannel::FIRST,
+            MidiChannel::MIN,
             NoteNumber::of(60),
             U7::of(100),
         )
@@ -261,8 +259,8 @@ fn a_sysex_event_is_its_sysex7_packets_at_its_beat() {
     assert_eq!(
         sysex7(&timeline.packets),
         [
-            (Beat::new(2.0), SysexStatus::Start, vec![1, 2, 3, 4, 5, 6]),
-            (Beat::new(2.0), SysexStatus::End, vec![7, 8, 9, 10]),
+            (Beat::new(2.0), Form::Start, vec![1, 2, 3, 4, 5, 6]),
+            (Beat::new(2.0), Form::End, vec![7, 8, 9, 10]),
         ]
     );
     // An `F0` event with an 8-bit byte is read as the escape of the bytes it
@@ -278,12 +276,12 @@ fn a_sysex_event_is_its_sysex7_packets_at_its_beat() {
 }
 
 /// The SysEx7 packets of a timeline as `(beat, status, data)`.
-fn sysex7(packets: &[(Beat, Ump)]) -> Vec<(Beat, SysexStatus, Vec<u8>)> {
+fn sysex7(packets: &[(Beat, Ump)]) -> Vec<(Beat, Form, Vec<u8>)> {
     packets
         .iter()
         .map(|(beat, u)| match u.decode() {
             Ok(Message::Sysex7(group, p)) => {
-                assert_eq!(group, MidiGroup::FIRST);
+                assert_eq!(group, MidiGroup::MIN);
                 (*beat, p.status(), p.data().to_vec())
             }
             other => panic!("not SysEx7: {other:?}"),
@@ -319,13 +317,13 @@ fn a_divided_sysex_is_a_start_continues_and_an_end_each_at_its_events_beat() {
     assert_eq!(
         sysex7(&timeline.packets),
         [
-            (beat(0.0), SysexStatus::Start, vec![0x43, 0x12, 0x00]),
+            (beat(0.0), Form::Start, vec![0x43, 0x12, 0x00]),
             (
                 beat(200.0),
-                SysexStatus::Continue,
+                Form::Continue,
                 vec![0x43, 0x12, 0x00, 0x43, 0x12, 0x00]
             ),
-            (beat(300.0), SysexStatus::End, vec![0x43, 0x12, 0x00]),
+            (beat(300.0), Form::End, vec![0x43, 0x12, 0x00]),
         ]
     );
 }
@@ -347,9 +345,9 @@ fn a_divided_sysex_part_over_six_bytes_is_several_packets_and_a_meta_event_may_i
     assert_eq!(
         sysex7(&timeline.packets),
         [
-            (beat(0.0), SysexStatus::Start, vec![1, 2, 3, 4, 5, 6]),
-            (beat(0.0), SysexStatus::Continue, vec![7, 8]),
-            (beat(20.0), SysexStatus::End, vec![9]),
+            (beat(0.0), Form::Start, vec![1, 2, 3, 4, 5, 6]),
+            (beat(0.0), Form::Continue, vec![7, 8]),
+            (beat(20.0), Form::End, vec![9]),
         ]
     );
 }
@@ -398,7 +396,7 @@ fn a_format_2_file_has_no_metrical_view_but_each_track_has_a_timeline() {
     let a = Track::new().note(
         Tick(480),
         Tick(960),
-        MidiChannel::FIRST,
+        MidiChannel::MIN,
         NoteNumber::of(60),
         U7::of(100),
     );
@@ -443,7 +441,7 @@ fn an_eight_bit_divided_message_is_listed() {
 #[test]
 fn the_tempo_map_is_one_shared_value() {
     let f = file(vec![
-        Track::new().meta(Tick(0), Meta::tempo(Bpm::of(75.0)).unwrap()),
+        Track::new().meta(Tick(0), Meta::tempo(Bpm::new(75.0).unwrap()).unwrap()),
     ]);
     let again = f.clone();
     assert!(Arc::ptr_eq(
@@ -451,8 +449,8 @@ fn the_tempo_map_is_one_shared_value() {
         metrical(&again).tempo_map()
     ));
     assert_eq!(
-        metrical(&f).tempo_map().tempo_at(Beat::new(0.0)),
-        Bpm::of(75.0)
+        metrical(&f).tempo_map().tempo_at(Beat::ZERO),
+        Bpm::new(75.0).unwrap()
     );
 }
 
@@ -476,11 +474,11 @@ fn a_refused_track_list_names_the_rule_and_where() {
 fn a_file_round_trips_through_a_slice() {
     let f = file(vec![
         Track::new()
-            .meta(Tick(0), Meta::tempo(Bpm::of(100.0)).unwrap())
+            .meta(Tick(0), Meta::tempo(Bpm::new(100.0).unwrap()).unwrap())
             .note(
                 Tick(0),
                 Tick(480),
-                MidiChannel::FIRST,
+                MidiChannel::MIN,
                 NoteNumber::of(60),
                 U7::of(100),
             ),
@@ -500,18 +498,18 @@ fn a_file_round_trips_through_a_slice() {
 #[test]
 fn two_tempos_on_one_tick_are_kept_and_the_later_governs() {
     let track = Track::new()
-        .meta(Tick(0), Meta::tempo(Bpm::of(90.0)).unwrap())
-        .meta(Tick(0), Meta::tempo(Bpm::of(60.0)).unwrap());
+        .meta(Tick(0), Meta::tempo(Bpm::new(90.0).unwrap()).unwrap())
+        .meta(Tick(0), Meta::tempo(Bpm::new(60.0).unwrap()).unwrap());
     assert_eq!(
         track.events(),
         [
-            (Tick(0), SmfEvent::Meta(Meta::tempo(Bpm::of(90.0)).unwrap())),
-            (Tick(0), SmfEvent::Meta(Meta::tempo(Bpm::of(60.0)).unwrap())),
+            (Tick(0), SmfEvent::Meta(Meta::tempo(Bpm::new(90.0).unwrap()).unwrap())),
+            (Tick(0), SmfEvent::Meta(Meta::tempo(Bpm::new(60.0).unwrap()).unwrap())),
         ]
     );
     let file = crate::common::format0(SmfDivision::per_quarter(480), track).unwrap();
     assert_eq!(
-        metrical(&file).tempo_map().tempo_at(Beat::new(0.0)),
-        Bpm::of(60.0)
+        metrical(&file).tempo_map().tempo_at(Beat::ZERO),
+        Bpm::new(60.0).unwrap()
     );
 }

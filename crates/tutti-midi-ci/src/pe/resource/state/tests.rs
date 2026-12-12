@@ -5,7 +5,9 @@ use std::num::NonZeroU32;
 use std::sync::Arc;
 use tutti_rt::Mutex;
 
-use tutti_ump::{DeviceIdentity, ManufacturerId, SoftwareRevision, U7};
+use tutti_ump::{ManufacturerId, U7};
+
+use tutti_ump::stream::{DeviceIdentity, SoftwareRevision};
 
 use super::super::super::body::BodyLimit;
 use super::super::super::capabilities::PeCiMessage;
@@ -58,7 +60,7 @@ fn bytes(len: usize) -> Vec<u8> {
 fn stored(len: usize) -> PeState {
     PeState::octets(bytes(len))
         .revised(StateRev::new("buui890adj"))
-        .stamped(UnixSeconds::of(1_586_786_400))
+        .stamped(UnixSeconds::new(1_586_786_400).unwrap())
 }
 
 fn store_with(states: &[(&str, PeState)]) -> ResourceStore {
@@ -453,13 +455,13 @@ fn a_restore_to_another_device_is_refused_and_sends_nothing() {
 #[test]
 fn the_initiator_tags_a_state_without_a_time_and_keeps_the_devices() {
     let bare = SavedState::new(device(), state_id("buffer"), PeState::octets(vec![1]));
-    let tagged = bare.clone().stamped(UnixSeconds::of(5));
-    assert_eq!(tagged.state().timestamp(), Some(UnixSeconds::of(5)));
+    let tagged = bare.clone().stamped(UnixSeconds::new(5).unwrap());
+    assert_eq!(tagged.state().timestamp(), Some(UnixSeconds::new(5).unwrap()));
     let given = SavedState::new(device(), state_id("buffer"), stored(1));
-    let kept = given.clone().stamped(UnixSeconds::of(5));
+    let kept = given.clone().stamped(UnixSeconds::new(5).unwrap());
     assert_eq!(
         kept.state().timestamp(),
-        Some(UnixSeconds::of(1_586_786_400))
+        Some(UnixSeconds::new(1_586_786_400).unwrap())
     );
 }
 
@@ -579,7 +581,7 @@ impl StateDevice for Device {
     fn stamp(&mut self, _: &StateId, _: &PeState) -> StateStamp {
         StateStamp {
             rev: Some(StateRev::new("fejwiofij2w")),
-            timestamp: Some(UnixSeconds::of(1_586_786_400)),
+            timestamp: Some(UnixSeconds::new(1_586_786_400).unwrap()),
         }
     }
 }
@@ -654,7 +656,7 @@ fn the_set_reply_carries_the_state_rev_and_timestamp_the_device_gave() {
         .unwrap();
     let expected = StateStamp {
         rev: Some(StateRev::new("fejwiofij2w")),
-        timestamp: Some(UnixSeconds::of(1_586_786_400)),
+        timestamp: Some(UnixSeconds::new(1_586_786_400).unwrap()),
     };
     assert_eq!(stamp, Some(expected.clone()));
     let held = stored_state(&link, "buffer");
@@ -819,7 +821,7 @@ fn a_listed_size_past_the_limit_refuses_the_get_before_it_is_sent() {
     assert_eq!(
         error,
         GetStateError::TooLarge {
-            size: StateSize::of(5000),
+            size: StateSize::new(5000).unwrap(),
             limit: BodyLimit::new(1000).unwrap(),
         }
     );

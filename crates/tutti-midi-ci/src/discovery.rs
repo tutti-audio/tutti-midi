@@ -6,8 +6,9 @@
 //! shares the Discovery *body* format, so [`DeviceBody`] serves both.
 
 use bitflags::bitflags;
-use tutti_ump::{CiVersion, DeviceIdentity, FunctionBlockId, U7, U28};
-use tutti_units::Ranged;
+use tutti_ump::{CiVersion, U7, U28};
+use tutti_ump::stream::{DeviceIdentity, FunctionBlockId};
+use tutti_units::Unit;
 
 use super::CI_VERSION;
 
@@ -57,12 +58,11 @@ const NO_FUNCTION_BLOCK_WIRE: u8 = 0x7F;
 /// or Property Exchange must support at least 512 bytes:
 /// whether a device is one is the caller's to say, so that floor is
 /// [`INITIATOR_MIN`](Self::INITIATOR_MIN) and not checked here.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Ranged)]
-#[ranged(
-    error = NotASysexSize,
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Unit)]
+#[unit(range(
     what = "a receivable SysEx size (128 to 2^28 - 1)",
     valid = |raw| raw >= 128 && raw <= 0x0FFF_FFFF
-)]
+))]
 pub struct MaxSysexSize(u32);
 
 impl MaxSysexSize {

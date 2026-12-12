@@ -9,7 +9,7 @@
 //! [`DefaultCcLevel::enabled_on`] says whether a peer has the Profile enabled
 //! on a channel.
 
-use tutti_ump::{CCNumber, MidiChannel, U7};
+use tutti_ump::{ControllerNumber, MidiChannel, U7};
 
 use super::{CiDeviceId, ProfileId, ProfileState, ProfileTable, StandardProfile};
 
@@ -112,7 +112,7 @@ pub enum CcFunction {
     Hold2,
     /// Sound Controller 1: Sound Variation.
     SoundVariation,
-    /// Sound Controller 2: Timbre or Harmonic Intensity (`CCNumber::RESONANCE`).
+    /// Sound Controller 2: Timbre or Harmonic Intensity (`ControllerNumber::RESONANCE`).
     Resonance,
     /// Sound Controller 3: Release Time.
     ReleaseTime,
@@ -220,7 +220,7 @@ pub enum CcReset {
 /// What the Profile assigns to one Control Change number (M2-113 Appendix A).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SuggestedCc {
-    controller: CCNumber,
+    controller: ControllerNumber,
     function: CcFunction,
     value: CcValue,
     part: CcPart,
@@ -233,7 +233,7 @@ const TABLE: [SuggestedCc; 128] = table();
 impl SuggestedCc {
     /// The assignment for `controller`.
     #[must_use]
-    pub const fn of(controller: CCNumber) -> Self {
+    pub const fn of(controller: ControllerNumber) -> Self {
         TABLE[controller.get() as usize]
     }
 
@@ -244,7 +244,7 @@ impl SuggestedCc {
 
     /// The Control Change number.
     #[must_use]
-    pub const fn controller(self) -> CCNumber {
+    pub const fn controller(self) -> ControllerNumber {
         self.controller
     }
 
@@ -274,12 +274,12 @@ impl SuggestedCc {
 }
 
 /// The table: numbers 0 to 63 are a fine control's MSB and LSB, whichever of
-/// the two [`CCNumber::lsb`] says, and 64 to 127 are rows of their own.
+/// the two [`ControllerNumber::lsb`] says, and 64 to 127 are rows of their own.
 const fn table() -> [SuggestedCc; 128] {
     let mut rows = [single_row(0); 128];
     let mut n = 0;
     while n < 128 {
-        let controller = CCNumber::of(n);
+        let controller = ControllerNumber::of(n);
         let mut row = if n < 32 {
             msb_row(n)
         } else if n < 64 {
@@ -303,7 +303,7 @@ const fn table() -> [SuggestedCc; 128] {
 
 const fn row(function: CcFunction, value: CcValue, part: CcPart, reset: CcReset) -> SuggestedCc {
     SuggestedCc {
-        controller: CCNumber::FIRST,
+        controller: ControllerNumber::MIN,
         function,
         value,
         part,

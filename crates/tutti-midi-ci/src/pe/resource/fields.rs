@@ -2,9 +2,10 @@
 //! numbers, limited text, the closed sets of their enumerated properties, the
 //! manufacturer-specific properties, and the reader of an object's properties.
 
+use tutti_units::OutOfRange;
 use std::fmt;
 use std::num::TryFromIntError;
-use tutti_units::Ranged;
+use tutti_units::Unit;
 
 use tutti_ump::{Bank, ManufacturerBytesError, MidiChannelOutOfRange, U7};
 
@@ -15,38 +16,35 @@ use super::super::tree::{PeJson, PeJsonError, PeObject};
 use super::controllers::{ControllerIndexError, ListedTwice};
 use super::entry::EntryError;
 use super::kind::PeResource;
-use super::state::NotUnixSeconds;
 
 /// A MIDI Channel of a Function Block: 1 to 256, counted from the first
 /// Channel of the first Group of the block and on across its Groups
 /// (M2-105 Table 10, M2-117 Table 5).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Ranged)]
-#[ranged(
-    error = NotAPeChannel,
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Unit)]
+#[unit(range(
     what = "a channel of a function block (1 to 256)",
     valid = |raw| raw >= 1 && raw <= 256
-)]
+))]
 pub struct PeChannel(u16);
 
 /// The priority of a controller: 1, the most important, to 5, hidden
 /// (M2-117 §2.1.1.1).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Ranged)]
-#[ranged(error = NotAPriority, what = "a priority (1 to 5)", valid = |raw| raw >= 1 && raw <= 5)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Unit)]
+#[unit(range(what = "a priority (1 to 5)", valid = |raw| raw >= 1 && raw <= 5))]
 pub struct Priority(u8);
 
 /// The significant bits of a 32-bit controller value: 1 to 32 (M2-117
 /// Table 5).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Ranged)]
-#[ranged(
-    error = NotSignificantBits,
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Unit)]
+#[unit(range(
     what = "a count of significant bits (1 to 32)",
     valid = |raw| raw >= 1 && raw <= 32
-)]
+))]
 pub struct SignificantBits(u8);
 
 /// The number of steps of a stepped controller (M2-117 Table 5): at least 1.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Ranged)]
-#[ranged(error = NotAStepCount, what = "a step count (at least 1)", valid = |raw| raw >= 1)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Unit)]
+#[unit(range(what = "a step count (at least 1)", valid = |raw| raw >= 1))]
 pub struct StepCount(u32);
 
 // Owned: the type has no bound, or counts characters, which no byte-bounded
@@ -408,7 +406,7 @@ pub enum InvalidValue {
     Unlisted(#[from] UnlistedText),
     /// A number that is no Channel of a Function Block.
     #[error(transparent)]
-    FunctionBlockChannel(#[from] NotAPeChannel),
+    FunctionBlockChannel(#[from] OutOfRange<PeChannel>),
     /// A number that is no MIDI Channel.
     #[error(transparent)]
     MidiChannel(#[from] MidiChannelOutOfRange),
@@ -417,16 +415,16 @@ pub enum InvalidValue {
     MidiMode(#[from] NotAPeMidiMode),
     /// A number that is no controller priority.
     #[error(transparent)]
-    Priority(#[from] NotAPriority),
+    Priority(#[from] OutOfRange<Priority>),
     /// A number that is no count of significant bits.
     #[error(transparent)]
-    SignificantBits(#[from] NotSignificantBits),
+    SignificantBits(#[from] OutOfRange<SignificantBits>),
     /// A number that is no step count.
     #[error(transparent)]
-    StepCount(#[from] NotAStepCount),
+    StepCount(#[from] OutOfRange<StepCount>),
     /// A number that is no time in Unix seconds.
     #[error(transparent)]
-    UnixSeconds(#[from] NotUnixSeconds),
+    UnixSeconds(#[from] OutOfRange<UnixSeconds>),
     /// An integer outside the unsigned width of the value it is read as.
     #[error("{value} does not fit an unsigned {bits}-bit value")]
     Width {

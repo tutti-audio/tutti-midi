@@ -5,7 +5,7 @@ use super::*;
 use crate::{AckStatus, NakStatus, StatusMessage};
 
 fn id() -> PeRequestId {
-    PeRequestId::of(0x2A)
+    PeRequestId::new(0x2A).unwrap()
 }
 
 fn ack(signal: PeSignal) -> StatusMessage<AckStatus> {
@@ -34,17 +34,17 @@ fn raw(details: &[U7; 5]) -> [u8; 5] {
 fn a_timeout_wait_ack_lays_out_table_61() {
     let wait = ack(PeSignal::TimeoutWait {
         request_id: id(),
-        wait: TimeoutWait::of(0x1E),
-        chunk: Some(ChunkNo::of(0x81)),
+        wait: TimeoutWait::new(0x1E).unwrap(),
+        chunk: Some(ChunkNo::new(0x81).unwrap()),
     });
     assert_eq!(wait.original_sub_id2.get(), 0x34);
     assert_eq!(wait.status.code().get(), 0x10);
     assert_eq!(wait.status.data().get(), 0x1E);
     assert_eq!(raw(&wait.details), [0x2A, 0x01, 0x01, 0, 0]);
-    assert_eq!(TimeoutWait::of(0x1E).duration(), Duration::from_secs(3));
-    assert_eq!(TimeoutWait::of(0x3C).duration(), Duration::from_secs(6));
+    assert_eq!(TimeoutWait::new(0x1E).unwrap().duration(), Duration::from_secs(3));
+    assert_eq!(TimeoutWait::new(0x3C).unwrap().duration(), Duration::from_secs(6));
     assert_eq!(
-        TimeoutWait::of(0x7F).duration(),
+        TimeoutWait::new(0x7F).unwrap().duration(),
         Duration::from_millis(12_700)
     );
     assert_eq!(TimeoutWait::new(0x80), None);
@@ -55,7 +55,7 @@ fn a_timeout_wait_ack_lays_out_table_61() {
 fn a_timeout_wait_without_a_chunk_writes_zero() {
     let wait = ack(PeSignal::TimeoutWait {
         request_id: id(),
-        wait: TimeoutWait::of(1),
+        wait: TimeoutWait::new(1).unwrap(),
         chunk: None,
     });
     assert_eq!(raw(&wait.details), [0x2A, 0, 0, 0, 0]);
@@ -67,7 +67,7 @@ fn a_timeout_wait_without_a_chunk_writes_zero() {
 fn a_flow_control_ack_lays_out_table_94() {
     let next = ack(PeSignal::SendNext {
         request_id: id(),
-        chunk: ChunkNo::of(300),
+        chunk: ChunkNo::new(300).unwrap(),
     });
     assert_eq!(next.status.code().get(), 0x11);
     assert_eq!(next.status.data().get(), 0);
@@ -82,7 +82,7 @@ fn a_resend_nak_lays_out_table_97() {
     let resend = nak(
         PeSignal::Resend {
             request_id: id(),
-            last_good: Some(ChunkNo::of(7)),
+            last_good: Some(ChunkNo::new(7).unwrap()),
         },
         PeTransaction::Set,
     );
@@ -139,12 +139,12 @@ fn every_signal_reads_back_from_its_message() {
         for signal in [
             PeSignal::TimeoutWait {
                 request_id: id(),
-                wait: TimeoutWait::of(60),
-                chunk: Some(ChunkNo::of(2)),
+                wait: TimeoutWait::new(60).unwrap(),
+                chunk: Some(ChunkNo::new(2).unwrap()),
             },
             PeSignal::SendNext {
                 request_id: id(),
-                chunk: ChunkNo::of(16383),
+                chunk: ChunkNo::new(16383).unwrap(),
             },
             PeSignal::Resend {
                 request_id: id(),
@@ -173,9 +173,9 @@ fn every_signal_reads_back_from_its_message() {
 fn other_acks_and_naks_are_not_signals() {
     let plain = StatusMessage::new(U7::of(0x34), AckStatus::Ack);
     assert_eq!(PeSignal::from_ack(&plain), None);
-    let profile = StatusMessage::new(U7::of(0x20), AckStatus::TimeoutWait(TimeoutWait::of(5)));
+    let profile = StatusMessage::new(U7::of(0x20), AckStatus::TimeoutWait(TimeoutWait::new(5).unwrap()));
     assert_eq!(PeSignal::from_ack(&profile), None);
-    let busy = StatusMessage::new(U7::of(0x34), NakStatus::Busy(TimeoutWait::of(5)));
+    let busy = StatusMessage::new(U7::of(0x34), NakStatus::Busy(TimeoutWait::new(5).unwrap()));
     assert_eq!(PeSignal::from_nak(&busy), None);
 }
 

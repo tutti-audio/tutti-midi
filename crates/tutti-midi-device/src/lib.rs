@@ -41,7 +41,7 @@
 //!
 //! ```
 //! use std::time::Duration;
-//! use tutti_platform::Instant;
+//! use web_time::Instant;
 //! use tutti_midi_device::{DiscoveryAction, EndpointDiscovery, DiscoveryEnding, STEP_TIMEOUT};
 //!
 //! let start = Instant::now();

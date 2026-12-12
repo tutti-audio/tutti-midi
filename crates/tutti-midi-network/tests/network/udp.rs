@@ -5,7 +5,8 @@ use std::time::Duration;
 
 use futures_lite::StreamExt;
 use tutti_fixtures::block_on_within;
-use tutti_platform::{Executor, Instant};
+use tutti_platform::{Executor};
+use web_time::{Instant};
 use tutti_units::Losses;
 
 use tutti_midi_network::{
@@ -275,7 +276,7 @@ impl NetworkEndpoint for Panics {
         None
     }
     fn losses(&self) -> Losses {
-        Losses::NONE
+        Losses::ZERO
     }
     fn deadline(&self) -> Option<Instant> {
         None
@@ -347,7 +348,7 @@ impl NetworkEndpoint for Flood {
         })
     }
     fn losses(&self) -> Losses {
-        Losses::NONE
+        Losses::ZERO
     }
     fn deadline(&self) -> Option<Instant> {
         None
@@ -441,7 +442,7 @@ impl NetworkEndpoint for Echo {
         self.heard.pop_front()
     }
     fn losses(&self) -> Losses {
-        Losses::NONE
+        Losses::ZERO
     }
     fn deadline(&self) -> Option<Instant> {
         self.due

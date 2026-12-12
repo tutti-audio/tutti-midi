@@ -5,7 +5,7 @@
 use crate::common::read_bytes;
 use crate::common::{metrical, sequences};
 use tutti_midi_file::StandardMidiFile;
-use tutti_music::{BeatsPerBar, Meter, TimeSignature};
+use tutti_music::{BeatsPerBar, TimeSignature};
 use tutti_units::{BarNumber, Beat};
 
 /// An SMF of `format` over 480 ticks a quarter, one MTrk per `events` list,
@@ -35,9 +35,9 @@ fn a_time_signature_at_tick_zero_is_the_meter_from_beat_zero() {
     let file = smf(0, &[&[0, 0xFF, 0x58, 4, 3, 2, 24, 8]]);
     let map = metrical(&file).meter_map();
     let at = map.bar_at(Beat::new(4.0));
-    assert_eq!(map.at(Beat::new(0.0)), TimeSignature::of(3, 4));
+    assert_eq!(map.signature_at(Beat::ZERO), TimeSignature::from_numbers(3, 4).unwrap());
     // Bars of 3 quarters: beat 4 is the second beat of bar 2.
-    assert_eq!((at.bar, at.beat), (BarNumber::new(2), BeatsPerBar::of(2)));
+    assert_eq!((at.bar, at.beat), (BarNumber::new(2), BeatsPerBar::new(2).unwrap()));
     assert!(metrical(&file).refused_time_signatures().is_empty());
 }
 
@@ -45,12 +45,12 @@ fn a_time_signature_at_tick_zero_is_the_meter_from_beat_zero() {
 fn a_later_time_signature_changes_the_meter_at_its_beat() {
     let file = smf(0, &[TWO_METERS]);
     let map = metrical(&file).meter_map();
-    assert_eq!(map.at(Beat::new(2.9)), TimeSignature::of(3, 4));
-    assert_eq!(map.at(Beat::new(3.0)), TimeSignature::of(6, 8));
+    assert_eq!(map.signature_at(Beat::new(2.9)), TimeSignature::from_numbers(3, 4).unwrap());
+    assert_eq!(map.signature_at(Beat::new(3.0)), TimeSignature::from_numbers(6, 8).unwrap());
     assert_eq!(map.bar_start(BarNumber::new(2)), Beat::new(3.0));
     // Bars of 6 eighths are 3 quarters: beat 4.5 is the fourth eighth of bar 3.
     let at = map.bar_at(Beat::new(4.5));
-    assert_eq!((at.bar, at.beat), (BarNumber::new(2), BeatsPerBar::of(4)));
+    assert_eq!((at.bar, at.beat), (BarNumber::new(2), BeatsPerBar::new(4).unwrap()));
 }
 
 #[test]
@@ -58,8 +58,8 @@ fn a_sequences_meter_is_its_own_tracks() {
     let file = smf(2, &[TWO_METERS, &[0, 0xFF, 0x58, 4, 5, 2, 24, 8]]);
     let view = sequences(&file);
     let meters: Vec<_> = view.sequences().map(|s| s.meter_map()).collect();
-    assert_eq!(meters[0].at(Beat::new(3.0)), TimeSignature::of(6, 8));
-    assert_eq!(meters[1].at(Beat::new(3.0)), TimeSignature::of(5, 4));
+    assert_eq!(meters[0].signature_at(Beat::new(3.0)), TimeSignature::from_numbers(6, 8).unwrap());
+    assert_eq!(meters[1].signature_at(Beat::new(3.0)), TimeSignature::from_numbers(5, 4).unwrap());
 }
 
 /// SMF 1.0 section 3.3: a denominator power of 0 is a whole note, a legal 4/1.
@@ -67,8 +67,8 @@ fn a_sequences_meter_is_its_own_tracks() {
 fn an_smf_denominator_power_of_zero_is_a_whole_note() {
     let file = smf(0, &[&[0, 0xFF, 0x58, 4, 4, 0, 24, 8]]);
     assert_eq!(
-        metrical(&file).meter_map().at(Beat::new(0.0)),
-        TimeSignature::of(4, 1)
+        metrical(&file).meter_map().signature_at(Beat::ZERO),
+        TimeSignature::from_numbers(4, 1).unwrap()
     );
     assert!(metrical(&file).refused_time_signatures().is_empty());
 }
@@ -78,7 +78,7 @@ fn an_smf_denominator_power_of_zero_is_a_whole_note() {
 fn a_time_signature_no_meter_holds_is_listed_and_makes_no_change() {
     let file = smf(0, &[&[0x87, 0x40, 0xFF, 0x58, 4, 0, 2, 24, 8]]);
     let view = metrical(&file);
-    assert_eq!(view.meter_map().at(Beat::new(9.0)), TimeSignature::of(4, 4));
+    assert_eq!(view.meter_map().signature_at(Beat::new(9.0)), TimeSignature::from_numbers(4, 4).unwrap());
     let refused = view.refused_time_signatures();
     assert_eq!(refused.len(), 1);
     assert_eq!((refused[0].beat, refused[0].numerator), (Beat::new(2.0), 0));

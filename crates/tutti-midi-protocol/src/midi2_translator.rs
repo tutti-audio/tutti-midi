@@ -1,16 +1,13 @@
 //! The stateful MIDI 1.0 to MIDI 2.0 translation of M2-104 Appendix D.3: the
 //! [`Midi2Translator`] an input edge runs once.
 
-use tutti_ump::{
-    Address, Attribute, Bank, CCNumber, ControlValue, Message, MidiChannel, MidiGroup,
-    NoteVelocity, U7, U14, Ump, Voice1, Voice2,
-};
+use tutti_ump::{Address, Attribute, Bank, ControllerNumber, ControlValue, Message, MidiChannel, MidiGroup, NoteVelocity, U7, U14, Ump, Voice1, Voice2};
 
 /// The byte that, in both halves of a parameter number, is the Null Function.
 const NULL: u8 = 0x7F;
 
 /// Every channel of every group.
-const SLOTS: usize = MidiGroup::COUNT as usize * MidiChannel::COUNT as usize;
+const SLOTS: usize = (MidiGroup::MAX.index() + 1) * (MidiChannel::MAX.index() + 1);
 
 /// A parameter number, both halves.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -128,12 +125,12 @@ struct Channel {
 ///
 /// ```
 /// use tutti_midi_protocol::Midi2Translator;
-/// use tutti_ump::{Address, CCNumber, Message, MidiChannel, MidiGroup, U7, Ump, Voice1, Voice2};
+/// use tutti_ump::{Address, ControllerNumber, Message, MidiChannel, MidiGroup, U7, Ump, Voice1, Voice2};
 ///
-/// let address = Address { group: MidiGroup::FIRST, channel: MidiChannel::FIRST };
+/// let address = Address { group: MidiGroup::MIN, channel: MidiChannel::MIN };
 /// let cc = |controller: u8, value: u8| {
 ///     Ump::from(Message::Midi1(address, Voice1::ControlChange {
-///         controller: CCNumber::of(controller),
+///         controller: ControllerNumber::of(controller),
 ///         value: U7::of(value),
 ///     }))
 /// };
@@ -199,9 +196,9 @@ impl Midi2Translator {
     /// Group is a channel space of its own (M2-104 section 2.1.2), so a
     /// source's reset of one cable leaves the runs of the others as they were.
     pub fn reset_group(&mut self, group: MidiGroup) {
-        let first = group.index() * MidiChannel::COUNT as usize;
+        let first = group.index() * (MidiChannel::MAX.index() + 1);
         let fresh = Self::new();
-        let range = first..first + MidiChannel::COUNT as usize;
+        let range = first..first + (MidiChannel::MAX.index() + 1);
         self.channels[range.clone()].copy_from_slice(&fresh.channels[range]);
     }
 
@@ -300,20 +297,20 @@ impl Channel {
 /// A Control Change on `channel`: absorbed into a run or a bank, or translated.
 fn controller_change(
     channel: &mut Channel,
-    controller: CCNumber,
+    controller: ControllerNumber,
     value: U7,
     send: &mut impl FnMut(Voice2),
 ) {
     match controller {
-        CCNumber::RPN_MSB | CCNumber::RPN_LSB | CCNumber::NRPN_MSB | CCNumber::NRPN_LSB => {
+        ControllerNumber::RPN_MSB | ControllerNumber::RPN_LSB | ControllerNumber::NRPN_MSB | ControllerNumber::NRPN_LSB => {
             flush(channel, send);
-            let registered = matches!(controller, CCNumber::RPN_MSB | CCNumber::RPN_LSB);
+            let registered = matches!(controller, ControllerNumber::RPN_MSB | ControllerNumber::RPN_LSB);
             let number = if registered {
                 &mut channel.rpn
             } else {
                 &mut channel.nrpn
             };
-            if matches!(controller, CCNumber::RPN_MSB | CCNumber::NRPN_MSB) {
+            if matches!(controller, ControllerNumber::RPN_MSB | ControllerNumber::NRPN_MSB) {
                 number.bank = value;
             } else {
                 number.index = value;
@@ -327,7 +324,7 @@ fn controller_change(
             channel.pending = false;
             channel.early_lsb = None;
         }
-        CCNumber::DATA_ENTRY if channel.kind != Kind::None => {
+        ControllerNumber::DATA_ENTRY if channel.kind != Kind::None => {
             // A later CC 6 ends the run before it.
             if channel.pending {
                 emit(channel, None, send);
@@ -338,7 +335,7 @@ fn controller_change(
                 None => channel.pending = true,
             }
         }
-        CCNumber::DATA_ENTRY_LSB if channel.kind != Kind::None => {
+        ControllerNumber::DATA_ENTRY_LSB if channel.kind != Kind::None => {
             if channel.msb.is_some() {
                 emit(channel, Some(value), send);
             } else {
@@ -346,11 +343,11 @@ fn controller_change(
             }
         }
         // Data Entry with nothing selected, or after the Null Function.
-        CCNumber::DATA_ENTRY | CCNumber::DATA_ENTRY_LSB => {}
+        ControllerNumber::DATA_ENTRY | ControllerNumber::DATA_ENTRY_LSB => {}
         // RP-015: Reset All Controllers sets the RPN and NRPN to null. What a
         // run had not sent is dropped with it (sending it as well would make
         // two packets of one); the message itself goes on.
-        CCNumber::RESET_ALL => {
+        ControllerNumber::RESET_ALL => {
             let null = Number {
                 bank: U7::of(NULL),
                 index: U7::of(NULL),
@@ -367,12 +364,12 @@ fn controller_change(
         // velocity on this channel. It is the MIDI 1.0 spelling of what the
         // 16-bit velocity carries, so it is absorbed (M2-104 section 7.4.6: CC 88 is not
         // used for High Resolution Velocity in the MIDI 2.0 Protocol).
-        CCNumber::VELOCITY_PREFIX => channel.velocity_low = Some(value),
-        CCNumber::BANK_SELECT => {
+        ControllerNumber::VELOCITY_PREFIX => channel.velocity_low = Some(value),
+        ControllerNumber::BANK_SELECT => {
             channel.bank_msb = value;
             channel.bank_set = true;
         }
-        CCNumber::BANK_SELECT_LSB => {
+        ControllerNumber::BANK_SELECT_LSB => {
             channel.bank_lsb = value;
             channel.bank_set = true;
         }
