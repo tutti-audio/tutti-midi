@@ -4,7 +4,6 @@
 use crate::common::{encoded, read_bytes};
 use crate::common::{metrical, sequences};
 use crate::support::{Division, RawEvent, build_smf};
-use tutti_fixtures::{RangeContract, check_range_contract};
 use tutti_midi_file::{
     Meta, MicrosPerQuarter, OtherSmfFormat, SmfDivision, SmfEvent, SmfFormat, SmfParseError,
     SmfReadError, SmfTicksPerFrame, SmfTicksPerQuarter, SmpteView, StandardMidiFile, Tick,
@@ -12,6 +11,7 @@ use tutti_midi_file::{
 };
 use tutti_midi_protocol::MtcRate;
 use tutti_tempo::TempoMap;
+use tutti_test_support::range_contract::{RangeContract, check_range_contract};
 use tutti_units::Seconds;
 use tutti_units::{Beat, Bpm};
 
@@ -272,7 +272,10 @@ fn a_format_3_file_reads_as_its_tracks_and_writes_back_exactly() {
     );
     assert_eq!(&bytes[8..10], [0x00, 0x03]);
     let file = read(&bytes);
-    assert_eq!(file.format(), SmfFormat::Other(OtherSmfFormat::new(3).unwrap()));
+    assert_eq!(
+        file.format(),
+        SmfFormat::Other(OtherSmfFormat::new(3).unwrap())
+    );
     assert_eq!(file.tracks().len(), 2);
     assert_eq!(file.tracks()[1].events()[2].0, Tick(48));
     assert_eq!(encoded(&file), bytes);
@@ -362,7 +365,6 @@ fn an_smf_ticks_per_quarter_is_1_to_32767() {
     check_range_contract(&RangeContract {
         new: SmfTicksPerQuarter::new,
         get: SmfTicksPerQuarter::get,
-        of: Some(|raw| SmfTicksPerQuarter::new(raw).unwrap()),
         valid: &[1, 96, 480, 0x7FFF],
         invalid: &[0, 0x8000, 0xFFFF],
     });
@@ -374,7 +376,6 @@ fn an_smf_ticks_per_frame_is_1_to_255() {
     check_range_contract(&RangeContract {
         new: SmfTicksPerFrame::new,
         get: SmfTicksPerFrame::get,
-        of: Some(|raw| SmfTicksPerFrame::new(raw).unwrap()),
         valid: &[1, 4, 40, 80, 255],
         invalid: &[0],
     });
@@ -386,7 +387,6 @@ fn an_other_smf_format_is_3_and_up() {
     check_range_contract(&RangeContract {
         new: OtherSmfFormat::new,
         get: OtherSmfFormat::get,
-        of: Some(|raw| OtherSmfFormat::new(raw).unwrap()),
         valid: &[3, 4, 0x1234, u16::MAX],
         invalid: &[0, 1, 2],
     });

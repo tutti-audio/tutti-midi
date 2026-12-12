@@ -39,11 +39,11 @@ use winnow::combinator::{alt, cut_err, fail, opt, peek, repeat};
 use winnow::error::{ContextError, ModalResult};
 use winnow::token::any;
 
-use tutti_ump::{Message, MessageType, Form, TicksPerQuarterNote, Ump, Utility, split_stream};
+use tutti_ump::{Form, Message, MessageType, TicksPerQuarterNote, Ump, Utility, split_stream};
 
-use tutti_ump::flex::{Flex};
+use tutti_ump::flex::Flex;
 
-use tutti_ump::stream::{Stream};
+use tutti_ump::stream::Stream;
 
 use super::{ClipFileError, ParsedClip, property_exchange};
 use crate::{ClipReadError, Tick};
@@ -202,7 +202,7 @@ fn profile_on_status(message: &Message) -> Option<Form> {
         return None;
     };
     let first = matches!(packet.status(), Form::Complete | Form::Start);
-    (first && is_set_profile_on(packet.data())).then(|| packet.status())
+    (first && is_set_profile_on(packet.bytes())).then(|| packet.status())
 }
 
 fn sysex_part(status: Form) -> impl FnMut(&mut Input<'_>) -> Res<Ump> {

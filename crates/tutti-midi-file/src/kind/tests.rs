@@ -3,7 +3,7 @@ use crate::{ClipFile, ClipHeader, ClipSequence, MidiFile, StandardMidiFile};
 
 fn empty_clip() -> ClipFile {
     ClipFile::new(
-        tutti_ump::TicksPerQuarterNote::of(96),
+        tutti_ump::TicksPerQuarterNote::new(96).unwrap(),
         ClipHeader::new(),
         ClipSequence::new(),
     )
@@ -48,33 +48,35 @@ fn detect_reads_the_magic_not_the_extension() {
     // A clip file under an SMF extension still detects as a clip file, and
     // the SMF reader rejects it rather than mis-parsing it.
     let misnamed = dir.path().join("misnamed.mid");
-    empty_clip().write(&misnamed).unwrap();
+    empty_clip()
+        .write(std::fs::File::create(&misnamed).unwrap())
+        .unwrap();
     assert_eq!(
-        MidiFileKind::detect(&misnamed).unwrap(),
+        MidiFileKind::detect(std::fs::File::open(&misnamed).unwrap()).unwrap(),
         Some(MidiFileKind::ClipFile)
     );
     assert_eq!(
-        MidiFile::read(&misnamed).unwrap(),
+        MidiFile::read(std::fs::File::open(&misnamed).unwrap()).unwrap(),
         MidiFile::Clip(empty_clip())
     );
 
     // Readable but unrecognised — `Ok(None)`, not an error.
     let junk = dir.path().join("not_midi.bin");
     std::fs::write(&junk, b"just some bytes").unwrap();
-    assert_eq!(MidiFileKind::detect(&junk).unwrap(), None);
-
-    // The same bytes from memory answer alike.
     assert_eq!(
-        MidiFileKind::detect(b"just some bytes".to_vec()).unwrap(),
+        MidiFileKind::detect(std::fs::File::open(&junk).unwrap()).unwrap(),
         None
     );
+
+    // The same bytes from memory answer alike.
+    assert_eq!(MidiFileKind::detect(&b"just some bytes"[..]).unwrap(), None);
     assert_eq!(
-        MidiFileKind::detect(std::fs::read(&misnamed).unwrap()).unwrap(),
+        MidiFileKind::detect(&std::fs::read(&misnamed).unwrap()[..]).unwrap(),
         Some(MidiFileKind::ClipFile)
     );
 
-    // Missing file — an error, not `Ok(None)`.
-    assert!(MidiFileKind::detect(dir.path().join("absent.midi2")).is_err());
+    // A source that fails — an error, not `Ok(None)`.
+    assert!(MidiFileKind::detect(std::fs::File::open(dir.path()).unwrap()).is_err());
 }
 
 /// M2-116 section 4.1: Clip Files use the file extension `.midi2`; the

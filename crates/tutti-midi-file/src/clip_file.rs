@@ -48,10 +48,9 @@ use std::vec::Vec;
 use crate::Tick;
 
 use tutti_midi_ci::{NotSetProfileOn, is_property_exchange};
-use tutti_ump::{DeltaClockstamp, Form, Message, Form, TicksPerQuarterNote, Ump, Utility};
-use tutti_ump::flex::{Flex};
-use tutti_ump::stream::{Stream};
-use tutti_ump::flex::{FlexTextKind};
+use tutti_ump::flex::{Flex, FlexTextKind};
+use tutti_ump::stream::Stream;
+use tutti_ump::{DeltaClockstamp, Form, Message, TicksPerQuarterNote, Ump, Utility};
 
 mod profile;
 mod read;
@@ -196,8 +195,7 @@ pub(crate) fn property_exchange(message: &Message) -> bool {
     let Message::Sysex7(_, packet) = message else {
         return false;
     };
-    matches!(packet.status(), Form::Complete | Form::Start)
-        && is_property_exchange(packet.data())
+    matches!(packet.status(), Form::Complete | Form::Start) && is_property_exchange(packet.bytes())
 }
 
 /// Serializes a clip: the leading Set Profile On packets (no DCS), the DCTPQ,

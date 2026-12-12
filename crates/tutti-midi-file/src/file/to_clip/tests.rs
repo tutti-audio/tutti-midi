@@ -36,9 +36,9 @@ fn snap_cannot_overflow_near_the_top_of_u64() {
 /// quarter of 100 ticks has a clock grid every 25 ticks.
 #[test]
 fn bar_and_clock_steps_are_whole_ticks() {
-    assert_eq!(bar_step(TicksPerQuarterNote::of(96), 4, 2), 384);
-    assert_eq!(bar_step(TicksPerQuarterNote::of(480), 6, 3), 1440);
-    assert_eq!(bar_step(TicksPerQuarterNote::of(100), 7, 4), 175);
+    assert_eq!(bar_step(TicksPerQuarterNote::new(96).unwrap(), 4, 2), 384);
+    assert_eq!(bar_step(TicksPerQuarterNote::new(480).unwrap(), 6, 3), 1440);
+    assert_eq!(bar_step(TicksPerQuarterNote::new(100).unwrap(), 7, 4), 175);
     assert_eq!(whole_tick_step(100, 24), 25);
     assert_eq!(whole_tick_step(480, 24), 20);
 }

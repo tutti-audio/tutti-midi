@@ -15,8 +15,8 @@ pub(crate) fn track(events: Vec<(u64, SmfEvent)>) -> Track {
 /// A Note On of `key` at velocity 100 on `channel`.
 pub(crate) fn note(channel: u8, key: u8) -> SmfEvent {
     SmfEvent::Channel {
-        channel: MidiChannel::of(channel),
-        message: Voice1::note_on(NoteNumber::of(key), U7::of(100)),
+        channel: MidiChannel::new(channel).unwrap(),
+        message: Voice1::note_on(NoteNumber::new(key).unwrap(), U7::new(100).unwrap()),
     }
 }
 

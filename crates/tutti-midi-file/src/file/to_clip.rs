@@ -9,10 +9,13 @@
 use core::num::NonZeroU8;
 
 use tutti_midi_ci::is_property_exchange;
-use tutti_ump::{Message, MidiGroup, Text, TicksPerQuarterNote, Ump};
-use tutti_ump::flex::{BarAccents, Flex, FlexAddress, FlexTempo, FlexTimeSignature, KeySignature, Letter, Metronome, SharpsFlats};
-use tutti_ump::sysex::{Sysex7Message};
-use tutti_ump::flex::{PlainTextKind, SyllableError, flex_text_packets};
+use tutti_ump::flex::{
+    BarAccents, Flex, FlexAddress, FlexTempo, FlexTimeSignature, KeySignature, Letter, Metronome,
+    SharpsFlats,
+};
+use tutti_ump::flex::{FLEX_TEXT_MAX_LEN, PlainTextKind, SyllableError, flex_text_packets};
+use tutti_ump::sysex::Sysex7Message;
+use tutti_ump::{BoundedText, Field, Message, MidiGroup, TicksPerQuarterNote, Ump};
 
 use unicode_normalization::UnicodeNormalization;
 
@@ -259,11 +262,15 @@ fn flex(flex: Flex) -> Ump {
     Message::Flex(MidiGroup::MIN, flex).into()
 }
 
-fn tempo(micros_per_quarter: MicrosPerQuarter) -> Ump {
-    flex(Flex::SetTempo(FlexTempo::from_micros_per_quarter(
-        micros_per_quarter.get(),
-    )))
+/// The Set Tempo message of `micros_per_quarter`, `None` for the zero that is
+/// no tempo.
+fn tempo(micros_per_quarter: MicrosPerQuarter) -> Option<Ump> {
+    FlexTempo::from_micros_per_quarter(micros_per_quarter.get())
+        .map(|tempo| flex(Flex::SetTempo(tempo)))
 }
+
+/// The 120 bpm tempo a file with none has.
+const DEFAULT_TEMPO: FlexTempo = FlexTempo::from_micros_per_quarter(500_000).unwrap();
 
 /// The four beats of the 4/4 bar a file with no time signature has.
 const FOUR_BEATS: NonZeroU8 = NonZeroU8::new(4).unwrap();
@@ -315,7 +322,7 @@ fn key_signature(sharps: i8, minor: bool) -> Option<KeySignature> {
     let major = i16::from(sharps) + if minor { 3 } else { 0 };
     Some(KeySignature {
         sharps_flats: Some(sharps_flats),
-        tonic: Some(CIRCLE[(major + 1).rem_euclid(7) as usize]),
+        tonic: Some(Field::Value(CIRCLE[(major + 1).rem_euclid(7) as usize])),
     })
 }
 
@@ -338,7 +345,9 @@ fn message_text(bytes: &[u8]) -> std::result::Result<String, DropReason> {
 
 /// A text as its Flex packets, or why it has none.
 fn text(kind: PlainTextKind, bytes: &[u8]) -> std::result::Result<Vec<Ump>, DropReason> {
-    let text = Text::try_from(&*message_text(bytes)?).map_err(|e| DropReason::Text(e.into()))?;
+    let text = message_text(bytes)?
+        .parse::<BoundedText<0, FLEX_TEXT_MAX_LEN>>()
+        .map_err(|e| DropReason::Text(e.into()))?;
     let packets = flex_text_packets(MidiGroup::MIN, FlexAddress::Group, kind, &text);
     Ok(packets.collect())
 }
@@ -383,10 +392,9 @@ fn convert(ev: &SmfEvent) -> std::result::Result<(Rank, Vec<Ump>), DropReason> {
         SmfEvent::Meta(meta) => match meta {
             Meta::Tempo {
                 micros_per_quarter, ..
-            } if micros_per_quarter.get() == 0 => Err(DropReason::ZeroTempo),
-            Meta::Tempo {
-                micros_per_quarter, ..
-            } => Ok((Rank::Tempo, vec![tempo(*micros_per_quarter)])),
+            } => tempo(*micros_per_quarter)
+                .map(|ump| (Rank::Tempo, vec![ump]))
+                .ok_or(DropReason::ZeroTempo),
             Meta::TimeSignature {
                 numerator,
                 denominator_power,
@@ -622,7 +630,7 @@ impl MetricalView<'_> {
         };
         let mut placed: Vec<(Tick, Rank, Ump)> = Vec::new();
         if !live_at_start(|m| m.bpm().is_some()) {
-            placed.push((Tick(0), Rank::Tempo, tempo(MicrosPerQuarter::new(500_000).unwrap())));
+            placed.push((Tick(0), Rank::Tempo, flex(Flex::SetTempo(DEFAULT_TEMPO))));
         }
         if !live_at_start(|m| matches!(m, Meta::TimeSignature { .. })) {
             for ev in signature(FOUR_BEATS, 2, 8, 24) {

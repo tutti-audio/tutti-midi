@@ -1373,7 +1373,6 @@ impl ResourceResponder {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn send_pending(
         &mut self,
         store: &mut ResourceStore,

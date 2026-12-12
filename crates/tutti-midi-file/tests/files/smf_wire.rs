@@ -13,7 +13,7 @@ use tutti_ump::{TicksPerQuarterNote, Voice1};
 use tutti_units::Seconds;
 
 const TPQ: u16 = 96;
-const DIVISION: TicksPerQuarterNote = TicksPerQuarterNote::of(TPQ);
+const DIVISION: TicksPerQuarterNote = TicksPerQuarterNote::new(TPQ).unwrap();
 const SMF_DIVISION: SmfDivision = SmfDivision::per_quarter(TPQ);
 
 fn file(events: Vec<RawEvent>) -> Vec<u8> {

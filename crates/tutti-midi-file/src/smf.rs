@@ -54,7 +54,7 @@ pub struct SmfTicksPerFrame(u8);
 impl From<SmfTicksPerQuarter> for TicksPerQuarterNote {
     fn from(ticks: SmfTicksPerQuarter) -> Self {
         // `SmfTicksPerQuarter`'s range lies inside `TicksPerQuarterNote`'s (1..=65535).
-        TicksPerQuarterNote::of(ticks.get())
+        TicksPerQuarterNote::new(ticks.get()).unwrap()
     }
 }
 

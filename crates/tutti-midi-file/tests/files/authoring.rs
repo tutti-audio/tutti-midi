@@ -14,11 +14,13 @@ use tutti_midi_file::{
     Meta, MidiFile, OutOfOrder, ReadError, SmfDivision, SmfEvent, StandardMidiFile, TextKind, Tick,
     TimelineDrop, Track, TracksError,
 };
-use tutti_ump::{Message, MidiChannel, MidiGroup, NoteNumber, Form, TicksPerQuarterNote, U7, Ump, Voice1};
+use tutti_ump::{
+    Form, Message, MidiChannel, MidiGroup, NoteNumber, TicksPerQuarterNote, U7, Ump, Voice1,
+};
 use tutti_units::{Beat, Bpm};
 
 const TPQ: u16 = 480;
-const DIVISION: TicksPerQuarterNote = TicksPerQuarterNote::of(TPQ);
+const DIVISION: TicksPerQuarterNote = TicksPerQuarterNote::new(TPQ).unwrap();
 const SMF_DIVISION: SmfDivision = SmfDivision::per_quarter(TPQ);
 
 fn on(tick: u64, key: u8) -> (Tick, SmfEvent) {
@@ -26,7 +28,7 @@ fn on(tick: u64, key: u8) -> (Tick, SmfEvent) {
         Tick(tick),
         SmfEvent::Channel {
             channel: MidiChannel::MIN,
-            message: Voice1::note_on(NoteNumber::of(key), U7::of(100)),
+            message: Voice1::note_on(NoteNumber::new(key).unwrap(), U7::new(100).unwrap()),
         },
     )
 }
@@ -47,11 +49,11 @@ fn a_tick_moves_by_counts_and_a_quarter_is_the_division() {
     assert_eq!(Tick(1_000).checked_add(480), Some(Tick(1_480)));
     assert_eq!(Tick(1_480).ticks_since(Tick(1_000)), Some(480));
     assert_eq!(
-        Tick::quarters(3, TicksPerQuarterNote::of(96)),
+        Tick::quarters(3, TicksPerQuarterNote::new(96).unwrap()),
         Some(Tick(288))
     );
     assert_eq!(
-        Tick(720).beats(TicksPerQuarterNote::of(480)),
+        Tick(720).beats(TicksPerQuarterNote::new(480).unwrap()),
         Beat::new(1.5)
     );
     let seven = Tick::quarters(7, DIVISION).unwrap();
@@ -67,7 +69,7 @@ fn tick_arithmetic_past_the_ends_of_u64_is_none() {
     assert_eq!(Tick(u64::MAX - 5).checked_add(6), None);
     assert_eq!(Tick(9).ticks_since(Tick(10)), None);
     assert_eq!(Tick(10).ticks_since(Tick(10)), Some(0));
-    let two = TicksPerQuarterNote::of(2);
+    let two = TicksPerQuarterNote::new(2).unwrap();
     assert_eq!(Tick::quarters(u64::MAX / 2, two), Some(Tick(u64::MAX - 1)));
     assert_eq!(Tick::quarters(u64::MAX / 2 + 1, two), None);
 }
@@ -78,8 +80,14 @@ fn tick_arithmetic_past_the_ends_of_u64_is_none() {
 /// the track ends where the last event does.
 #[test]
 fn a_note_is_an_on_at_its_start_and_an_off_at_its_end() {
-    let ch = MidiChannel::of(4);
-    let track = Track::new().note(Tick(100), Tick(150), ch, NoteNumber::of(60), U7::of(90));
+    let ch = MidiChannel::new(4).unwrap();
+    let track = Track::new().note(
+        Tick(100),
+        Tick(150),
+        ch,
+        NoteNumber::new(60).unwrap(),
+        U7::new(90).unwrap(),
+    );
     assert_eq!(track.events().len(), 2);
     let (t0, e0) = &track.events()[0];
     let (t1, e1) = &track.events()[1];
@@ -105,8 +113,8 @@ fn a_note_ending_before_it_starts_has_no_length() {
         Tick(100),
         Tick(40),
         MidiChannel::MIN,
-        NoteNumber::of(60),
-        U7::of(100),
+        NoteNumber::new(60).unwrap(),
+        U7::new(100).unwrap(),
     );
     let ticks: Vec<Tick> = track.events().iter().map(|(t, _)| *t).collect();
     assert_eq!(ticks, [Tick(100), Tick(100)]);
@@ -118,11 +126,11 @@ fn a_note_ending_before_it_starts_has_no_length() {
 #[test]
 fn notes_in_any_order_leave_the_events_in_tick_order() {
     let ch = MidiChannel::MIN;
-    let n = |k| NoteNumber::of(k);
+    let n = |k| NoteNumber::new(k).unwrap();
     let track = Track::new()
-        .note(Tick(480), Tick(960), ch, n(64), U7::of(100))
-        .note(Tick(0), Tick(960), ch, n(60), U7::of(100)) // overlaps the first
-        .note(Tick(0), Tick(480), ch, n(67), U7::of(100)); // a chord with it
+        .note(Tick(480), Tick(960), ch, n(64), U7::new(100).unwrap())
+        .note(Tick(0), Tick(960), ch, n(60), U7::new(100).unwrap()) // overlaps the first
+        .note(Tick(0), Tick(480), ch, n(67), U7::new(100).unwrap()); // a chord with it
     let ticks: Vec<u64> = track.events().iter().map(|(t, _)| t.0).collect();
     assert_eq!(ticks, [0, 0, 480, 480, 960, 960]);
     assert_eq!(track.end(), Tick(960));
@@ -140,7 +148,10 @@ fn a_tempo_is_a_meta_event_at_its_tick() {
     assert_eq!(
         track.events(),
         [
-            (Tick(0), SmfEvent::Meta(Meta::tempo(Bpm::new(90.0).unwrap()).unwrap())),
+            (
+                Tick(0),
+                SmfEvent::Meta(Meta::tempo(Bpm::new(90.0).unwrap()).unwrap())
+            ),
             (Tick(960), SmfEvent::Meta(Meta::text(TextKind::Marker, "B"))),
         ]
     );
@@ -156,7 +167,7 @@ fn push_refuses_an_event_before_the_last() {
             Tick(10),
             SmfEvent::Channel {
                 channel: MidiChannel::MIN,
-                message: Voice1::note_on(NoteNumber::of(60), U7::of(1)),
+                message: Voice1::note_on(NoteNumber::new(60).unwrap(), U7::new(1).unwrap()),
             },
         )
         .unwrap()
@@ -208,15 +219,15 @@ fn the_timeline_is_the_messages_at_their_beats_and_not_the_meta_events() {
             Tick(480),
             Tick(720),
             MidiChannel::MIN,
-            NoteNumber::of(60),
-            U7::of(100),
+            NoteNumber::new(60).unwrap(),
+            U7::new(100).unwrap(),
         )
         .note(
             Tick(0),
             Tick(120),
-            MidiChannel::of(1),
-            NoteNumber::of(62),
-            U7::of(80),
+            MidiChannel::new(1).unwrap(),
+            NoteNumber::new(62).unwrap(),
+            U7::new(80).unwrap(),
         );
     let f = file(vec![tempo_track, notes]);
     let line: Vec<(Beat, Ump)> = metrical(&f).timeline().packets;
@@ -282,7 +293,7 @@ fn sysex7(packets: &[(Beat, Ump)]) -> Vec<(Beat, Form, Vec<u8>)> {
         .map(|(beat, u)| match u.decode() {
             Ok(Message::Sysex7(group, p)) => {
                 assert_eq!(group, MidiGroup::MIN);
-                (*beat, p.status(), p.data().to_vec())
+                (*beat, p.status(), p.bytes().to_vec())
             }
             other => panic!("not SysEx7: {other:?}"),
         })
@@ -397,8 +408,8 @@ fn a_format_2_file_has_no_metrical_view_but_each_track_has_a_timeline() {
         Tick(480),
         Tick(960),
         MidiChannel::MIN,
-        NoteNumber::of(60),
-        U7::of(100),
+        NoteNumber::new(60).unwrap(),
+        U7::new(100).unwrap(),
     );
     let f = crate::common::format2(SMF_DIVISION, vec![a, Track::new()]).unwrap();
     assert!(f.timebase().metrical().is_none());
@@ -440,9 +451,11 @@ fn an_eight_bit_divided_message_is_listed() {
 /// one map.
 #[test]
 fn the_tempo_map_is_one_shared_value() {
-    let f = file(vec![
-        Track::new().meta(Tick(0), Meta::tempo(Bpm::new(75.0).unwrap()).unwrap()),
-    ]);
+    let f =
+        file(vec![Track::new().meta(
+            Tick(0),
+            Meta::tempo(Bpm::new(75.0).unwrap()).unwrap(),
+        )]);
     let again = f.clone();
     assert!(Arc::ptr_eq(
         metrical(&f).tempo_map(),
@@ -479,8 +492,8 @@ fn a_file_round_trips_through_a_slice() {
                 Tick(0),
                 Tick(480),
                 MidiChannel::MIN,
-                NoteNumber::of(60),
-                U7::of(100),
+                NoteNumber::new(60).unwrap(),
+                U7::new(100).unwrap(),
             ),
     ]);
     let out = encoded(&f);
@@ -503,8 +516,14 @@ fn two_tempos_on_one_tick_are_kept_and_the_later_governs() {
     assert_eq!(
         track.events(),
         [
-            (Tick(0), SmfEvent::Meta(Meta::tempo(Bpm::new(90.0).unwrap()).unwrap())),
-            (Tick(0), SmfEvent::Meta(Meta::tempo(Bpm::new(60.0).unwrap()).unwrap())),
+            (
+                Tick(0),
+                SmfEvent::Meta(Meta::tempo(Bpm::new(90.0).unwrap()).unwrap())
+            ),
+            (
+                Tick(0),
+                SmfEvent::Meta(Meta::tempo(Bpm::new(60.0).unwrap()).unwrap())
+            ),
         ]
     );
     let file = crate::common::format0(SmfDivision::per_quarter(480), track).unwrap();

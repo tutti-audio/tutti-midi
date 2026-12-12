@@ -10,7 +10,7 @@
 use crate::common::{self, metrical, sequences, track, unspecified};
 use crate::common::{encoded, read_bytes};
 use crate::support::{Division, RawEvent, build_smf};
-use tutti_fixtures::{RangeContract, check_range_contract};
+use tutti_test_support::range_contract::{RangeContract, check_range_contract};
 
 use tutti_midi_file::{
     Meta, MicrosPerQuarter, MidiFile, MidiFileKind, OtherMetaKind, PairedNote, ReadError,
@@ -22,7 +22,7 @@ use tutti_ump::{MidiChannel, MidiGroup, NoteNumber, TicksPerQuarterNote, U7, U14
 use tutti_units::{Beat, Bpm, Seconds};
 
 const TPQ: u16 = 480;
-const DIVISION: TicksPerQuarterNote = TicksPerQuarterNote::of(TPQ);
+const DIVISION: TicksPerQuarterNote = TicksPerQuarterNote::new(TPQ).unwrap();
 const SMF_DIVISION: SmfDivision = SmfDivision::per_quarter(TPQ);
 const BEAT: u32 = TPQ as u32;
 
@@ -38,11 +38,17 @@ fn voice(channel: u8, voice: Voice1) -> SmfEvent {
 }
 
 fn on(channel: u8, key: u8, vel: u8) -> SmfEvent {
-    voice(channel, Voice1::note_on(NoteNumber::of(key), U7::of(vel)))
+    voice(
+        channel,
+        Voice1::note_on(NoteNumber::new(key).unwrap(), U7::new(vel).unwrap()),
+    )
 }
 
 fn off(channel: u8, key: u8, vel: u8) -> SmfEvent {
-    voice(channel, Voice1::note_off(NoteNumber::of(key), U7::of(vel)))
+    voice(
+        channel,
+        Voice1::note_off(NoteNumber::new(key).unwrap(), U7::new(vel).unwrap()),
+    )
 }
 
 fn read(bytes: &[u8]) -> StandardMidiFile {
@@ -119,7 +125,7 @@ fn every_event_kind_survives_a_read_and_a_write() {
         let bytes = smf(format, &tracks);
         let file = read(&bytes);
         assert_eq!(
-            MidiFileKind::detect(bytes.clone()).unwrap(),
+            MidiFileKind::detect(&bytes[..]).unwrap(),
             Some(MidiFileKind::StandardMidiFile)
         );
         let ticks_per_quarter = match file.timebase() {
@@ -141,14 +147,7 @@ fn every_event_kind_survives_a_read_and_a_write() {
             file.smpte_offset(0),
             Some(
                 SmpteOffset::new(
-                    SmpteTimecode::new(
-                        TimecodeHours::of(1),
-                        TimecodeMinutes::of(30),
-                        TimecodeSeconds::of(15),
-                        10,
-                        SmpteFrameRate::Fps25
-                    )
-                    .unwrap(),
+                    SmpteTimecode::new(1, 30, 15, 10, SmpteFrameRate::Fps25).unwrap(),
                     SmpteFractionalFrames::new(50).unwrap(),
                 )
                 .unwrap()
@@ -196,15 +195,15 @@ fn every_event_kind_survives_a_read_and_a_write() {
                 voice(
                     0,
                     Voice1::PolyPressure {
-                        note: NoteNumber::of(60),
-                        pressure: U7::of(33)
+                        note: NoteNumber::new(60).unwrap(),
+                        pressure: U7::new(33).unwrap()
                     }
                 )
             )
         );
         assert_eq!(
             at(20).1,
-            voice(4, Voice1::PitchBend(U14::of(0x40 << 7 | 0x01)))
+            voice(4, Voice1::PitchBend(U14::new(0x40 << 7 | 0x01).unwrap()))
         );
         assert_eq!(
             at(21).1,
@@ -796,7 +795,7 @@ fn a_note_pairs_its_on_and_off_with_16_bit_velocity() {
         (n.group, n.channel),
         (MidiGroup::MIN, MidiChannel::new(2).unwrap())
     );
-    assert_eq!(n.note, NoteNumber::of(60));
+    assert_eq!(n.note, NoteNumber::new(60).unwrap());
     assert_eq!((n.start, n.end), (Tick(0), Tick(720)));
     // The 7-bit velocity upscaled by the specification's scaling (M2-104 D.3).
     assert!(
@@ -909,7 +908,6 @@ fn microseconds_per_quarter_is_0_to_16777215() {
     check_range_contract(&RangeContract {
         new: MicrosPerQuarter::new,
         get: MicrosPerQuarter::get,
-        of: Some(|raw| MicrosPerQuarter::new(raw).unwrap()),
         valid: &[0, 1, 500_000, 0xFF_FFFF],
         invalid: &[0x100_0000, u32::MAX],
     });
@@ -990,18 +988,26 @@ fn the_widest_delta_round_trips() {
     assert_eq!(read(&encoded(&file)), file);
 }
 
-/// A file written to a path reads back from it, and a path that is not there
-/// is an I/O error.
+/// A file written to an opened file reads back from it, and a source that
+/// fails is an I/O error.
 #[test]
-fn a_file_reads_and_writes_a_path() {
+fn a_file_reads_and_writes_an_opened_file() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("x.mid");
     let file = crate::common::format0(SMF_DIVISION, track(vec![(0, on(0, 60, 1))])).unwrap();
-    file.write(&path).unwrap();
-    assert_eq!(MidiFile::read(&path).unwrap(), MidiFile::Standard(file));
+    file.write(std::fs::File::create(&path).unwrap()).unwrap();
+    assert_eq!(
+        MidiFile::read(std::fs::File::open(&path).unwrap()).unwrap(),
+        MidiFile::Standard(file)
+    );
     assert!(matches!(
-        MidiFile::read(dir.path().join("absent.mid")),
-        Err(ReadError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound
+        std::fs::File::open(dir.path().join("absent.mid")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound
+    ));
+    // A directory opens but does not read.
+    assert!(matches!(
+        MidiFile::read(std::fs::File::open(dir.path()).unwrap()),
+        Err(ReadError::Io(_))
     ));
 }
 

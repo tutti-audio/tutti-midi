@@ -1,9 +1,7 @@
 //! [`MidiFile`]: a file whose kind the caller does not know, read from its
 //! bytes.
 
-use std::io::{ErrorKind, Write as _};
-
-use tutti_platform::{Asset, WriteTarget};
+use std::io::{Read, Write};
 
 use crate::{ClipFile, MidiFileKind, ReadError, StandardMidiFile, WriteError};
 
@@ -25,7 +23,7 @@ use crate::{ClipFile, MidiFileKind, ReadError, StandardMidiFile, WriteError};
 /// )?;
 /// let mut bytes = Vec::new();
 /// file.write(&mut bytes)?;
-/// match MidiFile::read(bytes)? {
+/// match MidiFile::read(&bytes[..])? {
 ///     MidiFile::Standard(read) => assert_eq!(read, file),
 ///     MidiFile::Clip(_) => unreachable!("the bytes begin with MThd"),
 /// }
@@ -50,27 +48,22 @@ impl MidiFile {
     /// three the same way, detecting rather than trusting any of them.
     pub const EXTENSIONS: &'static [&'static str] = &["mid", "midi", "midi2"];
 
-    /// Reads and decodes a complete MIDI file from `src` (any `impl Into<Asset>`:
-    /// a path, bytes or an app's own source), detecting the kind from its
+    /// Reads and decodes a complete MIDI file from `src` (any [`Read`]: an
+    /// opened file, a `&[u8]` or an app's own source), detecting the kind from its
     /// magic: the header chunk id for a Standard MIDI File, `SMF2CLIP` for a Clip File.
     ///
     /// # Errors
     ///
-    /// - [`ReadError::Io`] if the source cannot be opened or read.
+    /// - [`ReadError::Io`] if the source cannot be read.
     /// - [`ReadError::UnknownFormat`] when the magic matches neither kind (no
     ///   decoder ran).
     /// - [`ReadError::Smf`] for a Standard MIDI File that does not read, the
     ///   [`SmfReadError`](crate::SmfReadError) naming why.
     /// - [`ReadError::Clip`] for a Clip File that does not read, the
     ///   [`ClipReadError`](crate::ClipReadError) naming why.
-    pub fn read(src: impl Into<Asset>) -> Result<Self, ReadError> {
-        use std::io::Read;
-
+    pub fn read(mut src: impl Read) -> Result<Self, ReadError> {
         let mut bytes = Vec::new();
-        src.into()
-            .open()
-            .and_then(|mut reader| reader.read_to_end(&mut bytes))
-            .map_err(ReadError::Io)?;
+        src.read_to_end(&mut bytes).map_err(ReadError::Io)?;
         Self::from_bytes(&bytes)
     }
 
@@ -92,25 +85,7 @@ impl MidiFile {
     }
 }
 
-/// Puts `bytes`, a whole file, in `dst`.
-///
-/// A path is written through [`Staged`](tutti_platform::Staged): the bytes go
-/// to a temporary file beside the path and are put in place when whole.
-pub(crate) fn write_bytes(bytes: &[u8], dst: WriteTarget<'_>) -> Result<(), WriteError> {
-    match dst {
-        WriteTarget::Path(staged) => {
-            let path = staged.target().to_path_buf();
-            let mut file = staged.open().map_err(WriteError::Stage)?;
-            file.write_all(bytes).map_err(WriteError::Stage)?;
-            file.commit().map_err(|e| {
-                // Only a refused `create_new` commit is `AlreadyExists`.
-                if e.kind() == ErrorKind::AlreadyExists {
-                    WriteError::Exists { path, source: e }
-                } else {
-                    WriteError::Commit(e)
-                }
-            })
-        }
-        WriteTarget::Writer(writer) => writer.write_all(bytes).map_err(WriteError::Writer),
-    }
+/// Puts `bytes`, a whole file, in `dst` with one `write_all`.
+pub(crate) fn write_bytes(bytes: &[u8], mut dst: impl Write) -> Result<(), WriteError> {
+    dst.write_all(bytes).map_err(WriteError::Writer)
 }

@@ -942,6 +942,7 @@ dependencies = [
  "serde_json",
  "thiserror",
  "tutti-midi-ci",
+ "tutti-midi-protocol",
  "tutti-midi-test-support",
  "tutti-test-support",
  "tutti-ump",
@@ -953,7 +954,6 @@ dependencies = [
 name = "tutti-midi-file"
 version = "0.1.0"
 dependencies = [
- "assert_no_alloc",
  "tempfile",
  "thiserror",
  "tutti-midi-ci",

@@ -5,22 +5,26 @@
 use crate::common;
 use crate::common::{encoded, encoded_clip, read_bytes, read_clip};
 
-use tutti_fixtures::midi;
 use tutti_midi_ci::{NotSetProfileOn, ProfileChannels, ProfileId, ProfileOnRequest, ProfileTarget};
 use tutti_midi_file::{
     ClipBuildError, ClipFile, ClipFileError, ClipHeader, ClipPart, ClipReadError, ClipSequence,
     MidiFile, MidiFileKind, ReadError, SmfDivision, SmfEvent, SmfParseError, SmfReadError,
     StandardMidiFile, Tick,
 };
-use tutti_music::{TimeSignature};
+use tutti_midi_protocol::note_key_event;
+use tutti_midi_test_support::{note_off, note_on};
+use tutti_music::{BarNumber, TimeSignature};
 use tutti_ump::ControlValue;
-use tutti_ump::{Address, DeltaClockstamp, JrTicks, Message, MidiChannel, MidiGroup, NoteNumber, NoteVelocity, TicksPerQuarterNote, U7, Ump, Utility, Voice1};
 use tutti_ump::flex::{Flex, FlexTempo};
-use tutti_ump::stream::{Stream};
-use tutti_units::{BarNumber, Beat, Bpm, Seconds};
+use tutti_ump::stream::Stream;
+use tutti_ump::{
+    Address, DeltaClockstamp, JrTicks, Message, MidiChannel, MidiGroup, NoteNumber, NoteVelocity,
+    TicksPerQuarterNote, U7, Ump, Utility, Voice1,
+};
+use tutti_units::{Beat, Bpm, Seconds};
 
 const TPQ: u16 = 96;
-const DIVISION: TicksPerQuarterNote = TicksPerQuarterNote::of(TPQ);
+const DIVISION: TicksPerQuarterNote = TicksPerQuarterNote::new(TPQ).unwrap();
 const SMF_DIVISION: SmfDivision = SmfDivision::per_quarter(TPQ);
 const MAGIC: &[u8; 8] = b"SMF2CLIP";
 
@@ -42,10 +46,10 @@ fn end() -> Ump {
     Message::Stream(Stream::EndOfClip).into()
 }
 fn on(note: u8, vel: u16) -> Ump {
-    midi::note_on(MidiChannel::MIN, note, vel)
+    note_on(MidiChannel::MIN, note, vel)
 }
 fn off(note: u8) -> Ump {
-    midi::note_off(MidiChannel::MIN, note, 0)
+    note_off(MidiChannel::MIN, note, 0)
 }
 fn set_tempo(bpm: f64) -> Ump {
     Message::Flex(
@@ -115,7 +119,7 @@ fn sequence(events: Vec<(u64, Ump)>) -> ClipSequence {
 fn a_clip_reads_at_absolute_ticks() {
     let file = read_clip(clip(&valid())).unwrap();
     assert_eq!(
-        MidiFileKind::detect(encoded_clip(&file)).unwrap(),
+        MidiFileKind::detect(&encoded_clip(&file)[..]).unwrap(),
         Some(MidiFileKind::ClipFile)
     );
     assert_eq!(file.ticks_per_quarter(), DIVISION);
@@ -218,12 +222,18 @@ fn the_tempo_map_is_the_set_tempo_messages() {
     let close = |a: Seconds, b: f64| assert!((a.get() - b).abs() < 1e-9, "{a:?} vs {b}");
     close(file.seconds_at(Tick(4 * u64::from(q))), 2.0);
     close(file.seconds_at(Tick(8 * u64::from(q))), 6.0);
-    assert_eq!(file.tempo_map().tempo_at(Beat::new(5.0)), Bpm::new(60.0).unwrap());
+    assert_eq!(
+        file.tempo_map().tempo_at(Beat::new(5.0)),
+        Bpm::new(60.0).unwrap()
+    );
     // The messages are events, kept.
     assert_eq!(file.sequence().events().len(), 2);
 
     let bare = read_clip(clip(&valid())).unwrap();
-    assert_eq!(bare.tempo_map().constant_tempo(), Some(Bpm::new(120.0).unwrap()));
+    assert_eq!(
+        bare.tempo_map().constant_tempo(),
+        Some(Bpm::new(120.0).unwrap())
+    );
 }
 
 /// **The meter map is the Set Time Signature messages** (Flex Data, M2-104
@@ -248,14 +258,26 @@ fn the_meter_map_is_the_set_time_signature_messages() {
     ]))
     .unwrap();
     let map = file.meter_map();
-    assert_eq!(map.signature_at(Beat::ZERO), TimeSignature::from_numbers(3, 4).unwrap());
-    assert_eq!(map.signature_at(Beat::new(2.9)), TimeSignature::from_numbers(3, 4).unwrap());
-    assert_eq!(map.signature_at(Beat::new(3.0)), TimeSignature::from_numbers(6, 8).unwrap());
+    assert_eq!(
+        map.signature_at(Beat::ZERO),
+        TimeSignature::from_numbers(3, 4).unwrap()
+    );
+    assert_eq!(
+        map.signature_at(Beat::new(2.9)),
+        TimeSignature::from_numbers(3, 4).unwrap()
+    );
+    assert_eq!(
+        map.signature_at(Beat::new(3.0)),
+        TimeSignature::from_numbers(6, 8).unwrap()
+    );
     assert_eq!(map.bar_start(BarNumber::new(2)), Beat::new(3.0));
     assert!(file.refused_time_signatures().is_empty());
 
     let bare = read_clip(clip(&valid())).unwrap();
-    assert_eq!(bare.meter_map().signature_at(Beat::ZERO), TimeSignature::from_numbers(4, 4).unwrap());
+    assert_eq!(
+        bare.meter_map().signature_at(Beat::ZERO),
+        TimeSignature::from_numbers(4, 4).unwrap()
+    );
 }
 
 /// **A header Set Time Signature is the meter from beat 0** (M2-116 section
@@ -266,7 +288,10 @@ fn the_meter_map_is_the_set_time_signature_messages() {
 fn a_header_set_time_signature_is_the_meter_from_beat_zero() {
     let header = [dcs(0), set_tempo(100.0), dcs(0), time_signature()];
     let held = read_clip(clip(&with_header(&header))).unwrap();
-    assert_eq!(held.meter_map().signature_at(Beat::ZERO), TimeSignature::from_numbers(3, 4).unwrap());
+    assert_eq!(
+        held.meter_map().signature_at(Beat::ZERO),
+        TimeSignature::from_numbers(3, 4).unwrap()
+    );
 
     let mut parts = vec![dcs(0), dctpq(TPQ)];
     parts.extend(header);
@@ -274,7 +299,10 @@ fn a_header_set_time_signature_is_the_meter_from_beat_zero() {
     let replaced = read_clip(clip(&parts)).unwrap();
     let map = replaced.meter_map();
     assert_eq!(map.changes().len(), 1);
-    assert_eq!(map.signature_at(Beat::ZERO), TimeSignature::from_numbers(6, 8).unwrap());
+    assert_eq!(
+        map.signature_at(Beat::ZERO),
+        TimeSignature::from_numbers(6, 8).unwrap()
+    );
 }
 
 /// A Flex denominator field of 0 is non-standard (M2-104 section 7.5.4): the
@@ -292,7 +320,10 @@ fn a_flex_time_signature_denominator_of_zero_is_refused() {
         end(),
     ]))
     .unwrap();
-    assert_eq!(file.meter_map().signature_at(Beat::ZERO), TimeSignature::from_numbers(4, 4).unwrap());
+    assert_eq!(
+        file.meter_map().signature_at(Beat::ZERO),
+        TimeSignature::from_numbers(4, 4).unwrap()
+    );
     let refused = file.refused_time_signatures();
     assert_eq!(refused.len(), 1);
     assert_eq!(
@@ -503,7 +534,9 @@ fn what_a_clip_cannot_hold_is_refused() {
         Message::Stream(Stream::StartOfClip),
         Message::Stream(Stream::EndOfClip),
         Message::Utility(Utility::Noop),
-        Message::Utility(Utility::TicksPerQuarterNote(TicksPerQuarterNote::of(1))),
+        Message::Utility(Utility::TicksPerQuarterNote(
+            TicksPerQuarterNote::new(1).unwrap(),
+        )),
     ] {
         assert!(matches!(
             one(structure.into()),
@@ -566,7 +599,14 @@ fn a_note_off_only_closes_its_own_group() {
         (0, on(60, 100)),
         (
             10,
-            midi::note_off(Address { group: g1, channel: MidiChannel::MIN }, 60, 0),
+            note_off(
+                Address {
+                    group: g1,
+                    channel: MidiChannel::MIN,
+                },
+                60,
+                0,
+            ),
         ),
         (20, off(60)),
     ]);
@@ -588,7 +628,7 @@ fn a_midi2_note_on_at_velocity_zero_is_neither_start_nor_end() {
 #[test]
 fn an_smf_and_a_clip_of_the_same_messages_pair_the_same_notes() {
     let message = |on: bool| {
-        let (note, velocity) = (NoteNumber::of(64), U7::of(90));
+        let (note, velocity) = (NoteNumber::new(64).unwrap(), U7::new(90).unwrap());
         if on {
             Voice1::NoteOn { note, velocity }
         } else {
@@ -668,7 +708,7 @@ fn then(parts: &[&[Ump]]) -> Vec<Ump> {
 fn program_change() -> Ump {
     Message::Midi1(
         Address::from(MidiChannel::MIN),
-        Voice1::ProgramChange(U7::of(5)),
+        Voice1::ProgramChange(U7::new(5).unwrap()),
     )
     .into()
 }
@@ -757,7 +797,7 @@ fn a_header_with_program_change_cc_and_sysex_round_trips() {
     let control = Ump::from(Message::Midi2(
         Address::from(MidiChannel::MIN),
         tutti_ump::Voice2::ControlChange {
-            controller: tutti_ump::ControllerNumber::of(7),
+            controller: tutti_ump::ControllerNumber::new(7).unwrap(),
             value: ControlValue::CENTER,
         },
     ));
@@ -1078,19 +1118,22 @@ fn the_header_keeps_its_duration() {
 }
 
 fn text_packets(kind: tutti_ump::flex::FlexTextKind, text: &str) -> Vec<(Tick, Ump)> {
-    use tutti_ump::{Text};
-    use tutti_ump::flex::{FlexAddress};
-    use tutti_ump::flex::{FlexTextKind, LyricKind, PlainTextKind, Syllable, SyllableBody, SyllableEnd, flex_lyric_packets, flex_text_packets};
+    use tutti_ump::BoundedText;
+    use tutti_ump::flex::FlexAddress;
+    use tutti_ump::flex::{
+        FLEX_TEXT_MAX_LEN, FlexTextKind, LyricKind, PlainTextKind, Syllable, SyllableBody,
+        SyllableEnd, flex_lyric_packets, flex_text_packets,
+    };
     let (group, address) = (MidiGroup::MIN, FlexAddress::Group);
     let lyric = |kind| {
         let syllable = Syllable {
-            body: SyllableBody::try_from(text).unwrap(),
+            body: text.parse::<SyllableBody>().unwrap(),
             end: SyllableEnd::None,
         };
         flex_lyric_packets(group, address, kind, &syllable).collect::<Vec<_>>()
     };
     let plain = |kind| {
-        let text = Text::try_from(text).unwrap();
+        let text = text.parse::<BoundedText<0, FLEX_TEXT_MAX_LEN>>().unwrap();
         flex_text_packets(group, address, kind, &text).collect::<Vec<_>>()
     };
     let umps = match kind {
@@ -1159,10 +1202,7 @@ fn the_parts_of_a_lyric_or_ruby_message_share_one_delta_clockstamp() {
 /// then the DCS of the DCTPQ, is a Delta Clockstamp inside the message.
 #[test]
 fn an_unfinished_set_profile_on_is_refused() {
-    let start_only = sysex7(
-        tutti_ump::Form::Start,
-        &[0x7E, 0x7F, 0x0D, 0x22, 1, 2],
-    );
+    let start_only = sysex7(tutti_ump::Form::Start, &[0x7E, 0x7F, 0x0D, 0x22, 1, 2]);
     let mut parts = vec![start_only];
     parts.extend(with_header(&[]));
     assert_eq!(clip_error(&parts), (0, ClipFileError::ProfileOnDelta));
@@ -1215,8 +1255,8 @@ fn a_written_clip_stamps_every_message_and_ends_the_header_at_start_of_clip() {
     }
     let header = &packets[..s - 1];
     assert!(header.contains(&program_change()) && header.contains(&sysex));
-    assert!(header.iter().all(|p| p.note_key_event().is_none()));
-    assert!(packets[s..].iter().any(|p| p.note_key_event().is_some()));
+    assert!(header.iter().all(|p| note_key_event(p).is_none()));
+    assert!(packets[s..].iter().any(|p| note_key_event(p).is_some()));
 }
 
 /// Events that follow one Delta Clockstamp are at one tick and keep the order
@@ -1250,8 +1290,8 @@ fn simultaneous_events_share_a_delta_clockstamp_in_presentation_order() {
 /// Spec: m2-104/7.5.2#2, m2-104/7.5.2#3
 #[test]
 fn a_flex_message_is_not_interrupted_in_a_clip() {
-    use tutti_ump::flex::FlexTextKind::{Arranger, Composer};
     use tutti_ump::System;
+    use tutti_ump::flex::FlexTextKind::{Arranger, Composer};
     // 25 bytes: a Start, a Continue and an End, at ticks 10, 20 and 30.
     let text = "0123456789ab0123456789abX";
     let at = |tick: u64, (_, event): (Tick, Ump)| (Tick(tick), event);
@@ -1312,7 +1352,7 @@ fn a_flex_message_is_not_interrupted_in_a_clip() {
         assert_eq!(interrupted(with(real_time(system, 15))), None, "{system:?}");
     }
     let mut other_group_clock = real_time(System::TimingClock, 15);
-    other_group_clock.1 = Message::System(MidiGroup::of(9), System::TimingClock).into();
+    other_group_clock.1 = Message::System(MidiGroup::new(9).unwrap(), System::TimingClock).into();
     assert_eq!(interrupted(with(other_group_clock)), None);
     // A System Common message is not real time.
     assert_eq!(
@@ -1324,19 +1364,19 @@ fn a_flex_message_is_not_interrupted_in_a_clip() {
     let mut other_note = note;
     other_note.1 = Message::Midi1(
         Address {
-            group: MidiGroup::of(4),
-            channel: MidiChannel::of(0),
+            group: MidiGroup::new(4).unwrap(),
+            channel: MidiChannel::new(0).unwrap(),
         },
         tutti_ump::Voice1::NoteOn {
-            note: NoteNumber::of(60),
-            velocity: U7::of(1),
+            note: NoteNumber::new(60).unwrap(),
+            velocity: U7::new(1).unwrap(),
         },
     )
     .into();
     assert_eq!(interrupted(with(other_note)), None);
     let mut elsewhere = with(note);
     elsewhere[1].1 = Message::Flex(
-        MidiGroup::of(1),
+        MidiGroup::new(1).unwrap(),
         Flex::Text {
             address: tutti_ump::flex::FlexAddress::Group,
             kind: Arranger,
@@ -1397,7 +1437,7 @@ fn the_headers_profile_is_read_typed() {
             },
             ProfileOnRequest {
                 target: ProfileTarget::Channel {
-                    channel: MidiChannel::of(2),
+                    channel: MidiChannel::new(2).unwrap(),
                     channels: ProfileChannels::new(15).unwrap()
                 },
                 profile: ProfileId::MPE
@@ -1423,7 +1463,7 @@ fn a_version_1_set_profile_on_loads_with_no_channels() {
         file.header().profiles(),
         vec![ProfileOnRequest {
             target: ProfileTarget::Channel {
-                channel: MidiChannel::of(3),
+                channel: MidiChannel::new(3).unwrap(),
                 channels: ProfileChannels::new(0).unwrap()
             },
             profile: ProfileId::MPE
@@ -1603,7 +1643,7 @@ fn a_packet_no_definition_covers_is_listed_not_played() {
 fn a_clip_files_timeline_is_its_packets_as_stored_without_the_header() {
     let note: Ump = Message::Midi2(
         MidiChannel::MIN.into(),
-        tutti_ump::Voice2::note_on(NoteNumber::of(60), NoteVelocity::MAX),
+        tutti_ump::Voice2::note_on(NoteNumber::new(60).unwrap(), NoteVelocity::MAX),
     )
     .into();
     let header = ClipHeader::new().profile_on(ProfileOnRequest {

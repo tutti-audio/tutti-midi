@@ -17,14 +17,16 @@
 use std::sync::Arc;
 
 use tutti_midi_protocol::{MtcRate, channel_voice};
+use tutti_midi_protocol::{NoteKeyEvent, note_key_event};
 use tutti_music::{MeterChange, MeterMap, TimeSignature};
-use tutti_platform::WriteTarget;
 use tutti_tempo::{TempoMap, TempoPoint, Transition};
-use tutti_ump::{Address, ManufacturerId, Message, MidiChannel, MidiGroup, NoteNumber, NoteVelocity, TicksPerQuarterNote, U7, Ump, Voice2};
-use tutti_midi_protocol::{NoteKeyEvent};
-use tutti_ump::flex::{FlexTimeSignature};
+use tutti_ump::flex::FlexTimeSignature;
 use tutti_ump::sysex::{Sysex7Packets, Sysex7Part};
-use tutti_units::{Beat, Bpm, Unit, Seconds};
+use tutti_ump::{
+    Address, ManufacturerId, Message, MidiChannel, MidiGroup, NoteNumber, NoteVelocity,
+    TicksPerQuarterNote, U7, Ump, Voice2,
+};
+use tutti_units::{Beat, Bpm, Seconds, Unit};
 
 use crate::midi_file::write_bytes;
 use crate::ordered::Ordered;
@@ -42,6 +44,9 @@ pub use to_clip::{
     Altered, Converted, DropReason, Dropped, LyricChange, Moved, SmfPart, ToClipError,
 };
 use tutti_ump::Voice1;
+
+/// The release velocity of a note's Note Off: the MIDI 1.0 default of 64.
+const RELEASE_VELOCITY: U7 = U7::new(64).unwrap();
 
 /// A position in a file, in ticks of its division: whole numbers, so a file
 /// written back lands every event on the tick it was read at.
@@ -61,8 +66,8 @@ impl Tick {
     /// use tutti_midi_file::Tick;
     /// use tutti_ump::TicksPerQuarterNote;
     ///
-    /// assert_eq!(Tick::quarters(4, TicksPerQuarterNote::of(480)), Some(Tick(1_920)));
-    /// assert_eq!(Tick::quarters(u64::MAX, TicksPerQuarterNote::of(2)), None);
+    /// assert_eq!(Tick::quarters(4, TicksPerQuarterNote::new(480).unwrap()), Some(Tick(1_920)));
+    /// assert_eq!(Tick::quarters(u64::MAX, TicksPerQuarterNote::new(2).unwrap()), None);
     /// ```
     #[inline]
     #[must_use]
@@ -113,7 +118,7 @@ impl Tick {
     /// use tutti_units::Beat;
     /// use tutti_ump::TicksPerQuarterNote;
     ///
-    /// assert_eq!(Tick(720).beats(TicksPerQuarterNote::of(480)), Beat::new(1.5));
+    /// assert_eq!(Tick(720).beats(TicksPerQuarterNote::new(480).unwrap()), Beat::new(1.5));
     /// ```
     #[inline]
     #[must_use]
@@ -134,10 +139,10 @@ impl Tick {
     /// use tutti_units::Beat;
     /// use tutti_ump::TicksPerQuarterNote;
     ///
-    /// assert_eq!(Tick::from_beat(Beat::new(1.5), TicksPerQuarterNote::of(480)), Some(Tick(720)));
+    /// assert_eq!(Tick::from_beat(Beat::new(1.5), TicksPerQuarterNote::new(480).unwrap()), Some(Tick(720)));
     /// // 0.5 tick at 128 ticks per quarter rounds up.
-    /// assert_eq!(Tick::from_beat(Beat::new(1.0 / 256.0), TicksPerQuarterNote::of(128)), Some(Tick(1)));
-    /// assert_eq!(Tick::from_beat(Beat::new(-1.0), TicksPerQuarterNote::of(480)), None);
+    /// assert_eq!(Tick::from_beat(Beat::new(1.0 / 256.0), TicksPerQuarterNote::new(128).unwrap()), Some(Tick(1)));
+    /// assert_eq!(Tick::from_beat(Beat::new(-1.0), TicksPerQuarterNote::new(480).unwrap()), None);
     /// ```
     #[inline]
     #[must_use]
@@ -864,8 +869,8 @@ impl Track {
     ///
     /// let track = Track::new()
     ///     .meta(Tick(0), Meta::tempo(Bpm::new(90.0).unwrap()).unwrap())
-    ///     .note(Tick(0), Tick(480), MidiChannel::MIN, NoteNumber::of(60), U7::of(100))
-    ///     .note(Tick(480), Tick(960), MidiChannel::MIN, NoteNumber::of(64), U7::of(100));
+    ///     .note(Tick(0), Tick(480), MidiChannel::MIN, NoteNumber::new(60).unwrap(), U7::new(100).unwrap())
+    ///     .note(Tick(480), Tick(960), MidiChannel::MIN, NoteNumber::new(64).unwrap(), U7::new(100).unwrap());
     /// assert_eq!(track.end(), Tick(960));
     /// assert_eq!(track.events().len(), 5);
     /// ```
@@ -912,8 +917,8 @@ impl Track {
     /// use tutti_midi_file::{Tick, Track};
     /// use tutti_ump::{Address, MidiChannel, MidiGroup, NoteNumber, U7};
     ///
-    /// let second_group = Address { group: MidiGroup::of(1), channel: MidiChannel::MIN };
-    /// let _ = Track::new().note(Tick(0), Tick(1), second_group, NoteNumber::of(60), U7::of(64));
+    /// let second_group = Address { group: MidiGroup::new(1).unwrap(), channel: MidiChannel::MIN };
+    /// let _ = Track::new().note(Tick(0), Tick(1), second_group, NoteNumber::new(60).unwrap(), U7::new(64).unwrap());
     /// ```
     #[must_use]
     pub fn note(
@@ -935,7 +940,7 @@ impl Track {
             end.max(start),
             SmfEvent::Channel {
                 channel,
-                message: Voice1::note_off(note, U7::of(64)),
+                message: Voice1::note_off(note, RELEASE_VELOCITY),
             },
         );
         self
@@ -1101,7 +1106,7 @@ pub(crate) fn pair_notes(packets: impl Iterator<Item = (Tick, Ump)>) -> Vec<Pair
         // MIDI 1.0 or 2.0 channel-voice packet and counts a MIDI 1.0 Note
         // On at velocity 0 as an off, as `Ump::is_note_off` does.
         let Some(note_key_event @ (NoteKeyEvent::On(key) | NoteKeyEvent::Off(key))) =
-            ump.note_key_event()
+            note_key_event(&ump)
         else {
             continue;
         };
@@ -1231,7 +1236,7 @@ pub(crate) fn leads(
 ///
 /// let track = Track::new()
 ///     .meta(Tick(0), Meta::tempo(Bpm::new(120.0).unwrap()).unwrap())
-///     .note(Tick(0), Tick(480), MidiChannel::MIN, NoteNumber::of(60), U7::of(100));
+///     .note(Tick(0), Tick(480), MidiChannel::MIN, NoteNumber::new(60).unwrap(), U7::new(100).unwrap());
 /// let file = StandardMidiFile::new(SmfDivision::per_quarter(480), Layout::Format0(LeadTrack::new(track)))?;
 ///
 /// let mut bytes = Vec::new();
@@ -1392,45 +1397,30 @@ impl StandardMidiFile {
         )
     }
 
-    /// Writes the file to `dst` (any `impl Into<WriteTarget>`: a path, or a
-    /// `&mut` [`Write`](std::io::Write) such as a `Vec<u8>`): every event
+    /// Writes the file to `dst` (any [`Write`](std::io::Write), such as a
+    /// `&mut Vec<u8>` or an opened file): every event
     /// written back at its tick. Running status and the spelling of a Delta
     /// Clockstamp may differ from the file it was read from; a read of the
     /// result is equal to this file.
     ///
-    /// A path is written through [`Staged`](tutti_platform::Staged): the bytes go to a temporary file
-    /// beside the path and are put in place when whole, so a crash leaves no
-    /// partial file under it and what was there intact. It replaces a file
-    /// already there, as [`std::fs::write`] does;
-    /// [`WriteTarget::create_new`] refuses it instead, atomically. A writer
-    /// receives the whole file in one `write_all`, and `create_new` does not
-    /// apply to it.
+    /// The writer receives the whole file in one `write_all`. Replacing a path
+    /// atomically is the app's: it writes to a temporary file and moves it into
+    /// place.
     ///
     /// ```
-    /// # use tutti_midi_file::{LeadTrack, Layout, SmfDivision, StandardMidiFile, Track, WriteError};
-    /// # use tutti_platform::WriteTarget;
-    /// # let dir = tempfile::tempdir()?;
-    /// # let path = dir.path().join("song.mid");
+    /// # use tutti_midi_file::{LeadTrack, Layout, SmfDivision, StandardMidiFile, Track};
     /// let file = StandardMidiFile::new(SmfDivision::per_quarter(480), Layout::Format0(LeadTrack::new(Track::new())))?;
-    /// file.write(&path)?;
-    /// file.write(&path)?; // replaces
-    /// assert!(matches!(
-    ///     file.write(WriteTarget::from(&path).create_new()),
-    ///     Err(WriteError::Exists { .. })
-    /// ));
+    /// let mut bytes = Vec::new();
+    /// file.write(&mut bytes)?;
+    /// assert_eq!(StandardMidiFile::from_bytes(&bytes)?, file);
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     ///
     /// # Errors
     ///
-    /// [`WriteError::Exists`] if something is at a path and `create_new` was
-    /// called (the target is untouched, the staged file is kept, and `self`
-    /// can be written again); [`WriteError::Stage`] if the temporary cannot be
-    /// created or written; [`WriteError::Commit`] if the sync or the move
-    /// fails (the staged file is kept); for a writer, [`WriteError::Writer`]
-    /// if it fails.
-    pub fn write<'a>(&self, dst: impl Into<WriteTarget<'a>>) -> Result<(), WriteError> {
-        write_bytes(&self.encode(), dst.into())
+    /// [`WriteError::Writer`] if the writer fails.
+    pub fn write(&self, dst: impl std::io::Write) -> Result<(), WriteError> {
+        write_bytes(&self.encode(), dst)
     }
 
     /// The SMF format word.
@@ -1729,7 +1719,7 @@ impl<'a> MetricalView<'a> {
     /// use tutti_units::Beat;
     /// use tutti_ump::{MidiChannel, NoteNumber, U7};
     ///
-    /// let track = Track::new().note(Tick(480), Tick(960), MidiChannel::MIN, NoteNumber::of(60), U7::of(100));
+    /// let track = Track::new().note(Tick(480), Tick(960), MidiChannel::MIN, NoteNumber::new(60).unwrap(), U7::new(100).unwrap());
     /// let file = StandardMidiFile::new(SmfDivision::per_quarter(480), Layout::Format0(LeadTrack::new(track)))?;
     /// let clip = file.timebase().metrical().unwrap().timeline();
     /// assert_eq!(clip.packets.len(), 2);
@@ -1837,7 +1827,24 @@ pub(crate) fn meter_of(
             Err(refusal) => refused.push(refusal),
         }
     }
-    (MeterMap::new(changes), refused)
+    // Later changes win at one beat, and the map starts at beat 0 in 4/4
+    // where the file declares nothing there.
+    changes.sort_by(|a, b| a.beat.get().total_cmp(&b.beat.get()));
+    changes.reverse();
+    changes.dedup_by(|a, b| a.beat == b.beat);
+    changes.reverse();
+    if changes
+        .first()
+        .is_none_or(|first| first.beat != Beat::new(0.0))
+    {
+        changes.insert(
+            0,
+            MeterChange::new(Beat::new(0.0), TimeSignature::default()),
+        );
+    }
+    let meter = MeterMap::new(changes)
+        .expect("beats come from ticks: finite, sorted, distinct, and the first is at beat 0");
+    (meter, refused)
 }
 
 /// A [`StandardMidiFile`] of independent sequences whose ticks are quarter notes

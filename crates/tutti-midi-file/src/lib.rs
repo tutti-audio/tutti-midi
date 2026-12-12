@@ -121,9 +121,10 @@
 //! is listed in [`Converted::moved`]. There is no conversion the other way, and a
 //! [`ClipFile`] has none to a clip: it is one already.
 //!
-//! [`MidiFile::read`] takes a path, bytes or an app's own source (any
-//! `impl Into<Asset>`) and [`StandardMidiFile::write`] and [`ClipFile::write`] a
-//! path or a writer (any `impl Into<WriteTarget>`). [`MidiFileKind::detect`] tells
+//! [`MidiFile::read`] and [`MidiFileKind::detect`] take any `impl Read` (no
+//! seek is needed) and [`StandardMidiFile::write`] and [`ClipFile::write`] any
+//! `impl Write`. The app opens the file and, to replace one atomically, writes a
+//! temporary file beside it and moves it into place. [`MidiFileKind::detect`] tells
 //! the two kinds apart by magic, not by extension. Nothing here touches an OS MIDI
 //! API.
 //!
@@ -140,7 +141,7 @@
 //! let four_quarters = Tick(4 * 480);
 //! let track = Track::new()
 //!     .meta(Tick(0), Meta::tempo(Bpm::new(120.0).unwrap()).unwrap())
-//!     .note(Tick(0), Tick(1_440), MidiChannel::MIN, NoteNumber::of(60), U7::of(100))
+//!     .note(Tick(0), Tick(1_440), MidiChannel::MIN, NoteNumber::new(60).unwrap(), U7::new(100).unwrap())
 //!     .meta(four_quarters, Meta::tempo(Bpm::new(60.0).unwrap()).unwrap());
 //! let file = StandardMidiFile::new(SmfDivision::per_quarter(480), Layout::Format0(LeadTrack::new(track)))?;
 //!
@@ -203,7 +204,7 @@
 //! use tutti_midi_file::{ClipFile, ClipHeader, ClipSequence};
 //! use tutti_ump::TicksPerQuarterNote;
 //!
-//! let clip = ClipFile::new(TicksPerQuarterNote::of(96), ClipHeader::new(), ClipSequence::new())
+//! let clip = ClipFile::new(TicksPerQuarterNote::new(96).unwrap(), ClipHeader::new(), ClipSequence::new())
 //!     .unwrap();
 //! let _ = clip.to_clip();
 //! ```
@@ -214,20 +215,24 @@
 //! use tutti_midi_file::{ClipFile, ClipHeader, ClipSequence};
 //! use tutti_ump::TicksPerQuarterNote;
 //!
-//! let clip = ClipFile::new(TicksPerQuarterNote::of(96), ClipHeader::new(), ClipSequence::new())
+//! let clip = ClipFile::new(TicksPerQuarterNote::new(96).unwrap(), ClipHeader::new(), ClipSequence::new())
 //!     .unwrap();
 //! let _ = clip.format();
 //! ```
 //!
-//! ### Reading from a path
+//! ### Reading from a file
 //!
 //! ```rust,no_run
+//! use std::io::{Seek, SeekFrom};
 //! use tutti_midi_file::{MidiFile, MidiFileKind};
 //!
 //! // Which kind? By magic bytes, not by extension: a `.mid` extension on a
 //! // Clip File is a real thing that happens.
-//! if MidiFileKind::detect("song.mid")?.is_some() {
-//!     match MidiFile::read("song.mid")? {
+//! let mut song = std::fs::File::open("song.mid")?;
+//! let kind = MidiFileKind::detect(&mut song)?;
+//! song.seek(SeekFrom::Start(0))?;
+//! if kind.is_some() {
+//!     match MidiFile::read(song)? {
 //!         MidiFile::Standard(file) => {
 //!             for track in file.tracks() {
 //!                 println!("{:?}: {} notes", track.name(), track.notes().len());
@@ -261,13 +266,12 @@ pub use error::{
 pub use fault::SmfParseError;
 pub use file::{
     Altered, Converted, DropReason, Dropped, Layout, Lead, LeadRepair, LeadTrack, LyricChange,
-    MalformedMeta, Meta, MetricalSequence, MetricalSequences, MetricalView, MicrosPerQuarter, Moved, OtherMetaKind, OtherSmfFormat, PairedNote, Pattern, ReadRepair, RefusedTimeSignature, SmfEvent,
-    SmfFormat, SmfPart, SmfTimeline, SmpteFractionalFrames,
-    SmpteOffset, SmpteSequence, SmpteSequences, SmpteView, StandardMidiFile, SysEx, TextKind, Tick,
-    Timebase, TimelineDrop, ToClipError, Track,
+    MalformedMeta, Meta, MetricalSequence, MetricalSequences, MetricalView, MicrosPerQuarter,
+    Moved, OtherMetaKind, OtherSmfFormat, PairedNote, Pattern, ReadRepair, RefusedTimeSignature,
+    SmfEvent, SmfFormat, SmfPart, SmfTimeline, SmpteFractionalFrames, SmpteOffset, SmpteSequence,
+    SmpteSequences, SmpteView, StandardMidiFile, SysEx, TextKind, Tick, Timebase, TimelineDrop,
+    ToClipError, Track,
 };
 pub use kind::MidiFileKind;
 pub use midi_file::MidiFile;
-pub use smf::{
-    SmfDivision, SmfTicksPerFrame, SmfTicksPerQuarter,
-};
+pub use smf::{SmfDivision, SmfTicksPerFrame, SmfTicksPerQuarter};

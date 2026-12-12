@@ -24,7 +24,7 @@
 
 use tutti_ump::{MidiGroup, Ump};
 
-use tutti_ump::flex::{FlexAddress};
+use tutti_ump::flex::FlexAddress;
 use tutti_ump::flex::{LyricKind, Syllable, SyllableBody, SyllableEnd, flex_lyric_packets};
 
 use super::{DropReason, LyricChange};
@@ -180,7 +180,7 @@ fn syllable(body: &str, end: SyllableEnd) -> (Result<Option<Piece>, DropReason>,
     let piece = if trimmed.is_empty() {
         Ok(None)
     } else {
-        match SyllableBody::try_from(trimmed) {
+        match trimmed.parse::<SyllableBody>() {
             Ok(body) => Ok(Some(Piece { body, end })),
             Err(e) => Err(DropReason::Text(e)),
         }

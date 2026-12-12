@@ -7,7 +7,7 @@
 //! [`MidiFileKind::detect`] reads the leading bytes and answers from the
 //! content.
 
-use tutti_platform::Asset;
+use std::io::Read;
 
 use crate::clip_file::CLIP_FILE_MAGIC;
 
@@ -27,22 +27,19 @@ pub enum MidiFileKind {
 }
 
 impl MidiFileKind {
-    /// Identifies the container of `src` (any `impl Into<Asset>`: a path, bytes
-    /// or an app's own source) by reading only its header, not the whole
-    /// source. `Ok(None)` means readable, but neither format.
+    /// Identifies the container of `src` (any [`Read`]; no seek is needed) by
+    /// reading only its header, not the whole source. `Ok(None)` means readable, but neither format.
     ///
     /// # Errors
     ///
-    /// The [`std::io::Error`] if the source cannot be opened or read. A source
+    /// The [`std::io::Error`] if the source cannot be read. A source
     /// shorter than a header is not an error; it returns `Ok(None)`.
-    pub fn detect(src: impl Into<Asset>) -> std::io::Result<Option<Self>> {
-        use std::io::Read;
-
+    pub fn detect(src: impl Read) -> std::io::Result<Option<Self>> {
         // `read_to_end` over `take(8)` reads until the eight bytes or the end
         // of the source, retrying an interrupted read: a short read is not the
         // end.
         let mut header = Vec::with_capacity(8);
-        src.into().open()?.take(8).read_to_end(&mut header)?;
+        src.take(8).read_to_end(&mut header)?;
         Ok(Self::of_header(&header))
     }
 

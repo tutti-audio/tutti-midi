@@ -18,10 +18,16 @@ use tutti_midi_file::{
     StandardMidiFile, TextKind, Tick, Track,
 };
 use tutti_music::{SmpteFrameRate, SmpteTimecode};
-use tutti_ump::{BoundedTextError, Form, ManufacturerId, Message, MidiChannel, MidiGroup, Form, Ump, Utility, split_stream};
-use tutti_ump::flex::{BarAccents, Flex, FlexAddress, FlexTempo, FlexTimeSignature, KeySignature, Letter, Metronome, SharpsFlats};
-use tutti_ump::stream::{Stream};
-use tutti_ump::flex::{FlexTextKind};
+use tutti_ump::flex::{
+    BarAccents, Flex, FlexAddress, FlexTempo, FlexTimeSignature, KeySignature, Letter, Metronome,
+    SharpsFlats,
+};
+use tutti_ump::flex::{FLEX_TEXT_MAX_LEN, FlexTextKind};
+use tutti_ump::stream::Stream;
+use tutti_ump::{
+    BoundedTextError, Field, Form, ManufacturerId, Message, MidiChannel, MidiGroup, Ump, Utility,
+    split_stream,
+};
 use tutti_units::{Beat, Seconds};
 
 const TPQ: u16 = 480;
@@ -204,7 +210,7 @@ fn a_key_signature_is_the_sharps_and_the_tonic() {
                 FlexAddress::Group,
                 KeySignature {
                     sharps_flats: SharpsFlats::new(sharps),
-                    tonic: Some(tonic),
+                    tonic: Some(Field::Value(tonic)),
                 }
             ),
             "{sharps} {minor}"
@@ -322,7 +328,7 @@ fn a_complete_sysex_is_sysex7_packets() {
     let packets: Vec<_> = events_of(&converted.clip)
         .iter()
         .filter_map(|(t, e)| match message(e) {
-            Some(Message::Sysex7(_, p)) => Some((t.0, p.status(), p.data().to_vec())),
+            Some(Message::Sysex7(_, p)) => Some((t.0, p.status(), p.bytes().to_vec())),
             _ => None,
         })
         .collect();
@@ -542,7 +548,7 @@ fn what_has_no_successor_is_reported_with_its_tick() {
         extra: Box::default(),
     });
     let events = vec![
-        (0, meta(Meta::channel_prefix(MidiChannel::of(3)))),
+        (0, meta(Meta::channel_prefix(MidiChannel::new(3).unwrap()))),
         (5, other(0x21)), // port prefix
         (7, text(TextKind::Marker, "A")),
         (7, text(TextKind::CuePoint, "door")),
@@ -553,7 +559,7 @@ fn what_has_no_successor_is_reported_with_its_tick() {
         (
             11,
             meta(Meta::SequencerSpecific {
-                manufacturer: ManufacturerId::of(0x7D),
+                manufacturer: ManufacturerId::new(0x7D).unwrap(),
                 data: vec![1, 2].into(),
             }),
         ),
@@ -1224,10 +1230,21 @@ fn a_lyric_that_cannot_be_a_message_is_reported() {
     assert_eq!(
         reasons,
         [
-            DropReason::Text(BoundedTextError::TooLong.into()),
+            DropReason::Text(
+                BoundedTextError::TooLong {
+                    max: FLEX_TEXT_MAX_LEN
+                }
+                .into()
+            ),
             DropReason::LyricWithoutSyllable,
             DropReason::LyricWithoutSyllable,
-            DropReason::Text(BoundedTextError::TooLong.into()),
+            DropReason::Text(
+                BoundedTextError::TooLong {
+                    // A syllable keeps room for the longest end, CR LF.
+                    max: FLEX_TEXT_MAX_LEN - 2
+                }
+                .into()
+            ),
             DropReason::Text(BoundedTextError::Nul.into()),
         ]
     );

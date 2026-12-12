@@ -3,7 +3,7 @@
 //! [`ProfileOnRequest`]'s.
 
 use tutti_midi_ci::{NotSetProfileOn, ProfileOnRequest};
-use tutti_ump::{Message, MidiGroup, Form, Ump};
+use tutti_ump::{Form, Message, MidiGroup, Ump};
 
 /// `request` as the packets a header holds it in, on the first Group.
 pub(crate) fn profile_packets(request: ProfileOnRequest) -> impl Iterator<Item = Ump> {
@@ -25,7 +25,7 @@ pub(crate) fn profiles(
             if matches!(packet.status(), Form::Complete | Form::Start) {
                 payload.clear();
             }
-            payload.extend_from_slice(packet.data());
+            payload.extend_from_slice(packet.bytes());
             let done = matches!(packet.status(), Form::Complete | Form::End);
             Some(done.then(|| ProfileOnRequest::try_from(payload.as_slice())))
         })

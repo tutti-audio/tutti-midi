@@ -8,12 +8,14 @@ use std::sync::Arc;
 
 use tutti_midi_ci::ProfileOnRequest;
 use tutti_music::MeterMap;
-use tutti_platform::WriteTarget;
 use tutti_tempo::TempoMap;
-use tutti_ump::{Address, Form, Message, MidiGroup, NoteNumber, System, TicksPerQuarterNote, U7, Ump, Unknown, Voice1};
+use tutti_ump::flex::FlexTextKind;
 use tutti_ump::flex::{Flex, FlexAddress};
-use tutti_ump::stream::{Stream};
-use tutti_ump::flex::{FlexTextKind};
+use tutti_ump::stream::Stream;
+use tutti_ump::{
+    Address, Form, Message, MidiGroup, NoteNumber, System, TicksPerQuarterNote, U7, Ump, Unknown,
+    Voice1,
+};
 use tutti_units::{Beat, Bpm, Seconds};
 
 use crate::file::{Stated, meter_of, pair_notes, tempo_map_of};
@@ -23,6 +25,9 @@ use crate::{
     ClipBuildError, ClipFileError, ClipPart, ClipReadError, ClipRefusal, OutOfOrder, PairedNote,
     RefusedTimeSignature, Tick, WriteError, clip_file,
 };
+
+/// The release velocity of a note's Note Off: the MIDI 1.0 default of 64.
+const RELEASE_VELOCITY: U7 = U7::new(64).unwrap();
 
 /// A Clip File's configuration header (M2-116 section 6): the messages
 /// between the file header and Start of Clip that configure a receiver (Set
@@ -175,8 +180,8 @@ impl ClipSequence {
     /// use tutti_ump::{MidiChannel, NoteNumber, U7};
     ///
     /// let sequence = ClipSequence::new()
-    ///     .note(Tick(0), Tick(96), MidiChannel::MIN, NoteNumber::of(60), U7::of(100))
-    ///     .note(Tick(96), Tick(192), MidiChannel::MIN, NoteNumber::of(64), U7::of(100));
+    ///     .note(Tick(0), Tick(96), MidiChannel::MIN, NoteNumber::new(60).unwrap(), U7::new(100).unwrap())
+    ///     .note(Tick(96), Tick(192), MidiChannel::MIN, NoteNumber::new(64).unwrap(), U7::new(100).unwrap());
     /// assert_eq!(sequence.end(), Tick(192));
     /// assert_eq!(sequence.events().len(), 4);
     /// ```
@@ -216,7 +221,7 @@ impl ClipSequence {
         );
         self.run.place(
             end.max(start),
-            Message::midi1(address, Voice1::note_off(note, U7::of(64))).into(),
+            Message::midi1(address, Voice1::note_off(note, RELEASE_VELOCITY)).into(),
         );
         self
     }
@@ -303,8 +308,8 @@ impl Extend<(Tick, Ump)> for ClipSequence {
 /// use tutti_ump::{MidiChannel, NoteNumber, TicksPerQuarterNote, U7};
 ///
 /// let sequence = ClipSequence::new()
-///     .note(Tick(0), Tick(96), MidiChannel::MIN, NoteNumber::of(60), U7::of(100));
-/// let clip = ClipFile::new(TicksPerQuarterNote::of(96), ClipHeader::new(), sequence)?;
+///     .note(Tick(0), Tick(96), MidiChannel::MIN, NoteNumber::new(60).unwrap(), U7::new(100).unwrap());
+/// let clip = ClipFile::new(TicksPerQuarterNote::new(96).unwrap(), ClipHeader::new(), sequence)?;
 ///
 /// let mut bytes = Vec::new();
 /// clip.write(&mut bytes)?;
@@ -427,18 +432,17 @@ impl ClipFile {
         )?)
     }
 
-    /// Writes the file to `dst` (any `impl Into<WriteTarget>`: a path, or a
-    /// `&mut` [`Write`](std::io::Write) such as a `Vec<u8>`): every packet
+    /// Writes the file to `dst` (any [`Write`](std::io::Write), such as a
+    /// `&mut Vec<u8>` or an opened file): every packet
     /// written back at its tick, the spelling of a Delta Clockstamp possibly
     /// different from the file it was read from; a read of the result is
-    /// equal to this file. A path is written through
-    /// [`Staged`](tutti_platform::Staged), as
+    /// equal to this file. The whole file is one `write_all`, as
     /// [`StandardMidiFile::write`](crate::StandardMidiFile::write) describes.
     ///
     /// # Errors
     ///
     /// [`WriteError`], as [`StandardMidiFile::write`](crate::StandardMidiFile::write).
-    pub fn write<'a>(&self, dst: impl Into<WriteTarget<'a>>) -> Result<(), WriteError> {
+    pub fn write(&self, dst: impl std::io::Write) -> Result<(), WriteError> {
         let bytes = clip_file::write(
             self.ticks_per_quarter,
             self.header.messages(),
@@ -446,7 +450,7 @@ impl ClipFile {
             self.sequence.events(),
             self.sequence.end(),
         );
-        write_bytes(&bytes, dst.into())
+        write_bytes(&bytes, dst)
     }
 
     /// The division: ticks per quarter note (the DCTPQ).

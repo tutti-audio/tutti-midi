@@ -1,10 +1,7 @@
 //! What a read or a write of a file refused: [`ReadError`] and its kinds' errors,
 //! the errors of building a Clip File, and [`WriteError`].
 
-use std::path::PathBuf;
-
 use thiserror::Error;
-use tutti_platform::StagedCommitError;
 
 use crate::{ClipFileError, SmfParseError, Tick, TracksError};
 
@@ -169,30 +166,6 @@ pub enum ClipRefusal {
 #[derive(Error, Debug)]
 #[non_exhaustive]
 pub enum WriteError {
-    /// Something (a file, a directory or a symlink) is at the path and the
-    /// destination was told to
-    /// [`create_new`](tutti_platform::WriteTarget::create_new); it is
-    /// untouched. The complete file stays at
-    /// [`kept`](tutti_platform::StagedCommitError::kept) of the source.
-    #[error("{} already exists", path.display())]
-    Exists {
-        /// The path that is taken.
-        path: PathBuf,
-        /// The refused commit, which names where the staged file is kept.
-        #[source]
-        source: StagedCommitError,
-    },
-
-    /// The temporary file beside the target could not be created or written.
-    /// Nothing is left behind.
-    #[error("could not stage the file beside the target")]
-    Stage(#[source] std::io::Error),
-
-    /// The sync or the move into place failed. The target is untouched and the
-    /// complete file is kept at [`kept`](StagedCommitError::kept).
-    #[error(transparent)]
-    Commit(#[from] StagedCommitError),
-
     /// The writer given to the write failed.
     #[error("could not write to the writer")]
     Writer(#[source] std::io::Error),

@@ -30,7 +30,6 @@ unicode-normalization = { workspace = true }
 tempfile = "3.27"
 tutti-test-support = { workspace = true }
 tutti-midi-test-support = { workspace = true }
-assert_no_alloc = { workspace = true }
 
 [package.metadata.docs.rs]
 all-features = true

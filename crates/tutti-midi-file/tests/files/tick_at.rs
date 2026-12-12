@@ -7,7 +7,7 @@ use tutti_ump::TicksPerQuarterNote;
 use tutti_units::Beat;
 
 fn tpq(ticks: u16) -> TicksPerQuarterNote {
-    TicksPerQuarterNote::of(ticks)
+    TicksPerQuarterNote::new(ticks).unwrap()
 }
 
 fn file(ticks_per_quarter: u16) -> StandardMidiFile {

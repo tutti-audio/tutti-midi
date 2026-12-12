@@ -54,7 +54,7 @@ use winnow::token::{literal, take};
 
 use tutti_ump::{ManufacturerId, Message, MidiChannel, MidiGroup, U7, Voice1};
 
-use tutti_ump::midi1::{parse_exact};
+use tutti_ump::midi1::parse_exact;
 
 use super::{SmfDivision, SmfParts};
 use crate::file::split_extra;

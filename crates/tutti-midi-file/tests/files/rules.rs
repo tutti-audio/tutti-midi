@@ -10,13 +10,13 @@ use crate::common::{
 };
 use crate::common::{encoded, read_bytes};
 use crate::support::{Division, RawEvent, build_smf};
-use tutti_fixtures::{RangeContract, check_range_contract};
 use tutti_midi_file::{
     Layout, Lead, LeadRepair, LeadTrack, Meta, Pattern, ReadRepair, SmfDivision, SmfEvent,
     SmpteFractionalFrames, SmpteOffset, StandardMidiFile, SysEx, TextKind, Tick, Track,
     TracksError,
 };
 use tutti_music::{SmpteFrameRate, SmpteTimecode};
+use tutti_test_support::range_contract::{RangeContract, check_range_contract};
 use tutti_ump::{ManufacturerId, MidiChannel, NoteNumber, U7};
 use tutti_units::{Beat, Bpm};
 
@@ -103,8 +103,8 @@ fn played() -> Track {
         Tick(0),
         Tick(10),
         MidiChannel::MIN,
-        NoteNumber::of(60),
-        U7::of(100),
+        NoteNumber::new(60).unwrap(),
+        U7::new(100).unwrap(),
     )
 }
 
@@ -116,14 +116,7 @@ fn body(file: &StandardMidiFile) -> Vec<u8> {
 
 fn offset(h: u8, m: u8, s: u8, f: u8, rate: SmpteFrameRate, ff: u8) -> SmpteOffset {
     SmpteOffset::new(
-        SmpteTimecode::new(
-            TimecodeHours::of(h),
-            TimecodeMinutes::of(m),
-            TimecodeSeconds::of(s),
-            f,
-            rate,
-        )
-        .unwrap(),
+        SmpteTimecode::new(h, m, s, f, rate).unwrap(),
         SmpteFractionalFrames::new(ff).unwrap(),
     )
     .unwrap()
@@ -237,7 +230,10 @@ fn a_format_1_file_has_one_sequence_number_in_its_first_track() {
 fn a_channel_prefix_is_one_byte_0_to_15() {
     let file = read(0, &[vec![meta(0, 0x20, &[15]), meta(0, 0x20, &[16])]]);
     let events = file.tracks()[0].events();
-    assert_eq!(events[0].1, ev(Meta::channel_prefix(MidiChannel::of(15))));
+    assert_eq!(
+        events[0].1,
+        ev(Meta::channel_prefix(MidiChannel::new(15).unwrap()))
+    );
     assert_eq!(held(&events[1].1), malformed(0x20, &[16]));
     assert_eq!(
         body(&file),
@@ -252,7 +248,7 @@ fn a_channel_prefix_is_one_byte_0_to_15() {
 #[test]
 fn a_prefix_holds_until_the_next_channel_message_or_prefix() {
     let text = |kind, s| ev(Meta::text(kind, s));
-    let prefix = |c| ev(Meta::channel_prefix(MidiChannel::of(c)));
+    let prefix = |c| ev(Meta::channel_prefix(MidiChannel::new(c).unwrap()));
     let t = track(vec![
         (0, prefix(3)),
         (0, text(TextKind::InstrumentName, "flute")),
@@ -277,7 +273,7 @@ fn a_prefix_holds_until_the_next_channel_message_or_prefix() {
 /// Spec: smf/channel-prefix#3
 #[test]
 fn prefixes_keep_the_tracks_of_a_format_0_file_apart() {
-    let prefix = |c| ev(Meta::channel_prefix(MidiChannel::of(c)));
+    let prefix = |c| ev(Meta::channel_prefix(MidiChannel::new(c).unwrap()));
     let name = |s| ev(Meta::text(TextKind::InstrumentName, s));
     let file = one(vec![
         (0, prefix(0)),
@@ -353,13 +349,15 @@ fn an_smpte_offset_out_of_range_is_kept_as_read() {
         SmpteFrameRate::Fps30,
     ];
     for rate in SmpteFrameRate::ALL {
-        let offset = SmpteOffset::new(SmpteTimecode::zero(rate), SmpteFractionalFrames::new(0).unwrap());
+        let offset = SmpteOffset::new(
+            SmpteTimecode::zero(rate),
+            SmpteFractionalFrames::new(0).unwrap(),
+        );
         assert_eq!(offset.is_some(), coded.contains(&rate), "{rate:?}");
     }
     check_range_contract(&RangeContract {
         new: SmpteFractionalFrames::new,
         get: SmpteFractionalFrames::get,
-        of: Some(|raw| SmpteFractionalFrames::new(raw).unwrap()),
         valid: &[0, 50, 99],
         invalid: &[100, 255],
     });
@@ -463,14 +461,14 @@ fn a_sequencer_specific_event_starts_with_its_manufacturer_id() {
     assert_eq!(
         events[0].1,
         ev(Meta::SequencerSpecific {
-            manufacturer: ManufacturerId::of(0x7D),
+            manufacturer: ManufacturerId::new(0x7D).unwrap(),
             data: Box::new([1, 2])
         })
     );
     assert_eq!(
         events[1].1,
         ev(Meta::SequencerSpecific {
-            manufacturer: ManufacturerId::of(0x8041),
+            manufacturer: ManufacturerId::new(0x8041).unwrap(),
             data: Box::new([9, 8])
         })
     );
@@ -508,7 +506,10 @@ fn the_ascii_view_of_a_text_event_leaves_out_non_ascii_bytes() {
         unreachable!()
     };
     assert_eq!(bytes.len(), 6);
-    assert_eq!(Meta::tempo(Bpm::new(120.0).unwrap()).unwrap().ascii_text(), None);
+    assert_eq!(
+        Meta::tempo(Bpm::new(120.0).unwrap()).unwrap().ascii_text(),
+        None
+    );
 }
 
 /// A track opens with its copyright notice, Sequence Number, Track Name and
@@ -690,9 +691,9 @@ fn a_track_carries_16_channels() {
         t = t.note(
             Tick(u64::from(c)),
             Tick(u64::from(c) + 5),
-            MidiChannel::of(c),
-            NoteNumber::of(60),
-            U7::of(100),
+            MidiChannel::new(c).unwrap(),
+            NoteNumber::new(60).unwrap(),
+            U7::new(100).unwrap(),
         );
     }
     let file = smf(Format::Zero, vec![t]).unwrap();
@@ -1167,7 +1168,11 @@ fn a_format_0_tempo_map_is_the_scattered_tempos() {
     let at = |beat| map.tempo_at(Beat::new(beat));
     assert_eq!(
         (at(0.5), at(2.5), at(5.5)),
-        (Bpm::new(120.0).unwrap(), Bpm::new(60.0).unwrap(), Bpm::new(240.0).unwrap())
+        (
+            Bpm::new(120.0).unwrap(),
+            Bpm::new(60.0).unwrap(),
+            Bpm::new(240.0).unwrap()
+        )
     );
 }
 
