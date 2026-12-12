@@ -1,7 +1,11 @@
 //! The stateful MIDI 1.0 to MIDI 2.0 translation of M2-104 Appendix D.3: the
 //! [`Midi2Translator`] an input edge runs once.
 
-use tutti_ump::{Address, Attribute, Bank, ControllerNumber, ControlValue, Message, MidiChannel, MidiGroup, NoteVelocity, U7, U14, Ump, Voice1, Voice2};
+use crate::address_index;
+use tutti_ump::{
+    Address, Attribute, Bank, ControlValue, ControllerNumber, Message, MidiChannel, MidiGroup,
+    Nrpn, NoteVelocity, Rpn, U7, U14, Ump, Voice1, Voice2,
+};
 
 /// The byte that, in both halves of a parameter number, is the Null Function.
 const NULL: u8 = 0x7F;
@@ -130,8 +134,8 @@ struct Channel {
 /// let address = Address { group: MidiGroup::MIN, channel: MidiChannel::MIN };
 /// let cc = |controller: u8, value: u8| {
 ///     Ump::from(Message::Midi1(address, Voice1::ControlChange {
-///         controller: ControllerNumber::of(controller),
-///         value: U7::of(value),
+///         controller: ControllerNumber::new(controller).unwrap(),
+///         value: U7::new(value).unwrap(),
 ///     }))
 /// };
 /// let mut translator = Midi2Translator::new();
@@ -162,7 +166,7 @@ impl Midi2Translator {
     /// A translator with nothing selected on any channel.
     #[must_use]
     pub const fn new() -> Self {
-        const ZERO: U7 = U7::of(0);
+        const ZERO: U7 = U7::new(0).unwrap();
         const EMPTY: Channel = Channel {
             rpn: Number {
                 bank: ZERO,
@@ -243,7 +247,7 @@ impl Midi2Translator {
             }
             _ => return Some(ump),
         };
-        let channel = &mut self.channels[address.index()];
+        let channel = &mut self.channels[address_index(address)];
         let mut sent = None;
         let mut send = |voice: Voice2| sent = Some(Message::Midi2(address, voice).into());
         match voice {
@@ -273,7 +277,7 @@ impl Midi2Translator {
                 if matches!(other, Voice1::NoteOn { .. }) {
                     channel.velocity_low = None;
                 }
-                send(Voice2::from(other));
+                send_plain(other, &mut send);
             }
         }
         sent
@@ -349,8 +353,8 @@ fn controller_change(
         // two packets of one); the message itself goes on.
         ControllerNumber::RESET_ALL => {
             let null = Number {
-                bank: U7::of(NULL),
-                index: U7::of(NULL),
+                bank: U7::new(NULL).unwrap(),
+                index: U7::new(NULL).unwrap(),
             };
             channel.rpn = null;
             channel.nrpn = null;
@@ -358,7 +362,7 @@ fn controller_change(
             channel.msb = None;
             channel.pending = false;
             channel.early_lsb = None;
-            send(Voice2::from(Voice1::ControlChange { controller, value }));
+            send_plain(Voice1::ControlChange { controller, value }, send);
         }
         // CA-031: Bn 58 vv is the lower 7 bits of the next Note On or Note Off's
         // velocity on this channel. It is the MIDI 1.0 spelling of what the
@@ -373,7 +377,7 @@ fn controller_change(
             channel.bank_lsb = value;
             channel.bank_set = true;
         }
-        _ => send(Voice2::from(Voice1::ControlChange { controller, value })),
+        _ => send_plain(Voice1::ControlChange { controller, value }, send),
     }
 }
 
@@ -392,23 +396,34 @@ fn flush(channel: &mut Channel, send: &mut impl FnMut(Voice2)) {
 
 /// Sends the selected parameter at the channel's MSB and `lsb`.
 ///
+/// Sends the MIDI 2.0 message a MIDI 1.0 voice message that needs no state means. A Control
+/// Change a MIDI 2.0 receiver ignores is absorbed into a run or a bank before it reaches here,
+/// so nothing is refused.
+fn send_plain(voice: Voice1, send: &mut impl FnMut(Voice2)) {
+    if let Ok(voice) = Voice2::try_from(voice) {
+        send(voice);
+    }
+}
+
 /// An MSB that never arrived is 0.
 fn emit(channel: &mut Channel, lsb: Option<U7>, send: &mut impl FnMut(Voice2)) {
     channel.pending = false;
-    let half = |v: Option<U7>| v.unwrap_or(U7::of(0));
+    let half = |v: Option<U7>| v.unwrap_or(U7::new(0).unwrap());
     let data = U14::from_halves(half(channel.msb), half(lsb));
     let voice = match channel.kind {
         Kind::None => return,
         Kind::Registered => {
             let Number { bank, index } = channel.rpn;
             let value = ControlValue::from_registered(index, data);
-            Voice2::Registered { bank, index, value }
+            Voice2::Registered {
+                controller: Rpn::new(bank, index),
+                value,
+            }
         }
         Kind::Assignable => {
             let Number { bank, index } = channel.nrpn;
             Voice2::Assignable {
-                bank,
-                index,
+                controller: Nrpn::new(bank, index),
                 value: ControlValue::from(data),
             }
         }

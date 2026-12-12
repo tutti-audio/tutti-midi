@@ -25,7 +25,7 @@ fn heard(bytes: &[u8]) -> Addressed {
 }
 
 fn u7s<const N: usize>(bytes: [u8; N]) -> [U7; N] {
-    bytes.map(U7::of)
+    bytes.map(|byte| U7::new(byte).unwrap())
 }
 
 /// M1 p.40: `F0 7E <device ID> 06 01 F7` is the Identity Request.
@@ -49,7 +49,7 @@ fn an_identity_reply_has_a_one_or_three_byte_manufacturer() {
     assert_eq!(
         one.message,
         Universal::IdentityReply(DeviceIdentity {
-            manufacturer: ManufacturerId::of(0x41),
+            manufacturer: ManufacturerId::new(0x41).unwrap(),
             family: u7s([1, 2]),
             model: u7s([3, 4]),
             revision: SoftwareRevision::from(u7s([5, 6, 7, 8])),
@@ -62,7 +62,7 @@ fn an_identity_reply_has_a_one_or_three_byte_manufacturer() {
     let Universal::IdentityReply(id) = three.message else {
         panic!()
     };
-    assert_eq!(id.manufacturer, ManufacturerId::of(0xA109));
+    assert_eq!(id.manufacturer, ManufacturerId::new(0xA109).unwrap());
     assert_eq!(id.revision.get(), u7s([5, 6, 7, 8]));
 }
 
@@ -135,9 +135,9 @@ fn an_mtc_full_message_reads_its_position_and_rate_code() {
             Universal::MtcFullMessage(
                 MtcFullMessage::new(
                     rate,
-                    TimecodeHours::of(23),
-                    TimecodeMinutes::of(59),
-                    TimecodeSeconds::of(58),
+                    23,
+                    59,
+                    58,
                     17
                 )
                 .unwrap()
@@ -153,9 +153,9 @@ fn an_mtc_full_message_reads_its_position_and_rate_code() {
 fn an_mtc_full_message_writes_the_bytes_of_t9_and_reads_back() {
     let message = MtcFullMessage::new(
         MtcRate::Fps25,
-        TimecodeHours::of(1),
-        TimecodeMinutes::of(2),
-        TimecodeSeconds::of(3),
+        1,
+        2,
+        3,
         4,
     )
     .unwrap();
@@ -166,9 +166,9 @@ fn an_mtc_full_message_writes_the_bytes_of_t9_and_reads_back() {
     for rate in MtcRate::ALL {
         let message = MtcFullMessage::new(
             rate,
-            TimecodeHours::of(23),
-            TimecodeMinutes::of(59),
-            TimecodeSeconds::of(58),
+            23,
+            59,
+            58,
             17,
         )
         .unwrap();
@@ -195,9 +195,9 @@ fn the_hours_byte_is_the_rate_over_the_hours_in_every_encoding() {
         for hours in 0..24u8 {
             let time = MtcTimeCode::new(
                 rate,
-                TimecodeHours::of(hours),
-                TimecodeMinutes::of(0),
-                TimecodeSeconds::of(0),
+                hours,
+                0,
+                0,
                 0,
             )
             .unwrap();
@@ -224,18 +224,18 @@ fn an_mtc_time_code_reads_as_a_smpte_position_at_its_one_rate() {
     for rate in MtcRate::ALL {
         let time = MtcTimeCode::new(
             rate,
-            TimecodeHours::of(1),
-            TimecodeMinutes::of(2),
-            TimecodeSeconds::of(3),
+            1,
+            2,
+            3,
             4,
         )
         .unwrap();
         assert_eq!(time.timecode().frame_rate(), rate.frame_rate());
         assert_eq!(
             (
-                time.timecode().hours().get(),
-                time.timecode().minutes().get(),
-                time.timecode().seconds().get(),
+                time.timecode().hours(),
+                time.timecode().minutes(),
+                time.timecode().seconds(),
                 time.timecode().frames()
             ),
             (1, 2, 3, 4)
@@ -253,9 +253,9 @@ fn a_frame_at_or_past_the_rate_count_and_a_non_mtc_rate_are_refused() {
         assert!(
             MtcTimeCode::new(
                 rate,
-                TimecodeHours::of(0),
-                TimecodeMinutes::of(0),
-                TimecodeSeconds::of(0),
+                0,
+                0,
+                0,
                 count - 1
             )
             .is_some(),
@@ -264,9 +264,9 @@ fn a_frame_at_or_past_the_rate_count_and_a_non_mtc_rate_are_refused() {
         assert_eq!(
             MtcTimeCode::new(
                 rate,
-                TimecodeHours::of(0),
-                TimecodeMinutes::of(0),
-                TimecodeSeconds::of(0),
+                0,
+                0,
+                0,
                 count
             ),
             None,
@@ -275,9 +275,9 @@ fn a_frame_at_or_past_the_rate_count_and_a_non_mtc_rate_are_refused() {
         assert_eq!(
             MtcTimeCode::new(
                 rate,
-                TimecodeHours::of(0),
-                TimecodeMinutes::of(0),
-                TimecodeSeconds::of(0),
+                0,
+                0,
+                0,
                 31
             ),
             None,
@@ -285,9 +285,9 @@ fn a_frame_at_or_past_the_rate_count_and_a_non_mtc_rate_are_refused() {
         );
     }
     let non_drop = SmpteTimecode::new(
-        TimecodeHours::of(0),
-        TimecodeMinutes::of(0),
-        TimecodeSeconds::of(1),
+        0,
+        0,
+        1,
         5,
         SmpteFrameRate::Fps2997Ndf,
     )
@@ -302,13 +302,13 @@ fn a_frame_at_or_past_the_rate_count_and_a_non_mtc_rate_are_refused() {
 fn an_mtc_full_message_is_a_start_and_an_end_packet() {
     let message = MtcFullMessage::new(
         MtcRate::Fps25,
-        TimecodeHours::of(1),
-        TimecodeMinutes::of(2),
-        TimecodeSeconds::of(3),
+        1,
+        2,
+        3,
         4,
     )
     .unwrap();
-    let [start, end] = message.packets(tutti_ump::MidiGroup::of(6));
+    let [start, end] = message.packets(tutti_ump::MidiGroup::new(6).unwrap());
     assert_eq!(start.0, [0x3616_7F7F, 0x0101_2102, 0, 0]);
     assert_eq!(end.0, [0x3632_0304, 0, 0, 0]);
 }
@@ -321,9 +321,9 @@ fn an_mtc_full_message_is_a_start_and_an_end_packet() {
 fn the_quarter_frame_pieces_of_a_position_are_the_nibbles_of_t9() {
     let at = MtcFullMessage::new(
         MtcRate::Fps30,
-        TimecodeHours::of(19),
-        TimecodeMinutes::of(20),
-        TimecodeSeconds::of(21),
+        19,
+        20,
+        21,
         22,
     )
     .unwrap()
@@ -347,10 +347,10 @@ fn the_quarter_frame_pieces_of_a_position_are_the_nibbles_of_t9() {
 #[test]
 fn a_quarter_frame_is_the_piece_over_the_nibble_of_its_data_byte() {
     for byte in 0..=0x7F {
-        let frame = QuarterFrame::from_data(U7::of(byte));
+        let frame = QuarterFrame::from_data(U7::new(byte).unwrap());
         assert_eq!(frame.piece.get(), byte >> 4, "{byte:#04x}");
         assert_eq!(frame.nibble.get(), byte & 0x0F, "{byte:#04x}");
-        assert_eq!(frame.data(), U7::of(byte));
+        assert_eq!(frame.data(), U7::new(byte).unwrap());
     }
 }
 
@@ -363,9 +363,9 @@ fn nibbles_invert_for_every_rate_and_refuse_a_position_no_clock_reads() {
         for (h, m, s, f) in [(0, 0, 0, 0), (23, 59, 59, rate.labels_per_second() - 1)] {
             let at = MtcTimeCode::new(
                 rate,
-                TimecodeHours::of(h),
-                TimecodeMinutes::of(m),
-                TimecodeSeconds::of(s),
+                h,
+                m,
+                s,
                 f,
             )
             .unwrap();
@@ -402,9 +402,9 @@ fn an_mtc_full_message_out_of_range_is_unread() {
     assert!(
         MtcFullMessage::new(
             MtcRate::Fps25,
-            TimecodeHours::of(0),
-            TimecodeMinutes::of(0),
-            TimecodeSeconds::of(0),
+            0,
+            0,
+            0,
             24
         )
         .is_some()
@@ -412,9 +412,9 @@ fn an_mtc_full_message_out_of_range_is_unread() {
     assert!(
         MtcFullMessage::new(
             MtcRate::Fps25,
-            TimecodeHours::of(0),
-            TimecodeMinutes::of(0),
-            TimecodeSeconds::of(0),
+            0,
+            0,
+            0,
             25
         )
         .is_none()
@@ -453,12 +453,12 @@ fn what_is_not_read_is_foreign_or_unread() {
 fn packets(group: u8, bytes: &[u8]) -> Vec<Ump> {
     Sysex7Message::try_from(bytes)
         .unwrap()
-        .packets(MidiGroup::of(group))
+        .packets(MidiGroup::new(group).unwrap())
         .collect()
 }
 
 fn reader(own: u8) -> UniversalReader {
-    UniversalReader::new(MidiGroup::of(0), SysexDeviceId::new(own).unwrap())
+    UniversalReader::new(MidiGroup::new(0).unwrap(), SysexDeviceId::new(own).unwrap())
 }
 
 fn feed(reader: &mut UniversalReader, umps: impl IntoIterator<Item = Ump>) -> Vec<Heard> {
@@ -513,17 +513,17 @@ fn a_message_in_several_packets_is_heard_at_its_end() {
 fn a_message_of_the_group_ends_an_open_one_and_another_group_does_not() {
     let note = Ump::from(Message::midi1(
         Address {
-            group: MidiGroup::of(0),
-            channel: MidiChannel::of(0),
+            group: MidiGroup::new(0).unwrap(),
+            channel: MidiChannel::new(0).unwrap(),
         },
-        Voice1::note_on(NoteNumber::of(60), U7::of(64)),
+        Voice1::note_on(NoteNumber::new(60).unwrap(), U7::new(64).unwrap()),
     ));
     let other_group_note = Ump::from(Message::midi1(
         Address {
-            group: MidiGroup::of(1),
-            channel: MidiChannel::of(0),
+            group: MidiGroup::new(1).unwrap(),
+            channel: MidiChannel::new(0).unwrap(),
         },
-        Voice1::note_on(NoteNumber::of(60), U7::of(64)),
+        Voice1::note_on(NoteNumber::new(60).unwrap(), U7::new(64).unwrap()),
     ));
     let umps = packets(0, &REPLY);
     let mut r = reader(0);
@@ -593,9 +593,9 @@ fn the_all_call_is_no_devices_own_id() {
     assert_eq!(SysexDeviceId::new(0x7F), None);
     assert_eq!(SysexDeviceId::try_from(0x7F), Err(OutOfRange::<SysexDeviceId>(0x7F)));
     assert_eq!(SysexDeviceId::new(0x7E).map(SysexDeviceId::get), Some(0x7E));
-    assert_eq!(Recipient::of_byte(U7::of(0x7F)), Recipient::AllCall);
+    assert_eq!(Recipient::of_byte(U7::new(0x7F).unwrap()), Recipient::AllCall);
     assert_eq!(
-        Recipient::of_byte(U7::of(0x7E)),
+        Recipient::of_byte(U7::new(0x7E).unwrap()),
         Recipient::Device(SysexDeviceId::new(0x7E).unwrap())
     );
 }
@@ -656,9 +656,9 @@ mod machine_control {
         MmcTimeLabel::new(
             MtcTimeCode::new(
                 MtcRate::Fps30,
-                TimecodeHours::of(h),
-                TimecodeMinutes::of(m),
-                TimecodeSeconds::of(s),
+                h,
+                m,
+                s,
                 f,
             )
             .unwrap(),
@@ -780,9 +780,9 @@ mod machine_control {
         assert_eq!(p.label.time_code().rate(), MtcRate::Fps2997Df);
         assert_eq!(
             (
-                p.label.time_code().timecode().hours().get(),
-                p.label.time_code().timecode().minutes().get(),
-                p.label.time_code().timecode().seconds().get(),
+                p.label.time_code().timecode().hours(),
+                p.label.time_code().timecode().minutes(),
+                p.label.time_code().timecode().seconds(),
                 p.label.time_code().timecode().frames()
             ),
             (23, 59, 59, 29)
@@ -1112,9 +1112,9 @@ mod machine_control {
         assert_eq!(code.label.time_code().rate(), MtcRate::Fps2997Df);
         assert_eq!(
             (
-                code.label.time_code().timecode().hours().get(),
-                code.label.time_code().timecode().minutes().get(),
-                code.label.time_code().timecode().seconds().get(),
+                code.label.time_code().timecode().hours(),
+                code.label.time_code().timecode().minutes(),
+                code.label.time_code().timecode().seconds(),
                 code.label.time_code().timecode().frames()
             ),
             (3, 2, 21, 1)
@@ -1685,7 +1685,7 @@ mod machine_control {
     fn a_position_splits_into_a_label_and_hundredths_of_a_frame() {
         let at = |seconds: f64| {
             let rate = MtcRate::Fps25;
-            let (whole, fraction) = rate.frame_rate().frames_at(Seconds::new(seconds)).split()?;
+            let (whole, fraction) = rate.frame_rate().to_frames(Seconds::new(seconds)).split()?;
             MmcPosition::from_frames(whole, fraction, rate)
         };
         let half = at(0.5).unwrap();
@@ -1694,7 +1694,7 @@ mod machine_control {
         let whole = at(2.0).unwrap();
         assert_eq!(
             (
-                whole.label.time_code().timecode().seconds().get(),
+                whole.label.time_code().timecode().seconds(),
                 whole.label.time_code().timecode().frames()
             ),
             (2, 0)
@@ -1712,15 +1712,15 @@ mod machine_control {
     fn a_position_outside_the_day_is_refused() {
         let at = |seconds: f64| {
             let rate = MtcRate::Fps30;
-            let (whole, fraction) = rate.frame_rate().frames_at(Seconds::new(seconds)).split()?;
+            let (whole, fraction) = rate.frame_rate().to_frames(Seconds::new(seconds)).split()?;
             MmcPosition::from_frames(whole, fraction, rate)
         };
         let label = |p: MmcPosition| {
             let t = p.label.time_code().timecode();
             (
-                t.hours().get(),
-                t.minutes().get(),
-                t.seconds().get(),
+                t.hours(),
+                t.minutes(),
+                t.seconds(),
                 t.frames(),
             )
         };
@@ -1741,10 +1741,9 @@ mod machine_control {
 #[test]
 fn a_subframe_count_keeps_the_range_contract() {
     use tutti_midi_protocol::MmcSubframes;
-    tutti_fixtures::check_range_contract(&tutti_fixtures::RangeContract {
+    tutti_test_support::range_contract::check_range_contract(&tutti_test_support::range_contract::RangeContract {
         new: MmcSubframes::new,
         get: MmcSubframes::get,
-        of: Some(|raw| MmcSubframes::new(raw).unwrap()),
         valid: &[0, 50, 99],
         invalid: &[100, 127, 255],
     });
@@ -1754,12 +1753,11 @@ fn a_subframe_count_keeps_the_range_contract() {
 /// refuses `7F` and every byte above.
 #[test]
 fn a_device_id_and_a_slot_keep_the_range_contract() {
-    use tutti_fixtures::{RangeContract, check_range_contract, check_range_serde};
+    use tutti_test_support::range_contract::{RangeContract, check_range_contract, check_range_serde};
     use tutti_midi_protocol::MmcSlot;
     let ids = RangeContract {
         new: SysexDeviceId::new,
         get: SysexDeviceId::get,
-        of: Some(|raw| SysexDeviceId::new(raw).unwrap()),
         valid: &[0, 1, 0x7E],
         invalid: &[0x7F, 0x80, 0xFF],
     };
@@ -1768,7 +1766,6 @@ fn a_device_id_and_a_slot_keep_the_range_contract() {
     let slots = RangeContract {
         new: MmcSlot::new,
         get: MmcSlot::get,
-        of: Some(|raw| MmcSlot::new(raw).unwrap()),
         valid: &[0, 1, 0x7E],
         invalid: &[0x7F, 0x80, 0xFF],
     };
@@ -1780,42 +1777,37 @@ fn a_device_id_and_a_slot_keep_the_range_contract() {
 /// count and a segment count six, and an audio track of the bitmap is 1 to 317.
 #[test]
 fn the_machine_control_fields_keep_the_range_contract() {
-    use tutti_fixtures::{RangeContract, check_range_contract};
+    use tutti_test_support::range_contract::{RangeContract, check_range_contract};
     use tutti_midi_protocol::{
         MmcAudioTrack, MmcMantissa, MmcSegmentCount, MmcShift, MmcStepCount,
     };
     check_range_contract(&RangeContract {
         new: MmcShift::new,
         get: MmcShift::get,
-        of: Some(|raw| MmcShift::new(raw).unwrap()),
         valid: &[0, 7],
         invalid: &[8, 255],
     });
     check_range_contract(&RangeContract {
         new: MmcMantissa::new,
         get: MmcMantissa::get,
-        of: Some(|raw| MmcMantissa::new(raw).unwrap()),
         valid: &[0, 1 << 14, 0x1_FFFF],
         invalid: &[0x2_0000, u32::MAX],
     });
     check_range_contract(&RangeContract {
         new: MmcStepCount::new,
         get: MmcStepCount::get,
-        of: Some(|raw| MmcStepCount::new(raw).unwrap()),
         valid: &[0, 63],
         invalid: &[64, 255],
     });
     check_range_contract(&RangeContract {
         new: MmcSegmentCount::new,
         get: MmcSegmentCount::get,
-        of: Some(|raw| MmcSegmentCount::new(raw).unwrap()),
         valid: &[0, 63],
         invalid: &[64, 255],
     });
     check_range_contract(&RangeContract {
         new: MmcAudioTrack::new,
         get: MmcAudioTrack::get,
-        of: Some(|raw| MmcAudioTrack::new(raw).unwrap()),
         valid: &[1, 2, 317],
         invalid: &[0, 318, u16::MAX],
     });
@@ -1852,13 +1844,13 @@ mod write {
     #[test]
     fn the_short_messages_are_the_spec_bytes() {
         assert_eq!(
-            payload(Recipient::AllCall, Universal::MasterVolume(U14::of(0x3FFF))),
+            payload(Recipient::AllCall, Universal::MasterVolume(U14::new(0x3FFF).unwrap())),
             [0x7F, 0x7F, 0x04, 0x01, 0x7F, 0x7F]
         );
         assert_eq!(
             payload(
                 Recipient::Device(SysexDeviceId::new(2).unwrap()),
-                Universal::MasterBalance(U14::of(0x2001))
+                Universal::MasterBalance(U14::new(0x2001).unwrap())
             ),
             [0x7F, 0x02, 0x04, 0x02, 0x01, 0x40]
         );
@@ -1869,7 +1861,7 @@ mod write {
         assert_eq!(
             payload(
                 Recipient::AllCall,
-                Universal::MasterCoarseTuning(U7::of(0x40))
+                Universal::MasterCoarseTuning(U7::new(0x40).unwrap())
             ),
             [0x7F, 0x7F, 0x04, 0x04, 0x00, 0x40]
         );
@@ -1884,7 +1876,7 @@ mod write {
 
     #[test]
     fn identity_replies_read_back_with_one_and_three_byte_manufacturers() {
-        for manufacturer in [ManufacturerId::of(0x41), ManufacturerId::of(0x8021)] {
+        for manufacturer in [ManufacturerId::new(0x41).unwrap(), ManufacturerId::new(0x8021).unwrap()] {
             reads_back(
                 Recipient::Device(SysexDeviceId::new(9).unwrap()),
                 Universal::IdentityReply(DeviceIdentity {
@@ -1904,54 +1896,54 @@ mod write {
         let name = TuningName::new(u7s([0x41; 16]));
         let mut words = [TuningFrequency::NO_CHANGE; 128];
         for (key, word) in words.iter_mut().enumerate() {
-            *word = TuningFrequency::from_parts(U7::of(key as u8), U14::of(key as u16 * 3));
+            *word = TuningFrequency::from_parts(U7::new(key as u8).unwrap(), U14::new(key as u16 * 3).unwrap());
         }
         let mut changes = KeyChanges::new();
         changes.push(KeyChange {
-            key: NoteNumber::of(60),
-            frequency: TuningFrequency::from_parts(U7::of(61), U14::of(0x1234)),
+            key: NoteNumber::new(60).unwrap(),
+            frequency: TuningFrequency::from_parts(U7::new(61).unwrap(), U14::new(0x1234).unwrap()),
         });
-        let fine = OctaveOffsets::Fine([U14::of(0x2000); 12]);
+        let fine = OctaveOffsets::Fine([U14::new(0x2000).unwrap(); 12]);
         for message in [
             TuningMessage::DumpRequest {
                 bank: None,
-                program: U7::of(3),
+                program: U7::new(3).unwrap(),
             },
             TuningMessage::DumpRequest {
-                bank: Some(U7::of(1)),
-                program: U7::of(3),
+                bank: Some(U7::new(1).unwrap()),
+                program: U7::new(3).unwrap(),
             },
             TuningMessage::KeyDump {
                 bank: None,
-                program: U7::of(3),
+                program: U7::new(3).unwrap(),
                 name,
                 table: KeyTable::new(words),
             },
             TuningMessage::KeyDump {
-                bank: Some(U7::of(1)),
-                program: U7::of(3),
+                bank: Some(U7::new(1).unwrap()),
+                program: U7::new(3).unwrap(),
                 name,
                 table: KeyTable::new(words),
             },
             TuningMessage::OctaveDump {
-                bank: U7::of(1),
-                program: U7::of(2),
+                bank: U7::new(1).unwrap(),
+                program: U7::new(2).unwrap(),
                 name,
                 offsets: fine,
             },
             TuningMessage::RealTimeNoteChange {
                 bank: None,
-                program: U7::of(2),
+                program: U7::new(2).unwrap(),
                 changes,
             },
             TuningMessage::RealTimeNoteChange {
-                bank: Some(U7::of(4)),
-                program: U7::of(2),
+                bank: Some(U7::new(4).unwrap()),
+                program: U7::new(2).unwrap(),
                 changes,
             },
             TuningMessage::NoteChange {
-                bank: U7::of(4),
-                program: U7::of(2),
+                bank: U7::new(4).unwrap(),
+                program: U7::new(2).unwrap(),
                 changes,
             },
             TuningMessage::OctaveTuning {

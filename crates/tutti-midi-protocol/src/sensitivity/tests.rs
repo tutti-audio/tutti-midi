@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn pitch_bend_sensitivity_rpn_roundtrip() {
     for s in [2u8, 24, 48, 96] {
-        let sens = PitchBendSensitivity::from_semitones(U7::of(s));
+        let sens = PitchBendSensitivity::from_semitones(U7::new(s).unwrap());
         assert_eq!(
             PitchBendSensitivity::from_rpn_bits(sens.to_rpn_bits()),
             sens
@@ -19,7 +19,7 @@ fn pitch_bend_sensitivity_rpn_roundtrip() {
 #[test]
 fn a_whole_semitone_count_is_the_q7_25_integer_field() {
     for s in 0..=U7::MAX.get() {
-        let sens = PitchBendSensitivity::from_semitones(U7::of(s));
+        let sens = PitchBendSensitivity::from_semitones(U7::new(s).unwrap());
         assert_eq!(sens.to_rpn_bits(), u32::from(s) << 25, "{s} semitones");
         assert_eq!(sens.semitones().get(), f64::from(s), "{s} semitones");
         assert_eq!(sens.to_channel_data().msb().get(), s, "{s} semitones");
@@ -47,7 +47,7 @@ fn every_rpn_word_is_in_range() {
 #[cfg(feature = "serde")]
 #[test]
 fn serde_carries_the_bare_bits() {
-    let sens = PitchBendSensitivity::from_semitones(U7::of(48));
+    let sens = PitchBendSensitivity::from_semitones(U7::new(48).unwrap());
     let json = serde_json::to_string(&sens).unwrap();
     assert_eq!(json, (48u32 << 25).to_string());
     assert_eq!(
@@ -67,7 +67,7 @@ fn serde_carries_the_bare_bits() {
 /// Spec: m2-104/7.4.7.1#1, m2-115/4.1#1
 #[test]
 fn channel_data_is_semitones_and_cents() {
-    let data = RegisteredData::new(U7::of(2), U7::of(50));
+    let data = RegisteredData::new(U7::new(2).unwrap(), U7::new(50).unwrap());
     assert_eq!(data.to_word(), 2 << 25 | 50 << 18);
     let sens = PitchBendSensitivity::from_channel_data(data);
     assert_eq!(sens.semitones().get(), 2.5);
@@ -95,7 +95,7 @@ fn channel_data_is_semitones_and_cents() {
 fn channel_data_round_trips_every_cent() {
     for semitones in 0..=127 {
         for cents in 0..100 {
-            let data = RegisteredData::new(U7::of(semitones), U7::of(cents));
+            let data = RegisteredData::new(U7::new(semitones).unwrap(), U7::new(cents).unwrap());
             let sens = PitchBendSensitivity::from_channel_data(data);
             assert_eq!(sens.to_channel_data(), data, "{semitones} st {cents} c");
         }
@@ -108,7 +108,7 @@ fn channel_data_round_trips_every_cent() {
 fn channel_data_saturates_at_127_semitones_99_cents() {
     let top = PitchBendSensitivity::from_rpn_bits(u32::MAX).to_channel_data();
     assert_eq!((top.msb().get(), top.lsb().get()), (127, 99));
-    let whole = PitchBendSensitivity::from_semitones(U7::of(48)).to_channel_data();
+    let whole = PitchBendSensitivity::from_semitones(U7::new(48).unwrap()).to_channel_data();
     assert_eq!((whole.msb().get(), whole.lsb().get()), (48, 0));
 }
 

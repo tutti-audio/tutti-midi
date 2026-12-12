@@ -18,7 +18,7 @@ fn a_song_position_counts_sixteenths_rounded_to_the_nearest() {
 /// The pointer is 14 bits, 0 to 16383 sixteenths: the first and the last fit.
 #[test]
 fn a_song_position_is_some_at_both_edges_of_the_field() {
-    assert_eq!(song_position(Beat::ZERO), Some(U14::of(0)));
+    assert_eq!(song_position(Beat::ZERO), Some(U14::new(0).unwrap()));
     assert_eq!(song_position(Beat::new(16_383.0 / 4.0)), Some(U14::MAX));
     assert_eq!(U14::MAX.get(), 16_383);
 }

@@ -1,9 +1,9 @@
-//! `#[derive(WireEnum)]`, `#[derive(RawEnum)]` and `#[derive(TextEnum)]`: a fieldless enum
+//! `#[derive(WireEnum)]` and `#[derive(TextEnum)]`: a fieldless enum
 //! with one value per variant, written as a variant attribute.
 
 use proc_macro2::TokenStream as TokenStream2;
 use quote::quote;
-use syn::{DeriveInput, Ident, Lit, LitInt, LitStr, Path, Type, spanned::Spanned};
+use syn::{DeriveInput, Ident, Lit, LitInt, LitStr, Path, spanned::Spanned};
 
 use crate::fieldless_variants;
 
@@ -51,62 +51,6 @@ fn values<T>(
     Ok(out)
 }
 
-/// `#[raw_enum(raw = Type, to = name, from = name)]`: the range-checked type the values are
-/// written over and the names of the two methods.
-struct Raw {
-    ty: Type,
-    to: Ident,
-    from: Ident,
-}
-
-fn raw_of(input: &DeriveInput) -> syn::Result<Raw> {
-    let ty = &input.ident;
-    let refused = |span: proc_macro2::Span, why: &str| {
-        syn::Error::new(span, format!("`{ty}` cannot derive RawEnum: {why}"))
-    };
-    let mut attrs = input.attrs.iter().filter(|a| a.path().is_ident("raw_enum"));
-    let Some(attr) = attrs.next() else {
-        return Err(refused(
-            ty.span(),
-            "it needs `#[raw_enum(raw = Type, to = name, from = name)]`",
-        ));
-    };
-    if attrs.next().is_some() {
-        return Err(refused(attr.span(), "its `#[raw_enum(..)]` is given once"));
-    }
-    let (mut raw, mut to, mut from) = (None, None, None);
-    attr.parse_nested_meta(|meta| {
-        let slot = |taken: bool| {
-            if taken {
-                Err(meta.error("each `raw_enum` key is given once"))
-            } else {
-                Ok(())
-            }
-        };
-        if meta.path.is_ident("raw") {
-            slot(raw.is_some())?;
-            raw = Some(meta.value()?.parse::<Type>()?);
-        } else if meta.path.is_ident("to") {
-            slot(to.is_some())?;
-            to = Some(meta.value()?.parse::<Ident>()?);
-        } else if meta.path.is_ident("from") {
-            slot(from.is_some())?;
-            from = Some(meta.value()?.parse::<Ident>()?);
-        } else {
-            return Err(meta.error("expected `raw`, `to` or `from`"));
-        }
-        Ok(())
-    })
-    .map_err(|e| refused(e.span(), &e.to_string()))?;
-    match (raw, to, from) {
-        (Some(ty), Some(to), Some(from)) => Ok(Raw { ty, to, from }),
-        _ => Err(refused(
-            attr.span(),
-            "it needs `#[raw_enum(raw = Type, to = name, from = name)]`",
-        )),
-    }
-}
-
 /// Each variant's name and byte, in declaration order.
 fn byte_rows(input: &DeriveInput, derive: &str) -> syn::Result<Vec<(Ident, LitInt)>> {
     values(input, derive, "wire", |lit, ty, name| {
@@ -123,42 +67,6 @@ fn byte_rows(input: &DeriveInput, derive: &str) -> syn::Result<Vec<(Ident, LitIn
         };
         let byte = int.base10_parse::<u8>().map_err(|_| refused(int.span()))?;
         Ok((int, byte.to_string()))
-    })
-}
-
-pub(crate) fn expand_raw(input: TokenStream2) -> syn::Result<TokenStream2> {
-    let input: DeriveInput = syn::parse2(input)?;
-    let ty = &input.ident;
-    let rows = byte_rows(&input, "RawEnum")?;
-    let Raw { ty: raw, to, from } = raw_of(&input)?;
-    let names: Vec<&Ident> = rows.iter().map(|(name, _)| name).collect();
-    let bytes: Vec<&LitInt> = rows.iter().map(|(_, byte)| byte).collect();
-    Ok(quote! {
-        impl #ty {
-            /// Every variant, in declaration order.
-            pub const ALL: &'static [Self] = &[#(Self::#names),*];
-
-            /// The value of the variant.
-            #[must_use]
-            pub const fn #to(self) -> #raw {
-                match self {
-                    #(Self::#names => <#raw>::of(#bytes),)*
-                }
-            }
-
-            /// The variant with this value, or `None` when no variant has it.
-            #[must_use]
-            pub const fn #from(raw: #raw) -> ::core::option::Option<Self> {
-                match raw.get() {
-                    #(#bytes => ::core::option::Option::Some(Self::#names),)*
-                    _ => ::core::option::Option::None,
-                }
-            }
-        }
-
-        const _: () = {
-            #(let _ = <#raw>::of(#bytes);)*
-        };
     })
 }
 

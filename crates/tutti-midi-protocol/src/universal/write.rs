@@ -10,7 +10,7 @@
 use tutti_ump::{U7, U14};
 
 use tutti_ump::stream::{DeviceIdentity};
-use tutti_midi_protocol::{UNIVERSAL_NON_REAL_TIME, UNIVERSAL_REAL_TIME};
+use super::{UNIVERSAL_NON_REAL_TIME, UNIVERSAL_REAL_TIME};
 
 use super::{Addressed, GeneralMidiMode, Universal};
 use crate::tuning::{
@@ -40,7 +40,7 @@ impl UniversalPayload {
 
     fn new() -> Self {
         Self {
-            buf: [U7::of(0); UNIVERSAL_MAX_PAYLOAD],
+            buf: [U7::new(0).unwrap(); UNIVERSAL_MAX_PAYLOAD],
             len: 0,
         }
     }
@@ -51,11 +51,11 @@ impl UniversalPayload {
         self.len += 1;
     }
 
-    /// Data bytes of the grammar, written as literals: `U7::of` refuses an
+    /// Data bytes of the grammar, written as literals: `U7::new` refuses an
     /// eight-bit one.
     fn put_all<const N: usize>(&mut self, bytes: [u8; N]) {
         for byte in bytes {
-            self.put_u7(U7::of(byte));
+            self.put_u7(U7::new(byte).unwrap());
         }
     }
 
@@ -356,26 +356,26 @@ mod tests {
         let samples = [
             Universal::IdentityRequest,
             Universal::IdentityReply(DeviceIdentity {
-                manufacturer: ManufacturerId::of(0x41),
-                family: [U7::of(1), U7::of(2)],
-                model: [U7::of(3), U7::of(4)],
-                revision: SoftwareRevision::from([U7::of(5), U7::of(6), U7::of(7), U7::of(8)]),
+                manufacturer: ManufacturerId::new(0x41).unwrap(),
+                family: [U7::new(1).unwrap(), U7::new(2).unwrap()],
+                model: [U7::new(3).unwrap(), U7::new(4).unwrap()],
+                revision: SoftwareRevision::from([U7::new(5).unwrap(), U7::new(6).unwrap(), U7::new(7).unwrap(), U7::new(8).unwrap()]),
             }),
             Universal::GeneralMidi(GeneralMidiMode::On),
-            Universal::MasterVolume(U14::of(0x1234)),
-            Universal::MasterBalance(U14::of(0x0102)),
-            Universal::MasterFineTuning(U14::of(0x2000)),
-            Universal::MasterCoarseTuning(U7::of(0x40)),
+            Universal::MasterVolume(U14::new(0x1234).unwrap()),
+            Universal::MasterBalance(U14::new(0x0102).unwrap()),
+            Universal::MasterFineTuning(U14::new(0x2000).unwrap()),
+            Universal::MasterCoarseTuning(U7::new(0x40).unwrap()),
             Universal::Tuning(TuningMessage::DumpRequest {
                 bank: None,
-                program: U7::of(3),
+                program: U7::new(3).unwrap(),
             }),
             Universal::MtcFullMessage(
                 MtcFullMessage::new(
                     MtcRate::Fps30,
-                    TimecodeHours::of(1),
-                    TimecodeMinutes::of(2),
-                    TimecodeSeconds::of(3),
+                    1,
+                    2,
+                    3,
                     4,
                 )
                 .unwrap(),

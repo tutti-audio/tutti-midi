@@ -1,8 +1,9 @@
-//! `Voice2::from` against figures that do not come from its own code: the tables of
+//! `Voice2::try_from` of a `Voice1` against figures that do not come from its own code: the tables of
 //! M2-115 section 3.3.3, a bit-by-bit statement of the repeat rule, and the
 //! core rules of section 3.2, each over every value (128 seven-bit values and
 //! 16,384 fourteen-bit values).
 
+use tutti_ump::midi1::IgnoredInMidi2Error;
 use tutti_ump::{Address, Attribute, BendValue, ControllerNumber, ControlValue, Message, NoteNumber, NoteVelocity, U7, U14, Ump, Voice1, Voice2};
 
 /// M2-115 section 3.3 stated bit by bit: up to the centre a left shift; above
@@ -26,25 +27,25 @@ fn repeat_rule(v: u32, src: u32, dst: u32) -> u32 {
 }
 
 fn velocity(v: u8) -> u16 {
-    match Voice2::from(Voice1::NoteOff {
-        note: NoteNumber::of(60),
-        velocity: U7::of(v),
-    }) {
+    match Voice2::try_from(Voice1::NoteOff {
+        note: NoteNumber::new(60).unwrap(),
+        velocity: U7::new(v).unwrap(),
+    }).unwrap() {
         Voice2::NoteOff { velocity, .. } => velocity.get(),
         other => panic!("{other:?}"),
     }
 }
 fn value(v: u8) -> u32 {
-    match Voice2::from(Voice1::ControlChange {
-        controller: ControllerNumber::of(74),
-        value: U7::of(v),
-    }) {
+    match Voice2::try_from(Voice1::ControlChange {
+        controller: ControllerNumber::new(74).unwrap(),
+        value: U7::new(v).unwrap(),
+    }).unwrap() {
         Voice2::ControlChange { value, .. } => value.get(),
         other => panic!("{other:?}"),
     }
 }
 fn bend(v: u16) -> u32 {
-    match Voice2::from(Voice1::PitchBend(U14::of(v))) {
+    match Voice2::try_from(Voice1::PitchBend(U14::new(v).unwrap())).unwrap() {
         Voice2::PitchBend(b) => b.get(),
         other => panic!("{other:?}"),
     }
@@ -77,15 +78,15 @@ fn m2_115_table_5_velocity() {
 fn velocity_from_u7_keeps_the_anchors_and_to_u7_inverts_it() {
     for (v, want) in [(0, 0x0000), (5, 0x0A00), (64, 0x8000), (127, 0xFFFF)] {
         assert_eq!(
-            NoteVelocity::from(U7::of(v)),
+            NoteVelocity::from(U7::new(v).unwrap()),
             NoteVelocity::new(want),
             "{v}"
         );
     }
-    assert_eq!(NoteVelocity::from(U7::of(64)), NoteVelocity::CENTER);
+    assert_eq!(NoteVelocity::from(U7::new(64).unwrap()), NoteVelocity::CENTER);
     for v in 0..=127 {
-        assert_eq!(NoteVelocity::from(U7::of(v)).to_u7(), U7::of(v));
-        assert_eq!(NoteVelocity::from(U7::of(v)).get(), velocity(v), "{v}");
+        assert_eq!(NoteVelocity::from(U7::new(v).unwrap()).to_u7(), U7::new(v).unwrap());
+        assert_eq!(NoteVelocity::from(U7::new(v).unwrap()).get(), velocity(v), "{v}");
     }
 }
 
@@ -161,35 +162,35 @@ fn the_core_rules_hold() {
 #[test]
 fn a_note_on_at_velocity_0_is_a_note_off_at_the_centre() {
     assert_eq!(
-        Voice2::from(Voice1::NoteOn {
-            note: NoteNumber::of(60),
-            velocity: U7::of(0)
-        }),
+        Voice2::try_from(Voice1::NoteOn {
+            note: NoteNumber::new(60).unwrap(),
+            velocity: U7::new(0).unwrap()
+        }).unwrap(),
         Voice2::NoteOff {
-            note: NoteNumber::of(60),
+            note: NoteNumber::new(60).unwrap(),
             velocity: NoteVelocity::new(0x8000),
             attribute: Attribute::None,
         }
     );
     assert_eq!(
-        Voice2::from(Voice1::NoteOn {
-            note: NoteNumber::of(60),
-            velocity: U7::of(1)
-        }),
+        Voice2::try_from(Voice1::NoteOn {
+            note: NoteNumber::new(60).unwrap(),
+            velocity: U7::new(1).unwrap()
+        }).unwrap(),
         Voice2::NoteOn {
-            note: NoteNumber::of(60),
+            note: NoteNumber::new(60).unwrap(),
             velocity: NoteVelocity::new(0x0200),
             attribute: Attribute::None,
         }
     );
     for v in 1..=127u8 {
         assert_eq!(
-            Voice2::from(Voice1::NoteOn {
-                note: NoteNumber::of(61),
-                velocity: U7::of(v)
-            }),
+            Voice2::try_from(Voice1::NoteOn {
+                note: NoteNumber::new(61).unwrap(),
+                velocity: U7::new(v).unwrap()
+            }).unwrap(),
             Voice2::NoteOn {
-                note: NoteNumber::of(61),
+                note: NoteNumber::new(61).unwrap(),
                 velocity: NoteVelocity::new(velocity(v)),
                 attribute: Attribute::None,
             },
@@ -209,44 +210,53 @@ fn a_note_off_keeps_its_velocity() {
 
 #[test]
 fn every_variant_translates_and_keeps_its_fields() {
-    let n = NoteNumber::of(72);
+    let n = NoteNumber::new(72).unwrap();
     assert_eq!(
-        Voice2::from(Voice1::PolyPressure {
+        Voice2::try_from(Voice1::PolyPressure {
             note: n,
-            pressure: U7::of(96)
-        }),
+            pressure: U7::new(96).unwrap()
+        }).unwrap(),
         Voice2::PolyPressure {
             note: n,
             value: ControlValue::new(0xC104_1041)
         }
     );
     assert_eq!(
-        Voice2::from(Voice1::ChannelPressure(U7::of(120))),
+        Voice2::try_from(Voice1::ChannelPressure(U7::new(120).unwrap())).unwrap(),
         Voice2::ChannelPressure(ControlValue::new(0xF1C7_1C71))
     );
     // No bank: choosing one needs the latched Bank Select.
     assert_eq!(
-        Voice2::from(Voice1::ProgramChange(U7::of(33))),
+        Voice2::try_from(Voice1::ProgramChange(U7::new(33).unwrap())).unwrap(),
         Voice2::ProgramChange {
-            program: U7::of(33),
+            program: U7::new(33).unwrap(),
             bank: None
         }
     );
-    // Every controller, RPN/NRPN and Bank Select selectors included, translates by
-    // value and stays a Control Change on the same controller.
+    // Every controller translates by value and stays a Control Change on the same controller,
+    // except the ones a MIDI 2.0 Protocol receiver ignores (M2-104 §7.4.6: Bank Select,
+    // Data Entry, the RPN and NRPN selects), which are refused for a translator that sees the
+    // whole run to assemble.
+    let ignored = [0u8, 6, 32, 38, 98, 99, 100, 101];
     for c in 0..=127u8 {
         for v in [0u8, 1, 63, 64, 65, 127] {
-            assert_eq!(
-                Voice2::from(Voice1::ControlChange {
-                    controller: ControllerNumber::of(c),
-                    value: U7::of(v)
-                }),
-                Voice2::ControlChange {
-                    controller: ControllerNumber::of(c),
-                    value: ControlValue::new(value(v))
-                },
-                "CC {c} = {v}"
-            );
+            let controller = ControllerNumber::new(c).unwrap();
+            let translated = Voice2::try_from(Voice1::ControlChange {
+                controller,
+                value: U7::new(v).unwrap(),
+            });
+            if ignored.contains(&c) {
+                assert_eq!(translated, Err(IgnoredInMidi2Error(controller)), "CC {c}");
+            } else {
+                assert_eq!(
+                    translated,
+                    Ok(Voice2::ControlChange {
+                        controller,
+                        value: ControlValue::new(value(v))
+                    }),
+                    "CC {c} = {v}"
+                );
+            }
         }
     }
 }
@@ -256,13 +266,13 @@ fn every_variant_translates_and_keeps_its_fields() {
 #[test]
 fn the_translated_message_is_a_message() {
     let address = Address {
-        group: tutti_ump::MidiGroup::of(5),
-        channel: tutti_ump::MidiChannel::of(9),
+        group: tutti_ump::MidiGroup::new(5).unwrap(),
+        channel: tutti_ump::MidiChannel::new(9).unwrap(),
     };
-    let voice = Voice2::from(Voice1::NoteOn {
-        note: NoteNumber::of(60),
-        velocity: U7::of(64),
-    });
+    let voice = Voice2::try_from(Voice1::NoteOn {
+        note: NoteNumber::new(60).unwrap(),
+        velocity: U7::new(64).unwrap(),
+    }).unwrap();
     let ump = Ump::from(Message::Midi2(address, voice));
     // Group 5, channel 9, Note On, note 60, velocity 0x8000, no attribute.
     assert_eq!(ump, Ump([0x4599_3C00, 0x8000_0000, 0, 0]));
@@ -275,15 +285,15 @@ fn the_translated_message_is_a_message() {
 /// Spec: m2-115/3.1#1
 #[test]
 fn from_u7_and_u14_land_on_the_32_bit_corners() {
-    assert_eq!(ControlValue::from(U7::of(0)), ControlValue::MIN);
-    assert_eq!(ControlValue::from(U7::of(64)), ControlValue::CENTER);
-    assert_eq!(ControlValue::from(U7::of(127)), ControlValue::MAX);
-    assert_eq!(BendValue::from(U14::of(0)), BendValue::MIN);
-    assert_eq!(BendValue::from(U14::of(0x2000)), BendValue::CENTER);
+    assert_eq!(ControlValue::from(U7::new(0).unwrap()), ControlValue::MIN);
+    assert_eq!(ControlValue::from(U7::new(64).unwrap()), ControlValue::CENTER);
+    assert_eq!(ControlValue::from(U7::new(127).unwrap()), ControlValue::MAX);
+    assert_eq!(BendValue::from(U14::new(0).unwrap()), BendValue::MIN);
+    assert_eq!(BendValue::from(U14::new(0x2000).unwrap()), BendValue::CENTER);
     assert_eq!(BendValue::from(U14::MAX), BendValue::MAX);
     for v in 0..=127u8 {
         assert_eq!(
-            ControlValue::from(U7::of(v)).get(),
+            ControlValue::from(U7::new(v).unwrap()).get(),
             repeat_rule(u32::from(v), 7, 32),
             "{v}"
         );

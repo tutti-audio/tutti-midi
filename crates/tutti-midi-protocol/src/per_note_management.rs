@@ -13,6 +13,7 @@
 //! seen per Group, Channel and Note Number, allocates nothing after
 //! construction, and sends nothing.
 
+use crate::address_index;
 use alloc::boxed::Box;
 use tutti_ump::{Address, MidiChannel, MidiGroup, NoteNumber, PerNoteManagement, Voice2};
 
@@ -105,7 +106,7 @@ impl PerNoteManager {
     /// returns the Per-Note Management message to send before it, if one is
     /// owed. A message that is not a Per-Note message owes none.
     pub fn before(&mut self, address: Address, message: &Voice2) -> Option<Voice2> {
-        let keys = &mut self.channels[address.index()];
+        let keys = &mut self.channels[address_index(address)];
         let management = self.policy.management();
         let every = matches!(self.policy, PerNotePolicy::EveryNote(_));
         match *message {

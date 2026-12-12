@@ -1,7 +1,10 @@
 use super::*;
 
 fn rc(expression: MpeExpression, data: u32) -> Voice2 {
-    Voice2::registered(expression.bipolar_rpn(), ControlValue::new(data))
+    Voice2::Registered {
+        controller: expression.bipolar_rpn(),
+        value: ControlValue::new(data),
+    }
 }
 
 /// M2-120 Table 9: the bipolar controllers are the Registered Controllers
@@ -13,14 +16,14 @@ fn the_bipolar_controllers_are_registered_controllers_0x20_0x20_and_0x20_0x21() 
     assert_eq!(address(MpeExpression::Pressure), (0x20, 0x20));
     assert_eq!(address(MpeExpression::ThirdDimension), (0x20, 0x21));
     assert_eq!(
-        MpeExpression::of_rpn(Rpn::new(U7::of(0x20), U7::of(0x20))),
+        MpeExpression::of_rpn(Rpn::new(U7::new(0x20).unwrap(), U7::new(0x20).unwrap())),
         Some(MpeExpression::Pressure)
     );
     assert_eq!(
-        MpeExpression::of_rpn(Rpn::new(U7::of(0x20), U7::of(0x21))),
+        MpeExpression::of_rpn(Rpn::new(U7::new(0x20).unwrap(), U7::new(0x21).unwrap())),
         Some(MpeExpression::ThirdDimension)
     );
-    assert_eq!(MpeExpression::of_rpn(Rpn::ORCHESTRAL_MUTE_TYPE), None);
+    assert_eq!(MpeExpression::of_rpn(Rpn::new(U7::new(0x20).unwrap(), U7::new(0x22).unwrap())), None);
     assert_eq!(MpeExpression::of_rpn(Rpn::PITCH_BEND_SENSITIVITY), None);
 }
 
@@ -83,7 +86,10 @@ fn both_forms_read_as_their_control_and_convert_to_the_control_change_form() {
             control.control_change(read)
         );
     }
-    let other = Voice2::registered(Rpn::PITCH_BEND_SENSITIVITY, value);
+    let other = Voice2::Registered {
+        controller: Rpn::PITCH_BEND_SENSITIVITY,
+        value,
+    };
     assert_eq!(MpeExpression::to_control_change(other), other);
     assert_eq!(MpeExpression::read(other), None);
 }

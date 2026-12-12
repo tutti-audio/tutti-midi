@@ -4,18 +4,18 @@
 //! On, M2-104 §7.4.2), and nothing else reads as channel voice.
 
 use tutti_midi_protocol::channel_voice;
-use tutti_ump::{Address, Attribute, Message, MessageType, MidiChannel, MidiGroup, NoteNumber, NoteVelocity, System, U7, Ump, Voice1, Voice2};
+use tutti_ump::{Address, Attribute, ControllerNumber, Message, MessageType, MidiChannel, MidiGroup, NoteNumber, NoteVelocity, System, U7, Ump, Voice1, Voice2};
 use tutti_ump::midi1::{parse_exact};
 
 /// The MIDI 2.0 packet of the one MIDI 1.0 message at the start of `bytes`.
 fn packet_of(group: MidiGroup, bytes: &[u8]) -> Option<Ump> {
-    parse_exact(group, bytes).map(|message| Ump::from(message.to_midi2()))
+    parse_exact(group, bytes).and_then(|message| message.to_midi2().ok()).map(Ump::from)
 }
 
 fn address() -> Address {
     Address {
-        group: MidiGroup::of(5),
-        channel: MidiChannel::of(9),
+        group: MidiGroup::new(5).unwrap(),
+        channel: MidiChannel::new(9).unwrap(),
     }
 }
 
@@ -23,26 +23,26 @@ fn address() -> Address {
 fn a_midi_1_message_reads_as_midi_2() {
     let voices = [
         Voice1::NoteOn {
-            note: NoteNumber::of(60),
-            velocity: U7::of(100),
+            note: NoteNumber::new(60).unwrap(),
+            velocity: U7::new(100).unwrap(),
         },
         // M2-104 App. D.3.1: a Note Off at release velocity 0x8000.
         Voice1::NoteOn {
-            note: NoteNumber::of(60),
-            velocity: U7::of(0),
+            note: NoteNumber::new(60).unwrap(),
+            velocity: U7::new(0).unwrap(),
         },
-        Voice1::ChannelPressure(U7::of(64)),
+        Voice1::ChannelPressure(U7::new(64).unwrap()),
     ];
     for voice in voices {
         let ump = Ump::from(Message::Midi1(address(), voice));
-        assert_eq!(channel_voice(ump), Some((address(), Voice2::from(voice))));
+        assert_eq!(channel_voice(ump), Some((address(), Voice2::try_from(voice).unwrap())));
     }
 }
 
 #[test]
 fn a_midi_2_note_on_at_velocity_0_stays_a_note_on() {
     let on = Voice2::NoteOn {
-        note: NoteNumber::of(60),
+        note: NoteNumber::new(60).unwrap(),
         velocity: NoteVelocity::MIN,
         attribute: Attribute::None,
     };
@@ -50,11 +50,32 @@ fn a_midi_2_note_on_at_velocity_0_stays_a_note_on() {
     assert_eq!(channel_voice(ump), Some((address(), on)));
 }
 
+/// M2-104 §7.4.6: Bank Select, Data Entry and the RPN and NRPN selects are ignored by a MIDI 2.0
+/// Protocol receiver, so a stateless read of one is no channel voice message; a `Midi2Translator`
+/// makes the message the run stands for.
+/// Spec: m2-104/7.4.6#1
+#[test]
+fn a_midi_1_control_change_a_midi_2_receiver_ignores_is_not_channel_voice() {
+    for controller in [0, 6, 32, 38, 98, 99, 100, 101] {
+        let ump = Ump::from(Message::Midi1(
+            address(),
+            Voice1::ControlChange {
+                controller: ControllerNumber::new(controller).unwrap(),
+                value: U7::new(5).unwrap(),
+            },
+        ));
+        assert_eq!(channel_voice(ump), None, "CC {controller}");
+    }
+}
+
 #[test]
 fn the_address_is_kept() {
-    let voice = Voice1::ProgramChange(U7::of(3));
+    let voice = Voice1::ProgramChange(U7::new(3).unwrap());
     let translated = Message::to_midi2(Message::Midi1(address(), voice));
-    assert_eq!(translated, Message::Midi2(address(), Voice2::from(voice)));
+    assert_eq!(
+        translated,
+        Ok(Message::Midi2(address(), Voice2::try_from(voice).unwrap()))
+    );
 }
 
 #[test]
@@ -67,8 +88,8 @@ fn other_messages_are_not_channel_voice() {
 
 #[test]
 fn other_messages_pass_through_to_midi2() {
-    let message = Message::System(MidiGroup::of(2), System::SongSelect(U7::of(7)));
-    assert_eq!(message.to_midi2(), message);
+    let message = Message::System(MidiGroup::new(2).unwrap(), System::SongSelect(U7::new(7).unwrap()));
+    assert_eq!(message.to_midi2(), Ok(message));
 }
 
 /// A note-on at velocity 100 on channel 9 of group 5, padded as a plugin's
@@ -78,16 +99,17 @@ fn other_messages_pass_through_to_midi2() {
 /// Spec: m2-104/d.3.1#1, m2-104/d.3.1#2
 #[test]
 fn bytes_become_a_midi_2_packet() {
-    let group = MidiGroup::of(5);
+    let group = MidiGroup::new(5).unwrap();
     let on = packet_of(group, &[0x99, 60, 100, 0]).unwrap();
     assert_eq!(
         on,
         Ump::from(Message::Midi2(
             address(),
-            Voice2::from(Voice1::NoteOn {
-                note: NoteNumber::of(60),
-                velocity: U7::of(100)
+            Voice2::try_from(Voice1::NoteOn {
+                note: NoteNumber::new(60).unwrap(),
+                velocity: U7::new(100).unwrap()
             })
+            .unwrap()
         ))
     );
     assert_eq!(on.message_type(), MessageType::Midi2ChannelVoice);
@@ -102,7 +124,7 @@ fn bytes_become_a_midi_2_packet() {
 /// top bit set are not one message.
 #[test]
 fn bytes_that_are_not_one_message_are_none() {
-    let group = MidiGroup::of(0);
+    let group = MidiGroup::new(0).unwrap();
     for bytes in [
         &[0xF0u8, 1, 2, 0xF7][..],
         &[0xF4, 0, 0],

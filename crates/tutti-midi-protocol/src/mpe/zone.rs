@@ -10,10 +10,9 @@
 
 use alloc::vec::Vec;
 use tutti_ump::{Address, ControlValue, Message, MidiChannel, MidiGroup, Rpn, Ump, Voice2};
-use tutti_midi_protocol::{MpeChannels, MpeZoneSet, MpeZoneSpan};
 use tutti_units::Unit;
 
-use crate::{ChannelResponse, MpeFeatures, PitchBendSensitivity};
+use crate::{ChannelResponse, MpeChannels, MpeFeatures, MpeZoneSet, MpeZoneSpan, PitchBendSensitivity};
 
 /// Which of the two RP-053 zones an MPE 1.1 configuration describes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -109,8 +108,7 @@ impl Mcm {
                 channel: zone.master_channel(),
             },
             Voice2::Registered {
-                bank: Rpn::MPE_CONFIGURATION.bank(),
-                index: Rpn::MPE_CONFIGURATION.index(),
+                controller: Rpn::MPE_CONFIGURATION,
                 value: ControlValue::new(u32::from(members) << 25),
             },
         )
@@ -225,10 +223,14 @@ impl MpeLayout {
     }
 
     /// How many channels the zone has, the master and its members.
+    ///
+    /// # Panics
+    ///
+    /// Never: a zone has at most 15 members, so the count is at most 16.
     #[inline]
     #[must_use]
     pub const fn channel_count(&self) -> MpeChannels {
-        MpeChannels::of(self.member_count.get() + 1)
+        MpeChannels::new(self.member_count.get() + 1).unwrap()
     }
 
     /// The lowest member channel: the first of
@@ -442,12 +444,12 @@ impl Mpe11Zone {
     /// the sender never asked for; `None` lets the caller keep the zone it had.
     #[must_use]
     pub fn from_mcm(ump: &Ump) -> Option<Mcm> {
-        let Ok(Message::Midi2(address, Voice2::Registered { bank, index, value })) =
+        let Ok(Message::Midi2(address, Voice2::Registered { controller, value })) =
             (*ump).decode()
         else {
             return None;
         };
-        if Rpn::new(bank, index) != Rpn::MPE_CONFIGURATION {
+        if controller != Rpn::MPE_CONFIGURATION {
             return None;
         }
         let zone = [MpeZone::Lower, MpeZone::Upper]
@@ -595,6 +597,10 @@ impl ProfileZone {
     }
 
     /// Where the zone's channels sit: the Members count up from the Manager.
+    ///
+    /// # Panics
+    ///
+    /// Never: a span has two channels at least and at most 16, so the Members count is 1 to 15.
     #[must_use]
     pub const fn layout(&self) -> MpeLayout {
         let manager = self.span.manager();

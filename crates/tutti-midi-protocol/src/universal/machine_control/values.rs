@@ -1,7 +1,7 @@
 //! The values MIDI Machine Control commands and information fields are made
 //! of: time code, speeds, track bitmaps, user bits and names (RP-013 pp.8 to 12).
 
-use tutti_derive::WireEnum;
+use tutti_midi_derive::WireEnum;
 use tutti_ump::{U4, U7};
 use tutti_ump::sysex::{first_non_seven_bit};
 
@@ -121,8 +121,8 @@ impl MmcTimeLabel {
         let p = self.time_code;
         [
             p.hours_byte(),
-            u8::from(self.color_frame) << 6 | p.timecode().minutes().get(),
-            u8::from(self.blank) << 6 | p.timecode().seconds().get(),
+            u8::from(self.color_frame) << 6 | p.timecode().minutes(),
+            u8::from(self.blank) << 6 | p.timecode().seconds(),
             self.sign.wire() << 6 | p.timecode().frames(),
         ]
     }
@@ -266,6 +266,10 @@ impl MmcPosition {
     /// at `rate`, or `None` when `whole` is not a frame of the day (before
     /// zero, or `24:00:00:00` and later): a locate there would name another
     /// time of day. The fraction is read as hundredths, `0` to `99`.
+    ///
+    /// # Panics
+    ///
+    /// Never: the subframe count is clamped to 0..=99 first.
     #[must_use]
     pub fn from_frames(whole: i64, fraction: TimecodeFrames, rate: MtcRate) -> Option<Self> {
         let count = u64::try_from(whole)
@@ -645,7 +649,7 @@ impl MmcName {
     #[must_use]
     #[track_caller]
     pub const fn of(code: u8) -> Self {
-        match Self::base(U7::of(code)) {
+        match Self::base(U7::new(code).unwrap()) {
             Some(name) => name,
             None => panic!("a name is 01 to 7F"),
         }

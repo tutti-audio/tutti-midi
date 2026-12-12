@@ -22,9 +22,9 @@ fn an_mtc_time_code_reads_back_only_when_its_labels_are_in_range_for_its_rate() 
     for rate in MtcRate::ALL {
         let at = MtcTimeCode::new(
             rate,
-            TimecodeHours::of(1),
-            TimecodeMinutes::of(2),
-            TimecodeSeconds::of(3),
+            1,
+            2,
+            3,
             rate.labels_per_second() - 1,
         )
         .unwrap();
@@ -70,8 +70,8 @@ fn a_key_table_and_a_change_list_read_back_only_at_their_wire_counts() {
     assert_eq!(KeyTable::try_from(words).unwrap_err().count(), 5);
 
     let change = KeyChange {
-        key: NoteNumber::of(60),
-        frequency: TuningFrequency::from_parts(U7::of(61), U14::of(8192)),
+        key: NoteNumber::new(60).unwrap(),
+        frequency: TuningFrequency::from_parts(U7::new(61).unwrap(), U14::new(8192).unwrap()),
     };
     let mut changes = KeyChanges::new();
     assert!(changes.push(change));
@@ -88,7 +88,7 @@ fn a_key_table_and_a_change_list_read_back_only_at_their_wire_counts() {
 /// A frequency word is 21 bits, and the small tuning values keep their bits.
 #[test]
 fn the_tuning_values_read_back_and_a_frequency_above_21_bits_is_refused() {
-    let word = TuningFrequency::from_parts(U7::of(69), U14::of(1));
+    let word = TuningFrequency::from_parts(U7::new(69).unwrap(), U14::new(1).unwrap());
     assert_eq!(round_trip(&word), word);
     assert!(serde_json::from_value::<TuningFrequency>(0x1F_FFFFu32.into()).is_ok());
     assert!(serde_json::from_value::<TuningFrequency>(0x20_0000u32.into()).is_err());
@@ -96,11 +96,11 @@ fn the_tuning_values_read_back_and_a_frequency_above_21_bits_is_refused() {
     assert_eq!(round_trip(&Timing::NonRealTime), Timing::NonRealTime);
     let mask = ChannelMask::from_bits(0x8001);
     assert_eq!(round_trip(&mask), mask);
-    let name = TuningName::new([U7::of(0x41); 16]);
+    let name = TuningName::new([U7::new(0x41).unwrap(); 16]);
     assert_eq!(round_trip(&name), name);
     for offsets in [
         OctaveOffsets::ZERO,
-        OctaveOffsets::Fine([U14::of(0x2000); 12]),
+        OctaveOffsets::Fine([U14::new(0x2000).unwrap(); 12]),
     ] {
         assert_eq!(round_trip(&offsets), offsets);
     }
@@ -110,12 +110,11 @@ fn the_tuning_values_read_back_and_a_frequency_above_21_bits_is_refused() {
 /// that range, and a persisted zone with another count is refused.
 #[test]
 fn a_member_count_keeps_the_range_contract() {
-    use tutti_fixtures::{RangeContract, check_range_contract, check_range_serde};
+    use tutti_test_support::range_contract::{RangeContract, check_range_contract, check_range_serde};
     use tutti_midi_protocol::MemberCount;
     let counts = RangeContract {
         new: MemberCount::new,
         get: MemberCount::get,
-        of: Some(|raw| MemberCount::new(raw).unwrap()),
         valid: &[1, 7, 15],
         invalid: &[0, 16, 255],
     };

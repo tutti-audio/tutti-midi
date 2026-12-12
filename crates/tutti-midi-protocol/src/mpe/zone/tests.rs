@@ -1,7 +1,6 @@
 use super::*;
 use crate::{ControllerSupport, PitchBendSupport};
 use tutti_ump::{NoteNumber, NoteVelocity, U7, Voice2};
-use tutti_midi_protocol::{MpeChannels};
 
 /// The MPE Configuration Message of `zone` in the first Group.
 fn mcm_of(zone: Mpe11Zone) -> Ump {
@@ -15,7 +14,7 @@ const MASTER: PitchBendSensitivity = PitchBendSensitivity::MPE_MASTER_DEFAULT;
 const MEMBER: PitchBendSensitivity = PitchBendSensitivity::MPE_MEMBER_DEFAULT;
 
 fn ch(n: u8) -> MidiChannel {
-    MidiChannel::of(n)
+    MidiChannel::new(n).unwrap()
 }
 
 fn zone(z: MpeZone, n: u8) -> Mpe11Zone {
@@ -43,8 +42,7 @@ fn registered(channel: MidiChannel, rpn: Rpn, value: u32) -> Ump {
             channel,
         },
         Voice2::Registered {
-            bank: rpn.bank(),
-            index: rpn.index(),
+            controller: rpn,
             value: ControlValue::new(value),
         },
     )
@@ -137,16 +135,16 @@ fn the_bend_ranges_are_set_independently() {
     let config = ranged(
         MpeZone::Lower,
         5,
-        PitchBendSensitivity::from_semitones(U7::of(96)),
+        PitchBendSensitivity::from_semitones(U7::new(96).unwrap()),
         MEMBER,
     );
     assert_eq!(
         config.pitch_bend_range_for(config.master_channel()),
-        PitchBendSensitivity::from_semitones(U7::of(96))
+        PitchBendSensitivity::from_semitones(U7::new(96).unwrap())
     );
     assert_eq!(
         config.pitch_bend_range_for(ch(1)),
-        PitchBendSensitivity::from_semitones(U7::of(48)),
+        PitchBendSensitivity::from_semitones(U7::new(48).unwrap()),
         "member range untouched"
     );
     assert_eq!(config.member_count().get(), 5);
@@ -155,15 +153,15 @@ fn the_bend_ranges_are_set_independently() {
         MpeZone::Lower,
         5,
         MASTER,
-        PitchBendSensitivity::from_semitones(U7::of(12)),
+        PitchBendSensitivity::from_semitones(U7::new(12).unwrap()),
     );
     assert_eq!(
         config.pitch_bend_range_for(ch(1)),
-        PitchBendSensitivity::from_semitones(U7::of(12))
+        PitchBendSensitivity::from_semitones(U7::new(12).unwrap())
     );
     assert_eq!(
         config.pitch_bend_range_for(config.master_channel()),
-        PitchBendSensitivity::from_semitones(U7::of(2)),
+        PitchBendSensitivity::from_semitones(U7::new(2).unwrap()),
         "master range untouched"
     );
 }
@@ -177,13 +175,13 @@ fn zones_default_to_rp053_ranges_per_role() {
         let config = zone(z, 7);
         assert_eq!(
             config.pitch_bend_range_for(config.master_channel()),
-            PitchBendSensitivity::from_semitones(U7::of(2))
+            PitchBendSensitivity::from_semitones(U7::new(2).unwrap())
         );
         // Resolving by channel picks the right one for every member.
         for member in config.layout().member_channels() {
             assert_eq!(
                 config.pitch_bend_range_for(member),
-                PitchBendSensitivity::from_semitones(U7::of(48)),
+                PitchBendSensitivity::from_semitones(U7::new(48).unwrap()),
                 "member channel {member:?} must use the member range"
             );
         }
@@ -198,7 +196,7 @@ fn from_mcm_rejects_non_mcm() {
             channel: ch(0),
         },
         Voice2::NoteOn {
-            note: NoteNumber::of(60),
+            note: NoteNumber::new(60).unwrap(),
             velocity: NoteVelocity::new(0x8000),
             attribute: tutti_ump::Attribute::None,
         },
@@ -216,7 +214,7 @@ fn from_mcm_rejects_non_mcm() {
         },
         tutti_ump::Voice1::ControlChange {
             controller: tutti_ump::ControllerNumber::RPN_LSB,
-            value: U7::of(6),
+            value: U7::new(6).unwrap(),
         },
     )
     .into();
@@ -371,7 +369,7 @@ fn zones_answer_which_one_owns_a_channel() {
 
 fn pzone(manager: u8, channels: u8) -> ProfileZone {
     ProfileZone::new(
-        MpeZoneSpan::new(ch(manager), MpeChannels::of(channels)).expect("a layout that fits"),
+        MpeZoneSpan::new(ch(manager), MpeChannels::new(channels).unwrap()).expect("a layout that fits"),
         PitchBendSensitivity::MPE_PROFILE_DEFAULT,
     )
 }
@@ -399,15 +397,15 @@ fn a_zone_starts_with_the_default_features_and_takes_others() {
 fn the_profile_defaults_the_manager_to_48_and_mpe_1_1_to_2() {
     assert_eq!(
         PitchBendSensitivity::MPE_PROFILE_DEFAULT,
-        PitchBendSensitivity::from_semitones(U7::of(48))
+        PitchBendSensitivity::from_semitones(U7::new(48).unwrap())
     );
     assert_eq!(
         PitchBendSensitivity::MPE_MEMBER_DEFAULT,
-        PitchBendSensitivity::from_semitones(U7::of(48))
+        PitchBendSensitivity::from_semitones(U7::new(48).unwrap())
     );
     assert_eq!(
         PitchBendSensitivity::MPE_MASTER_DEFAULT,
-        PitchBendSensitivity::from_semitones(U7::of(2))
+        PitchBendSensitivity::from_semitones(U7::new(2).unwrap())
     );
 }
 
@@ -567,7 +565,7 @@ mod serde_tests {
         // 2.5 semitones is representable in 7.25 fixed point, not in whole
         // semitones, so a semitone round trip would lose it.
         let fractional = PitchBendSensitivity::from_rpn_bits(
-            PitchBendSensitivity::from_semitones(U7::of(2)).to_rpn_bits() + (1 << 24),
+            PitchBendSensitivity::from_semitones(U7::new(2).unwrap()).to_rpn_bits() + (1 << 24),
         );
         let cfg = ranged(MpeZone::Lower, 4, MASTER, fractional);
         let back: Mpe11Zone = serde_json::from_str(&serde_json::to_string(&cfg).unwrap()).unwrap();
@@ -622,8 +620,8 @@ mod serde_tests {
                 .mpe_features(bipolar),
         )
         .with(ProfileZone::new(
-            MpeZoneSpan::new(ch(8), MpeChannels::of(8)).unwrap(),
-            PitchBendSensitivity::from_semitones(U7::of(24)),
+            MpeZoneSpan::new(ch(8), MpeChannels::new(8).unwrap()).unwrap(),
+            PitchBendSensitivity::from_semitones(U7::new(24).unwrap()),
         ))
         .unwrap();
         let json = serde_json::to_string(&set).unwrap();

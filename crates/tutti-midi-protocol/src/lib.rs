@@ -42,10 +42,10 @@
 //! ```
 //! use tutti_ump::{NoteNumber, U7, Voice1, Voice2};
 //!
-//! let note = NoteNumber::of(60);
-//! let on = Voice1::NoteOn { note, velocity: U7::of(64) };
+//! let note = NoteNumber::new(60).unwrap();
+//! let on = Voice1::NoteOn { note, velocity: U7::new(64).unwrap() };
 //! // 7-bit centre 0x40 is 16-bit centre 0x8000 (M2-115 section 3).
-//! let Voice2::NoteOn { velocity, .. } = Voice2::from(on) else { unreachable!() };
+//! let Voice2::NoteOn { velocity, .. } = Voice2::try_from(on).unwrap() else { unreachable!() };
 //! assert_eq!(velocity.get(), 0x8000);
 //! ```
 //!
@@ -60,19 +60,16 @@
 //! `BendValue::from` of a 7-bit or 14-bit one, which a MIDI 2.0 constructor such
 //! as `Voice2::note_on` wants.
 //!
-//! Going down has four entry points; pick by what you hold and what you need.
+//! Going down has three entry points; pick by what you hold and what you need.
 //!
-//! - [`Message::to_midi1`](tutti_ump::Message::to_midi1) for one
-//!   stateless [`Message`](tutti_ump::Message) to its MIDI 1.0
-//!   [`Message`](tutti_ump::Message), the group and channel kept (the inverse of
-//!   [`Message::to_midi2`](tutti_ump::Message::to_midi2)).
+//! - [`Message::to_midi1_bytes`](tutti_ump::Message::to_midi1_bytes) for one
+//!   stateless [`Message`](tutti_ump::Message) to the bytes of the wire, a Program Change
+//!   with a bank as its three messages.
 //! - `ExtremeValues::translate` for one [`Voice2`](tutti_ump::Voice2) to its
 //!   [`Voice1`](tutti_ump::Voice1), when you already hold the voice message.
 //! - [`Midi1Translator`] for a stream of packets that must keep Registered and
 //!   Assignable Controllers and Bank Select: it is the only one with state,
 //!   and the only one that does not refuse them.
-//! - [`midi1()`](fn@midi1) for the bytes of the wire, a Program Change with a
-//!   bank as its three messages.
 //!
 //! A bend as a position on `-1..=1` is
 //! [`BendValue::bipolar`](tutti_ump::BendValue::bipolar) and its inverse
@@ -110,9 +107,7 @@
 //! [`Message`](tutti_ump::Message) keeps the protocol it arrived in.
 //!
 //! The crate also holds the values the translation and the instruments share:
-//! [`flex_time_signature`] reads a Flex Set Time Signature as a project meter
-//! (`None` for a field the type cannot hold, never clamped), and
-//! [`flex_time_signature_wire`] writes it back;
+//! [`flex_metronome`] writes the Flex Set Metronome of a meter;
 //! [`song_position`](fn@song_position) converts a beat to a Song Position
 //! Pointer and [`SmpteTimecode::from_seconds`](tutti_music::SmpteTimecode::from_seconds) a time to a timecode (each
 //! `None` outside its field, never clamped); [`MtcTimeCode::nibbles`] gives
@@ -127,7 +122,7 @@
 //! section 7.4.7.1): it converts between the two.
 //!
 //! **One input type at the edge:** a packet is a [`Ump`](tutti_ump::Ump), and
-//! [`Midi2Translator::translate`], [`Midi1Translator::feed`], [`midi1()`](fn@midi1) and
+//! [`Midi2Translator::translate`], [`Midi1Translator::feed`] and
 //! [`channel_voice`] take `impl Into<Ump>`, so a decoded
 //! [`Message`](tutti_ump::Message) goes in as it is. The stateless conversions
 //! between the two protocols live in `tutti-ump` with the M2-115 scaling and the
@@ -144,35 +139,65 @@
 
 extern crate alloc;
 
+mod address_index;
+mod channel_state;
 mod flex;
-mod midi1;
+mod function_block_set;
+mod group_channel_index;
+mod held;
 mod midi1_translator;
 mod midi2_translator;
+mod midi_set;
 mod mpe;
+mod name;
+mod note_id;
+mod note_key;
 mod per_note_management;
 mod sensitivity;
 mod smpte;
+mod software_revision;
 mod song_position;
+mod spans;
+mod sysex7_max_payload;
+mod sysex8_stream_ids;
 mod tuning;
 mod universal;
 mod voice;
 
-pub use flex::{flex_metronome, flex_time_signature, flex_time_signature_wire};
-pub use midi1::midi1;
+pub use address_index::{address_from_index, address_index};
+pub use channel_state::{
+    ChannelEffect, ChannelMode, ChannelState, MonoChannels, ParameterKind, StateValue,
+};
+pub use flex::flex_metronome;
+pub use function_block_set::{FunctionBlockSet, FunctionBlockSetIter};
+pub use group_channel_index::GroupChannelIndex;
+pub use held::{Held, HeldControllers, KeyBitset};
 pub use midi1_translator::Midi1Translator;
 pub use midi2_translator::Midi2Translator;
+pub use midi_set::{MidiSet, MidiSetIter, MidiSlot};
 pub use mpe::InvalidMpeZones;
 pub use mpe::{
-    ChannelResponse, ControllerSupport, Mcm, MemberCount, Mpe11Zone, Mpe11Zones, MpeExpression,
-    MpeFeatures, MpeLayout, MpeMode, MpeZone, PitchBendSupport, ProfileZone,
-    ProfileZones,
+    ChannelResponse, ControllerSupport, Mcm, MemberCount, Mpe11Zone, Mpe11Zones, MpeChannels,
+    MpeExpression, MpeFeatures, MpeLayout, MpeMode, MpeOverlap, MpeZone, MpeZoneSet, MpeZoneSpan,
+    PitchBendSupport, ProfileZone, ProfileZones,
+};
+pub use name::{
+    name_truncated, random_instance_id,
+};
+pub use note_id::NoteId;
+pub use note_key::{
+    NoteKey, NoteKeyEvent, is_panic_controller, must_arrive, note_key_event, note_off, sustain_up,
 };
 #[cfg(feature = "serde")]
 pub use mpe::{InvalidMpeLayout, InvalidProfileZone};
 pub use per_note_management::{PerNoteManager, PerNotePolicy};
 pub use sensitivity::PitchBendSensitivity;
 pub use smpte::{MtcRate, NoMtcRate};
+pub use software_revision::{SoftwareRevisionDisplay, SoftwareRevisionError, parse_software_revision};
 pub use song_position::song_position;
+pub use spans::{Join, spans};
+pub use sysex7_max_payload::SYSEX7_MAX_PAYLOAD;
+pub use sysex8_stream_ids::{Sysex8Packets, Sysex8Stream, Sysex8StreamIds};
 pub use tuning::{
     ChannelMask, InvalidKeyChanges, InvalidKeyTable, KeyChange, KeyChanges, KeyTable,
     MAX_KEY_CHANGES, OctaveOffsets, Timing, TuningFrequency, TuningMessage,
@@ -181,7 +206,7 @@ pub use tuning::{
 #[cfg(feature = "serde")]
 pub use universal::InvalidMtcTimeCode;
 pub use universal::{
-    Addressed, Addressee, BadChecksum, GeneralMidiMode, GeneratorAction, GeneratorSetUp,
+    Addressed, Addressee, BadChecksum, GeneralMidiMode, IDENTITY_REQUEST, UNIVERSAL_NON_REAL_TIME, UNIVERSAL_REAL_TIME, GeneratorAction, GeneratorSetUp,
     GeneratorTally, Heard, JamMode, JamReference, MMC_MAX_DATA, MMC_MAX_SEGMENTED,
     MMC_MAX_SEGMENTS, MMC_MAX_TRACK_BITMAP_BYTES, MMC_SEGMENT_BYTES, McpSuccess, McsSuccess,
     MmcArithmetic, MmcAudioTrack, MmcBytes, MmcBytesRefused, MmcChaseMode, MmcCodeStatus,

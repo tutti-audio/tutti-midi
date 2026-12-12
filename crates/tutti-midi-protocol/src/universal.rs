@@ -40,6 +40,20 @@
 //! all ([`Addressee`]). Master Volume and Balance keep the two apart, as M1
 //! p.57 requires (a message on its own id and one on the All Call id are distinct).
 
+/// The first payload byte of a Universal System Exclusive, Non-Real Time
+/// message: `0x7E` (M1 p.34), and of every MIDI-CI message (M2-101 §5.2.1).
+pub const UNIVERSAL_NON_REAL_TIME: u8 = 0x7E;
+
+/// The first payload byte of a Universal System Exclusive, Real Time message:
+/// `0x7F` (M1 p.34).
+pub const UNIVERSAL_REAL_TIME: u8 = 0x7F;
+
+/// The payload of an Identity Request to every device, between `F0` and `F7`
+/// (M1 p.40): Universal Non-Real Time, device id `7F` (every device should
+/// answer, whatever its own device id), General Information `06`, Identity
+/// Request `01`.
+pub const IDENTITY_REQUEST: [u8; 4] = [UNIVERSAL_NON_REAL_TIME, 0x7F, 0x06, 0x01];
+
 mod machine_control;
 mod read;
 mod write;
@@ -52,12 +66,11 @@ use tutti_music::{SmpteTimecode};
 pub use machine_control::*;
 pub use write::{UNIVERSAL_MAX_PAYLOAD, UniversalPayload};
 
-use tutti_ump::{Message, MidiGroup, Form, SysexStep, U4, U7, U14, Ump};
+use tutti_ump::{Form, Message, MidiGroup, Step, U4, U7, U14, Ump};
 
 use tutti_ump::stream::{DeviceIdentity};
 
 use tutti_ump::sysex::{Sysex7Packet, Sysex7Assembler, Sysex7Message};
-use tutti_midi_protocol::{UNIVERSAL_NON_REAL_TIME, UNIVERSAL_REAL_TIME};
 use tutti_units::{Losses, Unit};
 
 /// A device's own Universal System Exclusive id: `00` to `7E`. `7F` is the
@@ -73,7 +86,7 @@ pub struct SysexDeviceId(u8);
 
 impl SysexDeviceId {
     /// The id a device that has none set takes: `00`.
-    pub const DEFAULT: Self = Self::of(0);
+    pub const DEFAULT: Self = Self::new(0).unwrap();
 }
 
 /// Which of the eight pieces of an MTC cycle a Quarter Frame carries: `0` to
@@ -179,9 +192,9 @@ pub struct MtcTimeCode {
 #[derive(serde::Serialize, serde::Deserialize)]
 struct MtcTimeCodeRaw {
     rate: MtcRate,
-    hours: TimecodeHours,
-    minutes: TimecodeMinutes,
-    seconds: TimecodeSeconds,
+    hours: u8,
+    minutes: u8,
+    seconds: u8,
     frames: u8,
 }
 
@@ -229,9 +242,9 @@ impl MtcTimeCode {
     #[must_use]
     pub const fn new(
         rate: MtcRate,
-        hours: TimecodeHours,
-        minutes: TimecodeMinutes,
-        seconds: TimecodeSeconds,
+        hours: u8,
+        minutes: u8,
+        seconds: u8,
         frames: u8,
     ) -> Option<Self> {
         match SmpteTimecode::new(hours, minutes, seconds, frames, rate.frame_rate()) {
@@ -275,7 +288,7 @@ impl MtcTimeCode {
     /// Frame nibbles are its halves.
     #[must_use]
     pub const fn hours_byte(self) -> u8 {
-        self.rate.hours_byte(self.timecode.hours().get())
+        self.rate.hours_byte(self.timecode.hours())
     }
 
     /// The position the four bytes `hr mn sc fr` state, with `hr` as
@@ -284,14 +297,7 @@ impl MtcTimeCode {
     #[must_use]
     pub(crate) const fn from_hours_byte(hr: u8, mn: u8, sc: u8, fr: u8) -> Option<Self> {
         let (rate, hours) = MtcRate::from_hours_byte(hr);
-        let (Some(hours), Some(minutes), Some(seconds)) = (
-            TimecodeHours::new(hours),
-            TimecodeMinutes::new(mn),
-            TimecodeSeconds::new(sc),
-        ) else {
-            return None;
-        };
-        Self::new(rate, hours, minutes, seconds, fr)
+        Self::new(rate, hours, mn, sc, fr)
     }
 
     /// The eight Quarter Frame nibbles that state this position (M1 p.53,
@@ -300,8 +306,8 @@ impl MtcTimeCode {
     #[must_use]
     pub const fn nibbles(self) -> [u8; 8] {
         let (m, s, f) = (
-            self.timecode.minutes().get(),
-            self.timecode.seconds().get(),
+            self.timecode.minutes(),
+            self.timecode.seconds(),
             self.timecode.frames(),
         );
         let hr = self.hours_byte();
@@ -355,9 +361,9 @@ impl MtcFullMessage {
     #[must_use]
     pub const fn new(
         rate: MtcRate,
-        hours: TimecodeHours,
-        minutes: TimecodeMinutes,
-        seconds: TimecodeSeconds,
+        hours: u8,
+        minutes: u8,
+        seconds: u8,
         frames: u8,
     ) -> Option<Self> {
         match MtcTimeCode::new(rate, hours, minutes, seconds, frames) {
@@ -380,19 +386,19 @@ impl MtcFullMessage {
 
     /// Hours, 0..=23.
     #[must_use]
-    pub const fn hours(self) -> TimecodeHours {
+    pub const fn hours(self) -> u8 {
         self.0.timecode().hours()
     }
 
     /// Minutes, 0..=59.
     #[must_use]
-    pub const fn minutes(self) -> TimecodeMinutes {
+    pub const fn minutes(self) -> u8 {
         self.0.timecode().minutes()
     }
 
     /// Seconds, 0..=59.
     #[must_use]
-    pub const fn seconds(self) -> TimecodeSeconds {
+    pub const fn seconds(self) -> u8 {
         self.0.timecode().seconds()
     }
 
@@ -404,14 +410,18 @@ impl MtcFullMessage {
 
     /// The two SysEx7 packets of [`payload`](Self::payload) on `group`: a
     /// Start of six bytes and an End of two.
+    ///
+    /// # Panics
+    ///
+    /// Never: each byte is masked to seven bits and a packet holds six.
     #[must_use]
     pub fn packets(self, group: MidiGroup) -> [Ump; 2] {
-        let [a, b, c, d, e, f, g, h] = self.payload().map(U7::masked);
+        let [a, b, c, d, e, f, g, h] = self.payload().map(|byte| byte & 0x7F);
         [
-            Sysex7Packet::from_bytes(Form::Start, [a, b, c, d, e, f]),
-            Sysex7Packet::from_bytes(Form::End, [g, h]),
+            Sysex7Packet::new(Form::Start, &[a, b, c, d, e, f]),
+            Sysex7Packet::new(Form::End, &[g, h]),
         ]
-        .map(|packet| Ump::from(Message::Sysex7(group, packet)))
+        .map(|packet| Ump::from(Message::Sysex7(group, packet.expect("seven-bit bytes, at most six"))))
     }
 
     /// The bytes between `F0` and `F7`: `7F 7F 01 01 hr mn sc fr` (M1 p.53),
@@ -425,8 +435,8 @@ impl MtcFullMessage {
             0x01,
             0x01,
             self.0.hours_byte(),
-            self.minutes().get(),
-            self.seconds().get(),
+            self.minutes(),
+            self.seconds(),
             self.frames(),
         ]
     }
@@ -659,12 +669,16 @@ pub struct UniversalReader {
 
 impl UniversalReader {
     /// A reader of `group`'s System Exclusive for the device `device`.
+    ///
+    /// # Panics
+    ///
+    /// Never: one lane is within the assembler's limit.
     #[must_use]
     pub fn new(group: MidiGroup, device: SysexDeviceId) -> Self {
         Self {
             group,
             device,
-            assembler: Sysex7Assembler::boxed(MAX_MESSAGE, 1, 1),
+            assembler: Sysex7Assembler::boxed(MAX_MESSAGE, 1, 1).expect("one lane"),
             corrupt: 0,
         }
     }
@@ -718,7 +732,7 @@ impl UniversalReader {
     /// device that failed its checksum ([`UniversalRead::BadChecksum`]).
     #[must_use]
     pub fn losses(&self) -> Losses {
-        Losses::lost(self.assembler.dropped() + self.corrupt)
+        self.assembler.dropped() + Losses::lost(self.corrupt)
     }
 
     /// Forgets an open message.

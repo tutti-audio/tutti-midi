@@ -18,9 +18,14 @@
 //! These are values: the state that drives a zone from incoming MIDI (which
 //! member channel holds which note) belongs to the receiver.
 
+mod channels;
 mod expression;
 mod profile;
+mod span;
 mod zone;
+
+pub use channels::MpeChannels;
+pub use span::{MpeOverlap, MpeZoneSet, MpeZoneSpan};
 
 pub use expression::MpeExpression;
 pub use profile::{ChannelResponse, ControllerSupport, MpeFeatures, PitchBendSupport};

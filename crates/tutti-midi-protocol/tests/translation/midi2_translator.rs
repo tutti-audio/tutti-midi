@@ -9,12 +9,15 @@
 
 use tutti_midi_protocol::Midi2Translator;
 use tutti_ump::ControlValue;
-use tutti_ump::{Address, Attribute, Bank, ControllerNumber, Message, MidiChannel, MidiGroup, NoteNumber, NoteVelocity, U7, Ump, Voice1, Voice2};
+use tutti_ump::{Address, Attribute, Bank, ControllerNumber, Message, MidiChannel, MidiGroup, NoteNumber, NoteVelocity, Nrpn, Rpn, U7, Ump, Voice1, Voice2};
 
-const A: Address = Address::from(MidiChannel::MIN);
+const A: Address = Address {
+    group: MidiGroup::MIN,
+    channel: MidiChannel::MIN,
+};
 
 fn cc_on(address: Address, controller: ControllerNumber, value: u8) -> Ump {
-    Message::midi1(address, Voice1::control_change(controller, U7::of(value))).into()
+    Message::midi1(address, Voice1::control_change(controller, U7::new(value).unwrap())).into()
 }
 
 fn cc(controller: ControllerNumber, value: u8) -> Ump {
@@ -39,8 +42,7 @@ fn registered(bank: u8, index: u8, value: u32) -> Message {
     Message::Midi2(
         A,
         Voice2::Registered {
-            bank: U7::of(bank),
-            index: U7::of(index),
+            controller: Rpn::new(U7::new(bank).unwrap(), U7::new(index).unwrap()),
             value: ControlValue::new(value),
         },
     )
@@ -50,8 +52,7 @@ fn assignable(bank: u8, index: u8, value: u32) -> Message {
     Message::Midi2(
         A,
         Voice2::Assignable {
-            bank: U7::of(bank),
-            index: U7::of(index),
+            controller: Nrpn::new(U7::new(bank).unwrap(), U7::new(index).unwrap()),
             value: ControlValue::new(value),
         },
     )
@@ -361,7 +362,7 @@ fn other_controllers_are_scaled_min_center_max() {
 #[test]
 fn the_group_and_channel_are_kept() {
     let mut t = Midi2Translator::new();
-    let a = Address { group: MidiGroup::of(5), channel: MidiChannel::of(3) };
+    let a = Address { group: MidiGroup::new(5).unwrap(), channel: MidiChannel::new(3).unwrap() };
     let mut out = Vec::new();
     for ump in [
         cc_on(a, ControllerNumber::RPN_MSB, 0),
@@ -376,8 +377,7 @@ fn the_group_and_channel_are_kept() {
         vec![Message::Midi2(
             a,
             Voice2::Registered {
-                bank: U7::of(0),
-                index: U7::of(0),
+                controller: Rpn::new(U7::new(0).unwrap(), U7::new(0).unwrap()),
                 value: ControlValue::new(zx(2, 0)),
             }
         )]
@@ -389,8 +389,8 @@ fn the_group_and_channel_are_kept() {
 fn groups_keep_their_own_runs() {
     let mut t = Midi2Translator::new();
     let (g0, g1) = (
-        Address { group: MidiGroup::of(0), channel: MidiChannel::of(0) },
-        Address { group: MidiGroup::of(1), channel: MidiChannel::of(0) },
+        Address { group: MidiGroup::new(0).unwrap(), channel: MidiChannel::new(0).unwrap() },
+        Address { group: MidiGroup::new(1).unwrap(), channel: MidiChannel::new(0).unwrap() },
     );
     let mut out = Vec::new();
     // Interleaved runs on the same channel of two groups.
@@ -412,16 +412,14 @@ fn groups_keep_their_own_runs() {
             Message::Midi2(
                 g0,
                 Voice2::Registered {
-                    bank: U7::of(0),
-                    index: U7::of(0),
+                    controller: Rpn::new(U7::new(0).unwrap(), U7::new(0).unwrap()),
                     value: ControlValue::new(zx(4, 0)),
                 }
             ),
             Message::Midi2(
                 g1,
                 Voice2::Assignable {
-                    bank: U7::of(1),
-                    index: U7::of(2),
+                    controller: Nrpn::new(U7::new(1).unwrap(), U7::new(2).unwrap()),
                     value: ControlValue::new(0),
                 }
             ),
@@ -440,15 +438,15 @@ fn groups_keep_their_own_runs() {
 #[test]
 fn the_valid_bank_select_rides_on_every_program_change_until_changed() {
     let mut t = Midi2Translator::new();
-    let pc = |p: u8| -> Ump { Message::Midi1(A, Voice1::ProgramChange(U7::of(p))).into() };
+    let pc = |p: u8| -> Ump { Message::Midi1(A, Voice1::ProgramChange(U7::new(p).unwrap())).into() };
     let program = |p: u8, bank: Option<(u8, u8)>| {
         Message::Midi2(
             A,
             Voice2::ProgramChange {
-                program: U7::of(p),
+                program: U7::new(p).unwrap(),
                 bank: bank.map(|(msb, lsb)| Bank {
-                    msb: U7::of(msb),
-                    lsb: U7::of(lsb),
+                    msb: U7::new(msb).unwrap(),
+                    lsb: U7::new(lsb).unwrap(),
                 }),
             },
         )
@@ -486,10 +484,10 @@ fn program_change(address: Address, p: u8, bank: Option<(u8, u8)>) -> Message {
     Message::Midi2(
         address,
         Voice2::ProgramChange {
-            program: U7::of(p),
+            program: U7::new(p).unwrap(),
             bank: bank.map(|(msb, lsb)| Bank {
-                msb: U7::of(msb),
-                lsb: U7::of(lsb),
+                msb: U7::new(msb).unwrap(),
+                lsb: U7::new(lsb).unwrap(),
             }),
         },
     )
@@ -502,7 +500,7 @@ fn program_change(address: Address, p: u8, bank: Option<(u8, u8)>) -> Message {
 #[test]
 fn an_unrelated_control_change_leaves_the_bank_valid() {
     let mut t = Midi2Translator::new();
-    let pc = |p: u8| -> Ump { Message::Midi1(A, Voice1::ProgramChange(U7::of(p))).into() };
+    let pc = |p: u8| -> Ump { Message::Midi1(A, Voice1::ProgramChange(U7::new(p).unwrap())).into() };
     let out = run(
         &mut t,
         &[
@@ -510,7 +508,7 @@ fn an_unrelated_control_change_leaves_the_bank_valid() {
             cc(ControllerNumber::BANK_SELECT_LSB, 2),
             pc(5),
             cc(ControllerNumber::RESET_ALL, 0),
-            cc(ControllerNumber::of(7), 100),
+            cc(ControllerNumber::new(7).unwrap(), 100),
             pc(6),
         ],
     );
@@ -525,10 +523,10 @@ fn an_unrelated_control_change_leaves_the_bank_valid() {
 #[test]
 fn the_valid_bank_is_per_channel_and_group() {
     let mut t = Midi2Translator::new();
-    let other_channel = Address { group: MidiGroup::MIN, channel: MidiChannel::of(1) };
-    let other_group = Address { group: MidiGroup::of(1), channel: MidiChannel::MIN };
+    let other_channel = Address { group: MidiGroup::MIN, channel: MidiChannel::new(1).unwrap() };
+    let other_group = Address { group: MidiGroup::new(1).unwrap(), channel: MidiChannel::MIN };
     let pc = |address: Address, p: u8| -> Ump {
-        Message::Midi1(address, Voice1::ProgramChange(U7::of(p))).into()
+        Message::Midi1(address, Voice1::ProgramChange(U7::new(p).unwrap())).into()
     };
     let out = run(
         &mut t,
@@ -549,12 +547,12 @@ fn the_valid_bank_is_per_channel_and_group() {
 #[test]
 fn stateless_messages_are_translated() {
     let mut t = Midi2Translator::new();
-    let note = NoteNumber::of(60);
+    let note = NoteNumber::new(60).unwrap();
     let on0: Ump = Message::Midi1(
         A,
         Voice1::NoteOn {
             note,
-            velocity: U7::of(0),
+            velocity: U7::new(0).unwrap(),
         },
     )
     .into();
@@ -572,11 +570,11 @@ fn stateless_messages_are_translated() {
     );
     // Data Increment stays a Control Change, upscaled (M2-115: 127 to max).
     assert_eq!(
-        run(&mut t, &[cc(ControllerNumber::of(96), 127)]),
+        run(&mut t, &[cc(ControllerNumber::new(96).unwrap(), 127)]),
         vec![vec![Message::Midi2(
             A,
             Voice2::ControlChange {
-                controller: ControllerNumber::of(96),
+                controller: ControllerNumber::new(96).unwrap(),
                 value: ControlValue::new(0xFFFF_FFFF),
             }
         )]]
@@ -586,10 +584,10 @@ fn stateless_messages_are_translated() {
 #[test]
 fn midi_2_packets_pass_through_unchanged() {
     let mut t = Midi2Translator::new();
-    let note = NoteNumber::of(60);
+    let note = NoteNumber::new(60).unwrap();
     // M2-104 7.4.2: a MIDI 2.0 Note On at velocity 0 is a Note On.
     let on0: Ump = Message::Midi2(
-        Address { group: MidiGroup::of(2), channel: MidiChannel::of(4) },
+        Address { group: MidiGroup::new(2).unwrap(), channel: MidiChannel::new(4).unwrap() },
         Voice2::NoteOn {
             note,
             velocity: NoteVelocity::MIN,
@@ -616,7 +614,7 @@ fn a_midi_2_control_change_the_protocol_ignores_is_dropped() {
     let native = |controller: u8| -> Ump {
         Message::midi2(
             A,
-            Voice2::control_change(ControllerNumber::of(controller), ControlValue::new(0x1234_5678)),
+            Voice2::control_change(ControllerNumber::new(controller).unwrap(), ControlValue::new(0x1234_5678)),
         )
         .into()
     };
@@ -638,7 +636,7 @@ fn a_midi_2_control_change_the_protocol_ignores_is_dropped() {
         .map(|(controller, value)| {
             let ump: Ump = Message::midi2(
                 A,
-                Voice2::control_change(ControllerNumber::of(controller), ControlValue::new(value << 25)),
+                Voice2::control_change(ControllerNumber::new(controller).unwrap(), ControlValue::new(value << 25)),
             )
             .into();
             t.translate(ump)
@@ -717,8 +715,8 @@ fn a_velocity_prefix_is_the_low_seven_bits_of_the_next_note_on() {
         Message::Midi1(
             A,
             Voice1::NoteOn {
-                note: NoteNumber::of(60),
-                velocity: U7::of(v),
+                note: NoteNumber::new(60).unwrap(),
+                velocity: U7::new(v).unwrap(),
             },
         )
         .into()
@@ -727,7 +725,7 @@ fn a_velocity_prefix_is_the_low_seven_bits_of_the_next_note_on() {
         Message::Midi2(
             A,
             Voice2::NoteOn {
-                note: NoteNumber::of(60),
+                note: NoteNumber::new(60).unwrap(),
                 velocity: NoteVelocity::new(velocity),
                 attribute: Attribute::None,
             },
@@ -763,10 +761,10 @@ fn a_velocity_prefix_is_the_low_seven_bits_of_the_next_note_on() {
 fn a_velocity_prefix_waits_across_other_messages_on_its_channel_only() {
     let on = |channel: u8, v: u8| -> Ump {
         Message::Midi1(
-            Address { group: MidiGroup::MIN, channel: MidiChannel::of(channel) },
+            Address { group: MidiGroup::MIN, channel: MidiChannel::new(channel).unwrap() },
             Voice1::NoteOn {
-                note: NoteNumber::of(60),
-                velocity: U7::of(v),
+                note: NoteNumber::new(60).unwrap(),
+                velocity: U7::new(v).unwrap(),
             },
         )
         .into()
@@ -776,12 +774,12 @@ fn a_velocity_prefix_waits_across_other_messages_on_its_channel_only() {
         &mut t,
         &[
             cc_on(
-                Address { group: MidiGroup::of(0), channel: MidiChannel::of(0) },
+                Address { group: MidiGroup::new(0).unwrap(), channel: MidiChannel::new(0).unwrap() },
                 ControllerNumber::VELOCITY_PREFIX,
                 0x40,
             ),
             cc_on(
-                Address { group: MidiGroup::of(0), channel: MidiChannel::of(0) },
+                Address { group: MidiGroup::new(0).unwrap(), channel: MidiChannel::new(0).unwrap() },
                 ControllerNumber::MOD_WHEEL,
                 5,
             ),
@@ -810,8 +808,8 @@ fn a_velocity_prefix_has_no_effect_on_a_note_on_at_zero() {
         Message::Midi1(
             A,
             Voice1::NoteOn {
-                note: NoteNumber::of(60),
-                velocity: U7::of(v),
+                note: NoteNumber::new(60).unwrap(),
+                velocity: U7::new(v).unwrap(),
             },
         )
         .into()
@@ -826,7 +824,7 @@ fn a_velocity_prefix_has_no_effect_on_a_note_on_at_zero() {
         vec![Message::Midi2(
             A,
             Voice2::NoteOff {
-                note: NoteNumber::of(60),
+                note: NoteNumber::new(60).unwrap(),
                 velocity: NoteVelocity::new(0x8000),
                 attribute: Attribute::None,
             }
@@ -837,7 +835,7 @@ fn a_velocity_prefix_has_no_effect_on_a_note_on_at_zero() {
         vec![Message::Midi2(
             A,
             Voice2::NoteOn {
-                note: NoteNumber::of(60),
+                note: NoteNumber::new(60).unwrap(),
                 velocity: NoteVelocity::new(0x8000),
                 attribute: Attribute::None,
             }
@@ -866,7 +864,7 @@ fn flush_sends_a_lone_cc_6_once() {
     assert_eq!(
         sent,
         [(
-            Address { group: MidiGroup::of(0), channel: MidiChannel::of(0) },
+            Address { group: MidiGroup::new(0).unwrap(), channel: MidiChannel::new(0).unwrap() },
             registered(0, 0, zx(12, 0))
         )]
     );
@@ -880,7 +878,7 @@ fn flush_sends_a_lone_cc_6_once() {
 #[test]
 fn flush_sends_a_lone_cc_38_on_its_own_channel() {
     let mut t = Midi2Translator::new();
-    let a = Address { group: MidiGroup::of(3), channel: MidiChannel::of(5) };
+    let a = Address { group: MidiGroup::new(3).unwrap(), channel: MidiChannel::new(5).unwrap() };
     for ump in [
         cc_on(a, ControllerNumber::NRPN_MSB, 1),
         cc_on(a, ControllerNumber::NRPN_LSB, 2),
@@ -890,11 +888,11 @@ fn flush_sends_a_lone_cc_38_on_its_own_channel() {
     }
     let mut sent = Vec::new();
     t.flush(|address, ump| sent.push((address, ump.decode().unwrap())));
-    let Message::Midi2(_, Voice2::Assignable { bank, index, .. }) = sent[0].1 else {
+    let Message::Midi2(_, Voice2::Assignable { controller, .. }) = sent[0].1 else {
         panic!("an Assignable Controller, got {:?}", sent[0].1);
     };
     assert_eq!(
-        (sent.len(), sent[0].0, bank.get(), index.get()),
+        (sent.len(), sent[0].0, controller.bank().get(), controller.index().get()),
         (1, a, 1, 2)
     );
 }
@@ -911,8 +909,8 @@ fn increment_and_decrement_stay_control_changes() {
         &[
             cc(ControllerNumber::RPN_MSB, 0),
             cc(ControllerNumber::RPN_LSB, 0),
-            cc(ControllerNumber::of(96), 1),
-            cc(ControllerNumber::of(97), 1),
+            cc(ControllerNumber::new(96).unwrap(), 1),
+            cc(ControllerNumber::new(97).unwrap(), 1),
         ],
     );
     for sent in &out[2..] {
@@ -932,14 +930,14 @@ fn increment_and_decrement_stay_control_changes() {
 fn reset_group_forgets_that_groups_selection_alone() {
     let mut t = Midi2Translator::new();
     let (g1, g2) = (
-        Address { group: MidiGroup::of(0), channel: MidiChannel::of(0) },
-        Address { group: MidiGroup::of(1), channel: MidiChannel::of(0) },
+        Address { group: MidiGroup::new(0).unwrap(), channel: MidiChannel::new(0).unwrap() },
+        Address { group: MidiGroup::new(1).unwrap(), channel: MidiChannel::new(0).unwrap() },
     );
     for a in [g1, g2] {
         t.translate(cc_on(a, ControllerNumber::RPN_MSB, 0));
         t.translate(cc_on(a, ControllerNumber::RPN_LSB, 0));
     }
-    t.reset_group(MidiGroup::of(1));
+    t.reset_group(MidiGroup::new(1).unwrap());
     let entry = |t: &mut Midi2Translator, a: Address| {
         t.translate(cc_on(a, ControllerNumber::DATA_ENTRY, 12));
         t.translate(cc_on(a, ControllerNumber::DATA_ENTRY_LSB, 0))
@@ -967,7 +965,7 @@ fn a_14_bit_controller_pair_stays_two_control_changes() {
         Message::Midi2(
             A,
             Voice2::ControlChange {
-                controller: ControllerNumber::of(number),
+                controller: ControllerNumber::new(number).unwrap(),
                 value: ControlValue::new(value),
             },
         )
@@ -975,10 +973,10 @@ fn a_14_bit_controller_pair_stays_two_control_changes() {
     let out = run(
         &mut t,
         &[
-            cc(ControllerNumber::of(1), 64),
-            cc(ControllerNumber::of(33), 127),
-            cc(ControllerNumber::of(31), 0),
-            cc(ControllerNumber::of(63), 64),
+            cc(ControllerNumber::new(1).unwrap(), 64),
+            cc(ControllerNumber::new(33).unwrap(), 127),
+            cc(ControllerNumber::new(31).unwrap(), 0),
+            cc(ControllerNumber::new(63).unwrap(), 64),
         ],
     );
     assert_eq!(
@@ -1000,29 +998,29 @@ fn a_14_bit_controller_pair_stays_two_control_changes() {
 #[test]
 fn translated_channel_voice_messages_are_all_midi_2() {
     let mut t = Midi2Translator::new();
-    let note = NoteNumber::of(60);
+    let note = NoteNumber::new(60).unwrap();
     let voice = |v: Voice1| -> Ump { Message::Midi1(A, v).into() };
     let input = [
         voice(Voice1::NoteOn {
             note,
-            velocity: U7::of(90),
+            velocity: U7::new(90).unwrap(),
         }),
         voice(Voice1::NoteOn {
             note,
-            velocity: U7::of(0),
+            velocity: U7::new(0).unwrap(),
         }),
         voice(Voice1::NoteOff {
             note,
-            velocity: U7::of(5),
+            velocity: U7::new(5).unwrap(),
         }),
         voice(Voice1::PolyPressure {
             note,
-            pressure: U7::of(7),
+            pressure: U7::new(7).unwrap(),
         }),
-        cc(ControllerNumber::of(7), 100),
-        voice(Voice1::ProgramChange(U7::of(3))),
-        voice(Voice1::ChannelPressure(U7::of(9))),
-        voice(Voice1::PitchBend(tutti_ump::U14::of(0x2000))),
+        cc(ControllerNumber::new(7).unwrap(), 100),
+        voice(Voice1::ProgramChange(U7::new(3).unwrap())),
+        voice(Voice1::ChannelPressure(U7::new(9).unwrap())),
+        voice(Voice1::PitchBend(tutti_ump::U14::new(0x2000).unwrap())),
     ];
     for out in run(&mut t, &input) {
         assert_eq!(out.len(), 1, "{out:?}");
@@ -1039,7 +1037,7 @@ fn translated_channel_voice_messages_are_all_midi_2() {
 fn near_extreme_midi_1_values_translate_off_the_extremes() {
     let mut t = Midi2Translator::new();
     for (velocity, wide) in [(1, 0x0200), (126, 0xFDF7), (127, 0xFFFF)] {
-        let on = Message::midi1(A, Voice1::note_on(NoteNumber::of(60), U7::of(velocity)));
+        let on = Message::midi1(A, Voice1::note_on(NoteNumber::new(60).unwrap(), U7::new(velocity).unwrap()));
         let out = t.translate(on).and_then(|u| u.decode().ok());
         assert!(
             matches!(out, Some(Message::Midi2(_, Voice2::NoteOn { velocity, .. })) if velocity.get() == wide),

@@ -39,7 +39,7 @@ use winnow::token::{any, literal};
 use tutti_ump::{ManufacturerId, NoteNumber, U7, U14};
 
 use tutti_ump::stream::{DeviceIdentity, SoftwareRevision};
-use tutti_midi_protocol::{UNIVERSAL_NON_REAL_TIME, UNIVERSAL_REAL_TIME};
+use super::{UNIVERSAL_NON_REAL_TIME, UNIVERSAL_REAL_TIME};
 
 use super::{
     Addressed, BadChecksum, GeneralMidiMode, MtcFullMessage, Recipient, Universal, UniversalRead,
@@ -73,7 +73,7 @@ fn device(input: &mut &[u8]) -> Res<Recipient> {
 fn manufacturer(input: &mut &[u8]) -> Res<ManufacturerId> {
     alt((
         preceded(literal(0x00_u8), (u7, u7))
-            .verify_map(|(a, b)| ManufacturerId::try_from([U7::of(0), a, b]).ok()),
+            .verify_map(|(a, b)| ManufacturerId::try_from([U7::new(0).unwrap(), a, b]).ok()),
         u7.verify_map(|m| ManufacturerId::new(u16::from(m.get()))),
     ))
     .parse_next(input)

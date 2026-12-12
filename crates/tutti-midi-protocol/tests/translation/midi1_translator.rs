@@ -2,11 +2,14 @@
 //! here from the spec, never read from the code under test.
 
 use tutti_midi_protocol::{Midi1Translator, Midi2Translator};
-use tutti_ump::{Address, Bank, ControllerNumber, Message, MidiChannel, MidiGroup, NoteNumber, NoteVelocity, U7, Ump, Voice1, Voice2};
+use tutti_ump::{Address, Bank, ControllerNumber, Message, MidiChannel, MidiGroup, NoteNumber, NoteVelocity, Nrpn, Rpn, U7, Ump, Voice1, Voice2};
 use tutti_ump::midi1::{ExtremeValues, Midi1Bytes};
 use tutti_ump::{BendValue, ControlValue};
 
-const A: Address = Address::from(MidiChannel::MIN);
+const A: Address = Address {
+    group: MidiGroup::MIN,
+    channel: MidiChannel::MIN,
+};
 
 fn feed(n: &Midi1Translator, message: Message) -> Vec<Vec<u8>> {
     let mut out = Vec::new();
@@ -18,8 +21,7 @@ fn rpn(address: Address, bank: u8, index: u8, value: u32) -> Message {
     Message::Midi2(
         address,
         Voice2::Registered {
-            bank: U7::of(bank),
-            index: U7::of(index),
+            controller: Rpn::new(U7::new(bank).unwrap(), U7::new(index).unwrap()),
             value: ControlValue::new(value),
         },
     )
@@ -29,8 +31,7 @@ fn nrpn(address: Address, bank: u8, index: u8, value: u32) -> Message {
     Message::Midi2(
         address,
         Voice2::Assignable {
-            bank: U7::of(bank),
-            index: U7::of(index),
+            controller: Nrpn::new(U7::new(bank).unwrap(), U7::new(index).unwrap()),
             value: ControlValue::new(value),
         },
     )
@@ -62,7 +63,7 @@ fn an_assignable_controller_selects_with_nrpn_controllers() {
     let out = feed(
         &n,
         nrpn(
-            Address { group: MidiGroup::of(0), channel: MidiChannel::of(3) },
+            Address { group: MidiGroup::new(0).unwrap(), channel: MidiChannel::new(3).unwrap() },
             5,
             9,
             0x8000_0000,
@@ -109,7 +110,7 @@ fn every_controller_is_the_full_sequence_of_four() {
     assert_eq!(
         feed(
             &n,
-            rpn(Address { group: MidiGroup::of(0), channel: MidiChannel::of(1) }, 0, 1, 0)
+            rpn(Address { group: MidiGroup::new(0).unwrap(), channel: MidiChannel::new(1).unwrap() }, 0, 1, 0)
         )
         .len(),
         4,
@@ -118,7 +119,7 @@ fn every_controller_is_the_full_sequence_of_four() {
     assert_eq!(
         feed(
             &n,
-            rpn(Address { group: MidiGroup::of(1), channel: MidiChannel::of(0) }, 0, 1, 0)
+            rpn(Address { group: MidiGroup::new(1).unwrap(), channel: MidiChannel::new(0).unwrap() }, 0, 1, 0)
         )
         .len(),
         4,
@@ -147,7 +148,7 @@ fn a_passing_select_or_reset_leaves_the_sequence_whole() {
                 A,
                 Voice1::ControlChange {
                     controller: moved,
-                    value: U7::of(9),
+                    value: U7::new(9).unwrap(),
                 },
             ),
         );
@@ -209,10 +210,10 @@ fn a_program_change_with_a_bank_is_always_three_messages() {
         Message::Midi2(
             A,
             Voice2::ProgramChange {
-                program: U7::of(program),
+                program: U7::new(program).unwrap(),
                 bank: bank.map(|(msb, lsb)| Bank {
-                    msb: U7::of(msb),
-                    lsb: U7::of(lsb),
+                    msb: U7::new(msb).unwrap(),
+                    lsb: U7::new(lsb).unwrap(),
                 }),
             },
         )
@@ -242,7 +243,7 @@ fn a_quiet_note_on_is_velocity_1() {
     let on = Message::Midi2(
         A,
         Voice2::NoteOn {
-            note: NoteNumber::of(60),
+            note: NoteNumber::new(60).unwrap(),
             velocity: NoteVelocity::new(0x0100),
             attribute: tutti_ump::Attribute::None,
         },
@@ -257,8 +258,7 @@ fn relative_controllers_send_nothing() {
     let m = Message::Midi2(
         A,
         Voice2::RelativeRegistered {
-            bank: U7::of(0),
-            index: U7::of(0),
+            controller: Rpn::new(U7::new(0).unwrap(), U7::new(0).unwrap()),
             delta: 5,
         },
     );
@@ -273,10 +273,10 @@ fn relative_controllers_send_nothing() {
 fn the_round_trip_returns_the_controller_sequence() {
     let cc = |n: u8, c: ControllerNumber, v: u8| -> Ump {
         Message::Midi1(
-            Address { group: MidiGroup::of(0), channel: MidiChannel::of(n) },
+            Address { group: MidiGroup::new(0).unwrap(), channel: MidiChannel::new(n).unwrap() },
             Voice1::ControlChange {
                 controller: c,
-                value: U7::of(v),
+                value: U7::new(v).unwrap(),
             },
         )
         .into()
@@ -325,7 +325,7 @@ fn cc_value(value: u32) -> Message {
     Message::Midi2(
         A,
         Voice2::ControlChange {
-            controller: ControllerNumber::of(7),
+            controller: ControllerNumber::new(7).unwrap(),
             value: ControlValue::new(value),
         },
     )
@@ -333,7 +333,7 @@ fn cc_value(value: u32) -> Message {
 
 fn note(on: bool, velocity: u16) -> Message {
     let (note, velocity, attribute) = (
-        NoteNumber::of(60),
+        NoteNumber::new(60).unwrap(),
         NoteVelocity::new(velocity),
         tutti_ump::Attribute::None,
     );

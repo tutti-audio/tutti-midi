@@ -1,9 +1,9 @@
 [package]
-name = "tutti-derive"
+name = "tutti-midi-derive"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Derive macros for tutti's runtime types"
+description = "Derive macros for the MIDI crates: wire-byte and text enums, checked text and payload conversions"
 license.workspace = true
 repository.workspace = true
 
@@ -14,8 +14,7 @@ workspace = true
 proc-macro = true
 
 [dependencies]
-# Reads the enum or struct and writes the impls; `full` is for the `#[ranged(valid = ..)]`
-# predicate, a closure whose body is any expression (an `if`).
-syn = { version = "2.0.119", default-features = false, features = ["derive", "full", "parsing", "printing", "proc-macro", "clone-impls"] }
+# Reads the enum or struct and writes the impls.
+syn = { version = "2.0.119", default-features = false, features = ["derive", "parsing", "printing", "proc-macro", "clone-impls"] }
 quote = "1"
 proc-macro2 = "1"

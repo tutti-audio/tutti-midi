@@ -39,7 +39,7 @@ impl MpeExpression {
             Self::Pressure => 0x20,
             Self::ThirdDimension => 0x21,
         };
-        Rpn::new(U7::of(0x20), U7::of(index))
+        Rpn::new(U7::new(0x20).unwrap(), U7::new(index).unwrap())
     }
 
     /// The control a Registered Controller carries bipolar, if it is one.
@@ -85,7 +85,10 @@ impl MpeExpression {
             // Control Change 74 is centred at `0x8000_0000` already.
             Self::ThirdDimension => value.get(),
         };
-        Voice2::registered(self.bipolar_rpn(), ControlValue::new(data))
+        Voice2::Registered {
+            controller: self.bipolar_rpn(),
+            value: ControlValue::new(data),
+        }
     }
 
     /// The control and its Control Change form value that `voice` carries, in
@@ -99,8 +102,8 @@ impl MpeExpression {
                 controller: ControllerNumber::BRIGHTNESS,
                 value,
             } => Some((Self::ThirdDimension, value)),
-            Voice2::Registered { bank, index, value } => {
-                let control = Self::of_rpn(Rpn::new(bank, index))?;
+            Voice2::Registered { controller, value } => {
+                let control = Self::of_rpn(controller)?;
                 let data = value.get();
                 let value = match control {
                     Self::Pressure => {

@@ -1,7 +1,6 @@
 //! The MIDI 2.0 to MIDI 1.0 translation of M2-104 Appendix D.2: the
 //! [`Midi1Translator`] an output edge runs.
 
-use crate::midi1;
 use tutti_ump::{ControllerNumber, Message, U7, U14, Ump, Voice1, Voice2};
 use tutti_ump::midi1::{ExtremeValues, Midi1Bytes};
 
@@ -28,7 +27,7 @@ use tutti_ump::midi1::{ExtremeValues, Midi1Bytes};
 /// - **A Program Change with a bank** is CC 0, CC 32, then the Program Change
 ///   (D.2.4): three messages every time the Bank Valid bit is 1, and the
 ///   Program Change alone when it is 0.
-/// - **Every other message** is [`midi1()`](fn@midi1)'s: a Note On whose velocity translates
+/// - **Every other message** is [`Message::to_midi1_bytes`]'s: a Note On whose velocity translates
 ///   to 0 is 1 (D.2.1), pressure and Control Change shift, and the messages
 ///   with no MIDI 1.0 form (D.2.8: relative and per-note controllers) send
 ///   nothing.
@@ -44,13 +43,12 @@ use tutti_ump::midi1::{ExtremeValues, Midi1Bytes};
 ///
 /// ```
 /// use tutti_midi_protocol::Midi1Translator;
-/// use tutti_ump::{Address, ControlValue, Message, MidiChannel, MidiGroup, U7, Voice2};
+/// use tutti_ump::{Address, ControlValue, Message, MidiChannel, MidiGroup, Rpn, U7, Voice2};
 ///
 /// let address = Address { group: MidiGroup::MIN, channel: MidiChannel::MIN };
 /// // Pitch bend sensitivity (RPN 0/0), 12 semitones, zero-extended.
 /// let bend_range = Message::Midi2(address, Voice2::Registered {
-///     bank: U7::of(0),
-///     index: U7::of(0),
+///     controller: Rpn::new(U7::new(0).unwrap(), U7::new(0).unwrap()),
 ///     value: ControlValue::new(12 << 25),
 /// });
 /// let mut translator = Midi1Translator::new();
@@ -107,7 +105,9 @@ impl Midi1Translator {
             return;
         };
         let Message::Midi2(address, voice) = message else {
-            midi1(message).for_each(&mut out);
+            if let Ok(bytes) = message.to_midi1_bytes() {
+                bytes.for_each(&mut out);
+            }
             return;
         };
         let extremes = self.extremes;
@@ -120,19 +120,19 @@ impl Midi1Translator {
             out(Voice1::ControlChange { controller, value }.bytes(address.channel));
         };
         match voice {
-            Voice2::Registered { bank, index, value } => {
-                let data = extremes.registered(index, value);
+            Voice2::Registered { controller, value } => {
+                let data = extremes.registered(controller.index(), value);
                 run(
-                    (ControllerNumber::RPN_MSB, bank),
-                    (ControllerNumber::RPN_LSB, index),
+                    (ControllerNumber::RPN_MSB, controller.bank()),
+                    (ControllerNumber::RPN_LSB, controller.index()),
                     data,
                     &mut cc,
                 );
             }
-            Voice2::Assignable { bank, index, value } => {
+            Voice2::Assignable { controller, value } => {
                 run(
-                    (ControllerNumber::NRPN_MSB, bank),
-                    (ControllerNumber::NRPN_LSB, index),
+                    (ControllerNumber::NRPN_MSB, controller.bank()),
+                    (ControllerNumber::NRPN_LSB, controller.index()),
                     extremes.assignable(value),
                     &mut cc,
                 );

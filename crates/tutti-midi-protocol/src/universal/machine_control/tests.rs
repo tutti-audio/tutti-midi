@@ -18,7 +18,7 @@ fn locate_is_the_target_time_code_and_then_deferred_play() {
     let rate = MtcRate::Fps30;
     let (whole, fraction) = rate
         .frame_rate()
-        .frames_at(Seconds::new(3661.5))
+        .to_frames(Seconds::new(3661.5))
         .split()
         .expect("a time of day");
     let target = MmcPosition::from_frames(whole, fraction, rate).expect("a frame of the day");

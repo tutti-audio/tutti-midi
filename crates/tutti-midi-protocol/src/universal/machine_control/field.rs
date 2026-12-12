@@ -1,7 +1,7 @@
 //! Information fields: what a MIDI Machine Control response carries and a WRITE
 //! loads (RP-013 pp.44 to 74).
 
-use tutti_derive::WireEnum;
+use tutti_midi_derive::WireEnum;
 use tutti_ump::U7;
 use tutti_units::Unit;
 

@@ -1,14 +1,26 @@
 //! Wire values: Universal System Exclusive, the MIDI Tuning Standard, time
-//! values, Flex data and the range contract of `tutti-ump`'s fields.
+//! values, Flex data and the range contract of this crate's fields.
 
-/// An allocation inside an `RtScope` aborts the running test.
+/// A test wraps what must not allocate in `assert_no_alloc`, which aborts on an allocation.
 #[global_allocator]
-static ALLOC: tutti_fixtures::RtAllocCheck = tutti_fixtures::RtAllocCheck;
+static ALLOC: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
 
+mod address_index;
+mod channel_state;
+mod common;
 mod flex;
+mod mono_mode;
+mod mpe_zone_span;
+mod name;
+mod note_id;
+mod note_key_event;
 mod persisted;
+mod properties;
+mod ranges;
+mod software_revision;
+mod spans;
+mod sysex8_stream_ids;
 mod time;
 mod tuning;
-mod ump_ranges;
 mod universal;
 mod wire_enums;

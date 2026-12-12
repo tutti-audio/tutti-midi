@@ -94,14 +94,14 @@ fn a_bulk_dump_request_names_a_program_and_maybe_a_bank() {
         tuning(&[0x7E, 0x7F, 0x08, 0x00, 0x05]),
         TuningMessage::DumpRequest {
             bank: None,
-            program: U7::of(5)
+            program: U7::new(5).unwrap()
         }
     );
     assert_eq!(
         tuning(&[0x7E, 0x7F, 0x08, 0x03, 0x02, 0x7F]),
         TuningMessage::DumpRequest {
-            bank: Some(U7::of(2)),
-            program: U7::of(0x7F)
+            bank: Some(U7::new(2).unwrap()),
+            program: U7::new(0x7F).unwrap()
         }
     );
 }
@@ -126,7 +126,7 @@ fn a_bulk_tuning_dump_is_128_words_and_its_checksum_may_be_ignored() {
     else {
         panic!()
     };
-    assert_eq!((bank, program), (None, U7::of(3)));
+    assert_eq!((bank, program), (None, U7::new(3).unwrap()));
     assert_eq!(read_table, table);
     assert_eq!(name.bytes().map(U7::get), *NAME);
 }
@@ -160,7 +160,7 @@ fn a_key_based_dump_names_a_bank_and_is_checked() {
     else {
         panic!()
     };
-    assert_eq!((bank, program), (Some(U7::of(1)), U7::of(2)));
+    assert_eq!((bank, program), (Some(U7::new(1).unwrap()), U7::new(2).unwrap()));
     assert_eq!(read_table, table);
 }
 
@@ -205,7 +205,7 @@ fn the_scale_octave_dumps_are_twelve_offsets_and_a_checksum() {
         panic!()
     };
     assert_eq!((bank.get(), program.get()), (0, 9));
-    assert_eq!(offsets, OctaveOffsets::Cents(bytes.map(U7::of)));
+    assert_eq!(offsets, OctaveOffsets::Cents(bytes.map(|byte| U7::new(byte).unwrap())));
 
     let mut two = vec![0x7E, 0x7F, 0x08, 0x06, 0x01, 0x00];
     two.extend_from_slice(NAME);
@@ -219,7 +219,7 @@ fn the_scale_octave_dumps_are_twelve_offsets_and_a_checksum() {
     let OctaveOffsets::Fine(words) = offsets else {
         panic!()
     };
-    assert_eq!(words[3], U14::of(0x2000 + 3));
+    assert_eq!(words[3], U14::new(0x2000 + 3).unwrap());
     // A flipped bit is a bad checksum.
     *two.last_mut().unwrap() ^= 0x10;
     assert!(matches!(parse(&two), UniversalRead::BadChecksum(_)));
@@ -240,7 +240,7 @@ fn a_single_note_change_carries_ll_changes_and_ll_is_its_length() {
     else {
         panic!()
     };
-    assert_eq!((bank, program), (None, U7::of(4)));
+    assert_eq!((bank, program), (None, U7::new(4).unwrap()));
     let got: Vec<(u8, u32)> = changes
         .as_slice()
         .iter()
@@ -286,7 +286,7 @@ fn the_bank_form_of_the_note_change_is_real_or_non_real_time_by_its_header() {
     else {
         panic!()
     };
-    assert_eq!((ba, bb, program), (Some(U7::of(2)), U7::of(2), U7::of(3)));
+    assert_eq!((ba, bb, program), (Some(U7::new(2).unwrap()), U7::new(2).unwrap(), U7::new(3).unwrap()));
     // 08 02 is defined in real time only.
     assert_eq!(
         parse(&[0x7E, 0x7F, 0x08, 0x02, 0x00, 0x00]),
@@ -332,7 +332,7 @@ fn the_channel_bytes_name_channels_by_bit() {
     // A reserved bit set is not a message this reads.
     assert_eq!(channels(0b100, 0, 0), None);
     assert_eq!(channels(0b100_0000, 0, 0), None);
-    assert!(ChannelMask::ALL.contains(MidiChannel::of(15)));
+    assert!(ChannelMask::ALL.contains(MidiChannel::new(15).unwrap()));
 }
 
 /// `08 08` is the 1-byte form (`00` is -64 cents, `40` zero, `7F` +63) and `08 09`
@@ -381,7 +381,7 @@ fn key_127_is_the_top_key() {
     else {
         panic!()
     };
-    assert_eq!(changes.as_slice()[0].key, NoteNumber::of(127));
+    assert_eq!(changes.as_slice()[0].key, NoteNumber::new(127).unwrap());
     assert_eq!(
         changes.as_slice()[0].frequency.pitch().unwrap().get(),
         127.0
@@ -406,10 +406,9 @@ fn a_message_of_127_changes_is_read() {
 /// agree on `0..=0x1F_FFFF` and refuse the first raw with a 22nd bit.
 #[test]
 fn frequency_data_keeps_the_range_contract() {
-    tutti_fixtures::check_range_contract(&tutti_fixtures::RangeContract {
+    tutti_test_support::range_contract::check_range_contract(&tutti_test_support::range_contract::RangeContract {
         new: TuningFrequency::new,
         get: TuningFrequency::get,
-        of: Some(|raw| TuningFrequency::new(raw).unwrap()),
         valid: &[0, 1, 0x1F_FFFE, 0x1F_FFFF],
         invalid: &[0x20_0000, u32::MAX],
     });

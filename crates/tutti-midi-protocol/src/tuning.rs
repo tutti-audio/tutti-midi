@@ -16,7 +16,6 @@
 //! reserved to mean no change rather than a frequency: it is
 //! [`TuningFrequency::NO_CHANGE`], a value of the same type, and has no pitch.
 
-use tutti_units::OutOfRange;
 use alloc::vec::Vec;
 use tutti_music::PitchClass;
 use tutti_ump::{MidiChannel, NoteNumber, U7, U14};
@@ -243,7 +242,7 @@ pub struct KeyChanges {
 
 impl KeyChanges {
     const BLANK: KeyChange = KeyChange {
-        key: NoteNumber::of(0),
+        key: NoteNumber::new(0).unwrap(),
         frequency: TuningFrequency::NO_CHANGE,
     };
 
@@ -374,7 +373,7 @@ pub enum OctaveOffsets {
 
 impl OctaveOffsets {
     /// No offset: equal temperament, in the 1-byte form.
-    pub const ZERO: Self = Self::Cents([U7::of(0x40); 12]);
+    pub const ZERO: Self = Self::Cents([U7::new(0x40).unwrap(); 12]);
 
     /// The offset of `class`, in cents.
     #[must_use]
@@ -439,7 +438,7 @@ pub enum TuningMessage {
     ///
     /// let _ = TuningMessage::NoteChange {
     ///     bank: None,
-    ///     program: U7::of(0),
+    ///     program: U7::new(0).unwrap(),
     ///     changes: KeyChanges::new(),
     /// };
     /// ```
@@ -476,14 +475,15 @@ pub enum TuningMessage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tutti_units::OutOfRange;
 
     /// The spec's examples of frequency data: `3C 00 00` is middle C, note 60,
     /// `45 00 00` is A440, `44 7F 7F` is 439.9984 Hz (one step under it).
     #[test]
     fn a_word_is_a_pitch_in_sixteen_thousandths_of_a_semitone() {
-        let a = TuningFrequency::from_parts(U7::of(0x45), U14::of(0));
+        let a = TuningFrequency::from_parts(U7::new(0x45).unwrap(), U14::new(0).unwrap());
         assert_eq!(a.pitch(), Some(Semitones::new(69.0)));
-        let under = TuningFrequency::from_parts(U7::of(0x44), U14::of(0x3FFF));
+        let under = TuningFrequency::from_parts(U7::new(0x44).unwrap(), U14::new(0x3FFF).unwrap());
         assert_eq!(under.get() + 1, a.get());
         let step = a.pitch().unwrap().get() - under.pitch().unwrap().get();
         // 100 cents over 2^14 steps: 0.0061 cents.
@@ -495,7 +495,7 @@ mod tests {
     fn no_change_has_no_pitch() {
         assert!(TuningFrequency::NO_CHANGE.pitch().is_none());
         assert!(TuningFrequency::TOP.pitch().is_some());
-        assert_eq!(TuningFrequency::NO_CHANGE.semitone(), U7::of(0x7F));
+        assert_eq!(TuningFrequency::NO_CHANGE.semitone(), U7::new(0x7F).unwrap());
         assert_eq!(TuningFrequency::NO_CHANGE.fraction(), U14::MAX);
     }
 
@@ -503,7 +503,7 @@ mod tests {
     #[test]
     fn setting_no_change_keeps_the_stored_word() {
         let mut table = KeyTable::equal_temperament();
-        let key = NoteNumber::of(61);
+        let key = NoteNumber::new(61).unwrap();
         table.set(key, TuningFrequency::NO_CHANGE);
         assert_eq!(table.get(key), TuningFrequency::equal(key));
         table.set(key, TuningFrequency::new(0x10_0001).unwrap());
@@ -521,7 +521,7 @@ mod tests {
         assert_eq!(TuningFrequency::nearest(Semitones::new(f64::NAN)).get(), 0);
         assert_eq!(
             TuningFrequency::nearest(Semitones::new(69.0)),
-            TuningFrequency::equal(NoteNumber::of(69))
+            TuningFrequency::equal(NoteNumber::new(69).unwrap())
         );
     }
 
@@ -541,11 +541,11 @@ mod tests {
     /// is -100, `40 00` is 0, `7F 7F` is about +100 (8191 steps of 0.012207).
     #[test]
     fn octave_offsets_follow_the_stated_scales() {
-        let one = OctaveOffsets::Cents([0, 0x40, 0x7F, 0, 0, 0, 0, 0, 0, 0, 0, 0].map(U7::of));
+        let one = OctaveOffsets::Cents([0, 0x40, 0x7F, 0, 0, 0, 0, 0, 0, 0, 0, 0].map(|byte| U7::new(byte).unwrap()));
         assert_eq!(one.offset(PitchClass::C), Cents::new(-64.0));
         assert_eq!(one.offset(PitchClass::CSharp), Cents::ZERO);
         assert_eq!(one.offset(PitchClass::D), Cents::new(63.0));
-        let two = OctaveOffsets::Fine([0, 0x2000, 0x3FFF, 0, 0, 0, 0, 0, 0, 0, 0, 0].map(U14::of));
+        let two = OctaveOffsets::Fine([0, 0x2000, 0x3FFF, 0, 0, 0, 0, 0, 0, 0, 0, 0].map(|word| U14::new(word).unwrap()));
         assert_eq!(two.offset(PitchClass::C), Cents::new(-100.0));
         assert_eq!(two.offset(PitchClass::CSharp), Cents::ZERO);
         assert!((two.offset(PitchClass::D).get() - 8191.0 * 0.012207).abs() < 1e-2);
@@ -557,7 +557,7 @@ mod tests {
         let mask = ChannelMask::from_bits(0b1000_0000_0000_0101);
         let named: Vec<u8> = mask.channels().map(MidiChannel::get).collect();
         assert_eq!(named, [0, 2, 15]);
-        assert!(mask.contains(MidiChannel::of(15)));
-        assert!(!mask.contains(MidiChannel::of(1)));
+        assert!(mask.contains(MidiChannel::new(15).unwrap()));
+        assert!(!mask.contains(MidiChannel::new(1).unwrap()));
     }
 }
