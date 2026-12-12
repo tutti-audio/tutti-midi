@@ -3,13 +3,12 @@
 
 use std::time::Duration;
 
-use tutti_platform::{Deadline};
-use web_time::{Instant};
+use web_time::Instant;
 
 /// A request sent `attempts` times, the last of them ending its wait at `wait`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Retry {
-    wait: Deadline,
+    wait: Option<Instant>,
     attempts: u8,
 }
 
@@ -17,19 +16,19 @@ impl Retry {
     /// A request sent for the first time at `now`, awaited for `timeout`.
     pub(crate) fn first(now: Instant, timeout: Duration) -> Self {
         Self {
-            wait: Deadline::after(now, timeout),
+            wait: now.checked_add(timeout),
             attempts: 1,
         }
     }
 
     /// Whether the last send's wait is over at `now`.
     pub(crate) fn due(self, now: Instant) -> bool {
-        self.wait.passed(now)
+        self.wait.is_some_and(|at| now >= at)
     }
 
     /// The instant the last send's wait ends.
     pub(crate) fn deadline(self) -> Option<Instant> {
-        self.wait.instant()
+        self.wait
     }
 
     /// Whether `max` sends are made.
@@ -39,7 +38,7 @@ impl Retry {
 
     /// The request is sent again at `now`, awaited for `timeout`.
     pub(crate) fn resend(&mut self, now: Instant, timeout: Duration) {
-        self.wait.restart(now, timeout);
+        self.wait = now.checked_add(timeout);
         self.attempts = self.attempts.saturating_add(1);
     }
 }

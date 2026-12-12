@@ -1,6 +1,6 @@
 use super::*;
 
-use tutti_fixtures::midi::device_identity_one_byte_manufacturer as identity;
+use tutti_midi_test_support::device_identity_one_byte_manufacturer as identity;
 
 /// M1 p.40: the request is `F0 7E 7F 06 01 F7`. As SysEx7 UMP (M2-104 §7.7) the
 /// payload `7E 7F 06 01` is one complete packet of four bytes: type 3, the
@@ -8,7 +8,7 @@ use tutti_fixtures::midi::device_identity_one_byte_manufacturer as identity;
 #[test]
 fn the_request_is_the_all_call_identity_request_in_one_sysex7_packet() {
     let t0 = Instant::now();
-    let (_, first) = IdentityInquiry::new(MidiGroup::of(5), t0);
+    let (_, first) = IdentityInquiry::new(MidiGroup::new(5).unwrap(), t0);
     let InquiryAction::Send(packet) = first else {
         panic!("the first step is the request, got {first:?}");
     };
@@ -18,7 +18,7 @@ fn the_request_is_the_all_call_identity_request_in_one_sysex7_packet() {
 #[test]
 fn a_reply_answers_once_and_ends_the_inquiry() {
     let t0 = Instant::now();
-    let (mut inquiry, _) = IdentityInquiry::new(MidiGroup::of(0), t0);
+    let (mut inquiry, _) = IdentityInquiry::new(MidiGroup::new(0).unwrap(), t0);
     assert_eq!(inquiry.deadline(), Some(t0 + INQUIRY_TIMEOUT));
     assert_eq!(
         inquiry.on_reply(identity()),
@@ -36,7 +36,7 @@ fn a_reply_answers_once_and_ends_the_inquiry() {
 #[test]
 fn silence_sends_the_request_once_more_after_the_timeout() {
     let t0 = Instant::now();
-    let (mut inquiry, first) = IdentityInquiry::new(MidiGroup::of(0), t0);
+    let (mut inquiry, first) = IdentityInquiry::new(MidiGroup::new(0).unwrap(), t0);
     let early = t0 + INQUIRY_TIMEOUT - Duration::from_millis(1);
     assert_eq!(inquiry.on_timeout(early), InquiryAction::Wait);
     let retry = inquiry.on_timeout(t0 + INQUIRY_TIMEOUT);
@@ -56,7 +56,7 @@ fn silence_sends_the_request_once_more_after_the_timeout() {
 #[test]
 fn a_device_that_never_answers_costs_two_sends_and_then_nothing_hangs() {
     let t0 = Instant::now();
-    let (mut inquiry, _) = IdentityInquiry::new(MidiGroup::of(0), t0);
+    let (mut inquiry, _) = IdentityInquiry::new(MidiGroup::new(0).unwrap(), t0);
     let mut sends = 1;
     let mut now = t0;
     let mut ended = false;

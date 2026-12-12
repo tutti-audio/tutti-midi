@@ -27,12 +27,16 @@ use std::time::Duration;
 use web_time::Instant;
 
 use bitflags::bitflags;
+use tutti_midi_protocol::FunctionBlockSet;
+use tutti_ump::stream::{
+    BlockFilter, BlockSelect, DiscoveryFilter, Stream, StreamConfig, StreamText,
+    StreamTextAssembler,
+};
 use tutti_ump::{Field, Message, Protocol, Ump};
-use tutti_ump::stream::{BlockFilter, BlockSelect, DiscoveryFilter, FunctionBlockSet, Stream, StreamConfig, StreamTextAssembler};
 
 use crate::deadline::Retry;
 use crate::endpoint::{Endpoint, MAX_FUNCTION_BLOCKS, UMP_VERSION};
-use tutti_ump::stream::{BLOCK_NAME_BYTES, BlockName, ENDPOINT_NAME_BYTES, EndpointName, INSTANCE_ID_BYTES, ProductInstanceId};
+use tutti_ump::stream::BlockName;
 
 /// How long a step waits for its answer before it is sent again.
 ///
@@ -116,9 +120,7 @@ pub struct EndpointDiscovery {
     step: Step,
     retry: Retry,
     endpoint: Endpoint,
-    endpoint_name: StreamTextAssembler<ENDPOINT_NAME_BYTES>,
-    instance_id: StreamTextAssembler<INSTANCE_ID_BYTES>,
-    block_name: StreamTextAssembler<BLOCK_NAME_BYTES>,
+    text: StreamTextAssembler,
     block_names: [Option<BlockName>; MAX_FUNCTION_BLOCKS],
 }
 
@@ -129,7 +131,7 @@ impl EndpointDiscovery {
     pub fn new(now: Instant) -> (Self, DiscoveryAction) {
         Self::with_wanted(
             StreamConfig {
-                protocol: Protocol::Midi2,
+                protocol: Field::Value(Protocol::Midi2),
                 rx_jr: true,
                 tx_jr: true,
             },
@@ -148,9 +150,7 @@ impl EndpointDiscovery {
             step: Step::Discover(Heard::empty()),
             retry: Retry::first(now, STEP_TIMEOUT),
             endpoint: Endpoint::blank(),
-            endpoint_name: StreamTextAssembler::new(),
-            instance_id: StreamTextAssembler::new(),
-            block_name: StreamTextAssembler::new(),
+            text: StreamTextAssembler::new(),
             block_names: [None; MAX_FUNCTION_BLOCKS],
         };
         let first = DiscoveryAction::Send(connection.packet_for_step());
@@ -265,14 +265,13 @@ impl EndpointDiscovery {
                 }
             }
             Stream::DeviceIdentity(identity) => self.endpoint.identity = Some(identity),
-            Stream::EndpointName(form, bytes) => {
-                if let Some(text) = self.endpoint_name.feed(0, form, &bytes) {
-                    self.endpoint.name = EndpointName::new(text.as_str());
-                }
-            }
-            Stream::ProductInstanceId(form, bytes) => {
-                if let Some(text) = self.instance_id.feed(0, form, &bytes) {
-                    self.endpoint.instance_id = ProductInstanceId::new(text.as_str());
+            Stream::EndpointName(..) | Stream::ProductInstanceId(..) => {
+                match self.text.push(stream) {
+                    Some(StreamText::EndpointName(name)) => self.endpoint.name = Some(name),
+                    Some(StreamText::ProductInstanceId(id)) => {
+                        self.endpoint.instance_id = Some(id);
+                    }
+                    _ => {}
                 }
             }
             Stream::StreamConfigurationNotification(config) => {
@@ -321,16 +320,15 @@ impl EndpointDiscovery {
                 }
             }
             Stream::FunctionBlockName {
-                block: Field::Value(block),
-                form,
-                bytes,
+                block: Field::Value(_),
+                ..
             } => {
-                // One name is open at a time: another block's Start drops it.
-                if let Some(text) = self.block_name.feed(block.get(), form, &bytes)
-                    && let (Some(name_text), Some(slot)) = (
-                        BlockName::new(text.as_str()),
-                        self.block_names.get_mut(usize::from(block.get())),
-                    )
+                // Each block's name assembles from its own packets (M2-104 7.1.9).
+                if let Some(StreamText::BlockName {
+                    block: Field::Value(block),
+                    name: name_text,
+                }) = self.text.push(stream)
+                    && let Some(slot) = self.block_names.get_mut(usize::from(block.get()))
                 {
                     *slot = Some(name_text);
                     name.insert(block);
@@ -381,17 +379,18 @@ impl EndpointDiscovery {
                 DiscoveryAction::Changed
             }
             Stream::FunctionBlockName {
-                block: Field::Value(block),
-                form,
-                bytes,
+                block: Field::Value(_),
+                ..
             } => {
-                let Some(text) = self.block_name.feed(block.get(), form, &bytes) else {
+                let Some(StreamText::BlockName {
+                    block: Field::Value(block),
+                    name,
+                }) = self.text.push(stream)
+                else {
                     return DiscoveryAction::Wait;
                 };
-                let (Some(name), Some(Some(held))) = (
-                    BlockName::new(text.as_str()),
-                    self.endpoint.blocks.get_mut(usize::from(block.get())),
-                ) else {
+                let Some(Some(held)) = self.endpoint.blocks.get_mut(usize::from(block.get()))
+                else {
                     return DiscoveryAction::Wait;
                 };
                 if held.name == Some(name) {
@@ -423,7 +422,7 @@ impl EndpointDiscovery {
         let stream = match self.step {
             Step::Request(wanted) => Stream::StreamConfigurationRequest(wanted),
             Step::Blocks { .. } => Stream::FunctionBlockDiscovery {
-                block: BlockSelect::All,
+                block: Field::Value(BlockSelect::All),
                 filter: BlockFilter {
                     info: true,
                     name: true,
@@ -449,11 +448,11 @@ impl EndpointDiscovery {
 /// only calls it reserved).
 const fn settle_protocol(config: StreamConfig) -> StreamConfig {
     match config.protocol {
-        Protocol::Reserved(_) => StreamConfig {
-            protocol: Protocol::Midi1,
+        Field::Reserved(_) => StreamConfig {
+            protocol: Field::Value(Protocol::Midi1),
             ..config
         },
-        _ => config,
+        Field::Value(_) => config,
     }
 }
 
@@ -462,13 +461,13 @@ const fn settle_protocol(config: StreamConfig) -> StreamConfig {
 const fn narrow(wanted: StreamConfig, endpoint: &Endpoint) -> StreamConfig {
     let caps = endpoint.capabilities;
     let protocol = match (wanted.protocol, caps.midi1, caps.midi2) {
-        (Protocol::Midi1, true, _) | (_, true, false) => Protocol::Midi1,
-        (Protocol::Midi1, false, true) | (_, _, true) => Protocol::Midi2,
+        (Field::Value(Protocol::Midi1), true, _) | (_, true, false) => Protocol::Midi1,
+        (Field::Value(Protocol::Midi1), false, true) | (_, _, true) => Protocol::Midi2,
         // It supports no Protocol at all: MIDI 1.0 is the one it is in.
         (_, false, false) => Protocol::Midi1,
     };
     StreamConfig {
-        protocol,
+        protocol: Field::Value(protocol),
         rx_jr: wanted.rx_jr && caps.rx_jr,
         tx_jr: wanted.tx_jr && caps.tx_jr,
     }

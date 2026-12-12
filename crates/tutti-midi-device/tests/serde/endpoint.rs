@@ -3,21 +3,23 @@
 
 use serde_json::{Value, json};
 use tutti_midi_device::{Capabilities, Endpoint, FunctionBlock, Supports};
-use tutti_ump::{CiVersion, FirstGroup, ManufacturerId, U7};
-use tutti_ump::stream::{BlockDirection, DeviceIdentity, FunctionBlockId, GroupSpan, Midi1Port, SoftwareRevision, UiHint};
-use tutti_ump::sysex::{Sysex8StreamCount};
+use tutti_ump::stream::{
+    BlockDirection, DeviceIdentity, FunctionBlockId, GroupSpan, Midi1Port, SoftwareRevision, UiHint,
+};
 use tutti_ump::stream::{BlockName, EndpointName, FunctionBlockCount, ProductInstanceId};
+use tutti_ump::sysex::Sysex8StreamCount;
+use tutti_ump::{CiVersion, ManufacturerId, MidiGroup, U7};
 
 fn block(id: u8, direction: BlockDirection) -> FunctionBlock {
     FunctionBlock::builder(
-        FunctionBlockId::of(id),
+        FunctionBlockId::new(id).unwrap(),
         direction,
-        FirstGroup::of(id),
-        GroupSpan::of(1),
+        MidiGroup::new(id).unwrap(),
+        GroupSpan::new(1).unwrap(),
     )
     .ui_hint(UiHint::Both)
     .midi1(Midi1Port::Unrestricted)
-    .midi_ci(CiVersion::of(2), Sysex8StreamCount::new(4))
+    .midi_ci(CiVersion::new(2).unwrap(), Sysex8StreamCount::new(4))
     .name("Keys".parse::<BlockName>().unwrap())
     .build()
     .unwrap()
@@ -31,10 +33,10 @@ fn endpoint() -> Endpoint {
         tx_jr: false,
     }))
     .identified(DeviceIdentity {
-        manufacturer: ManufacturerId::of(0x0042),
-        family: [1, 0].map(U7::of),
-        model: [7, 0].map(U7::of),
-        revision: SoftwareRevision::from([1, 2, 3, 4].map(U7::of)),
+        manufacturer: ManufacturerId::new(0x0042).unwrap(),
+        family: [1, 0].map(|byte| U7::new(byte).unwrap()),
+        model: [7, 0].map(|byte| U7::new(byte).unwrap()),
+        revision: SoftwareRevision::from([1, 2, 3, 4].map(|byte| U7::new(byte).unwrap())),
     })
     .named("Stage piano".parse::<EndpointName>().unwrap())
     .instanced(ProductInstanceId::new("serial-0001").unwrap())
@@ -51,9 +53,14 @@ fn an_endpoint_reads_back_as_the_endpoint_it_was() {
     let endpoint = endpoint();
     let back: Endpoint = serde_json::from_str(&serde_json::to_string(&endpoint).unwrap()).unwrap();
     assert_eq!(back, endpoint);
-    assert_eq!(back.declared_function_blocks(), FunctionBlockCount::of(3));
     assert_eq!(
-        back.function_block(FunctionBlockId::of(2)).unwrap().name(),
+        back.declared_function_blocks(),
+        FunctionBlockCount::new(3).unwrap()
+    );
+    assert_eq!(
+        back.function_block(FunctionBlockId::new(2).unwrap())
+            .unwrap()
+            .name(),
         Some(&"Keys".parse::<BlockName>().unwrap())
     );
 }

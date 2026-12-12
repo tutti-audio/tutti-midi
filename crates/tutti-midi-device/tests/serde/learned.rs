@@ -1,15 +1,15 @@
 use tutti_midi_device::{DeviceInfo, Learned, Match, MidiDeviceId, PortDirection, SavedDevice};
 use tutti_ump::stream::ProductInstanceId;
-use tutti_ump::{ManufacturerId, U7};
 use tutti_ump::stream::{DeviceIdentity, SoftwareRevision};
+use tutti_ump::{ManufacturerId, U7};
 
 fn said() -> Learned {
     Learned::new()
         .identified(DeviceIdentity {
-            manufacturer: ManufacturerId::of(0x0042),
-            family: [1, 0].map(U7::of),
-            model: [7, 0].map(U7::of),
-            revision: SoftwareRevision::from([1, 2, 3, 4].map(U7::of)),
+            manufacturer: ManufacturerId::new(0x0042).unwrap(),
+            family: [1, 0].map(|byte| U7::new(byte).unwrap()),
+            model: [7, 0].map(|byte| U7::new(byte).unwrap()),
+            revision: SoftwareRevision::from([1, 2, 3, 4].map(|byte| U7::new(byte).unwrap())),
         })
         .instanced(ProductInstanceId::new("SN-1").unwrap())
 }

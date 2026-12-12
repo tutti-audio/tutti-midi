@@ -6,15 +6,18 @@
 //! over a received message, with no allocation. The asking side is
 //! [`EndpointDiscovery`](crate::EndpointDiscovery).
 
-use tutti_ump::{CiVersion, FirstGroup, Message, Protocol, Ump};
+use tutti_ump::{CiVersion, Field, Message, MidiGroup, Protocol, Ump};
 
-use tutti_ump::stream::{BlockDirection, BlockFilter, BlockSelect, DeviceIdentity, DiscoveryFilter, FunctionBlockCount, FunctionBlockId, FunctionBlockInfo, GroupSpan, Midi1Port, Stream, StreamConfig, UiHint, UmpVersion, text_packets};
+use tutti_ump::stream::{
+    BlockDirection, BlockFilter, BlockSelect, DeviceIdentity, DiscoveryFilter, FunctionBlockCount,
+    FunctionBlockId, FunctionBlockInfo, GroupSpan, Midi1Port, Stream, StreamConfig, UiHint,
+    UmpVersion, text_packets,
+};
 
-use tutti_ump::sysex::{Sysex8StreamCount, Sysex8StreamIds};
+use tutti_midi_protocol::{Sysex8StreamIds, name_truncated};
+use tutti_ump::sysex::Sysex8StreamCount;
 
-use tutti_ump::{BoundedTextError};
-
-use tutti_ump::stream::{BlockName, EndpointName, ProductInstanceId};
+use tutti_ump::stream::{BlockName, EndpointName, NameError, ProductInstanceId};
 
 /// How many Function Blocks an Endpoint holds (M2-104 §7.1.7: numbers `0..=31`).
 pub const MAX_FUNCTION_BLOCKS: usize = 32;
@@ -129,7 +132,7 @@ pub struct FunctionBlock {
     direction: BlockDirection,
     ui_hint: UiHint,
     midi1: Midi1Port,
-    first_group: FirstGroup,
+    first_group: MidiGroup,
     groups: GroupSpan,
     midi_ci_version: Option<CiVersion>,
     max_sysex8_streams: Sysex8StreamCount,
@@ -147,7 +150,7 @@ pub enum BlockError {
     #[error("{} Groups from Group {} run past Group 16", .groups.get(), .first_group.get())]
     PastGroup16 {
         /// The first Group it was to span.
-        first_group: FirstGroup,
+        first_group: MidiGroup,
         /// How many Groups it was to span.
         groups: GroupSpan,
     },
@@ -179,7 +182,7 @@ pub enum BlockError {
     },
     /// The block's name is not a [`BlockName`].
     #[error("the block's name is refused: {0}")]
-    Name(BoundedTextError),
+    Name(NameError),
 }
 
 /// A field of a [`FunctionBlockInfo`] that holds a range-checked number.
@@ -263,14 +266,10 @@ impl FunctionBlockBuilder {
     ///
     /// # Errors
     ///
-    /// A [`BlockError`]: the reserved direction, Groups past Group 16, a UI hint
-    /// that contradicts the direction, the reserved MIDI 1.0 port, or a MIDI 1.0
-    /// port over several Groups.
+    /// A [`BlockError`]: Groups past Group 16, a UI hint that contradicts the
+    /// direction, or a MIDI 1.0 port over several Groups.
     pub fn build(self) -> Result<FunctionBlock, BlockError> {
         let block = self.block;
-        if matches!(block.direction, BlockDirection::Reserved(_)) {
-            return Err(BlockError::ReservedDirection);
-        }
         if u16::from(block.first_group.get()) + u16::from(block.groups.get()) > 16 {
             return Err(BlockError::PastGroup16 {
                 first_group: block.first_group,
@@ -291,7 +290,6 @@ impl FunctionBlockBuilder {
                     groups: block.groups,
                 });
             }
-            Midi1Port::Reserved(_) => return Err(BlockError::ReservedMidi1Port),
         }
         Ok(block)
     }
@@ -304,7 +302,7 @@ impl FunctionBlock {
     pub fn builder(
         id: FunctionBlockId,
         direction: BlockDirection,
-        first_group: FirstGroup,
+        first_group: MidiGroup,
         groups: GroupSpan,
     ) -> FunctionBlockBuilder {
         FunctionBlockBuilder {
@@ -329,12 +327,12 @@ impl FunctionBlock {
     /// refuse.
     pub(crate) const fn first(groups: GroupSpan, ci: Option<CiVersion>) -> Self {
         Self {
-            id: FunctionBlockId::of(0),
+            id: FunctionBlockId::new(0).unwrap(),
             active: true,
             direction: BlockDirection::Bidirectional,
             ui_hint: UiHint::Unknown,
             midi1: Midi1Port::No,
-            first_group: FirstGroup::of(0),
+            first_group: MidiGroup::new(0).unwrap(),
             groups,
             midi_ci_version: ci,
             max_sysex8_streams: Sysex8StreamCount::new(0),
@@ -346,7 +344,7 @@ impl FunctionBlock {
     /// over Group 1 alone, a MIDI 1.0 port of unrestricted bandwidth, with a
     /// UI hint of both.
     pub(crate) const fn inferred() -> Self {
-        let mut block = Self::first(GroupSpan::of(1), None);
+        let mut block = Self::first(GroupSpan::new(1).unwrap(), None);
         block.ui_hint = UiHint::Both;
         block.midi1 = Midi1Port::Unrestricted;
         block
@@ -384,7 +382,7 @@ impl FunctionBlock {
 
     /// The first Group it spans.
     #[must_use]
-    pub const fn first_group(&self) -> FirstGroup {
+    pub const fn first_group(&self) -> MidiGroup {
         self.first_group
     }
 
@@ -426,10 +424,10 @@ impl FunctionBlock {
         FunctionBlockInfo {
             active: self.active,
             id: self.id.into(),
-            direction: self.direction,
+            direction: Field::Value(self.direction),
             ui_hint: self.ui_hint,
-            midi1: self.midi1,
-            first_group: self.first_group.into(),
+            midi1: Field::Value(self.midi1),
+            first_group: Field::Value(self.first_group),
             groups_spanned: self.groups.into(),
             midi_ci_version: self.midi_ci_version.map(Into::into),
             max_sysex8_streams: self.max_sysex8_streams,
@@ -440,11 +438,14 @@ impl FunctionBlock {
     /// reports or an application declares, and refused when it does not hold
     /// together. Nothing is clamped or repaired. A name over
     /// [`BlockName`]'s 91 bytes is refused too: cut one for display with
-    /// [`BlockName::truncated`] first.
+    /// [`name_truncated`] first.
     ///
     /// # Errors
     ///
-    /// A [`BlockError`]: [`OutOfRange`](BlockError::OutOfRange) for a number,
+    /// A [`BlockError`]: [`ReservedDirection`](BlockError::ReservedDirection)
+    /// and [`ReservedMidi1Port`](BlockError::ReservedMidi1Port) for a direction
+    /// or port the wire kept as reserved,
+    /// [`OutOfRange`](BlockError::OutOfRange) for a number,
     /// first Group or Group span the wire kept as reserved,
     /// [`Name`](BlockError::Name) for a `name` that is not a [`BlockName`],
     /// else what [`FunctionBlockBuilder::build`] refuses.
@@ -452,6 +453,11 @@ impl FunctionBlock {
         let id = info.id.value().ok_or(BlockError::OutOfRange {
             field: BlockField::Id,
         })?;
+        let direction = info
+            .direction
+            .value()
+            .ok_or(BlockError::ReservedDirection)?;
+        let midi1 = info.midi1.value().ok_or(BlockError::ReservedMidi1Port)?;
         let first_group = info.first_group.value().ok_or(BlockError::OutOfRange {
             field: BlockField::FirstGroup,
         })?;
@@ -464,16 +470,16 @@ impl FunctionBlock {
                 field: BlockField::MidiCiVersion,
             })?),
         };
-        let mut builder = Self::builder(id, info.direction, first_group, groups)
+        let mut builder = Self::builder(id, direction, first_group, groups)
             .active(info.active)
             .ui_hint(info.ui_hint)
-            .midi1(info.midi1);
+            .midi1(midi1);
         builder = match midi_ci_version {
             Some(version) => builder.midi_ci(version, info.max_sysex8_streams),
             None => builder.max_sysex8_streams(info.max_sysex8_streams),
         };
         if let Some(name) = name {
-            builder = builder.name(BlockName::try_from(name).map_err(BlockError::Name)?);
+            builder = builder.name(name.parse::<BlockName>().map_err(BlockError::Name)?);
         }
         builder.build()
     }
@@ -485,20 +491,21 @@ impl FunctionBlock {
     /// direction rules out is read as unknown, a reserved MIDI 1.0 value, or a
     /// port over several Groups, as not a port: the block is still usable as
     /// MIDI 2.0. A `name` is display text: one over [`BlockName`]'s 91 bytes is
-    /// cut ([`BlockName::truncated`]), and one with a NUL or a Byte Order Mark is
+    /// cut ([`name_truncated`]), and one with a NUL or a Byte Order Mark is
     /// dropped, the block kept. [`from_info`](Self::from_info) refuses all of it.
     #[must_use]
     pub fn received(info: &FunctionBlockInfo, name: Option<&str>) -> Option<Self> {
+        let direction = info.direction.value()?;
         let midi1 = match info.midi1 {
-            Midi1Port::Unrestricted | Midi1Port::Restricted
+            Field::Value(port @ (Midi1Port::Unrestricted | Midi1Port::Restricted))
                 if info.groups_spanned.value().is_some_and(|g| g.get() == 1) =>
             {
-                info.midi1
+                Field::Value(port)
             }
-            _ => Midi1Port::No,
+            _ => Field::Value(Midi1Port::No),
         };
-        let ui_hint = wire_ui_hint(info.direction, info.ui_hint);
-        let name = name.and_then(BlockName::truncated);
+        let ui_hint = wire_ui_hint(direction, info.ui_hint);
+        let name: Option<BlockName> = name.and_then(name_truncated);
         Self::from_info(
             &FunctionBlockInfo {
                 midi1,
@@ -630,7 +637,7 @@ pub struct Endpoint {
 }
 
 const MIDI1_NO_JR: StreamConfig = StreamConfig {
-    protocol: Protocol::Midi1,
+    protocol: Field::Value(Protocol::Midi1),
     rx_jr: false,
     tx_jr: false,
 };
@@ -652,9 +659,9 @@ impl Endpoint {
     /// discoverer's blank Endpoint, before the peer has said.
     const fn declaring(capabilities: Capabilities) -> Self {
         let protocol = if capabilities.midi2 && !capabilities.midi1 {
-            Protocol::Midi2
+            Field::Value(Protocol::Midi2)
         } else {
-            Protocol::Midi1
+            Field::Value(Protocol::Midi1)
         };
         Self {
             version: UMP_VERSION,
@@ -668,7 +675,7 @@ impl Endpoint {
             name: None,
             instance_id: None,
             static_function_blocks: false,
-            declared_blocks: FunctionBlockCount::of(0),
+            declared_blocks: FunctionBlockCount::new(0).unwrap(),
             blocks: [None; MAX_FUNCTION_BLOCKS],
         }
     }
@@ -972,16 +979,16 @@ impl Endpoint {
                     // sent when any property in it changes).
                     let was = self.active;
                     let supported = match self.active.protocol {
-                        Protocol::Midi1 => capabilities.midi1,
-                        Protocol::Midi2 => capabilities.midi2,
-                        _ => false,
+                        Field::Value(Protocol::Midi1) => capabilities.midi1,
+                        Field::Value(Protocol::Midi2) => capabilities.midi2,
+                        Field::Reserved(_) => false,
                     };
                     if !supported {
                         // One Protocol is supported: `Supports` has at least one.
                         self.active.protocol = if capabilities.midi2 && !capabilities.midi1 {
-                            Protocol::Midi2
+                            Field::Value(Protocol::Midi2)
                         } else {
-                            Protocol::Midi1
+                            Field::Value(Protocol::Midi1)
                         };
                     }
                     self.active.rx_jr &= capabilities.rx_jr;
@@ -1046,11 +1053,15 @@ impl Endpoint {
 
     fn answer_block_discovery(
         &self,
-        select: BlockSelect,
+        select: Field<BlockSelect>,
         filter: BlockFilter,
         out: &mut impl Extend<Ump>,
     ) {
         let one;
+        let Field::Value(select) = select else {
+            // A number no Endpoint has.
+            return;
+        };
         let asked: &[Option<FunctionBlock>] = match select {
             BlockSelect::All => &self.blocks,
             BlockSelect::One(id) => match self.blocks.get(usize::from(id.get())) {
@@ -1060,8 +1071,6 @@ impl Endpoint {
                 }
                 None => return,
             },
-            // A number no Endpoint has.
-            BlockSelect::Reserved(_) => return,
         };
         if filter.info {
             for block in asked.iter().flatten() {
@@ -1089,8 +1098,8 @@ impl Endpoint {
     fn configure(&mut self, request: StreamConfig) {
         let caps = self.capabilities;
         self.active.protocol = match request.protocol {
-            Protocol::Midi1 if caps.midi1 => Protocol::Midi1,
-            Protocol::Midi2 if caps.midi2 => Protocol::Midi2,
+            Field::Value(Protocol::Midi1) if caps.midi1 => Field::Value(Protocol::Midi1),
+            Field::Value(Protocol::Midi2) if caps.midi2 => Field::Value(Protocol::Midi2),
             _ => self.active.protocol,
         };
         // Turning JR off is always possible; on, only where it is supported.
@@ -1107,8 +1116,11 @@ impl Endpoint {
     /// nothing is folded): the numbers are 0 to 31, so there is no Endpoint
     /// with more.
     #[must_use]
-    pub(crate) fn apply_info(&mut self, info: &tutti_ump::stream::EndpointInfoNotification) -> bool {
-        let Some(declared) = info.function_blocks.count() else {
+    pub(crate) fn apply_info(
+        &mut self,
+        info: &tutti_ump::stream::EndpointInfoNotification,
+    ) -> bool {
+        let Field::Value(declared) = info.function_blocks else {
             return false;
         };
         self.version = info.version;
@@ -1148,7 +1160,7 @@ impl Endpoint {
         self.active = MIDI1_NO_JR;
         self.capabilities.midi1 = true;
         if self.function_blocks().next().is_none() {
-            self.declared_blocks = FunctionBlockCount::of(0);
+            self.declared_blocks = FunctionBlockCount::new(0).unwrap();
             self.insert_inferred_block();
         }
     }
@@ -1194,11 +1206,14 @@ mod wire {
     //! The documents of a block and an Endpoint: plain fields that read back
     //! through the checks of their parts.
 
-    use tutti_ump::{CiVersion, FirstGroup};
+    use tutti_ump::{CiVersion, MidiGroup};
 
-    use tutti_ump::stream::{BlockDirection, DeviceIdentity, FunctionBlockCount, FunctionBlockId, GroupSpan, Midi1Port, StreamConfig, UiHint, UmpVersion};
+    use tutti_ump::stream::{
+        BlockDirection, DeviceIdentity, FunctionBlockCount, FunctionBlockId, GroupSpan, Midi1Port,
+        StreamConfig, UiHint, UmpVersion,
+    };
 
-    use tutti_ump::sysex::{Sysex8StreamCount};
+    use tutti_ump::sysex::Sysex8StreamCount;
 
     use super::{
         BlockError, Capabilities, Endpoint, FunctionBlock, MAX_FUNCTION_BLOCKS, NotAnEndpoint,
@@ -1212,7 +1227,7 @@ mod wire {
         pub direction: BlockDirection,
         pub ui_hint: UiHint,
         pub midi1: Midi1Port,
-        pub first_group: FirstGroup,
+        pub first_group: MidiGroup,
         pub groups: GroupSpan,
         pub midi_ci_version: Option<CiVersion>,
         pub max_sysex8_streams: Sysex8StreamCount,

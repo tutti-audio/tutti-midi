@@ -1,12 +1,11 @@
 use web_time::Instant;
 
-use tutti_ump::{FirstGroup, MidiChannel, Protocol};
+use tutti_ump::{Field, MidiChannel, MidiGroup, Protocol};
 
 use tutti_ump::stream::{BlockDirection, FunctionBlockId, GroupSpan, Midi1Port, StreamConfig};
 
 use super::*;
 use crate::endpoint::{Capabilities, FunctionBlock, Supports};
-use tutti_fixtures::midi;
 use tutti_midi_ci::Initiator;
 use tutti_midi_ci::{
     CiMessage, Decoded, Muid, ProfileChannels, ProfileFormat, ProfileInitiator, ProfileTarget,
@@ -16,7 +15,7 @@ const OURS: u32 = 0x0100_0001;
 const PEER: u32 = 0x0200_0002;
 
 fn ch(n: u8) -> MidiChannel {
-    MidiChannel::of(n)
+    MidiChannel::new(n).unwrap()
 }
 
 fn block_id() -> FunctionBlockId {
@@ -31,7 +30,7 @@ fn endpoint(protocol: Protocol, direction: BlockDirection, active: bool) -> Endp
         tx_jr: false,
     }))
     .in_use(StreamConfig {
-        protocol,
+        protocol: protocol.into(),
         rx_jr: false,
         tx_jr: false,
     })
@@ -39,7 +38,7 @@ fn endpoint(protocol: Protocol, direction: BlockDirection, active: bool) -> Endp
         FunctionBlock::builder(
             block_id(),
             direction,
-            FirstGroup::new(0).unwrap(),
+            MidiGroup::new(0).unwrap(),
             GroupSpan::new(1).unwrap(),
         )
         .active(active)
@@ -56,7 +55,7 @@ fn endpoint_with(protocol: Protocol, port: Midi1Port, rx_jr: bool) -> Endpoint {
         tx_jr: true,
     }))
     .in_use(StreamConfig {
-        protocol,
+        protocol: protocol.into(),
         rx_jr,
         tx_jr: false,
     })
@@ -64,7 +63,7 @@ fn endpoint_with(protocol: Protocol, port: Midi1Port, rx_jr: bool) -> Endpoint {
         FunctionBlock::builder(
             block_id(),
             BlockDirection::Bidirectional,
-            FirstGroup::new(0).unwrap(),
+            MidiGroup::new(0).unwrap(),
             GroupSpan::new(1).unwrap(),
         )
         .midi1(port)
@@ -110,7 +109,7 @@ fn jr_timestamps_are_prepended_when_the_endpoint_receives_them() {
     }
     let mut endpoint = endpoint_with(Protocol::Midi2, Midi1Port::No, false);
     endpoint = endpoint.in_use(StreamConfig {
-        protocol: Protocol::Midi2,
+        protocol: Field::Value(Protocol::Midi2),
         rx_jr: false,
         tx_jr: true,
     });
@@ -140,7 +139,11 @@ fn target(address: CiDeviceId, channels: u16) -> ProfileTarget {
 /// The table of a peer that reported each `(address, channels)` as an enabled
 /// MPE Profile, in a version 2 report, or in a version 1 one for `None`.
 fn table(reports: &[(CiDeviceId, Option<u16>)]) -> ProfileTable {
-    let (mut peer, _) = ProfileInitiator::new(Muid::new(OURS).unwrap(), Muid::new(PEER).unwrap(), Instant::now());
+    let (mut peer, _) = ProfileInitiator::new(
+        Muid::new(OURS).unwrap(),
+        Muid::new(PEER).unwrap(),
+        Instant::now(),
+    );
     for &(address, channels) in reports {
         peer.on_message(
             &Decoded::Message(CiMessage::ProfileEnabled {
@@ -186,10 +189,14 @@ fn a_reserved_active_protocol_is_no_dialect() {
     // A peer's Stream Configuration Notification can name one, which a
     // discovered Endpoint keeps as it was read.
     let mut peer = speaking(Protocol::Midi2);
-    peer.active.protocol = midi::reserved_protocol(0x03);
+    let reserved = Field::<Protocol>::from_raw(0x03);
+    let Field::Reserved(raw) = reserved else {
+        unreachable!("3 is no Protocol")
+    };
+    peer.active.protocol = reserved;
     assert_eq!(
         of(&peer, &table(&[])),
-        Err(NoDialect::UnspokenProtocol(midi::reserved_protocol(0x03)))
+        Err(NoDialect::UnspokenProtocol(raw))
     );
 }
 
@@ -252,8 +259,8 @@ fn overlapping_mpe_profiles_are_refused() {
     assert_eq!(
         of(&speaking(Protocol::Midi2), &reports),
         Err(NoDialect::MpeOverlap(MpeOverlap {
-            held: MpeZoneSpan::new(ch(0), MpeChannels::of(4)).unwrap(),
-            added: MpeZoneSpan::new(ch(3), MpeChannels::of(4)).unwrap(),
+            held: MpeZoneSpan::new(ch(0), MpeChannels::new(4).unwrap()).unwrap(),
+            added: MpeZoneSpan::new(ch(3), MpeChannels::new(4).unwrap()).unwrap(),
         }))
     );
 }
@@ -304,7 +311,11 @@ fn mpe_enabled_on_the_group_or_block_is_refused() {
 #[test]
 fn a_disabled_mpe_profile_is_no_zone() {
     // M2-102 §7.3.3: a supported Profile that is not enabled does not apply.
-    let (mut peer, _) = ProfileInitiator::new(Muid::new(OURS).unwrap(), Muid::new(PEER).unwrap(), Instant::now());
+    let (mut peer, _) = ProfileInitiator::new(
+        Muid::new(OURS).unwrap(),
+        Muid::new(PEER).unwrap(),
+        Instant::now(),
+    );
     peer.on_message(
         &Decoded::Message(CiMessage::ProfileDisabled {
             source: Muid::new(PEER).unwrap(),

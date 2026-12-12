@@ -2,13 +2,15 @@ use std::time::Duration;
 use web_time::Instant;
 
 use tutti_ump::ManufacturerId;
-use tutti_ump::{CiVersion, FirstGroup, Form, Message, Protocol, U7, Ump};
-use tutti_ump::stream::{BlockDirection, DeviceIdentity, FunctionBlockCount, FunctionBlockId, FunctionBlockInfo, GroupSpan, Midi1Port, SoftwareRevision, Stream, StreamConfig, UiHint};
-use tutti_ump::sysex::{Sysex8StreamCount};
+use tutti_ump::stream::{
+    BlockDirection, DeviceIdentity, FunctionBlockCount, FunctionBlockId, FunctionBlockInfo,
+    GroupSpan, Midi1Port, SoftwareRevision, Stream, StreamConfig, UiHint,
+};
+use tutti_ump::sysex::Sysex8StreamCount;
+use tutti_ump::{CiVersion, Form, Message, MidiGroup, Protocol, U7, Ump};
 
 use super::*;
 use crate::endpoint::{Capabilities, Endpoint, FunctionBlock, FunctionBlockBuilder, Supports};
-use tutti_fixtures::midi;
 use tutti_ump::stream::{BlockName, EndpointName, ProductInstanceId};
 
 fn at(base: Instant, ms: u64) -> Instant {
@@ -46,7 +48,7 @@ fn block(n: u8, first: u8, span: u8, name: &str) -> FunctionBlockBuilder {
     FunctionBlock::builder(
         id(n),
         BlockDirection::Bidirectional,
-        FirstGroup::new(first).unwrap(),
+        MidiGroup::new(first).unwrap(),
         GroupSpan::new(span).unwrap(),
     )
     .name(BlockName::new(name).unwrap())
@@ -57,7 +59,7 @@ fn device() -> Endpoint {
     let u = |n| U7::new(n).unwrap();
     Endpoint::new(Supports::of(FULL))
         .identified(DeviceIdentity {
-            manufacturer: ManufacturerId::of(0xA109),
+            manufacturer: ManufacturerId::new(0xA109).unwrap(),
             family: [u(1), u(2)],
             model: [u(3), u(4)],
             revision: SoftwareRevision::from([u(5), u(6), u(7), u(8)]),
@@ -68,7 +70,7 @@ fn device() -> Endpoint {
         .block(block(0, 0, 1, "Keys").build().unwrap())
         .block(
             block(1, 1, 2, "A function block name past thirteen bytes")
-                .midi_ci(CiVersion::of(2), Sysex8StreamCount::new(2))
+                .midi_ci(CiVersion::new(2).unwrap(), Sysex8StreamCount::new(2))
                 .build()
                 .unwrap(),
         )
@@ -136,7 +138,7 @@ fn the_happy_path_reaches_midi2_with_jr() {
     assert_eq!(
         c.endpoint().active(),
         StreamConfig {
-            protocol: Protocol::Midi2,
+            protocol: Field::Value(Protocol::Midi2),
             rx_jr: true,
             tx_jr: true
         }
@@ -160,7 +162,7 @@ fn the_happy_path_reaches_midi2_with_jr() {
             .function_block(id(1))
             .unwrap()
             .midi_ci_version(),
-        Some(CiVersion::of(2))
+        Some(CiVersion::new(2).unwrap())
     );
 }
 
@@ -186,7 +188,10 @@ fn a_midi1_peer_is_not_asked_to_change() {
         c.on_timeout(at(t0, 100)),
         DiscoveryAction::Ended(DiscoveryEnding::Negotiated)
     );
-    assert_eq!(c.endpoint().active().protocol, Protocol::Midi1);
+    assert_eq!(
+        c.endpoint().active().protocol,
+        Field::Value(Protocol::Midi1)
+    );
     assert_eq!(c.endpoint().name().unwrap().as_str(), "Keystep");
     assert_eq!(c.endpoint().function_blocks().count(), 1);
 }
@@ -225,7 +230,7 @@ fn the_request_asks_only_for_what_the_peer_supports() {
 fn a_wanted_midi1_is_requested_of_a_midi2_peer() {
     let t0 = Instant::now();
     let wanted = StreamConfig {
-        protocol: Protocol::Midi1,
+        protocol: Field::Value(Protocol::Midi1),
         rx_jr: false,
         tx_jr: false,
     };
@@ -241,7 +246,7 @@ fn a_wanted_midi1_is_requested_of_a_midi2_peer() {
     let mut peer = device();
     let _ = peer.reply(
         stream(Stream::StreamConfigurationRequest(StreamConfig {
-            protocol: Protocol::Midi2,
+            protocol: Field::Value(Protocol::Midi2),
             rx_jr: true,
             tx_jr: true,
         })),
@@ -261,7 +266,7 @@ fn a_peer_already_configured_is_not_asked() {
     let first = discovery_of(first);
     let mut peer = device();
     let configured = StreamConfig {
-        protocol: Protocol::Midi2,
+        protocol: Field::Value(Protocol::Midi2),
         rx_jr: true,
         tx_jr: true,
     };
@@ -275,9 +280,9 @@ fn a_peer_already_configured_is_not_asked() {
     assert_eq!(c.endpoint().active(), configured);
 }
 
-fn notification(protocol: Protocol, rx_jr: bool, tx_jr: bool) -> Message {
+fn notification(protocol: impl Into<Field<Protocol>>, rx_jr: bool, tx_jr: bool) -> Message {
     stream(Stream::StreamConfigurationNotification(StreamConfig {
-        protocol,
+        protocol: protocol.into(),
         rx_jr,
         tx_jr,
     }))
@@ -324,7 +329,7 @@ fn a_notification_of_another_protocol_is_reported_as_it_is() {
     assert_eq!(
         c.endpoint().active(),
         StreamConfig {
-            protocol: Protocol::Midi1,
+            protocol: Field::Value(Protocol::Midi1),
             rx_jr: false,
             tx_jr: true
         }
@@ -335,8 +340,11 @@ fn a_notification_of_another_protocol_is_reported_as_it_is() {
 fn a_reserved_protocol_in_a_notification_is_midi1() {
     let t0 = Instant::now();
     let mut c = requested(t0);
-    c.on_message(notification(midi::reserved_protocol(9), true, true), t0);
-    assert_eq!(c.endpoint().active().protocol, Protocol::Midi1);
+    c.on_message(notification(Field::from_raw(9), true, true), t0);
+    assert_eq!(
+        c.endpoint().active().protocol,
+        Field::Value(Protocol::Midi1)
+    );
 }
 
 // Only a Notification answers the Request (§7.1.6.2: not before it arrives).
@@ -376,7 +384,7 @@ fn a_silent_peer_ends_as_midi1_after_the_retries() {
     assert_eq!(c.ending(), Some(DiscoveryEnding::Midi1Fallback));
 
     let e = c.endpoint();
-    assert_eq!(e.active().protocol, Protocol::Midi1);
+    assert_eq!(e.active().protocol, Field::Value(Protocol::Midi1));
     assert!(!e.active().rx_jr && !e.active().tx_jr);
     assert!(e.capabilities().midi1 && !e.capabilities().midi2);
     assert_eq!(e.function_blocks().count(), 1);
@@ -432,7 +440,10 @@ fn a_peer_that_never_notifies_its_configuration_is_midi1() {
         c.on_timeout(at(t0, 3000)),
         DiscoveryAction::Ended(DiscoveryEnding::Midi1Fallback)
     );
-    assert_eq!(c.endpoint().active().protocol, Protocol::Midi1);
+    assert_eq!(
+        c.endpoint().active().protocol,
+        Field::Value(Protocol::Midi1)
+    );
     assert_eq!(
         c.endpoint().name().unwrap().as_str(),
         "A long endpoint name of 40 characters!"
@@ -454,7 +465,10 @@ fn an_unanswered_request_falls_back_to_midi1() {
         c.on_timeout(at(t0, 3000)),
         DiscoveryAction::Ended(DiscoveryEnding::Midi1Fallback)
     );
-    assert_eq!(c.endpoint().active().protocol, Protocol::Midi1);
+    assert_eq!(
+        c.endpoint().active().protocol,
+        Field::Value(Protocol::Midi1)
+    );
     assert!(c.endpoint().capabilities().midi2);
 }
 
@@ -467,21 +481,23 @@ fn in_blocks(t0: Instant, n: u8) -> EndpointDiscovery {
 /// As [`in_blocks`], for a peer that declares its blocks static or not.
 fn in_blocks_declaring(t0: Instant, n: u8, is_static: bool) -> EndpointDiscovery {
     let wanted = StreamConfig {
-        protocol: Protocol::Midi1,
+        protocol: Field::Value(Protocol::Midi1),
         rx_jr: false,
         tx_jr: false,
     };
     let (mut c, _) = EndpointDiscovery::with_wanted(wanted, t0);
     c.on_message(
-        stream(Stream::EndpointInfo(tutti_ump::stream::EndpointInfoNotification {
-            version: UMP_VERSION,
-            static_function_blocks: is_static,
-            function_blocks: FunctionBlockCount::new(n).unwrap().into(),
-            midi2: true,
-            midi1: true,
-            rx_jr: false,
-            tx_jr: false,
-        })),
+        stream(Stream::EndpointInfo(
+            tutti_ump::stream::EndpointInfoNotification {
+                version: UMP_VERSION,
+                static_function_blocks: is_static,
+                function_blocks: FunctionBlockCount::new(n).unwrap().into(),
+                midi2: true,
+                midi1: true,
+                rx_jr: false,
+                tx_jr: false,
+            },
+        )),
         t0,
     );
     let a = c.on_message(notification(Protocol::Midi1, false, false), t0);
@@ -493,10 +509,10 @@ fn info_of(n: u8) -> Message {
     stream(Stream::FunctionBlockInfo(FunctionBlockInfo {
         active: true,
         id: id(n).into(),
-        direction: BlockDirection::Input,
+        direction: Field::Value(BlockDirection::Input),
         ui_hint: UiHint::Receiver,
-        midi1: Midi1Port::No,
-        first_group: FirstGroup::new(n).unwrap().into(),
+        midi1: Field::Value(Midi1Port::No),
+        first_group: MidiGroup::new(n).unwrap().into(),
         groups_spanned: GroupSpan::new(1).unwrap().into(),
         midi_ci_version: None,
         max_sysex8_streams: Sysex8StreamCount::new(0),
@@ -531,11 +547,14 @@ fn missing_function_blocks_end_the_connection_with_what_came() {
         c.on_timeout(at(t0, 3000)),
         DiscoveryAction::Ended(DiscoveryEnding::Negotiated)
     );
-    assert_eq!(c.endpoint().active().protocol, Protocol::Midi1);
+    assert_eq!(
+        c.endpoint().active().protocol,
+        Field::Value(Protocol::Midi1)
+    );
     assert_eq!(c.endpoint().function_blocks().count(), 1);
     assert_eq!(
         c.endpoint().declared_function_blocks(),
-        FunctionBlockCount::of(2)
+        FunctionBlockCount::new(2).unwrap()
     );
 }
 
@@ -608,13 +627,16 @@ fn a_notification_after_a_negotiated_ending_is_followed() {
         c.on_timeout(at(t0, 100)),
         DiscoveryAction::Ended(DiscoveryEnding::Negotiated)
     );
-    assert_eq!(c.endpoint().active().protocol, Protocol::Midi1);
+    assert_eq!(
+        c.endpoint().active().protocol,
+        Field::Value(Protocol::Midi1)
+    );
     assert_eq!(
         c.on_message(notification(Protocol::Midi2, true, false), t0),
         DiscoveryAction::Changed
     );
     let active = c.endpoint().active();
-    assert_eq!(active.protocol, Protocol::Midi2);
+    assert_eq!(active.protocol, Field::Value(Protocol::Midi2));
     assert!(active.rx_jr && !active.tx_jr);
     assert_eq!(
         c.on_message(notification(Protocol::Midi2, true, false), t0),
@@ -640,7 +662,7 @@ fn info_moved(n: u8, first_group: u8) -> Message {
     let Message::Stream(Stream::FunctionBlockInfo(mut info)) = info_of(n) else {
         unreachable!()
     };
-    info.first_group = FirstGroup::new(first_group).unwrap().into();
+    info.first_group = MidiGroup::new(first_group).unwrap().into();
     stream(Stream::FunctionBlockInfo(info))
 }
 
@@ -715,7 +737,7 @@ fn a_block_outside_the_declared_count_is_not_read() {
     c.on_message(info_of(5), t0);
     assert_eq!(
         c.endpoint().declared_function_blocks(),
-        FunctionBlockCount::of(2)
+        FunctionBlockCount::new(2).unwrap()
     );
     assert_eq!(c.endpoint().function_blocks().count(), 0);
     c.on_message(info_of(0), t0);
@@ -750,7 +772,7 @@ fn a_declared_count_above_32_is_refused() {
     );
     assert_eq!(
         c.endpoint().declared_function_blocks(),
-        FunctionBlockCount::of(0)
+        FunctionBlockCount::new(0).unwrap()
     );
     c.on_timeout(at(t0, 1000));
     c.on_timeout(at(t0, 2000));
@@ -763,7 +785,7 @@ fn a_declared_count_above_32_is_refused() {
     c.on_message(info(32), t0);
     assert_eq!(
         c.endpoint().declared_function_blocks(),
-        FunctionBlockCount::of(32)
+        FunctionBlockCount::new(32).unwrap()
     );
 }
 
@@ -804,15 +826,15 @@ fn a_hint_the_direction_rules_out_is_read_as_unknown() {
         c.endpoint().function_block(id(0)).map(|b| b.ui_hint())
     };
     assert_eq!(
-        hinted(BlockDirection::Output, UiHint::Receiver),
+        hinted(Field::Value(BlockDirection::Output), UiHint::Receiver),
         Some(UiHint::Unknown)
     );
     assert_eq!(
-        hinted(BlockDirection::Input, UiHint::Sender),
+        hinted(Field::Value(BlockDirection::Input), UiHint::Sender),
         Some(UiHint::Unknown)
     );
     assert_eq!(
-        hinted(BlockDirection::Output, UiHint::Sender),
+        hinted(Field::Value(BlockDirection::Output), UiHint::Sender),
         Some(UiHint::Sender)
     );
 }
@@ -826,7 +848,7 @@ fn a_midi1_port_over_several_groups_is_read_as_a_plain_block() {
         let Message::Stream(Stream::FunctionBlockInfo(mut info)) = info_of(0) else {
             unreachable!()
         };
-        info.midi1 = Midi1Port::Unrestricted;
+        info.midi1 = Field::Value(Midi1Port::Unrestricted);
         info.groups_spanned = GroupSpan::new(span).unwrap().into();
         stream(Stream::FunctionBlockInfo(info))
     };
@@ -869,8 +891,8 @@ fn names_are_reassembled_from_several_packets() {
         "first, abcdef second part!!!end"
     );
 }
-// A Function Block Name of one block is not finished by the packets of another:
-// one name is open at a time.
+// Function Block Name packets of two blocks may interleave (M2-104 7.1, 7.1.9):
+// each name assembles from its own block's packets only.
 #[test]
 fn block_names_of_two_blocks_do_not_mix() {
     let t0 = Instant::now();
@@ -880,9 +902,9 @@ fn block_names_of_two_blocks_do_not_mix() {
     c.on_message(block_name_packet(0, Form::Start, b"0123456789abc"), t0);
     c.on_message(block_name_packet(1, Form::Start, b"ABCDEFGHIJKLM"), t0);
     c.on_message(block_name_packet(0, Form::End, b"def"), t0);
-    c.on_message(block_name_packet(1, Form::End, b"end"), t0);
+    // Both names are in, with both Infos: discovery ends at once, before the grace.
     assert_eq!(
-        c.on_timeout(at(t0, 100)),
+        c.on_message(block_name_packet(1, Form::End, b"end"), t0),
         DiscoveryAction::Ended(DiscoveryEnding::Negotiated)
     );
     let name = |n| {
@@ -892,6 +914,6 @@ fn block_names_of_two_blocks_do_not_mix() {
             .name()
             .map(BlockName::as_str)
     };
-    assert_eq!(name(0), None);
+    assert_eq!(name(0), Some("0123456789abcdef"));
     assert_eq!(name(1), Some("ABCDEFGHIJKLMend"));
 }

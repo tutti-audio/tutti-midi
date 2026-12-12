@@ -1,9 +1,14 @@
 use tutti_ump::ManufacturerId;
-use tutti_ump::{CiVersion, FirstGroup, Message, MessageType, Protocol, U7, Ump};
-use tutti_ump::stream::{BlockDirection, BlockFilter, BlockSelect, DeviceIdentity, DiscoveryFilter, FunctionBlockId, FunctionBlockInfo, GroupSpan, Midi1Port, OsFunctionBlock, SoftwareRevision, Stream, StreamConfig, UiHint, read_function_block};
+use tutti_ump::stream::{
+    BlockDirection, BlockFilter, BlockSelect, DeviceIdentity, DiscoveryFilter, FunctionBlockId,
+    FunctionBlockInfo, GroupSpan, Midi1Port, NameError, SoftwareRevision, Stream, StreamConfig,
+    UiHint,
+};
+use tutti_ump::{
+    BoundedTextError, CiVersion, Field, Message, MessageType, MidiGroup, Protocol, U7, Ump,
+};
 
 use super::*;
-use tutti_fixtures::midi;
 use tutti_ump::stream::{BlockName, EndpointName, ProductInstanceId};
 
 const ALL: DiscoveryFilter = DiscoveryFilter {
@@ -29,7 +34,7 @@ fn block(n: u8, first: u8, span: u8) -> FunctionBlockBuilder {
     FunctionBlock::builder(
         id(n),
         BlockDirection::Bidirectional,
-        FirstGroup::new(first).unwrap(),
+        MidiGroup::new(first).unwrap(),
         GroupSpan::new(span).unwrap(),
     )
 }
@@ -37,7 +42,7 @@ fn block(n: u8, first: u8, span: u8) -> FunctionBlockBuilder {
 fn identity() -> DeviceIdentity {
     let u = |n| U7::new(n).unwrap();
     DeviceIdentity {
-        manufacturer: ManufacturerId::of(0xA109),
+        manufacturer: ManufacturerId::new(0xA109).unwrap(),
         family: [u(1), u(2)],
         model: [u(3), u(4)],
         revision: SoftwareRevision::from([u(5), u(6), u(7), u(8)]),
@@ -68,7 +73,7 @@ fn device() -> Endpoint {
         .block(
             block(3, 4, 2)
                 .ui_hint(UiHint::Both)
-                .midi_ci(CiVersion::of(2), Sysex8StreamCount::new(2))
+                .midi_ci(CiVersion::new(2).unwrap(), Sysex8StreamCount::new(2))
                 .name(BlockName::new("Piano").unwrap())
                 .build()
                 .unwrap(),
@@ -97,9 +102,9 @@ fn words(u: &Ump) -> [u32; 4] {
     u.0
 }
 
-fn block_discovery(block: BlockSelect, info: bool, name: bool) -> Stream {
+fn block_discovery(block: impl Into<Field<BlockSelect>>, info: bool, name: bool) -> Stream {
     Stream::FunctionBlockDiscovery {
-        block,
+        block: block.into(),
         filter: BlockFilter { info, name },
     }
 }
@@ -259,7 +264,7 @@ fn function_block_info_and_name_words() {
     // so a swapped pair of bytes shows. 0x8000 | 0x0700 | 0b11, then 5, 3, 1, 16.
     let mut e = Endpoint::new(Supports::of(FULL)).block(
         block(7, 5, 3)
-            .midi_ci(CiVersion::of(1), Sysex8StreamCount::new(16))
+            .midi_ci(CiVersion::new(1).unwrap(), Sysex8StreamCount::new(16))
             .build()
             .unwrap(),
     );
@@ -363,9 +368,9 @@ fn an_out_of_range_or_absent_block_answers_nothing() {
     );
 }
 
-fn request(protocol: Protocol, rx_jr: bool, tx_jr: bool) -> Stream {
+fn request(protocol: impl Into<Field<Protocol>>, rx_jr: bool, tx_jr: bool) -> Stream {
     Stream::StreamConfigurationRequest(StreamConfig {
-        protocol,
+        protocol: protocol.into(),
         rx_jr,
         tx_jr,
     })
@@ -387,7 +392,7 @@ fn a_supported_request_is_honoured_and_reported() {
     let mut e = device();
     let out = ask(&mut e, request(Protocol::Midi2, true, true));
     assert_eq!(words(&out[0]), [0xF006_0203, 0, 0, 0]);
-    assert_eq!(e.active().protocol, Protocol::Midi2);
+    assert_eq!(e.active().protocol, Field::Value(Protocol::Midi2));
     let again = ask(
         &mut e,
         discovery(DiscoveryFilter {
@@ -411,7 +416,7 @@ fn what_an_endpoint_cannot_do_is_not_done() {
     assert_eq!(
         c,
         StreamConfig {
-            protocol: Protocol::Midi1,
+            protocol: Field::Value(Protocol::Midi1),
             rx_jr: false,
             tx_jr: false
         }
@@ -426,17 +431,14 @@ fn what_an_endpoint_cannot_do_is_not_done() {
     assert_eq!(
         c,
         StreamConfig {
-            protocol: Protocol::Midi2,
+            protocol: Field::Value(Protocol::Midi2),
             rx_jr: true,
             tx_jr: false
         }
     );
     // A reserved Protocol changes nothing.
-    let c = notified(&ask(
-        &mut e,
-        request(midi::reserved_protocol(7), false, false),
-    ));
-    assert_eq!(c.protocol, Protocol::Midi2);
+    let c = notified(&ask(&mut e, request(Field::from_raw(7), false, false)));
+    assert_eq!(c.protocol, Field::Value(Protocol::Midi2));
 }
 
 #[test]
@@ -469,9 +471,12 @@ fn a_midi1_device_has_one_inferred_block() {
     assert!(b.active());
     assert_eq!(b.direction(), BlockDirection::Bidirectional);
     assert_eq!(b.midi1(), Midi1Port::Unrestricted);
-    assert_eq!(e.declared_function_blocks(), FunctionBlockCount::of(1));
+    assert_eq!(
+        e.declared_function_blocks(),
+        FunctionBlockCount::new(1).unwrap()
+    );
     assert!(e.static_function_blocks());
-    assert_eq!(e.active().protocol, Protocol::Midi1);
+    assert_eq!(e.active().protocol, Field::Value(Protocol::Midi1));
     assert_eq!(e.name().unwrap().as_str(), "Keystep");
     assert_eq!(
         e.capabilities(),
@@ -494,7 +499,7 @@ fn a_function_block_stays_inside_the_groups() {
         FunctionBlock::builder(
             id(0),
             dir,
-            FirstGroup::new(first).unwrap(),
+            MidiGroup::new(first).unwrap(),
             GroupSpan::new(span).unwrap(),
         )
     };
@@ -502,21 +507,13 @@ fn a_function_block_stays_inside_the_groups() {
     assert!(new(0, 16, bi).build().is_ok());
     assert!(new(15, 1, bi).build().is_ok());
     let past = |first, span| BlockError::PastGroup16 {
-        first_group: FirstGroup::new(first).unwrap(),
+        first_group: MidiGroup::new(first).unwrap(),
         groups: GroupSpan::new(span).unwrap(),
     };
     assert_eq!(new(15, 2, bi).build(), Err(past(15, 2)));
     assert_eq!(new(1, 16, bi).build(), Err(past(1, 16)));
-    assert_eq!(
-        new(0, 1, midi::reserved_direction()).build(),
-        Err(BlockError::ReservedDirection)
-    );
     let one = || new(2, 1, bi);
     assert!(one().midi1(Midi1Port::Restricted).build().is_ok());
-    assert_eq!(
-        one().midi1(midi::reserved_midi1_port()).build(),
-        Err(BlockError::ReservedMidi1Port)
-    );
     let two = || new(2, 2, bi);
     assert_eq!(
         two().midi1(Midi1Port::Unrestricted).build(),
@@ -532,7 +529,10 @@ fn a_block_is_replaced_by_number_and_the_count_follows_the_highest() {
     let e = Endpoint::new(Supports::of(FULL))
         .block(block(5, 0, 1).build().unwrap())
         .block(block(5, 2, 3).build().unwrap());
-    assert_eq!(e.declared_function_blocks(), FunctionBlockCount::of(6));
+    assert_eq!(
+        e.declared_function_blocks(),
+        FunctionBlockCount::new(6).unwrap()
+    );
     assert_eq!(e.function_blocks().count(), 1);
     assert_eq!(e.function_block(id(5)).unwrap().first_group().get(), 2);
     assert!(e.function_block(id(0)).is_none());
@@ -553,7 +553,7 @@ fn a_request_is_reported_as_granted_or_reduced() {
         ..Capabilities::default()
     }));
     let granted = StreamConfig {
-        protocol: Protocol::Midi2,
+        protocol: Field::Value(Protocol::Midi2),
         rx_jr: true,
         tx_jr: false,
     };
@@ -579,7 +579,7 @@ fn a_request_is_reported_as_granted_or_reduced() {
     assert_eq!(c.active(), granted);
     // A reserved Protocol is a part not done.
     assert!(matches!(
-        replied(&mut e, request(midi::reserved_protocol(7), true, false)),
+        replied(&mut e, request(Field::from_raw(7), true, false)),
         EndpointReply::Configured(Configuration::Reduced { .. })
     ));
 }
@@ -637,11 +637,11 @@ fn a_local_endpoint_declares_one_static_block_over_its_groups() {
         panic!("a Function Block Info");
     };
     assert!(b.active);
-    assert_eq!(b.direction, BlockDirection::Bidirectional);
+    assert_eq!(b.direction, Field::Value(BlockDirection::Bidirectional));
     assert_eq!(b.midi_ci_version, None);
     assert_eq!(
         (
-            b.first_group.value().map(FirstGroup::get),
+            b.first_group.value().map(MidiGroup::get),
             b.groups_spanned.value().map(GroupSpan::get)
         ),
         (Some(0), Some(4))
@@ -659,7 +659,7 @@ fn a_ui_hint_the_direction_rules_out_is_refused() {
         FunctionBlock::builder(
             id(0),
             direction,
-            FirstGroup::new(0).unwrap(),
+            MidiGroup::new(0).unwrap(),
             GroupSpan::new(1).unwrap(),
         )
         .ui_hint(hint)
@@ -708,7 +708,10 @@ fn answering_discoveries_changes_no_block_of_a_static_endpoint() {
     ask(&mut e, block_discovery(BlockSelect::One(id(0)), true, true));
     ask(&mut e, block_discovery(BlockSelect::One(id(7)), true, true));
     assert_eq!(e, before);
-    assert_eq!(e.declared_function_blocks(), FunctionBlockCount::of(1));
+    assert_eq!(
+        e.declared_function_blocks(),
+        FunctionBlockCount::new(1).unwrap()
+    );
 }
 
 /// §7.1.5: an instance id of 30 bytes is a Start, a Continue and an End of 14
@@ -749,7 +752,7 @@ fn a_block_is_bidirectional_input_only_or_output_only() {
             FunctionBlock::builder(
                 id(0),
                 direction,
-                FirstGroup::new(0).unwrap(),
+                MidiGroup::new(0).unwrap(),
                 GroupSpan::new(1).unwrap(),
             )
             .build()
@@ -789,7 +792,7 @@ fn blocks_may_share_and_overlap_groups() {
 #[test]
 fn a_capability_change_drops_what_it_no_longer_supports_from_the_active_set() {
     let active = StreamConfig {
-        protocol: Protocol::Midi2,
+        protocol: Field::Value(Protocol::Midi2),
         rx_jr: true,
         tx_jr: true,
     };
@@ -805,7 +808,7 @@ fn a_capability_change_drops_what_it_no_longer_supports_from_the_active_set() {
     assert_eq!(
         e.active(),
         StreamConfig {
-            protocol: Protocol::Midi1,
+            protocol: Field::Value(Protocol::Midi1),
             rx_jr: false,
             tx_jr: false,
         }
@@ -983,12 +986,12 @@ fn a_changed_identity_name_or_instance_id_is_sent() {
 /// ID. Returns the Stream IDs read off the wire words and what a receiver
 /// assembles.
 fn merge(ids: &Sysex8StreamIds, sources: &[Vec<u8>]) -> (Vec<u8>, Vec<Vec<u8>>) {
-    use tutti_ump::{MidiGroup, Sysex8Step};
-    use tutti_ump::sysex::{Sysex8Assembler};
+    use tutti_ump::sysex::Sysex8Assembler;
+    use tutti_ump::{MidiGroup, Step};
 
     let mut waiting: Vec<&Vec<u8>> = sources.iter().rev().collect();
     let mut running = Vec::new();
-    let mut receiver = Sysex8Assembler::new(vec![0; 16 * 64], 64, 16);
+    let mut receiver = Sysex8Assembler::new(vec![0; 16 * 64], 64, 16).unwrap();
     let (mut on_wire, mut done) = (Vec::new(), Vec::new());
     while !waiting.is_empty() || !running.is_empty() {
         while let Some(&payload) = waiting.last() {
@@ -1005,7 +1008,7 @@ fn merge(ids: &Sysex8StreamIds, sources: &[Vec<u8>]) -> (Vec<u8>, Vec<Vec<u8>>) 
         }
         running.retain(|packets| packets.len() > 0);
     }
-    assert_eq!(receiver.dropped(), 0);
+    assert_eq!(receiver.dropped(), tutti_units::Losses::ZERO);
     (on_wire, done)
 }
 
@@ -1050,7 +1053,7 @@ fn a_merger_without_discovery_sends_one_stream_at_a_time() {
 #[test]
 fn a_merger_after_discovery_uses_only_stream_ids_below_the_count() {
     let block = block(0, 0, 1)
-        .midi_ci(CiVersion::of(1), Sysex8StreamCount::new(3))
+        .midi_ci(CiVersion::new(1).unwrap(), Sysex8StreamCount::new(3))
         .build()
         .unwrap();
     let sources: Vec<Vec<u8>> = (0..5)
@@ -1064,6 +1067,20 @@ fn a_merger_after_discovery_uses_only_stream_ids_below_the_count() {
     let mut got = done;
     got.sort();
     assert_eq!(got, sources);
+}
+
+/// The numbers an OS reports of a Function Block, as raw bytes.
+#[derive(Clone, Copy)]
+struct OsFunctionBlock {
+    active: bool,
+    id: u8,
+    direction: u8,
+    ui_hint: UiHint,
+    midi1: u8,
+    first_group: u8,
+    groups_spanned: u8,
+    midi_ci_version: u8,
+    max_sysex8_streams: Sysex8StreamCount,
 }
 
 /// The numbers an OS holds of a block that holds together: block 3, Groups 4
@@ -1084,7 +1101,18 @@ fn os() -> OsFunctionBlock {
 
 /// The Function Block Info the OS numbers `block` read as.
 fn read(block: OsFunctionBlock) -> FunctionBlockInfo {
-    read_function_block(block)
+    FunctionBlockInfo {
+        active: block.active,
+        id: Field::from_raw(block.id),
+        direction: Field::from_raw(block.direction),
+        ui_hint: block.ui_hint,
+        midi1: Field::from_raw(block.midi1),
+        first_group: Field::from_raw(block.first_group),
+        groups_spanned: Field::from_raw(block.groups_spanned),
+        midi_ci_version: (block.midi_ci_version != 0)
+            .then(|| Field::from_raw(block.midi_ci_version)),
+        max_sysex8_streams: block.max_sysex8_streams,
+    }
 }
 
 fn info() -> FunctionBlockInfo {
@@ -1135,8 +1163,8 @@ fn from_info_refuses_what_the_block_cannot_hold() {
             ..os()
         }),
         Err(BlockError::PastGroup16 {
-            first_group: FirstGroup::of(15),
-            groups: GroupSpan::of(2)
+            first_group: MidiGroup::new(15).unwrap(),
+            groups: GroupSpan::new(2).unwrap()
         })
     );
     assert_eq!(
@@ -1145,6 +1173,10 @@ fn from_info_refuses_what_the_block_cannot_hold() {
             ..os()
         }),
         Err(BlockError::ReservedDirection)
+    );
+    assert_eq!(
+        refused(OsFunctionBlock { midi1: 3, ..os() }),
+        Err(BlockError::ReservedMidi1Port)
     );
     assert_eq!(
         refused(OsFunctionBlock {
@@ -1164,20 +1196,22 @@ fn from_info_refuses_what_the_block_cannot_hold() {
     assert_eq!(
         refused(OsFunctionBlock { midi1: 2, ..os() }),
         Err(BlockError::Midi1PortSpansGroups {
-            groups: GroupSpan::of(2)
+            groups: GroupSpan::new(2).unwrap()
         })
     );
     assert_eq!(
         FunctionBlock::from_info(&info(), Some("a\0b")),
-        Err(BlockError::Name(BoundedTextError::Nul))
+        Err(BlockError::Name(NameError::Text(BoundedTextError::Nul)))
     );
     assert_eq!(
         FunctionBlock::from_info(&info(), Some("\u{FEFF}a")),
-        Err(BlockError::Name(BoundedTextError::Bom))
+        Err(BlockError::Name(NameError::Text(BoundedTextError::Bom)))
     );
     assert_eq!(
         FunctionBlock::from_info(&info(), Some(&"x".repeat(92))),
-        Err(BlockError::Name(BoundedTextError::TooLong { max: 91 }))
+        Err(BlockError::Name(NameError::Text(
+            BoundedTextError::TooLong { max: 91 }
+        )))
     );
 }
 

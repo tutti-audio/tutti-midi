@@ -29,10 +29,10 @@ use web_time::Instant;
 
 use tutti_ump::{MidiGroup, Ump};
 
-use tutti_ump::stream::{DeviceIdentity};
+use tutti_ump::stream::DeviceIdentity;
 
+use tutti_midi_protocol::IDENTITY_REQUEST;
 use tutti_ump::sysex::{Sysex7Packets, Sysex7Payload};
-use tutti_midi_protocol::{IDENTITY_REQUEST};
 
 use crate::deadline::Retry;
 

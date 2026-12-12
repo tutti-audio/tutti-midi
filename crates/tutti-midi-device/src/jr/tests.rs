@@ -1,5 +1,26 @@
 use super::*;
-use tutti_rt::SplitMix64;
+
+/// SplitMix64: the state advances by the golden-ratio increment and each output is two
+/// multiply-xorshift rounds of the advanced state.
+struct SplitMix64 {
+    state: u64,
+}
+
+impl SplitMix64 {
+    const GAMMA: u64 = 0x9E37_79B9_7F4A_7C15;
+
+    const fn new(seed: u64) -> Self {
+        Self { state: seed }
+    }
+
+    fn next_u64(&mut self) -> u64 {
+        let mut z = self.state.wrapping_add(Self::GAMMA);
+        self.state = z;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+}
 
 const MS: Duration = Duration::from_millis(1);
 

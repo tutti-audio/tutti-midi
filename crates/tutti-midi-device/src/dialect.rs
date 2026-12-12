@@ -19,10 +19,10 @@
 //! travel on, the first Group of the block. Several zones are several enabled
 //! Profiles on channels that do not overlap (M2-120 §3.4).
 
-use tutti_ump::{MidiChannel, Protocol};
+use tutti_ump::{Field, MidiChannel, Protocol, Reserved};
 
-use tutti_ump::stream::{BlockDirection, FunctionBlockId, Midi1Port};
 use tutti_midi_protocol::{MpeChannels, MpeOverlap, MpeZoneSet, MpeZoneSpan};
+use tutti_ump::stream::{BlockDirection, FunctionBlockId, Midi1Port};
 
 use crate::endpoint::Endpoint;
 use tutti_midi_ci::{CiDeviceId, ProfileChannels, ProfileId, ProfileState, ProfileTable};
@@ -96,7 +96,7 @@ pub enum NoDialect {
     NotReceiving(FunctionBlockId),
     /// The active Protocol is neither MIDI 1.0 nor MIDI 2.0: a reserved value.
     #[error("the active Protocol {0:?} carries no channel voice messages")]
-    UnspokenProtocol(Protocol),
+    UnspokenProtocol(Reserved),
     /// The MPE Profile is enabled on the Group or the Function Block as a
     /// whole: it is a Profile of channels (M2-120 §3.1).
     #[error("the MPE Profile is enabled on {0:?}, not on a channel")]
@@ -153,16 +153,14 @@ impl Dialect {
             return Err(NoDialect::NotReceiving(block));
         }
         let voice = match endpoint.active().protocol {
-            Protocol::Midi1 => ChannelVoice::Midi1 {
+            Field::Value(Protocol::Midi1) => ChannelVoice::Midi1 {
                 rate: match declared.midi1() {
                     Midi1Port::Restricted => Midi1Rate::Restricted,
-                    Midi1Port::Unrestricted | Midi1Port::No | Midi1Port::Reserved(_) => {
-                        Midi1Rate::Unrestricted
-                    }
+                    Midi1Port::Unrestricted | Midi1Port::No => Midi1Rate::Unrestricted,
                 },
             },
-            Protocol::Midi2 => ChannelVoice::Midi2,
-            other => return Err(NoDialect::UnspokenProtocol(other)),
+            Field::Value(Protocol::Midi2) => ChannelVoice::Midi2,
+            Field::Reserved(reserved) => return Err(NoDialect::UnspokenProtocol(reserved)),
         };
         Ok(Self {
             block,
