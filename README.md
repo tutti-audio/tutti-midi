@@ -12,7 +12,8 @@ MIDI 2.0 for Rust: translating between MIDI 1.0 and MIDI 2.0, MIDI-CI, device an
 |---|---|
 | [`tutti-midi-set`](crates/tutti-midi-set) | `MidiSet`, a bit set over the members of one small numbered MIDI range (channels, groups, notes, Function Blocks, Stream IDs), and the `MidiSlot` trait. No MIDI specification defines it. |
 | [`tutti-midi-sysex`](crates/tutti-midi-sysex) | MIDI 1.0 Universal System Exclusive: Identity, General MIDI System On, MIDI Time Code, Machine Control, Tuning, Show Control, Sample Dump, File Dump, Notation. |
-| [`tutti-midi-protocol`](crates/tutti-midi-protocol) | Held keys and controllers, note keys, channel state, Per-Note Management, SysEx8 stream allocation and the MPE zone layout. |
+| [`tutti-midi-mpe`](crates/tutti-midi-mpe) | MIDI Polyphonic Expression (RP-053 / M1-100): the zone layout, the Configuration Message and the pitch bend sensitivity. |
+| [`tutti-midi-protocol`](crates/tutti-midi-protocol) | Held keys and controllers, note keys, channel state, Per-Note Management, SysEx8 stream allocation and the MIDI-CI MPE Profile zones. |
 | [`tutti-midi-ci`](crates/tutti-midi-ci) | MIDI-CI: the message codec, the Discovery, Profile Configuration, Process Inquiry and Property Exchange state machines, and the standard Profiles. |
 | [`tutti-midi-device`](crates/tutti-midi-device) | Keeps track of MIDI devices and the UMP Endpoints they declare, and says what changed. |
 | [`tutti-midi-file`](crates/tutti-midi-file) | Reads and writes Standard MIDI Files and MIDI 2.0 Clip Files. |

@@ -1,8 +1,9 @@
 #![doc = include_str!("../README.md")]
 //! What an instrument and an edge read and write on top of `tutti-ump`: the
-//! protocol-neutral reading of a packet, the MPE zone layout, the channel state, the held
-//! keys and controllers and the Per-Note Management policy. The Universal System Exclusive
-//! messages and MIDI Time Code are `tutti-midi-sysex`'s.
+//! protocol-neutral reading of a packet, the zones of the MIDI-CI MPE Profile, the channel state, the
+//! held keys and controllers and the Per-Note Management policy. The Universal System Exclusive
+//! messages and MIDI Time Code are `tutti-midi-sysex`'s, and the MPE 1.1 zone layout and the pitch
+//! bend sensitivity `tutti-midi-mpe`'s.
 //!
 //! The translation between MIDI 1.0 and MIDI 2.0 is `tutti-ump`'s: `Voice2::from(voice1)`
 //! and [`Message::to_midi1_bytes`](tutti_ump::Message::to_midi1_bytes) are the stateless
@@ -22,14 +23,8 @@
 //! [`flex_metronome`] writes the Flex Set Metronome of a meter;
 //! [`song_position`](fn@song_position) converts a beat to a Song Position
 //! Pointer and [`SmpteTimecode::from_seconds`](tutti_music::SmpteTimecode::from_seconds) a time to a timecode (each
-//! `None` outside its field, never clamped); and [`Mpe11Zone`], [`ProfileZone`] and [`MpeMode`] are the
-//! MPE zone layout (RP-053, and the MIDI-CI MPE Profile's, M2-120), checked
-//! at construction.
-//!
-//! [`PitchBendSensitivity`] is the 7.25 fixed-point range of RPN #00/07 (M2-104
-//! section 7.4.13), and also the range of RPN #00/00, whose data is whole
-//! semitones and cents ([`RegisteredData`](tutti_ump::RegisteredData), M2-104
-//! section 7.4.7.1): it converts between the two.
+//! `None` outside its field, never clamped); and [`ProfileZone`] is a zone of the MIDI-CI MPE
+//! Profile (M2-120), checked at construction.
 //!
 //! **One input type at the edge:** [`channel_voice`](fn@channel_voice) takes `impl Into<Ump>`, so a decoded
 //! [`Message`](tutti_ump::Message) goes in as it is.
@@ -54,7 +49,6 @@ mod mpe;
 mod note_id;
 mod note_key;
 mod per_note_management;
-mod sensitivity;
 mod spans;
 mod sysex8_stream_ids;
 mod time;
@@ -66,15 +60,12 @@ pub use group_channel_index::GroupChannelIndex;
 pub use held::{Held, HeldControllers, KeyBitset, KeyBitsetIter};
 pub use identity::{name_truncated, random_instance_id};
 pub use mpe::{
-    ChannelResponse, ControllerSupport, Mcm, McmError, MemberCount, Mpe11Zone, Mpe11Zones,
-    MpeChannels, MpeExpression, MpeFeatures, MpeLayout, MpeLayoutError, MpeMode, MpeOverlapError,
-    MpeZone, MpeZoneSet, MpeZoneSpan, MpeZonesError, PitchBendSupport, ProfileZone,
-    ProfileZoneError, ProfileZones,
+    ControllerSupport, MpeExpression, MpeFeatures, MpeOverlapError, MpeZoneSet, PitchBendSupport,
+    ProfileZone, ProfileZoneError, ProfileZones,
 };
 pub use note_id::NoteId;
 pub use note_key::{NoteKey, NoteKeyEvent, NoteKeyEventError, is_panic_controller, must_arrive};
 pub use per_note_management::{PerNoteManager, PerNotePolicy};
-pub use sensitivity::PitchBendSensitivity;
 pub use spans::{Join, spans};
 pub use sysex8_stream_ids::{Sysex8Packets, Sysex8Stream, Sysex8StreamIds};
 pub use time::{flex_metronome, song_position};

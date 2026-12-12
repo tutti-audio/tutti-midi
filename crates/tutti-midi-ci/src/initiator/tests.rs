@@ -1,5 +1,6 @@
 use std::time::Duration;
-use tutti_midi_protocol::{MpeChannels, MpeOverlapError, MpeZoneSpan};
+use tutti_midi_mpe::{MpeChannels, MpeZoneSpan};
+use tutti_midi_protocol::MpeOverlapError;
 use tutti_ump::{MidiChannel, U7};
 use web_time::Instant;
 

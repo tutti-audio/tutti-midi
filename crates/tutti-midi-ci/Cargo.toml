@@ -27,6 +27,7 @@ web-time = { workspace = true }
 bitflags = "2.9"
 thiserror = { workspace = true, features = ["std"] }
 tutti-midi-derive = { workspace = true }
+tutti-midi-mpe = { workspace = true }
 tutti-midi-protocol = { workspace = true }
 tutti-midi-sysex = { workspace = true }
 tutti-midi-set = { workspace = true }

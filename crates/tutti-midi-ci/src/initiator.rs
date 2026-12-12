@@ -76,7 +76,8 @@ use super::TimeoutWait;
 use super::handshake::Handshake;
 use super::link::Link;
 
-use tutti_midi_protocol::{MpeChannels, MpeOverlapError, MpeZoneSet, MpeZoneSpan};
+use tutti_midi_mpe::{MpeChannels, MpeZoneSpan};
+use tutti_midi_protocol::{MpeOverlapError, MpeZoneSet};
 use tutti_ump::{U7, U14, U28};
 
 use super::{

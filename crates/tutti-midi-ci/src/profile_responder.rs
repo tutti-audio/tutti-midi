@@ -38,7 +38,8 @@
 use std::collections::BTreeMap;
 use std::vec::Vec;
 
-use tutti_midi_protocol::{MpeChannels, MpeOverlapError, MpeZoneSet, MpeZoneSpan};
+use tutti_midi_mpe::{MpeChannels, MpeZoneSpan};
+use tutti_midi_protocol::{MpeOverlapError, MpeZoneSet};
 use tutti_ump::{MidiChannel, U7};
 
 use super::{

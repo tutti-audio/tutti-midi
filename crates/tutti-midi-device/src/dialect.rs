@@ -21,7 +21,8 @@
 
 use tutti_ump::{Field, MidiChannel, Protocol, Reserved};
 
-use tutti_midi_protocol::{MpeChannels, MpeOverlapError, MpeZoneSet, MpeZoneSpan};
+use tutti_midi_mpe::{MpeChannels, MpeZoneSpan};
+use tutti_midi_protocol::{MpeOverlapError, MpeZoneSet};
 use tutti_ump::stream::{BlockDirection, FunctionBlockId, Midi1Port};
 
 use crate::endpoint::Endpoint;
