@@ -6,8 +6,10 @@
 static ALLOC: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
 
 mod address_index;
+mod alloc;
 mod channel_state;
 mod flex;
+mod held_controllers;
 mod mono_mode;
 mod mpe_zone_span;
 mod name;

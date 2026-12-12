@@ -2,8 +2,6 @@
 
 use tutti_units::Unit;
 
-use core::cmp::Ordering;
-
 use tutti_ump::{
     BendValue, ControlValue, ControllerNumber, Nrpn, RegisteredData, Rpn, U7, Voice1, Voice2,
 };
@@ -54,8 +52,8 @@ impl From<StateValue> for Voice2 {
 /// The order is the order to tell them in: the program first (a
 /// controller's meaning can depend on the patch), the parameters (a bend range
 /// among them) before the bend they scale, then the controllers, the pressure and
-/// the bend. The parameters go by bank, then index.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// the bend. The parameters go by their 14-bit number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ChannelState {
     /// The program (MIDI 2.0: with its bank).
     Program,
@@ -74,18 +72,6 @@ pub enum ChannelState {
 }
 
 impl ChannelState {
-    /// The place in the order, then the position within it.
-    fn order(self) -> (u8, u8, u8) {
-        match self {
-            Self::Program => (0, 0, 0),
-            Self::Registered(rpn) => (1, rpn.bank().get(), rpn.index().get()),
-            Self::Assignable(nrpn) => (2, nrpn.bank().get(), nrpn.index().get()),
-            Self::Controller(controller) => (3, controller.get(), 0),
-            Self::Pressure => (4, 0, 0),
-            Self::Bend => (5, 0, 0),
-        }
-    }
-
     /// The states Reset All Controllers (CC 121) returns to a normal position
     /// (RP-015, Response to Reset All Controllers; M2-104 Appendix B.2 alike):
     /// Modulation (CC 1), Expression (CC 11), the pedals (CC 64 to 67), the
@@ -153,18 +139,6 @@ pub enum ChannelEffect {
     /// Reset All Controllers (CC 121): returns what RP-015 lists to its normal
     /// position.
     ResetsControllers,
-}
-
-impl PartialOrd for ChannelState {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl Ord for ChannelState {
-    fn cmp(&self, other: &Self) -> Ordering {
-        self.order().cmp(&other.order())
-    }
 }
 
 impl ChannelEffect {

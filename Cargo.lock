@@ -1066,7 +1066,7 @@ dependencies = [
 [[package]]
 name = "tutti-ump"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-ump?rev=74f3628d685a9407c279067b97f89c0ad935e10c#74f3628d685a9407c279067b97f89c0ad935e10c"
+source = "git+https://github.com/tutti-audio/tutti-ump?rev=8bcd5851753b657bd8332c8ea1542c3e756303e6#8bcd5851753b657bd8332c8ea1542c3e756303e6"
 dependencies = [
  "bytemuck",
  "libm",

@@ -137,8 +137,7 @@ impl QuarterFrame {
     }
 }
 
-/// The eight nibbles of one MTC cycle, indexed by piece ([`MtcTimeCode::nibbles`]
-/// as [`U4`]s). A [`QuarterFrame`] of it takes its piece from the index, so a
+/// The eight nibbles of one MTC cycle, indexed by piece (M1 p.53, T-9). A [`QuarterFrame`] of it takes its piece from the index, so a
 /// frame never names a piece other than the nibble's own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct QuarterFrameCycle([U4; 8]);
@@ -146,6 +145,14 @@ pub struct QuarterFrameCycle([U4; 8]);
 impl QuarterFrameCycle {
     /// A cycle of eight zero nibbles.
     pub const ZERO: Self = Self([U4::masked(0); 8]);
+
+    /// The cycle with the nibble of `frame` set at its piece: the step a receiver takes
+    /// for each Quarter Frame it reads.
+    #[must_use]
+    pub const fn with(mut self, frame: QuarterFrame) -> Self {
+        self.0[frame.piece.get() as usize] = frame.nibble;
+        self
+    }
 
     /// The Quarter Frame of `piece`.
     #[must_use]
@@ -269,8 +276,7 @@ impl MtcTimeCode {
     /// The eight Quarter Frame nibbles that state this position (M1 p.53,
     /// T-9), in piece order: frames low and high, seconds low and high,
     /// minutes low and high, and the hours byte low and high.
-    #[must_use]
-    pub const fn nibbles(self) -> [u8; 8] {
+    const fn nibbles(self) -> [u8; 8] {
         let (m, s, f) = (self.0.minutes(), self.0.seconds(), self.0.frames());
         let hr = self.hours_byte();
         [
@@ -285,7 +291,9 @@ impl MtcTimeCode {
         ]
     }
 
-    /// The eight Quarter Frames that state this position, as a cycle.
+    /// The eight Quarter Frames that state this position, as a cycle (M1 p.53, T-9): the
+    /// pieces in order are the frames low and high, seconds low and high, minutes low and
+    /// high, and the hours byte low and high.
     #[must_use]
     pub const fn cycle(self) -> QuarterFrameCycle {
         let nibbles = self.nibbles();
@@ -298,16 +306,17 @@ impl MtcTimeCode {
         QuarterFrameCycle(cycle)
     }
 
-    /// The position the eight nibbles of a completed cycle state, the inverse
-    /// of [`nibbles`](Self::nibbles). The bits the spec reserves are not read:
-    /// the top bits of each field, and the top bit of the last piece above its
-    /// rate code. `None` for a position no clock reads (hour 24, frame 31).
+    /// The position a completed cycle states, the inverse of [`cycle`](Self::cycle). The
+    /// bits the spec reserves are not read: the top bits of each field, and the top bit of
+    /// the last piece above its rate code. `None` for a position no clock reads (hour 24,
+    /// frame 31).
     #[must_use]
-    pub const fn from_nibbles(n: [u8; 8]) -> Option<Self> {
-        let frames = (n[0] & 0x0F) | ((n[1] & 0x01) << 4);
-        let seconds = (n[2] & 0x0F) | ((n[3] & 0x03) << 4);
-        let minutes = (n[4] & 0x0F) | ((n[5] & 0x03) << 4);
-        let hours_byte = (n[6] & 0x0F) | ((n[7] & 0x07) << 4);
+    pub const fn from_cycle(cycle: QuarterFrameCycle) -> Option<Self> {
+        let n = &cycle.0;
+        let frames = n[0].get() | ((n[1].get() & 0x01) << 4);
+        let seconds = n[2].get() | ((n[3].get() & 0x03) << 4);
+        let minutes = n[4].get() | ((n[5].get() & 0x03) << 4);
+        let hours_byte = n[6].get() | ((n[7].get() & 0x07) << 4);
         Self::from_hours_byte(hours_byte, minutes, seconds, frames)
     }
 }
@@ -621,6 +630,9 @@ pub struct Heard {
 /// Tuning Dump 409.
 const MAX_MESSAGE: usize = 528;
 
+// The longest message the crate writes, `F0` and `F7` around it, fits the reader's room.
+const _: () = assert!(UNIVERSAL_MAX_PAYLOAD + 2 <= MAX_MESSAGE);
+
 /// An instrument's edge for Universal System Exclusive: one Group's UMPs in,
 /// the messages addressed to the instrument out.
 ///
@@ -632,7 +644,7 @@ pub struct UniversalReader {
     group: MidiGroup,
     device: SysexDeviceId,
     assembler: Sysex7Assembler<Box<[u8]>>,
-    corrupt: Losses,
+    undelivered: Losses,
 }
 
 impl UniversalReader {
@@ -647,7 +659,7 @@ impl UniversalReader {
             group,
             device,
             assembler: Sysex7Assembler::boxed(MAX_MESSAGE, 1, 1).expect("one lane"),
-            corrupt: Losses::ZERO,
+            undelivered: Losses::ZERO,
         }
     }
 
@@ -662,7 +674,8 @@ impl UniversalReader {
     /// Group that is not a Continue ends an open SysEx (M2-104 section 7.7.1).
     /// Returns the Universal message that UMP completed, if it was addressed to
     /// this device or to all: a sendable [`Universal`] message, never a Machine
-    /// Control Response or a truncated command.
+    /// Control Response or a truncated command. A message it cannot deliver is counted
+    /// ([`losses`](Self::losses)).
     pub fn push(&mut self, ump: Ump) -> Option<Heard> {
         if ump.group().is_some_and(|g| g != self.group) {
             return None;
@@ -671,18 +684,42 @@ impl UniversalReader {
         let Step::Complete(done) = self.assembler.push(ump) else {
             return None;
         };
-        let (recipient, message) = match read(self.assembler.message(done)) {
+        let message = self.assembler.message(done);
+        // The Device ID of a Universal header, when the message got that far.
+        let header = message
+            .payload()
+            .bytes()
+            .get(1)
+            .and_then(|&byte| U7::new(byte))
+            .map(Recipient::of_byte);
+        let (recipient, message) = match read(message) {
             UniversalRead::Universal(Addressed { to, message }) => (to, message),
-            UniversalRead::BadChecksum(bad) => {
-                if self.is_for_us(bad.to).is_some() {
-                    self.corrupt += Losses::lost(1);
+            UniversalRead::BadChecksum(BadChecksum { to, .. })
+            | UniversalRead::MachineControlTruncated { to, .. } => {
+                self.lose_if_for_us(to);
+                return None;
+            }
+            // A message of a kind the reader does not read, or one it cannot parse: a
+            // header that names no one is counted, as it may be ours.
+            UniversalRead::Unread => {
+                if header.is_none_or(|to| self.is_for_us(to).is_some()) {
+                    self.undelivered += Losses::lost(1);
                 }
                 return None;
             }
-            _ => return None,
+            // A response comes from a device and is no one's to receive; a manufacturer's
+            // message is not Universal. Neither is a message of this reader's to deliver.
+            UniversalRead::MachineControlResponse { .. } | UniversalRead::Foreign => return None,
         };
         let to = self.is_for_us(recipient)?;
         Some(Heard { to, message })
+    }
+
+    /// Counts one loss when `recipient` names this reader's device.
+    fn lose_if_for_us(&mut self, recipient: Recipient) {
+        if self.is_for_us(recipient).is_some() {
+            self.undelivered += Losses::lost(1);
+        }
     }
 
     /// Who a header names, if it names this reader's device.
@@ -694,13 +731,25 @@ impl UniversalReader {
         }
     }
 
-    /// What the reader did not pass on, every one [lost](Losses::lost): a
-    /// message dropped whole (too long, cut by another message of the Group,
-    /// or open at a [`reset`](Self::reset)), and a dump addressed to this
-    /// device that failed its checksum ([`UniversalRead::BadChecksum`]).
+    /// What the reader did not pass on, each [lost](Losses::lost) once:
+    ///
+    /// - a message dropped whole by the reassembly (too long, cut by another message of
+    ///   the Group, or open at a [`reset`](Self::reset));
+    /// - a message that completed, is addressed to this device or to all, and is not
+    ///   delivered: a dump that failed its checksum ([`UniversalRead::BadChecksum`]), a
+    ///   truncated Machine Control command ([`UniversalRead::MachineControlTruncated`]), and
+    ///   a Universal message that is not of a kind the reader reads or does not parse
+    ///   ([`UniversalRead::Unread`]; one whose header is cut before its Device ID counts too).
+    ///
+    /// Not losses: a message addressed to another device, a manufacturer's System Exclusive
+    /// ([`UniversalRead::Foreign`]), and a Machine Control Response
+    /// ([`UniversalRead::MachineControlResponse`]). A response is a valid message a device
+    /// sends to its controller, and an instrument's reader has no type to deliver one in
+    /// ([`Universal`] holds only what an app sends), so it is refused by type rather than
+    /// lost.
     #[must_use]
     pub fn losses(&self) -> Losses {
-        self.assembler.dropped() + self.corrupt
+        self.assembler.dropped() + self.undelivered
     }
 
     /// Forgets an open message.

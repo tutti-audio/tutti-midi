@@ -7,16 +7,8 @@ use tutti_ump::{
     NoteVelocity, Nrpn, Rpn, U7, U14, Ump, Voice1, Voice2,
 };
 
-/// The byte that, in both halves of a parameter number, is the Null Function.
-const NULL: u8 = 0x7F;
-
 /// Every channel of every group.
 const SLOTS: usize = (MidiGroup::MAX.index() + 1) * (MidiChannel::MAX.index() + 1);
-
-/// Whether a parameter number is the Null Function: both halves 127.
-fn is_null(bank: U7, index: U7) -> bool {
-    bank.get() == NULL && index.get() == NULL
-}
 
 /// Which kind of parameter the channel last selected.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -65,10 +57,12 @@ struct Channel {
 /// - **An RPN or NRPN run** (CC 101 and 100, or 99 and 98, then Data Entry CC
 ///   6 and 38) is one Registered or Assignable Controller. The parameter
 ///   selects and the Data Entry are absorbed; the controller is sent on the
-///   triggers of D.3.3 only: a CC 38, a later CC 6, or a new parameter select,
-///   so a receiver never sees a value built on an LSB from an earlier run. A
-///   CC 6 waits for one of them, with an LSB of 0 if none follows; a CC 38
-///   before any CC 6 waits for the CC 6 and is sent with it. The data is the
+///   triggers of D.3.3 only: a CC 38, a later CC 6, or a new parameter select.
+///   The latest CC 6 is held across selects (D.3.3: the translation "shall hold
+///   the latest values for controllers CC 6, 98, 99, 100, and 101"), so a CC 38
+///   after a new select pairs with it. A CC 6 waits for a trigger, with an LSB of 0
+///   if none follows; a CC 38 before any CC 6 has arrived waits for the CC 6 and is
+///   sent with it. The data is the
 ///   14-bit `MSB << 7 | LSB`, zero-extended to 32 bits for registered
 ///   controllers of any bank whose index is 0 to 31 (M2-115 section 4.1: their
 ///   halves are two fields, pitch bend sensitivity's semitones and cents for
@@ -76,7 +70,7 @@ struct Channel {
 ///   other half as last selected, separately for RPN and NRPN. The Null
 ///   Function (`7F 7F`) ends the run and is not translated: Data Entry after
 ///   it is dropped. So does Reset All Controllers (CC 121, RP-015), which
-///   passes on as a Control Change, drops what the run had not sent and sets
+///   passes on as a Control Change, drops what the run had not sent and the held CC 6, and sets
 ///   both halves of both numbers to null (127), so a later select of one half
 ///   pairs with a null other.
 /// - **A High Resolution Velocity Prefix** (CC 88, CA-031) is absorbed and
@@ -235,7 +229,11 @@ impl Midi2Translator {
         };
         let channel = &mut self.channels[address_index(address)];
         let mut sent = None;
-        let mut send = |voice: Voice2| sent = Some(Message::Midi2(address, voice).into());
+        let mut send = |voice: Voice2| {
+            let first = sent.is_none();
+            debug_assert!(first, "a translation sent a second packet");
+            sent = Some(Message::Midi2(address, voice).into());
+        };
         match voice {
             Voice1::ControlChange { controller, value } => {
                 controller_change(channel, controller, value, &mut send);
@@ -297,34 +295,38 @@ fn controller_change(
         | ControllerNumber::NRPN_MSB
         | ControllerNumber::NRPN_LSB => {
             flush(channel, send);
-            let registered = matches!(
-                controller,
-                ControllerNumber::RPN_MSB | ControllerNumber::RPN_LSB
-            );
-            let (bank, index) = if registered {
-                (channel.rpn.bank(), channel.rpn.index())
-            } else {
-                (channel.nrpn.bank(), channel.nrpn.index())
-            };
-            let (bank, index) = if matches!(
+            let is_msb = matches!(
                 controller,
                 ControllerNumber::RPN_MSB | ControllerNumber::NRPN_MSB
+            );
+            if matches!(
+                controller,
+                ControllerNumber::RPN_MSB | ControllerNumber::RPN_LSB
             ) {
-                (value, index)
+                let rpn = &mut channel.rpn;
+                *rpn = if is_msb {
+                    Rpn::new(value, rpn.index())
+                } else {
+                    Rpn::new(rpn.bank(), value)
+                };
+                channel.kind = if rpn.is_null() {
+                    Kind::None
+                } else {
+                    Kind::Registered
+                };
             } else {
-                (bank, value)
-            };
-            if registered {
-                channel.rpn = Rpn::new(bank, index);
-            } else {
-                channel.nrpn = Nrpn::new(bank, index);
+                let nrpn = &mut channel.nrpn;
+                *nrpn = if is_msb {
+                    Nrpn::new(value, nrpn.index())
+                } else {
+                    Nrpn::new(nrpn.bank(), value)
+                };
+                channel.kind = if nrpn.is_null() {
+                    Kind::None
+                } else {
+                    Kind::Assignable
+                };
             }
-            channel.kind = match (is_null(bank, index), registered) {
-                (true, _) => Kind::None,
-                (false, true) => Kind::Registered,
-                (false, false) => Kind::Assignable,
-            };
-            channel.msb = None;
             channel.pending = false;
             channel.early_lsb = None;
         }
@@ -352,9 +354,8 @@ fn controller_change(
         // run had not sent is dropped with it (sending it as well would make
         // two packets of one); the message itself goes on.
         ControllerNumber::RESET_ALL => {
-            let null = U7::new(NULL).unwrap();
-            channel.rpn = Rpn::new(null, null);
-            channel.nrpn = Nrpn::new(null, null);
+            channel.rpn = Rpn::NULL;
+            channel.nrpn = Nrpn::NULL;
             channel.kind = Kind::None;
             channel.msb = None;
             channel.pending = false;
@@ -391,21 +392,25 @@ fn flush(channel: &mut Channel, send: &mut impl FnMut(Voice2)) {
     }
 }
 
-/// Sends the selected parameter at the channel's MSB and `lsb`.
-///
 /// Sends the MIDI 2.0 message a MIDI 1.0 voice message that needs no state means. A Control
 /// Change a MIDI 2.0 receiver ignores is absorbed into a run or a bank before it reaches here,
-/// so nothing is refused.
+/// so the conversion never refuses.
 fn send_plain(voice: Voice1, send: &mut impl FnMut(Voice2)) {
-    if let Ok(voice) = Voice2::try_from(voice) {
+    let converted = Voice2::try_from(voice);
+    debug_assert!(
+        converted.is_ok(),
+        "an ignored Control Change reached send_plain"
+    );
+    if let Ok(voice) = converted {
         send(voice);
     }
 }
 
-/// An MSB that never arrived is 0.
+/// Sends the selected parameter at the channel's held MSB (0 if none has arrived) and `lsb`
+/// (0 if none).
 fn emit(channel: &mut Channel, lsb: Option<U7>, send: &mut impl FnMut(Voice2)) {
     channel.pending = false;
-    let half = |v: Option<U7>| v.unwrap_or(U7::new(0).unwrap());
+    let half = |v: Option<U7>| v.unwrap_or(U7::MIN);
     let data = U14::from_halves(half(channel.msb), half(lsb));
     let voice = match channel.kind {
         Kind::None => return,

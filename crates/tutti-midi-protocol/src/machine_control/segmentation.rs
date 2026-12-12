@@ -2,7 +2,6 @@
 //! string of commands or fields longer than one message goes out as
 //! [`MmcSegment`]s, and arrives through an [`MmcReassembler`].
 
-use alloc::vec::Vec;
 use core::fmt;
 use core::marker::PhantomData;
 
@@ -191,8 +190,8 @@ impl<'a, T: MmcItem> IntoIterator for MmcString<'a, T> {
 /// completes the string, which comes back as an [`MmcString`] of `T` and is
 /// valid until the next call. Any segment that does not belong cancels the
 /// string in progress, as does [`cancel`](Self::cancel), which a message that
-/// is not a segment calls. A reassembler allocates once, when it is made;
-/// [`push`](Self::push) allocates nothing.
+/// is not a segment calls. A reassembler holds the longest string inline
+/// and allocates nothing.
 ///
 /// ```
 /// use tutti_midi_protocol::machine_control::{MmcCommand, MmcCommandReassembler, MmcSegments};
@@ -207,7 +206,11 @@ impl<'a, T: MmcItem> IntoIterator for MmcString<'a, T> {
 /// ```
 #[derive(Debug)]
 pub struct MmcReassembler<T> {
-    bytes: Vec<u8>,
+    /// The string so far: `len` bytes of room for [`MMC_MAX_SEGMENTED`], which a string of
+    /// at most [`MMC_MAX_SEGMENTS`] segments of at most [`MMC_SEGMENT_BYTES`] bytes fills at
+    /// most.
+    bytes: [u8; MMC_MAX_SEGMENTED],
+    len: usize,
     /// The count the next later segment must carry, while a string is in progress.
     due: Option<MmcSegmentCount>,
     item: PhantomData<fn() -> T>,
@@ -225,11 +228,12 @@ impl<T: MmcItem> Default for MmcReassembler<T> {
 }
 
 impl<T: MmcItem> MmcReassembler<T> {
-    /// A reassembler with no string in progress, holding room for the longest.
+    /// A reassembler with no string in progress.
     #[must_use]
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         Self {
-            bytes: Vec::with_capacity(MMC_MAX_SEGMENTS * MMC_SEGMENT_BYTES),
+            bytes: [0; MMC_MAX_SEGMENTED],
+            len: 0,
             due: None,
             item: PhantomData,
         }
@@ -244,7 +248,7 @@ impl<T: MmcItem> MmcReassembler<T> {
     /// Drops the string in progress, if any.
     pub fn cancel(&mut self) {
         self.due = None;
-        self.bytes.clear();
+        self.len = 0;
     }
 
     /// Takes in `segment`: `Ok(None)` while the string is incomplete, and the
@@ -275,18 +279,24 @@ impl<T: MmcItem> MmcReassembler<T> {
             return Err(error);
         }
         if segment.place() == MmcSegmentPlace::First {
-            self.bytes.clear();
+            self.len = 0;
         }
-        self.bytes.extend_from_slice(segment.bytes().as_bytes());
+        // At most `MMC_MAX_SEGMENTS` segments are taken in: the first leaves due a count of
+        // at most 63, each later one the count below it.
+        let segment_bytes = segment.bytes().as_bytes();
+        let end = self.len + segment_bytes.len();
+        self.bytes[self.len..end].copy_from_slice(segment_bytes);
+        self.len = end;
         if let Some(due) = segment.remaining().get().checked_sub(1) {
             self.due = MmcSegmentCount::new(due);
             return Ok(None);
         }
         self.due = None;
-        if MmcString::<T>::new(&self.bytes).is_none() {
-            self.bytes.clear();
+        let string = &self.bytes[..self.len];
+        if MmcString::<T>::new(string).is_none() {
+            self.len = 0;
             return Err(MmcSegmentError::Malformed);
         }
-        Ok(MmcString::new(&self.bytes))
+        Ok(MmcString::new(string))
     }
 }

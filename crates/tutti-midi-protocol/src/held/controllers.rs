@@ -1,28 +1,31 @@
 //! The controllers a source leaves off their normal position, per [`GroupChannelIndex`].
 
-use crate::GroupChannelIndex;
+use crate::{GroupChannelIndex, note_key::switch_is_on};
 use tutti_ump::{
     BendValue, ControlValue, ControllerNumber, Message, MidiGroup, Protocol, U7, U14, Ump, Voice1,
     Voice2,
 };
 
-/// The hold controllers, in bit order: sustain, sostenuto, soft pedal, hold 2.
-const PEDALS: [ControllerNumber; 4] = [
-    ControllerNumber::new(64).unwrap(),
-    ControllerNumber::new(66).unwrap(),
-    ControllerNumber::new(67).unwrap(),
-    ControllerNumber::new(69).unwrap(),
+/// The pedals, in bit order: the four RP-015 resets to 0 (sustain 64, portamento 65,
+/// sostenuto 66, soft pedal 67) and Hold 2 (69), which holds notes as the sustain does.
+const PEDALS: [ControllerNumber; 5] = [
+    ControllerNumber::SUSTAIN,
+    ControllerNumber::PORTAMENTO_SWITCH,
+    ControllerNumber::SOSTENUTO,
+    ControllerNumber::SOFT_PEDAL,
+    ControllerNumber::HOLD_2,
 ];
-/// The bit of the pitch bend in a lane's state; the pedals are bits 0 to 3.
-const BEND: u8 = 4;
+/// The bit of the pitch bend in a lane's state; the pedals are bits 0 to 4.
+const BEND: u8 = 5;
 /// The bits of a lane's state that are off their normal position.
-const HELD: u16 = 0x1f;
+const HELD: u16 = 0x3f;
 
-/// Which controllers are off their normal position, per [`GroupChannelIndex`]: the four
-/// hold pedals and the pitch bend. 1 KiB, one `u16` per lane, and no
+/// Which controllers are off their normal position, per [`GroupChannelIndex`]: the five
+/// pedals and the pitch bend. 1 KiB, one `u16` per lane, and no
 /// allocation; a caller that wants it off the stack boxes it.
 ///
-/// A message is folded in with [`observe`](Self::observe): a pedal at or past
+/// A message is folded in with [`observe`](Self::observe): Reset All Controllers (CC 121)
+/// forgets the lane's pedals 64 to 67 and its bend (RP-015's response); a pedal at or past
 /// the middle of its range (MIDI 1.0 Detailed Specification, Control Change
 /// messages: 0 to 63 off, 64 to 127 on; MIDI 2.0 the upper half of the 32-bit
 /// range) or a bend off centre is held, and back at its normal position it is
@@ -124,19 +127,27 @@ impl HeldControllers {
     pub fn observe(&mut self, ump: Ump) {
         let (protocol, address, bit, off_normal) = match ump.decode() {
             Ok(Message::Midi1(a, Voice1::ControlChange { controller, value })) => {
+                if controller == ControllerNumber::RESET_ALL {
+                    self.reset_lane(GroupChannelIndex::at(Protocol::Midi1, a));
+                    return;
+                }
                 let Some(bit) = pedal_bit(controller) else {
                     return;
                 };
-                (Protocol::Midi1, a, bit, value.get() >= 64)
+                (Protocol::Midi1, a, bit, switch_is_on(value))
             }
             Ok(Message::Midi1(a, Voice1::PitchBend(b))) => {
                 (Protocol::Midi1, a, BEND, b != U14::CENTER)
             }
             Ok(Message::Midi2(a, Voice2::ControlChange { controller, value })) => {
+                if controller == ControllerNumber::RESET_ALL {
+                    self.reset_lane(GroupChannelIndex::at(Protocol::Midi2, a));
+                    return;
+                }
                 let Some(bit) = pedal_bit(controller) else {
                     return;
                 };
-                (Protocol::Midi2, a, bit, value >= ControlValue::CENTER)
+                (Protocol::Midi2, a, bit, switch_is_on(value))
             }
             Ok(Message::Midi2(a, Voice2::PitchBend(v))) => {
                 (Protocol::Midi2, a, BEND, v != BendValue::CENTER)
@@ -149,6 +160,16 @@ impl HeldControllers {
         *state &= !(0x101 << bit);
         *state |= u16::from(off_normal) << bit;
         self.len = self.len + u32::from(off_normal) - u32::from(was);
+    }
+
+    /// Forgets what `lane` holds that Reset All Controllers returned to its normal position:
+    /// the pedals 64 to 67 and the pitch bend (RP-015). Hold 2 is not among them.
+    fn reset_lane(&mut self, lane: GroupChannelIndex) {
+        for bit in 0..=BEND {
+            if PEDALS.get(usize::from(bit)) != Some(&ControllerNumber::HOLD_2) {
+                self.forget(lane, bit);
+            }
+        }
     }
 
     /// The message that returns control `bit` of `lane` to its normal position.

@@ -28,6 +28,14 @@ pub enum MpeZone {
 }
 
 impl MpeZone {
+    /// The other zone.
+    const fn other(self) -> Self {
+        match self {
+            Self::Lower => Self::Upper,
+            Self::Upper => Self::Lower,
+        }
+    }
+
     /// The zone's master channel: `0` for the lower zone, `15` for the upper
     /// one. Zone-wide messages (bend, pressure) arrive here, and so does the
     /// zone's MPE Configuration Message.
@@ -457,6 +465,25 @@ impl Mpe11Zone {
         self
     }
 
+    /// The zone without the member channels `claimed` takes, or `None` when it keeps none
+    /// (or loses its master): the members it keeps stay next to its master (M1-100
+    /// section 2.2.1).
+    fn without_channels_of(self, claimed: &MpeLayout) -> Option<Self> {
+        if claimed.handles_channel(self.master_channel()) {
+            return None;
+        }
+        let kept = self
+            .layout()
+            .member_channels()
+            .filter(|&channel| !claimed.handles_channel(channel))
+            .count();
+        let member_count = MemberCount::new(u8::try_from(kept).ok()?)?;
+        Some(Self {
+            member_count,
+            ..self
+        })
+    }
+
     /// Where the zone's channels sit: `1..=n` under the master at channel 0
     /// for the lower zone, `15-n..=14` under the master at channel 15 for the
     /// upper one.
@@ -728,6 +755,49 @@ impl Mpe11Zones {
                 ..self
             },
         })
+    }
+
+    /// The zones a receiver holds after the MPE Configuration Message `mcm`, from the zones
+    /// `zones` it held (M1-100 section 2.2.1): the newer message takes precedence.
+    ///
+    /// [`Mcm::Configure`] sets the zone of its side to that many Member Channels, with the
+    /// default bend ranges ([`PitchBendSensitivity::MPE_MASTER_DEFAULT`],
+    /// [`PitchBendSensitivity::MPE_MEMBER_DEFAULT`]) and a polyphonic response, and the
+    /// channels it claims come off the other zone, from the end that meets it ("the most
+    /// recent message shall take precedence (those MIDI Channels are reassigned to the newer
+    /// Zone)"). A zone left with no Member Channels is deactivated ("If this results in a
+    /// Zone having no Member Channels, that Zone shall be deactivated"), and one that keeps
+    /// some keeps its ranges and response. [`Mcm::Disable`] takes its zone out. `None` when
+    /// no zone is left, which deactivates MPE Mode.
+    ///
+    /// [`with`](Self::with) and the `TryFrom<Vec<Mpe11Zone>>` conversion refuse overlapping
+    /// zones instead: a caller that builds zones directly states channels no message took.
+    #[must_use]
+    pub fn apply(zones: Option<Self>, mcm: Mcm) -> Option<Self> {
+        match mcm {
+            Mcm::Disable { zone } => zones?.without(zone),
+            Mcm::Configure { zone, members } => {
+                let newer = Mpe11Zone::new(
+                    zone,
+                    members,
+                    PitchBendSensitivity::MPE_MASTER_DEFAULT,
+                    PitchBendSensitivity::MPE_MEMBER_DEFAULT,
+                );
+                let older = zones
+                    .and_then(|zones| zones.on(zone.other()).copied())
+                    .and_then(|other| other.without_channels_of(&newer.layout()));
+                Some(match zone {
+                    MpeZone::Lower => Self {
+                        lower: Some(newer),
+                        upper: older,
+                    },
+                    MpeZone::Upper => Self {
+                        lower: older,
+                        upper: Some(newer),
+                    },
+                })
+            }
+        }
     }
 
     /// The MPE Configuration Messages (M1-100 section 2.2.1) in `group` that take

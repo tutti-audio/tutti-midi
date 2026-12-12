@@ -315,6 +315,202 @@ fn two_zones_may_not_share_a_member_channel() {
     }
 }
 
+/// The MPE Configuration Message `[0xBn 0x65 0x00] [0xBn 0x64 0x06] [0xBn 0x06 <mm>]` of
+/// M1-100 section 2.2.1 as a MIDI 2.0 Registered Controller, `mm` in the top 7 bits.
+fn mcm(n: u8, mm: u8) -> Mcm {
+    Mcm::try_from(&registered(
+        ch(n),
+        Rpn::MPE_CONFIGURATION,
+        u32::from(mm) << 25,
+    ))
+    .unwrap()
+}
+
+/// What a receiver holds after each message in turn, from nothing.
+fn receive(messages: &[Mcm]) -> Option<Mpe11Zones> {
+    messages
+        .iter()
+        .fold(None, |zones, &message| Mpe11Zones::apply(zones, message))
+}
+
+/// The member channels of a zone, as the 1-based channel numbers the spec's figures label.
+fn members_of(zone: &Mpe11Zone) -> Vec<u8> {
+    zone.layout()
+        .member_channels()
+        .map(|channel| channel.get() + 1)
+        .collect()
+}
+
+/// Spec: m1-100/b.1, m1-100/b.2, m1-100/b.3, m1-100/b.4
+/// M1-100 Appendix B.1 to B.4: messages that share no channel configure each zone as stated:
+/// the lower zone with 15 members (2 to 16); with 7 (2 to 8) and the upper off; the two
+/// zones of 7 (2 to 8 and 9 to 15); the upper zone alone with 15 members (1 to 15).
+#[test]
+fn messages_that_share_no_channel_configure_each_zone_as_stated() {
+    let zones = receive(&[mcm(0, 15)]).unwrap();
+    assert_eq!(
+        members_of(zones.on(MpeZone::Lower).unwrap()),
+        (2..=16).collect::<Vec<_>>()
+    );
+    assert!(zones.on(MpeZone::Upper).is_none());
+
+    let zones = receive(&[mcm(0, 7), mcm(15, 0)]).unwrap();
+    assert_eq!(
+        members_of(zones.on(MpeZone::Lower).unwrap()),
+        (2..=8).collect::<Vec<_>>()
+    );
+    assert!(zones.on(MpeZone::Upper).is_none());
+
+    let zones = receive(&[mcm(0, 7), mcm(15, 7)]).unwrap();
+    assert_eq!(
+        members_of(zones.on(MpeZone::Lower).unwrap()),
+        (2..=8).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        members_of(zones.on(MpeZone::Upper).unwrap()),
+        (9..=15).collect::<Vec<_>>()
+    );
+
+    let zones = receive(&[mcm(15, 15)]).unwrap();
+    assert!(zones.on(MpeZone::Lower).is_none());
+    assert_eq!(
+        members_of(zones.on(MpeZone::Upper).unwrap()),
+        (1..=15).collect::<Vec<_>>()
+    );
+}
+
+/// Spec: m1-100/b.5, m1-100/2.2.1
+/// M1-100 Appendix B.5: "the most recent MCM shall steal channels from the earlier MCM". The
+/// lower zone of 7 members (channels 2 to 8) then an upper zone of `0x0B` = 11 members, which
+/// by section 2.2.1 ("Member Channels assigned sequentially from Channel 15 downwards") are
+/// channels 5 to 15: the lower zone keeps 2 to 4. The spec's Figure 5 draws the upper zone as
+/// 6 to 15 (ten members, `0x0A`) and the lower zone as 2 to 5; that message is tested too.
+#[test]
+fn a_newer_zone_takes_the_channels_it_overlaps_from_the_older_one() {
+    let zones = receive(&[mcm(0, 7), mcm(15, 11)]).unwrap();
+    assert_eq!(members_of(zones.on(MpeZone::Lower).unwrap()), vec![2, 3, 4]);
+    assert_eq!(
+        members_of(zones.on(MpeZone::Upper).unwrap()),
+        (5..=15).collect::<Vec<_>>()
+    );
+
+    let zones = receive(&[mcm(0, 7), mcm(15, 10)]).unwrap();
+    assert_eq!(
+        members_of(zones.on(MpeZone::Lower).unwrap()),
+        vec![2, 3, 4, 5]
+    );
+    assert_eq!(
+        members_of(zones.on(MpeZone::Upper).unwrap()),
+        (6..=15).collect::<Vec<_>>()
+    );
+
+    // The same rule from the other side: the upper zone first, the lower one newer.
+    let zones = receive(&[mcm(15, 7), mcm(0, 11)]).unwrap();
+    assert_eq!(
+        members_of(zones.on(MpeZone::Lower).unwrap()),
+        (2..=12).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        members_of(zones.on(MpeZone::Upper).unwrap()),
+        vec![13, 14, 15]
+    );
+}
+
+/// Spec: m1-100/b.6, m1-100/2.2.1
+/// M1-100 Appendix B.6: the lower zone of 7 then an upper zone of `0x0E` = 14 members
+/// (channels 2 to 15) leaves the lower zone "no longer any member channels", and "it shall
+/// become deactivated". The other way round, an upper zone of 7 then a lower zone of 14
+/// deactivates the upper.
+#[test]
+fn a_zone_left_with_no_members_is_deactivated() {
+    let zones = receive(&[mcm(0, 7), mcm(15, 14)]).unwrap();
+    assert!(zones.on(MpeZone::Lower).is_none());
+    assert_eq!(
+        members_of(zones.on(MpeZone::Upper).unwrap()),
+        (2..=15).collect::<Vec<_>>()
+    );
+
+    let zones = receive(&[mcm(15, 7), mcm(0, 14)]).unwrap();
+    assert!(zones.on(MpeZone::Upper).is_none());
+    assert_eq!(
+        members_of(zones.on(MpeZone::Lower).unwrap()),
+        (2..=15).collect::<Vec<_>>()
+    );
+
+    // A zone that takes the other's master channel (a lower zone of 15 members reaches
+    // channel 16) leaves it no zone either.
+    let zones = receive(&[mcm(15, 3), mcm(0, 15)]).unwrap();
+    assert!(zones.on(MpeZone::Upper).is_none());
+}
+
+/// Spec: m1-100/2.2.1
+/// M1-100 section 2.2.1: "Setting both Zones on the Manager Channels to use no Channels,
+/// shall deactivate the MPE Mode", and a message that disables a zone that is not configured
+/// changes nothing.
+#[test]
+fn disabling_the_last_zone_leaves_no_zones() {
+    assert_eq!(receive(&[mcm(0, 7), mcm(0, 0)]), None);
+    assert_eq!(
+        receive(&[mcm(0, 7), mcm(15, 7), mcm(0, 0), mcm(15, 0)]),
+        None
+    );
+    assert_eq!(receive(&[mcm(15, 0)]), None);
+    let lower = receive(&[mcm(0, 7)]);
+    assert_eq!(receive(&[mcm(0, 7), mcm(15, 0)]), lower);
+}
+
+/// Spec: m1-100/2.2.1, m1-100/2.2.5
+/// A zone that keeps channels keeps its ranges and response; the zone a message configures
+/// starts from the defaults of section 2.2.5 (2 and 48 semitones), the ones it replaces
+/// included.
+#[test]
+fn a_shrunk_zone_keeps_its_ranges_and_a_configured_one_takes_the_defaults() {
+    let wide = PitchBendSensitivity::from(U7::new(24).unwrap());
+    let old = ranged(MpeZone::Lower, 7, wide, wide).channel_response(ChannelResponse::Monophonic);
+    let zones = Mpe11Zones::apply(Some(Mpe11Zones::single(old)), mcm(15, 11)).unwrap();
+    let lower = zones.on(MpeZone::Lower).unwrap();
+    assert_eq!(
+        (lower.master_range(), lower.member_range(), lower.response()),
+        (wide, wide, ChannelResponse::Monophonic)
+    );
+    let upper = zones.on(MpeZone::Upper).unwrap();
+    assert_eq!(
+        (upper.master_range(), upper.member_range()),
+        (MASTER, MEMBER)
+    );
+
+    let zones = Mpe11Zones::apply(Some(Mpe11Zones::single(old)), mcm(0, 7)).unwrap();
+    let lower = zones.on(MpeZone::Lower).unwrap();
+    assert_eq!(
+        (lower.master_range(), lower.member_range()),
+        (MASTER, MEMBER)
+    );
+}
+
+/// Spec: m1-100/2.2.1
+/// For every pair of counts, an upper zone configured after a lower one leaves the lower
+/// zone the members below the upper zone's lowest channel (`min(l, 14 - u)`), the zones
+/// never share a channel, and the newer zone is as stated.
+#[test]
+fn the_older_zone_keeps_the_channels_the_newer_leaves_for_every_count() {
+    for l in 1..=15u8 {
+        for u in 1..=15u8 {
+            let zones = receive(&[mcm(0, l), mcm(15, u)]).unwrap();
+            let kept = i16::from(l).min(14 - i16::from(u));
+            assert_eq!(
+                zones
+                    .on(MpeZone::Lower)
+                    .map(|z| i16::from(z.member_count().get())),
+                (kept > 0).then_some(kept),
+                "lower {l} then upper {u}"
+            );
+            assert_eq!(zones.on(MpeZone::Upper).unwrap().member_count().get(), u);
+            let rebuilt = Vec::from(zones);
+            assert_eq!(Mpe11Zones::try_from(rebuilt).ok(), Some(zones));
+        }
+    }
+}
+
 /// A set keeps one zone a side: a zone added on a side takes the place of the
 /// one there, unless it reaches the other side's channels.
 #[test]

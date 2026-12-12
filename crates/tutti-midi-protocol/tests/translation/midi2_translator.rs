@@ -1071,44 +1071,6 @@ fn a_14_bit_controller_pair_stays_two_control_changes() {
     );
 }
 
-/// Every MIDI 1.0 Channel Voice message translates to a MIDI 2.0 one: a
-/// device in the MIDI 2.0 Protocol does not send MIDI 1.0 Channel Voice
-/// messages (M2-104 section 3.3.1), and a Group that uses one kind does not use
-/// the other (section 7.4).
-/// Spec: m2-104/3.3.1#2, m2-104/7.4#1
-#[test]
-fn translated_channel_voice_messages_are_all_midi_2() {
-    let mut t = Midi2Translator::new();
-    let note = NoteNumber::new(60).unwrap();
-    let voice = |v: Voice1| -> Ump { Message::Midi1(A, v).into() };
-    let input = [
-        voice(Voice1::NoteOn {
-            note,
-            velocity: U7::new(90).unwrap(),
-        }),
-        voice(Voice1::NoteOn {
-            note,
-            velocity: U7::new(0).unwrap(),
-        }),
-        voice(Voice1::NoteOff {
-            note,
-            velocity: U7::new(5).unwrap(),
-        }),
-        voice(Voice1::PolyPressure {
-            note,
-            pressure: U7::new(7).unwrap(),
-        }),
-        cc(ControllerNumber::new(7).unwrap(), 100),
-        voice(Voice1::ProgramChange(U7::new(3).unwrap())),
-        voice(Voice1::ChannelPressure(U7::new(9).unwrap())),
-        voice(Voice1::PitchBend(tutti_ump::U14::new(0x2000).unwrap())),
-    ];
-    for out in run(&mut t, &input) {
-        assert_eq!(out.len(), 1, "{out:?}");
-        assert!(matches!(out[0], Message::Midi2(..)), "{out:?}");
-    }
-}
-
 /// **D.1.5 up-scaling needs no special case**: the near-zero 7-bit value 1
 /// upscales above 0 (to 0x0200 at 16 bits, D.1.3's `1 << 9`) and the near-maximum
 /// 126 below 0xFFFF (to 0xFDF7, from the scaleUp7to16 code), so a value never
@@ -1127,5 +1089,160 @@ fn near_extreme_midi_1_values_translate_off_the_extremes() {
             matches!(out, Some(Message::Midi2(_, Voice2::NoteOn { velocity, .. })) if velocity.get() == wide),
             "{velocity}: {out:?}"
         );
+    }
+}
+
+/// **The latest CC 6 is held across a new parameter select** (D.3.3: "The Default Translation
+/// shall hold the latest values for controllers CC 6, 98, 99, 100, and 101"): after RPN 0/0 is
+/// sent with CC 6 = 12, a select of RPN 0/1 and a CC 38 alone is RPN 0/1 at MSB 12.
+/// Spec: m2-104/d.3.3#6
+#[test]
+fn the_latest_cc_6_is_held_across_a_select() {
+    let mut t = Midi2Translator::new();
+    let out = run(
+        &mut t,
+        &[
+            cc(ControllerNumber::RPN_MSB, 0),
+            cc(ControllerNumber::RPN_LSB, 0),
+            cc(ControllerNumber::DATA_ENTRY, 12),
+            cc(ControllerNumber::DATA_ENTRY_LSB, 50),
+            cc(ControllerNumber::RPN_LSB, 1),
+            cc(ControllerNumber::DATA_ENTRY_LSB, 7),
+        ],
+    );
+    assert_eq!(out[3], vec![registered(0, 0, zx(12, 50))]);
+    assert_eq!(out[4], vec![]);
+    assert_eq!(out[5], vec![registered(0, 1, zx(12, 7))]);
+}
+
+/// A CC 38 with no CC 6 ever received has no MSB to pair with, so it waits for the CC 6 (the
+/// translation sends once it "has all the data needed to make a valid RPN or NRPN", D.3.3).
+/// Spec: m2-104/d.3.3#7
+#[test]
+fn a_cc_38_with_no_cc_6_yet_waits_for_one() {
+    let mut t = Midi2Translator::new();
+    let out = run(
+        &mut t,
+        &[
+            cc(ControllerNumber::NRPN_MSB, 3),
+            cc(ControllerNumber::NRPN_LSB, 4),
+            cc(ControllerNumber::DATA_ENTRY_LSB, 9),
+            cc(ControllerNumber::DATA_ENTRY, 2),
+        ],
+    );
+    assert_eq!(out[2], vec![]);
+    assert_eq!(out[3], vec![assignable(3, 4, ((2 << 7) | 9) << 18)]);
+}
+
+/// `reset` forgets every selection and Bank Select of every group and sends nothing; `finish`
+/// sends what still waits and nothing else.
+/// Spec: m2-104/d.3.3#5, m2-104/d.3.4#1
+#[test]
+fn reset_forgets_every_group_and_finish_sends_what_waits() {
+    let other = Address {
+        group: MidiGroup::new(9).unwrap(),
+        channel: MidiChannel::new(2).unwrap(),
+    };
+    let feed = |t: &mut Midi2Translator| {
+        for ump in [
+            cc(ControllerNumber::RPN_MSB, 0),
+            cc(ControllerNumber::RPN_LSB, 0),
+            cc(ControllerNumber::DATA_ENTRY, 12),
+            cc_on(other, ControllerNumber::BANK_SELECT, 1),
+        ] {
+            assert_eq!(t.translate(ump), None);
+        }
+    };
+    let mut t = Midi2Translator::new();
+    feed(&mut t);
+    t.reset();
+    let mut sent = 0;
+    t.flush(|_, _| sent += 1);
+    assert_eq!(sent, 0, "reset drops the waiting CC 6");
+    // The Bank Select is forgotten too: the Program Change carries no bank.
+    let program = Message::midi1(other, Voice1::ProgramChange(U7::new(3).unwrap()));
+    assert_eq!(
+        t.translate(program).unwrap().decode().unwrap(),
+        Message::Midi2(
+            other,
+            Voice2::ProgramChange {
+                program: U7::new(3).unwrap(),
+                bank: None
+            }
+        )
+    );
+
+    let mut t = Midi2Translator::new();
+    feed(&mut t);
+    let mut sent = Vec::new();
+    t.finish(|address, ump| sent.push((address, ump.decode().unwrap())));
+    assert_eq!(sent, [(A, registered(0, 0, zx(12, 0)))]);
+}
+
+/// **A call sends at most one packet, and a Control Change the translation does not absorb
+/// converts** (the `debug_assert`s of `translate` and of its conversion fail the test
+/// otherwise): every controller number, at every value class, in every state a run can be in.
+/// Spec: m2-104/d.3.3#1
+#[test]
+fn every_control_change_in_every_state_is_one_packet_at_most() {
+    let selects = [
+        (ControllerNumber::RPN_MSB, 0),
+        (ControllerNumber::RPN_LSB, 0),
+        (ControllerNumber::NRPN_MSB, 1),
+        (ControllerNumber::NRPN_LSB, 2),
+    ];
+    // A state is a prefix of messages: nothing, a select, a select with a CC 6, a select with a
+    // CC 38 alone, and a select with both.
+    let states: [&[(ControllerNumber, u8)]; 5] = [
+        &[],
+        &selects[..2],
+        &[selects[0], selects[1], (ControllerNumber::DATA_ENTRY, 5)],
+        &[
+            selects[2],
+            selects[3],
+            (ControllerNumber::DATA_ENTRY_LSB, 6),
+        ],
+        &[
+            selects[0],
+            selects[1],
+            (ControllerNumber::DATA_ENTRY, 5),
+            (ControllerNumber::DATA_ENTRY_LSB, 6),
+        ],
+    ];
+    for state in states {
+        for controller in 0..=127u8 {
+            for value in [0, 63, 64, 127] {
+                let mut t = Midi2Translator::new();
+                for &(c, v) in state {
+                    let _ = t.translate(cc(c, v));
+                }
+                let controller = ControllerNumber::new(controller).unwrap();
+                let sent = t.translate(cc(controller, value));
+                // A controller no run, bank or prefix absorbs comes out as the Control Change
+                // of the same controller; an absorbed one is a Control Change in no state.
+                let absorbed = [0, 6, 32, 38, 88, 98, 99, 100, 101].contains(&controller.get());
+                let expected = (!absorbed).then(|| {
+                    Message::Midi2(
+                        A,
+                        Voice2::control_change(
+                            controller,
+                            ControlValue::from(U7::new(value).unwrap()),
+                        ),
+                    )
+                });
+                let decoded = sent.map(|ump| ump.decode().unwrap());
+                if absorbed {
+                    assert!(
+                        !matches!(
+                            decoded,
+                            Some(Message::Midi2(_, Voice2::ControlChange { .. }))
+                        ),
+                        "{controller:?} {value}"
+                    );
+                } else {
+                    assert_eq!(decoded, expected, "{controller:?} {value}");
+                }
+            }
+        }
     }
 }

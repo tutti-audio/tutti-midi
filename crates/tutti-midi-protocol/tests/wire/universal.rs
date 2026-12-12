@@ -3,13 +3,16 @@
 
 use tutti_midi_protocol::{
     Addressed, Addressee, GeneralMidiMode, Heard, MtcFullMessage, MtcRate, MtcTimeCode, NoMtcRate,
-    QuarterFrame, Recipient, SysexDeviceId, Universal, UniversalRead, UniversalReader, read,
+    QuarterFrame, QuarterFrameCycle, QuarterFramePiece, Recipient, SysexDeviceId, Universal,
+    UniversalRead, UniversalReader, read,
 };
 use tutti_music::{SmpteFrameRate, SmpteTimecode};
 use tutti_ump::Voice1;
 use tutti_ump::stream::{DeviceIdentity, SoftwareRevision};
 use tutti_ump::sysex::{Sysex7Message, Sysex7Packets, Sysex7Payload};
-use tutti_ump::{Address, ManufacturerId, Message, MidiChannel, MidiGroup, NoteNumber, U7, Ump};
+use tutti_ump::{
+    Address, ManufacturerId, Message, MidiChannel, MidiGroup, NoteNumber, U4, U7, Ump,
+};
 use tutti_units::OutOfRange;
 use tutti_units::{Losses, Seconds};
 
@@ -174,7 +177,7 @@ fn the_hours_byte_is_the_rate_over_the_hours_in_every_encoding() {
             let spec = (code << 5) | hours;
             assert_eq!(time.hours_byte(), spec, "{rate:?} hour {hours}");
             assert_eq!(MtcFullMessage::from(time).payload()[4], spec);
-            let nibbles = time.nibbles();
+            let nibbles = nibbles(time);
             assert_eq!(nibbles[6], hours & 0x0F, "hours low nibble");
             assert_eq!(
                 nibbles[7],
@@ -182,7 +185,7 @@ fn the_hours_byte_is_the_rate_over_the_hours_in_every_encoding() {
                 "rate over hours high"
             );
             assert_eq!(time.rate(), rate);
-            assert_eq!(MtcTimeCode::from_nibbles(nibbles), Some(time));
+            assert_eq!(MtcTimeCode::from_cycle(cycle_of(nibbles)), Some(time));
         }
     }
 }
@@ -238,6 +241,24 @@ fn an_mtc_full_message_is_a_start_and_an_end_packet() {
     assert_eq!(end.0, [0x3632_0304, 0, 0, 0]);
 }
 
+/// The eight nibbles of a position's cycle, in piece order.
+fn nibbles(time: MtcTimeCode) -> [u8; 8] {
+    time.cycle().frames().map(|frame| frame.nibble.get())
+}
+
+/// The cycle a receiver accumulates from eight nibbles, one Quarter Frame per piece.
+fn cycle_of(nibbles: [u8; 8]) -> QuarterFrameCycle {
+    nibbles
+        .iter()
+        .zip(0u8..)
+        .fold(QuarterFrameCycle::ZERO, |cycle, (&nibble, piece)| {
+            cycle.with(QuarterFrame {
+                piece: QuarterFramePiece::new(piece).unwrap(),
+                nibble: U4::masked(nibble),
+            })
+        })
+}
+
 /// M1 p.53 (Quarter Frame Messages): piece `n` carries the nibbles frames
 /// low, frames high, seconds low, seconds high, minutes low, minutes high,
 /// hours low, hours high over the rate code (`0rrh`), so `19:20:21:22` at 30 fps
@@ -247,7 +268,7 @@ fn the_quarter_frame_pieces_of_a_position_are_the_nibbles_of_t9() {
     let at = MtcFullMessage::new(MtcRate::Fps30, 19, 20, 21, 22)
         .unwrap()
         .time_code();
-    assert_eq!(at.nibbles(), [6, 1, 5, 1, 4, 1, 3, 7]);
+    assert_eq!(nibbles(at), [6, 1, 5, 1, 4, 1, 3, 7]);
     assert_eq!(
         at.cycle().frames().map(|q| q.data().get()),
         [0x06, 0x11, 0x25, 0x31, 0x44, 0x51, 0x63, 0x77]
@@ -255,9 +276,9 @@ fn the_quarter_frame_pieces_of_a_position_are_the_nibbles_of_t9() {
     // Each frame carries its own piece number and that piece's nibble.
     for (piece, frame) in at.cycle().frames().into_iter().enumerate() {
         assert_eq!(usize::from(frame.piece.get()), piece);
-        assert_eq!(frame.nibble.get(), at.nibbles()[piece]);
+        assert_eq!(frame.nibble.get(), nibbles(at)[piece]);
     }
-    assert_eq!(MtcTimeCode::from_nibbles(at.nibbles()), Some(at));
+    assert_eq!(MtcTimeCode::from_cycle(at.cycle()), Some(at));
 }
 
 /// **A Quarter Frame's data byte is `0nnn dddd`** (M1 p.53): the piece is the
@@ -277,7 +298,7 @@ fn a_quarter_frame_is_the_piece_over_the_nibble_of_its_data_byte() {
 /// set whose fields no clock reads (frame 31) is `None`, and the reserved
 /// bits above a field are not read.
 #[test]
-fn nibbles_invert_for_every_rate_and_refuse_a_position_no_clock_reads() {
+fn cycles_invert_for_every_rate_and_refuse_a_position_no_clock_reads() {
     for rate in MtcRate::ALL {
         for (h, m, s, f) in [
             (0, 0, 0, 0),
@@ -289,15 +310,18 @@ fn nibbles_invert_for_every_rate_and_refuse_a_position_no_clock_reads() {
             ),
         ] {
             let at = MtcTimeCode::new(rate, h, m, s, f).unwrap();
-            assert_eq!(MtcTimeCode::from_nibbles(at.nibbles()), Some(at));
+            assert_eq!(MtcTimeCode::from_cycle(at.cycle()), Some(at));
         }
     }
-    assert_eq!(MtcTimeCode::from_nibbles([15, 1, 0, 0, 0, 0, 0, 6]), None);
+    assert_eq!(
+        MtcTimeCode::from_cycle(cycle_of([15, 1, 0, 0, 0, 0, 0, 6])),
+        None
+    );
     let origin = MtcTimeCode::origin(MtcRate::Fps24);
-    let mut n = origin.nibbles();
+    let mut n = nibbles(origin);
     n[1] |= 0x0E;
     n[3] |= 0x0C;
-    assert_eq!(MtcTimeCode::from_nibbles(n), Some(origin));
+    assert_eq!(MtcTimeCode::from_cycle(cycle_of(n)), Some(origin));
 }
 
 /// A position no clock reads is not a Full Message: the frame field is below
@@ -454,11 +478,9 @@ fn an_overlong_message_is_dropped_counted_and_the_next_is_read() {
     assert_eq!(feed(&mut r, packets(0, &VOLUME)).len(), 1);
 }
 
-/// A Key-Based Tuning Dump is 409 bytes with its framing: it crosses the SysEx7
-/// packets whole and is read; a copy with a bad checksum is counted and not
-/// passed on, but only when it was for this device or for all.
-#[test]
-fn a_tuning_dump_crosses_the_reader_and_a_corrupt_one_is_counted() {
+/// A framed Key-Based Tuning Dump of the equal temperament to all devices (MTS, `7E dev 08 04`),
+/// with its checksum.
+fn key_dump() -> Vec<u8> {
     let mut payload = vec![0x7E, 0x7F, 0x08, 0x04, 0x00, 0x00];
     payload.extend_from_slice(b"Equal           ");
     for k in 0..128u8 {
@@ -468,6 +490,15 @@ fn a_tuning_dump_crosses_the_reader_and_a_corrupt_one_is_counted() {
     let mut framed = vec![0xF0];
     framed.extend(&payload);
     framed.push(0xF7);
+    framed
+}
+
+/// A Key-Based Tuning Dump is 409 bytes with its framing: it crosses the SysEx7
+/// packets whole and is read; a copy with a bad checksum is counted and not
+/// passed on, but only when it was for this device or for all.
+#[test]
+fn a_tuning_dump_crosses_the_reader_and_a_corrupt_one_is_counted() {
+    let mut framed = key_dump();
     assert_eq!(framed.len(), 409);
 
     let mut r = reader(0);
@@ -485,6 +516,116 @@ fn a_tuning_dump_crosses_the_reader_and_a_corrupt_one_is_counted() {
     framed[2] = 9;
     assert!(feed(&mut r, packets(0, &framed)).is_empty());
     assert_eq!(r.losses(), Losses::lost(1));
+}
+
+/// The reader allocates nothing after `new` (its documented guarantee): a full-size dump, a
+/// message longer than its room and a dump with a bad checksum all cross `push` under
+/// `assert_no_alloc`, and the two that are not delivered are counted.
+#[test]
+fn the_reader_allocates_nothing_for_a_full_dump_an_overlong_message_and_a_bad_checksum() {
+    let good = key_dump();
+    let mut bad = good.clone();
+    let n = bad.len();
+    bad[n - 2] ^= 0x01;
+    let mut long = vec![0xF0, 0x41];
+    long.extend(std::iter::repeat_n(0x11, 600));
+    long.push(0xF7);
+    let umps: Vec<Ump> = [&good, &bad, &long]
+        .into_iter()
+        .flat_map(|bytes| packets(0, bytes))
+        .collect();
+    let mut r = reader(0);
+    let mut heard = 0;
+    assert_no_alloc::assert_no_alloc(|| {
+        for &ump in &umps {
+            heard += usize::from(r.push(ump).is_some());
+        }
+        r.reset();
+    });
+    assert_eq!(heard, 1);
+    assert_eq!(r.losses(), Losses::lost(2));
+}
+
+/// **A message the reader cannot deliver and that is for it is counted once**: a Universal
+/// message that does not parse (Master Volume with one data byte, M1 p.57; trailing bytes after
+/// a whole message), one of a kind it does not read, a Universal header cut before its Device
+/// ID, and a Machine Control command whose segment is cut short (RP-013 p.40). One for another
+/// device, a manufacturer's message and a Machine Control Response (RP-013 p.2, a device
+/// answering its controller, which no `Universal` can hold) are not losses.
+#[test]
+fn a_universal_message_the_reader_cannot_deliver_is_counted_when_it_is_for_it() {
+    let own = 5;
+    let lost = |bytes: &[u8]| {
+        let mut r = reader(own);
+        assert!(feed(&mut r, packets(0, bytes)).is_empty(), "{bytes:02X?}");
+        r.losses()
+    };
+    let cut_volume = |device: u8| [0xF0, 0x7F, device, 0x04, 0x01, 0x7F, 0xF7];
+    assert_eq!(lost(&cut_volume(0x7F)), Losses::lost(1), "to all");
+    assert_eq!(lost(&cut_volume(own)), Losses::lost(1), "to this device");
+    assert_eq!(lost(&cut_volume(6)), Losses::ZERO, "to another device");
+
+    let trailing = [0xF0, 0x7F, 0x7F, 0x04, 0x01, 0x00, 0x40, 0x00, 0xF7];
+    assert_eq!(lost(&trailing), Losses::lost(1), "bytes after the message");
+    let unknown = |device: u8| [0xF0, 0x7E, device, 0x09, 0x05, 0xF7];
+    assert_eq!(lost(&unknown(0x7F)), Losses::lost(1), "an unread GM sub-id");
+    assert_eq!(lost(&unknown(6)), Losses::ZERO);
+    assert_eq!(lost(&[0xF0, 0x7F, 0xF7]), Losses::lost(1), "no Device ID");
+
+    let segment = |device: u8| [0xF0, 0x7F, device, 0x06, 0x53, 0x09, 0x01, 0x02, 0xF7];
+    assert!(matches!(
+        parse(&segment(0x7F)),
+        UniversalRead::MachineControlTruncated { .. }
+    ));
+    assert_eq!(
+        lost(&segment(0x7F)),
+        Losses::lost(1),
+        "a cut COMMAND SEGMENT"
+    );
+    assert_eq!(lost(&segment(6)), Losses::ZERO);
+
+    // Not Universal, and a response from device 1: neither is the reader's to deliver.
+    assert_eq!(lost(&[0xF0, 0x41, 0x01, 0x02, 0xF7]), Losses::ZERO);
+    let response = [0xF0, 0x7F, 0x01, 0x07, 0x45, 0x01, 0x60, 0xF7];
+    assert!(matches!(
+        parse(&response),
+        UniversalRead::MachineControlResponse { .. }
+    ));
+    assert_eq!(lost(&response), Losses::ZERO);
+
+    // Each is counted once, and the counts add.
+    let mut r = reader(own);
+    for bytes in [&cut_volume(0x7F)[..], &trailing, &unknown(own)] {
+        assert!(feed(&mut r, packets(0, bytes)).is_empty());
+    }
+    assert_eq!(r.losses(), Losses::lost(3));
+}
+
+/// **`reset` forgets an open message, which is a loss**, and the reader then reads the next
+/// message from its start. A clone is a reader of the same Group and device with nothing open
+/// and no loss counted.
+#[test]
+fn a_reset_mid_message_is_a_loss_and_a_clone_starts_between_messages() {
+    let umps = packets(0, &REPLY);
+    let (first, rest) = umps.split_first().unwrap();
+    let mut r = reader(0);
+    assert!(r.push(*first).is_none());
+    r.reset();
+    assert_eq!(r.losses(), Losses::lost(1));
+    // The rest of the old message is no message: its Continue and End packets start nothing.
+    assert!(feed(&mut r, rest.iter().copied()).is_empty());
+    assert_eq!(feed(&mut r, packets(0, &REPLY)).len(), 1);
+
+    let mut open = reader(0);
+    assert!(open.push(*first).is_none());
+    let mut clone = open.clone();
+    assert_eq!(clone.device(), open.device());
+    assert_eq!(clone.losses(), Losses::ZERO);
+    // The clone has nothing open: the tail of the message alone is not heard, and a whole one is.
+    assert!(feed(&mut clone, rest.iter().copied()).is_empty());
+    assert_eq!(feed(&mut clone, packets(0, &REPLY)).len(), 1);
+    // The original still has its message open and completes it.
+    assert_eq!(feed(&mut open, rest.iter().copied()).len(), 1);
 }
 
 /// **A device's own id is `00` to `7E`: `7F` is the all-call** (M1 p.40), which
@@ -520,7 +661,7 @@ mod machine_control {
         MmcSegmentBytes, MmcSegmentCount, MmcSegmentError, MmcSegmentPlace, MmcSegments,
         MmcSelection, MmcShift, MmcShortTimeCode, MmcSign, MmcSlot, MmcSpeed, MmcStep,
         MmcStepCount, MmcSubframes, MmcTimeCode, MmcTimeCodeName, MmcTimeLabel, MmcTimeTail,
-        MmcUpdate, MotionControlState, MotionControlTally, MotionProcess,
+        MmcUpdate, MotionControlState, MotionControlTally, MotionProcess, NotMmcPosition,
     };
     use tutti_midi_protocol::{MtcRate, MtcTimeCode};
 
@@ -1139,6 +1280,71 @@ mod machine_control {
         assert_eq!(error.command.unwrap().offset.get(), 0);
     }
 
+    /// RP-013 pp.52 and 53, COMMAND ERROR CODE LIST: every code of the table reads as its
+    /// error, writes its own byte, and a code the table does not list is not read; a code
+    /// under the extension byte `00` is an extended code, classed by its final byte.
+    #[test]
+    fn every_command_error_code_of_the_table_reads_as_its_error() {
+        let table = [
+            (0x01, MmcErrorKind::ReceiveBufferOverflow),
+            (0x02, MmcErrorKind::CommandSysexLength),
+            (0x03, MmcErrorKind::CommandCount),
+            (0x04, MmcErrorKind::FieldCountDuringWrite),
+            (0x05, MmcErrorKind::IllegalGroupName),
+            (0x06, MmcErrorKind::IllegalProcedureName),
+            (0x07, MmcErrorKind::IllegalEventName),
+            (0x08, MmcErrorKind::IllegalNameExtension),
+            (0x09, MmcErrorKind::Segmentation),
+            (0x20, MmcErrorKind::UpdateListOverflow),
+            (0x21, MmcErrorKind::GroupBufferOverflow),
+            (0x22, MmcErrorKind::UndefinedProcedure),
+            (0x23, MmcErrorKind::ProcedureBufferOverflow),
+            (0x24, MmcErrorKind::UndefinedEvent),
+            (0x25, MmcErrorKind::EventBufferOverflow),
+            (0x26, MmcErrorKind::BlankTimeCode),
+            (0x40, MmcErrorKind::UnsupportedCommand),
+            (0x41, MmcErrorKind::UnrecognizedSubCommand),
+            (0x42, MmcErrorKind::UnrecognizedCommandData),
+            (0x43, MmcErrorKind::UnsupportedFieldInCommandData),
+            (0x44, MmcErrorKind::UnsupportedFieldInProcedure),
+            (0x45, MmcErrorKind::EventTriggerUnavailable),
+            (0x46, MmcErrorKind::NestedProcedureAssemble),
+            (0x47, MmcErrorKind::RecursiveProcedureExecute),
+            (0x48, MmcErrorKind::NestedEventDefine),
+            (0x49, MmcErrorKind::ProcedureAssembleInEventDefine),
+            (0x60, MmcErrorKind::WriteToUnsupportedField),
+            (0x61, MmcErrorKind::WriteToReadOnlyField),
+            (0x62, MmcErrorKind::UnrecognizedFieldData),
+            (0x63, MmcErrorKind::UnsupportedFieldInFieldData),
+            // "no errors since power up or MMC RESET", the code of the cleared field (p.51).
+            (0x7F, MmcErrorKind::NoErrors),
+        ];
+        for (code, kind) in table {
+            assert_eq!(kind.wire(), code, "{kind:?}");
+            let [MmcInfoField::CommandError(report)] =
+                fields(1, &[0x43, 0x04, 0x00, 0x00, code, 0x00])[..]
+            else {
+                panic!("{code:#04x}")
+            };
+            assert_eq!(report.error, MmcErrorCode::Kind(kind), "{code:#04x}");
+        }
+        // The codes between the table's classes are not errors.
+        for code in [0x0A, 0x1F, 0x27, 0x4A, 0x5F, 0x64, 0x7E] {
+            assert_eq!(
+                parse(&framed(1, 0x07, &[0x43, 0x04, 0x00, 0x00, code, 0x00])),
+                UniversalRead::Unread,
+                "{code:#04x}"
+            );
+        }
+        // `00 20` is the extended class of the immediate operational errors.
+        let [MmcInfoField::CommandError(report)] =
+            fields(1, &[0x43, 0x05, 0x00, 0x00, 0x00, 0x20, 0x00])[..]
+        else {
+            panic!()
+        };
+        assert!(matches!(report.error, MmcErrorCode::Extended(_)));
+    }
+
     /// RP-013 p.8: the status byte is `0 e v d n xxx` and its reserved bits are
     /// zero.
     #[test]
@@ -1588,6 +1794,53 @@ mod machine_control {
         assert_eq!(MmcSegments::new(&[]).unwrap().count(), 0);
     }
 
+    /// The reassembler of the longest string (sixty-four segments of 45 bytes) takes in every
+    /// segment without allocating (its documented guarantee), and the string it hands back
+    /// holds every command.
+    #[test]
+    fn the_reassembler_takes_the_longest_string_without_allocating() {
+        let longest = vec![0x02; 2880];
+        let segments: Vec<MmcSegment> = MmcSegments::new(&longest).unwrap().collect();
+        let mut r = MmcCommandReassembler::new();
+        let mut commands = 0;
+        assert_no_alloc::assert_no_alloc(|| {
+            for &segment in &segments {
+                if let Ok(Some(string)) = r.push(segment) {
+                    commands = string.iter().count();
+                }
+            }
+        });
+        assert_eq!(commands, 2880);
+        assert!(!r.in_progress());
+    }
+
+    /// RP-013 p.8: a time code whose last byte is status (`0 e v d n xxx`) is no position:
+    /// only the `{ff}` form carries subframes, and the refusal gives the time code back.
+    #[test]
+    fn a_time_code_with_status_is_no_position() {
+        let label = MmcTimeLabel::new(MtcTimeCode::new(MtcRate::Fps30, 1, 2, 3, 4).unwrap());
+        let status = MmcCodeStatus {
+            estimated: false,
+            invalid: true,
+            field_one: false,
+            no_time_code: false,
+        };
+        let code = MmcTimeCode {
+            label,
+            tail: MmcTimeTail::Status(status),
+        };
+        assert_eq!(MmcPosition::try_from(code), Err(NotMmcPosition(code)));
+        let subframes = MmcSubframes::new(50).unwrap();
+        let code = MmcTimeCode {
+            label,
+            tail: MmcTimeTail::Subframes(subframes),
+        };
+        assert_eq!(
+            MmcPosition::try_from(code),
+            Ok(MmcPosition { label, subframes })
+        );
+    }
+
     /// RP-013 p.5: the first segment of a string carries bit 6.
     #[test]
     fn a_segment_place_is_bit_six_of_its_byte() {
@@ -1815,6 +2068,62 @@ mod write {
         }
     }
 
+    /// The MTS messages as the specification lays their bytes out (MIDI Tuning Updated
+    /// Specification): the Key-Based Tuning Dump `7E dev 08 04 bb tt <name> [xx yy zz]*128
+    /// chksum` (the checksum the XOR of the bytes between the header and itself: with an even
+    /// number of equal bytes the name and the table cancel), the Real-Time Single Note Tuning
+    /// Change with bank `7F dev 08 07 bb tt ll [kk xx yy zz]`, and the Real-Time Scale/Octave
+    /// 1-byte form `7F dev 08 08 ff gg hh [ss]*12`, whose channel bytes carry channels 15 and
+    /// 16 in `ff`, 8 to 14 in `gg` and 1 to 7 in `hh`, and in which `40` is 0 cents.
+    #[test]
+    fn the_tuning_messages_are_the_spec_bytes() {
+        let name = TuningName::new(u7s([0x41; 16]));
+        let dump = TuningMessage::KeyDump {
+            bank: Some(U7::new(1).unwrap()),
+            program: U7::new(3).unwrap(),
+            name,
+            table: KeyTable::new([TuningFrequency::NO_CHANGE; 128]),
+        };
+        let mut expected = vec![0x7E, 0x7F, 0x08, 0x04, 0x01, 0x03];
+        expected.extend([0x41; 16]);
+        expected.extend([0x7F; 3 * 128]);
+        // 7E ^ 7F ^ 08 ^ 04 ^ 01 ^ 03 = 0F; sixteen 41 and 128 of 7F ^ 7F ^ 7F cancel.
+        expected.push(0x0F);
+        assert_eq!(
+            payload(Recipient::AllCall, Universal::Tuning(dump)),
+            expected
+        );
+
+        let mut changes = KeyChanges::new();
+        changes.push(KeyChange {
+            key: NoteNumber::new(60).unwrap(),
+            frequency: TuningFrequency::from_parts(U7::new(61).unwrap(), U14::new(0x1234).unwrap()),
+        });
+        let change = TuningMessage::RealTimeNoteChange {
+            bank: Some(U7::new(4).unwrap()),
+            program: U7::new(2).unwrap(),
+            changes,
+        };
+        assert_eq!(
+            payload(Recipient::AllCall, Universal::Tuning(change)),
+            [
+                0x7F, 0x7F, 0x08, 0x07, 0x04, 0x02, 0x01, 0x3C, 0x3D, 0x24, 0x34
+            ]
+        );
+
+        let octave = TuningMessage::OctaveTuning {
+            timing: tutti_midi_protocol::Timing::RealTime,
+            channels: MidiSet::from_bits(0b1010_0000_0000_0101),
+            offsets: OctaveOffsets::ZERO,
+        };
+        let mut expected = vec![0x7F, 0x7F, 0x08, 0x08, 0x02, 0x40, 0x05];
+        expected.extend([0x40; 12]);
+        assert_eq!(
+            payload(Recipient::AllCall, Universal::Tuning(octave)),
+            expected
+        );
+    }
+
     /// The Key-Based Dump ends in the XOR checksum of MTS, which `read` verifies:
     /// a message that read back as one and not as `BadChecksum` carries a good one.
     #[test]
@@ -1906,5 +2215,103 @@ mod write {
                 fields
             }
         );
+    }
+}
+
+/// Properties over arbitrary framed 7-bit messages and Quarter Frame cycles, with a fixed seed.
+mod properties {
+    use super::*;
+    use proptest::prelude::*;
+    use proptest::test_runner::{Config, RngSeed};
+    use tutti_midi_protocol::{MtcFullMessage, Universal};
+
+    fn config() -> Config {
+        Config {
+            cases: 1024,
+            failure_persistence: None,
+            rng_seed: RngSeed::Fixed(0x4d49_4449_0001),
+            ..Config::default()
+        }
+    }
+
+    /// A framed message, a third of them with a header of a message the grammar reads.
+    fn framed_message() -> impl Strategy<Value = Vec<u8>> {
+        let seven_bit = || proptest::collection::vec(0u8..128, 0..24);
+        let headed = (
+            prop::sample::select(vec![0x7Eu8, 0x7F]),
+            0u8..128,
+            prop::sample::select(vec![
+                [0x04u8, 0x01],
+                [0x04, 0x02],
+                [0x04, 0x03],
+                [0x04, 0x04],
+                [0x06, 0x01],
+                [0x06, 0x02],
+                [0x09, 0x01],
+                [0x09, 0x02],
+                [0x01, 0x01],
+                [0x08, 0x02],
+                [0x08, 0x07],
+                [0x06, 0x02],
+            ]),
+            seven_bit(),
+        )
+            .prop_map(|(class, device, [a, b], tail)| {
+                let mut body = vec![class, device, a, b];
+                body.extend(tail);
+                body
+            });
+        prop_oneof![seven_bit(), headed].prop_map(|body| {
+            let mut bytes = vec![0xF0];
+            bytes.extend(body);
+            bytes.push(0xF7);
+            bytes
+        })
+    }
+
+    proptest! {
+        #![proptest_config(config())]
+
+        /// Reading never panics, and what it reads as a Universal message writes bytes that
+        /// read as the same message: the reader and the writer agree on every message the
+        /// reader takes (a reserved bit the reader ignores is not written back).
+        #[test]
+        fn what_the_reader_takes_the_writer_writes_back(bytes in framed_message()) {
+            let message = Sysex7Message::try_from(&bytes[..]).unwrap();
+            if let UniversalRead::Universal(heard) = read(message) {
+                let payload: Vec<u8> = heard.payload().as_bytes().iter().map(|b| b.get()).collect();
+                let mut again = vec![0xF0];
+                again.extend(payload);
+                again.push(0xF7);
+                prop_assert_eq!(parse(&again), UniversalRead::Universal(heard));
+            }
+        }
+
+        /// Quarter Frames fold into a cycle in any order, and a cycle that reads as a position
+        /// reads back from that position's own cycle, as the Full Message of the same
+        /// position, with a frame below its rate's labels per second.
+        #[test]
+        fn the_quarter_frames_of_a_cycle_fold_to_one_position(
+            nibbles in prop::array::uniform8(0u8..16),
+            order in Just((0u8..8).collect::<Vec<_>>()).prop_shuffle(),
+        ) {
+            let frame = |piece: u8| QuarterFrame {
+                piece: QuarterFramePiece::new(piece).unwrap(),
+                nibble: U4::new(nibbles[usize::from(piece)]).unwrap(),
+            };
+            let shuffled = order.iter().fold(QuarterFrameCycle::ZERO, |cycle, &p| cycle.with(frame(p)));
+            prop_assert_eq!(shuffled, cycle_of(nibbles));
+            if let Some(time) = MtcTimeCode::from_cycle(shuffled) {
+                prop_assert_eq!(MtcTimeCode::from_cycle(time.cycle()), Some(time));
+                prop_assert!(
+                    u64::from(time.timecode().frames()) < SmpteFrameRate::from(time.rate()).labels_per_second()
+                );
+                let full = Addressed { to: Recipient::AllCall, message: Universal::MtcFullMessage(MtcFullMessage::from(time)) };
+                let mut framed = vec![0xF0];
+                framed.extend(full.payload().as_bytes().iter().map(|b| b.get()));
+                framed.push(0xF7);
+                prop_assert_eq!(parse(&framed), UniversalRead::Universal(full));
+            }
+        }
     }
 }

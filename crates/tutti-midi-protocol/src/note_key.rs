@@ -11,13 +11,13 @@ use tutti_ump::{
 /// MIDI 2.0 channel-voice packet) of a controller that ends every sounding
 /// note.
 ///
-/// With a note-off ([`Ump::is_note_off`]) these are the
-/// packets whose loss leaves a sound hanging: a queue that must drop an
-/// event keeps them in preference to any other. The channel-mode
-/// controllers that end every sounding note are panics: All Sound Off
-/// (120), All Notes Off (123), Omni Off (124), Omni On (125), Mono Mode On
-/// (126) and Poly Mode On (127) (M2-121 section 5.1.4). Reset All
-/// Controllers (121) and Local Control (122) end no note and are not
+/// With a note-off ([`Ump::is_note_off`]) these are the packets whose loss leaves a sound
+/// hanging: a queue that must drop an event keeps them in preference to any other. The
+/// panics are All Sound Off (120), which silences every sounding note (MIDI 1.0 Detailed
+/// Specification, Channel Mode Messages, All Sound Off), and the messages the specification
+/// says "also function as All Notes Off": All Notes Off (123), Omni Off (124), Omni On
+/// (125), Mono Mode On (126) and Poly Mode On (127) (Mode Messages as All Notes Off
+/// Messages). Reset All Controllers (121) and Local Control (122) end no note and are not
 /// panics.
 #[inline]
 #[must_use]
@@ -29,6 +29,14 @@ pub fn is_panic_controller(ump: &Ump) -> bool {
     };
     controller == ControllerNumber::ALL_SOUND_OFF
         || controller.get() >= ControllerNumber::ALL_NOTES_OFF.get()
+}
+
+/// Whether the value of a switch controller is on: at least half its range (MIDI 1.0
+/// Detailed Specification, Control Change messages: 0 to 63 off, 64 to 127 on). A MIDI 1.0 value
+/// scales to the MIDI 2.0 one that keeps this rule (M2-115 section 4.1), so one comparison
+/// serves both protocols.
+pub(crate) fn switch_is_on(value: impl Into<ControlValue>) -> bool {
+    value.into() >= ControlValue::CENTER
 }
 
 /// Whether losing this packet can leave a sound hanging: a note-off
@@ -160,7 +168,7 @@ impl TryFrom<&Ump> for NoteKeyEvent {
                 Ok(Self::Sustain {
                     protocol,
                     address,
-                    down: value.get() >= 64,
+                    down: switch_is_on(value),
                 })
             }
             Voice::Two(Voice2::ControlChange { controller, value })
@@ -169,7 +177,7 @@ impl TryFrom<&Ump> for NoteKeyEvent {
                 Ok(Self::Sustain {
                     protocol,
                     address,
-                    down: value >= ControlValue::CENTER,
+                    down: switch_is_on(value),
                 })
             }
             _ => Err(NotNoteKeyEvent),

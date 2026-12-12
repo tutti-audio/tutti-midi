@@ -5,7 +5,8 @@
 #[global_allocator]
 static ALLOC: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
 
+mod alloc;
 mod channel_voice;
 mod midi1_translator;
 mod midi2_translator;
-mod to_midi2;
+mod properties;

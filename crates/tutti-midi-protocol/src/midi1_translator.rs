@@ -4,8 +4,8 @@
 use tutti_ump::midi1::{ExtremeValues, Midi1Bytes};
 use tutti_ump::{ControllerNumber, Message, U7, U14, Ump, Voice1, Voice2};
 
-/// MIDI 2.0 in, MIDI 1.0 out: the translation an output edge runs, per group
-/// and channel (M2-104 Appendix D.2). The inverse of [`Midi2Translator`](crate::Midi2Translator).
+/// MIDI 2.0 in, MIDI 1.0 out: the translation an output edge runs, one message at a
+/// time (M2-104 Appendix D.2). The inverse of [`Midi2Translator`](crate::Midi2Translator).
 ///
 /// - **A Registered or Assignable Controller** is the four Control Changes of
 ///   D.2.3: each message generates a sequence of four MIDI 1.0 Protocol
@@ -34,12 +34,12 @@ use tutti_ump::{ControllerNumber, Message, U7, U14, Ump, Voice1, Voice2};
 ///
 /// [`new`](Self::new) is the Default Translation. [`extremes`](Self::extremes)
 /// keeps near-extreme values off the minimum and maximum (D.1.5). The per-note
-/// messages of a device with the MPE Profile enabled are `tutti_voicing::MpeSender`'s,
-/// ahead of this (D.4.1).
+/// messages of a device with the MPE Profile enabled are a sender's, ahead of this
+/// (D.4.1).
 ///
-/// It holds no state of the receiver: a message's MIDI 1.0 sequence is the
-/// same whatever went before. It allocates nothing after construction and holds
-/// no clock.
+/// It holds only its [`extremes`](Self::extremes) setting and no state of any group or
+/// channel: a message's MIDI 1.0 sequence is the same whatever went before. It
+/// allocates nothing and holds no clock.
 ///
 /// ```
 /// use tutti_midi_protocol::Midi1Translator;

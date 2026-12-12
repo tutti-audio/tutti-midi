@@ -5,9 +5,11 @@ use tutti_units::Semitones;
 
 /// Per-note pitch bend range as the spec's 7.25 fixed-point semitone value
 /// (M2-104 §7.4.13, RPN #00/07, Sensitivity of Per-Note Pitch Bend): 7 integer
-/// bits of semitones in the high word, 25 fractional bits below. This is the wire
-/// form the MPE Configuration Message (RPN 0x0006) carries — modelling it as the
-/// fixed-point value, not a bare `u8`, is what lets it round-trip through UMP.
+/// bits of semitones in the high word, 25 fractional bits below. This is the data of the
+/// Registered Controller RPN 0/7 (the channel's own range is RPN 0/0, a different form).
+/// The MPE Configuration Message (RPN 0/6) carries a member count and no bend range.
+/// Modelling the range as the fixed-point value, not a bare `u8`, is what lets it
+/// round-trip through UMP.
 ///
 /// Every `u32` is a sensitivity (§7.4.13.3: just under 128 semitones; the top
 /// words round to 128.0 in `f32`), so the bits have no refused value, and a

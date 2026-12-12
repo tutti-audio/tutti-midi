@@ -149,7 +149,8 @@ fn control_change(protocol: Protocol, address: Address, controller: u8) -> Ump {
 }
 
 /// **The channel-mode controllers that end every sounding note are panics**
-/// (M2-121 section 5.1.4): All Sound Off (120), All Notes Off (123) and the mode
+/// (MIDI 1.0 Detailed Specification, Channel Mode Messages: All Sound Off silences every
+/// note; "Messages 123 through 127 also function as All Notes Off"): All Sound Off (120), All Notes Off (123) and the mode
 /// switches 124 to 127, in either protocol, on any channel and group. Reset All
 /// Controllers (121), Local Control (122) and every other controller are not, nor
 /// is any other message with the same data byte.
