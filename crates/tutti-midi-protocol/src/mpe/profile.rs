@@ -122,20 +122,6 @@ impl MpeFeatures {
     /// The Inquiry Target of the Optional Features Details message.
     pub const INQUIRY_TARGET: u8 = 0x01;
 
-    /// The four bytes of the Inquiry Target Data.
-    #[must_use]
-    pub fn to_data(self) -> [u8; 4] {
-        [
-            u8::from(self.channel_response_notification),
-            match self.pitch_bend {
-                PitchBendSupport::Unsupported => 0x00,
-                PitchBendSupport::Supported => 0x01,
-            },
-            self.channel_pressure.to_byte(),
-            self.third_dimension.to_byte(),
-        ]
-    }
-
     /// Reads the Inquiry Target Data, or `None` for anything but four bytes
     /// of defined values: a reserved bit in the bitmap or an undefined
     /// enumerator is refused, not read as the nearest feature.
@@ -164,6 +150,21 @@ impl MpeFeatures {
             channel_pressure,
             third_dimension,
         })
+    }
+}
+
+impl From<MpeFeatures> for [u8; 4] {
+    /// The four bytes of the Inquiry Target Data.
+    fn from(features: MpeFeatures) -> Self {
+        [
+            u8::from(features.channel_response_notification),
+            match features.pitch_bend {
+                PitchBendSupport::Unsupported => 0x00,
+                PitchBendSupport::Supported => 0x01,
+            },
+            features.channel_pressure.to_byte(),
+            features.third_dimension.to_byte(),
+        ]
     }
 }
 

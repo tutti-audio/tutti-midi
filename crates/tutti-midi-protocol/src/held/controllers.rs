@@ -2,8 +2,8 @@
 
 use crate::GroupChannelIndex;
 use tutti_ump::{
-    BendValue, ControlValue, ControllerNumber, Message, MessageType, MidiGroup, Protocol, U7, U14,
-    Ump, Voice1, Voice2,
+    BendValue, ControlValue, ControllerNumber, Message, MidiGroup, Protocol, U7, U14, Ump, Voice1,
+    Voice2,
 };
 
 /// The hold controllers, in bit order: sustain, sostenuto, soft pedal, hold 2.
@@ -122,14 +122,6 @@ impl HeldControllers {
     /// release still owed. Anything else changes nothing.
     #[inline]
     pub fn observe(&mut self, ump: Ump) {
-        // Channel voice, MIDI 1.0 or 2.0, status Control Change or Pitch Bend.
-        if !matches!(
-            ump.message_type(),
-            MessageType::Midi1ChannelVoice | MessageType::Midi2ChannelVoice
-        ) || !matches!((ump.0[0] >> 20) & 0xF, 0xb | 0xe)
-        {
-            return;
-        }
         let (protocol, address, bit, off_normal) = match ump.decode() {
             Ok(Message::Midi1(a, Voice1::ControlChange { controller, value })) => {
                 let Some(bit) = pedal_bit(controller) else {

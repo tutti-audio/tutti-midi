@@ -16,10 +16,11 @@
 //! reserved to mean no change rather than a frequency: it is
 //! [`TuningFrequency::NO_CHANGE`], a value of the same type, and has no pitch.
 
+use crate::MidiSet;
 use alloc::vec::Vec;
 use tutti_music::PitchClass;
 use tutti_ump::{MidiChannel, NoteNumber, U7, U14};
-use tutti_units::{Cents, Semitones, Unit};
+use tutti_units::{Cents, Real, Semitones, Unit};
 
 /// Steps of a [`TuningFrequency`] in a semitone: the 14-bit fraction.
 const FRACTION_STEPS: u32 = 1 << 14;
@@ -88,7 +89,7 @@ impl TuningFrequency {
     /// [`NO_CHANGE`](Self::NO_CHANGE).
     #[must_use]
     pub fn nearest(pitch: Semitones) -> Self {
-        let steps = libm::round(pitch.get() * f64::from(FRACTION_STEPS));
+        let steps = Real::round(pitch.get() * f64::from(FRACTION_STEPS));
         if steps.is_nan() || steps <= 0.0 {
             Self(0)
         } else if steps >= f64::from(Self::TOP.0) {
@@ -319,44 +320,6 @@ impl PartialEq for KeyChanges {
 
 impl Eq for KeyChanges {}
 
-/// The channels a Scale/Octave Tuning message names, a 3-byte channel field with one bit per MIDI channel. Its range is the whole of
-/// `u16`, so it has no refusing constructor; bit `n` is channel `n` (0-based).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct ChannelMask(u16);
-
-impl ChannelMask {
-    /// No channel.
-    pub const NONE: Self = Self(0);
-    /// All sixteen.
-    pub const ALL: Self = Self(0xFFFF);
-
-    /// The mask with bit `n` for channel `n`.
-    #[must_use]
-    pub const fn from_bits(bits: u16) -> Self {
-        Self(bits)
-    }
-
-    /// The bits.
-    #[must_use]
-    pub const fn bits(self) -> u16 {
-        self.0
-    }
-
-    /// Whether `channel` is named.
-    #[must_use]
-    pub const fn contains(self, channel: MidiChannel) -> bool {
-        self.0 >> channel.get() & 1 == 1
-    }
-
-    /// The channels named, lowest first.
-    pub fn channels(self) -> impl Iterator<Item = MidiChannel> {
-        (0..16u8)
-            .filter(move |&i| self.0 >> i & 1 == 1)
-            .filter_map(MidiChannel::new)
-    }
-}
-
 /// The twelve offsets of a Scale/Octave Tuning message, C to B, in the form the
 /// wire gave them (CA-021: a single octave calibrated in small fractions of an
 /// equal-tempered half-step).
@@ -466,7 +429,7 @@ pub enum TuningMessage {
         /// Whether sounding notes follow.
         timing: Timing,
         /// The channels it is for.
-        channels: ChannelMask,
+        channels: MidiSet<MidiChannel>,
         /// The twelve offsets.
         offsets: OctaveOffsets,
     },
@@ -556,15 +519,5 @@ mod tests {
         assert_eq!(two.offset(PitchClass::C), Cents::new(-100.0));
         assert_eq!(two.offset(PitchClass::CSharp), Cents::ZERO);
         assert!((two.offset(PitchClass::D).get() - 8191.0 * 0.012207).abs() < 1e-2);
-    }
-
-    /// The channel mask: bit n is channel n.
-    #[test]
-    fn a_channel_mask_names_the_channels_of_its_bits() {
-        let mask = ChannelMask::from_bits(0b1000_0000_0000_0101);
-        let named: Vec<u8> = mask.channels().map(MidiChannel::get).collect();
-        assert_eq!(named, [0, 2, 15]);
-        assert!(mask.contains(MidiChannel::new(15).unwrap()));
-        assert!(!mask.contains(MidiChannel::new(1).unwrap()));
     }
 }

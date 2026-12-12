@@ -73,7 +73,7 @@ fn the_features_refuse_what_table_8_does_not_define() {
                 for third in 0..=2u8 {
                     let data = [flags, bend, pressure, third];
                     let features = MpeFeatures::from_data(&data).expect("defined");
-                    assert_eq!(features.to_data(), data);
+                    assert_eq!(<[u8; 4]>::from(features), data);
                 }
             }
         }

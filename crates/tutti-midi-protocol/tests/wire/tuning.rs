@@ -2,7 +2,7 @@
 //! the original messages, CA-020 and CA-021), from the byte layouts it gives.
 
 use tutti_midi_protocol::{
-    BadChecksum, ChannelMask, KeyTable, OctaveOffsets, Timing, TuningFrequency, TuningMessage,
+    BadChecksum, KeyTable, MidiSet, OctaveOffsets, Timing, TuningFrequency, TuningMessage,
     Universal, UniversalRead, read,
 };
 use tutti_music::PitchClass;
@@ -317,12 +317,9 @@ fn the_channel_bytes_name_channels_by_bit() {
         p.extend([0x40; 12]);
         match parse(&p) {
             UniversalRead::Universal(a) => match a.message {
-                Universal::Tuning(TuningMessage::OctaveTuning { channels, .. }) => Some(
-                    channels
-                        .channels()
-                        .map(MidiChannel::get)
-                        .collect::<Vec<_>>(),
-                ),
+                Universal::Tuning(TuningMessage::OctaveTuning { channels, .. }) => {
+                    Some(channels.iter().map(MidiChannel::get).collect::<Vec<_>>())
+                }
                 other => panic!("{other:?}"),
             },
             UniversalRead::Unread => None,
@@ -345,7 +342,7 @@ fn the_channel_bytes_name_channels_by_bit() {
     // A reserved bit set is not a message this reads.
     assert_eq!(channels(0b100, 0, 0), None);
     assert_eq!(channels(0b100_0000, 0, 0), None);
-    assert!(ChannelMask::ALL.contains(MidiChannel::new(15).unwrap()));
+    assert!(MidiSet::<MidiChannel>::ALL.contains(MidiChannel::new(15).unwrap()));
 }
 
 /// `08 08` is the 1-byte form (`00` is -64 cents, `40` zero, `7F` +63) and `08 09`

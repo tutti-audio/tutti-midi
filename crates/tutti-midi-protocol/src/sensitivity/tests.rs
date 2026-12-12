@@ -3,11 +3,8 @@ use super::*;
 #[test]
 fn pitch_bend_sensitivity_rpn_roundtrip() {
     for s in [2u8, 24, 48, 96] {
-        let sens = PitchBendSensitivity::from_semitones(U7::new(s).unwrap());
-        assert_eq!(
-            PitchBendSensitivity::from_rpn_bits(sens.to_rpn_bits()),
-            sens
-        );
+        let sens = PitchBendSensitivity::from(U7::new(s).unwrap());
+        assert_eq!(PitchBendSensitivity::from(u32::from(sens)), sens);
         assert_eq!(sens.semitones().get(), f64::from(s));
     }
 }
@@ -19,8 +16,8 @@ fn pitch_bend_sensitivity_rpn_roundtrip() {
 #[test]
 fn a_whole_semitone_count_is_the_q7_25_integer_field() {
     for s in 0..=U7::MAX.get() {
-        let sens = PitchBendSensitivity::from_semitones(U7::new(s).unwrap());
-        assert_eq!(sens.to_rpn_bits(), u32::from(s) << 25, "{s} semitones");
+        let sens = PitchBendSensitivity::from(U7::new(s).unwrap());
+        assert_eq!(u32::from(sens), u32::from(s) << 25, "{s} semitones");
         assert_eq!(sens.semitones().get(), f64::from(s), "{s} semitones");
         assert_eq!(sens.to_channel_data().msb().get(), s, "{s} semitones");
     }
@@ -31,15 +28,13 @@ fn a_whole_semitone_count_is_the_q7_25_integer_field() {
 #[test]
 fn every_rpn_word_is_in_range() {
     for bits in [0, 1, 1 << 24, 48 << 25, 0x0C00_0000, u32::MAX - 1, u32::MAX] {
-        let sens = PitchBendSensitivity::from_rpn_bits(bits);
-        assert_eq!(sens.to_rpn_bits(), bits);
+        let sens = PitchBendSensitivity::from(bits);
+        assert_eq!(u32::from(sens), bits);
         // The 32-bit word is exact in `f64`: even the top word is below 128.
         assert!(sens.semitones().get() < 128.0);
     }
     assert_eq!(
-        PitchBendSensitivity::from_rpn_bits(u32::MAX)
-            .semitones()
-            .get(),
+        PitchBendSensitivity::from(u32::MAX).semitones().get(),
         128.0 - 2f64.powi(-25)
     );
 }
@@ -47,7 +42,7 @@ fn every_rpn_word_is_in_range() {
 #[cfg(feature = "serde")]
 #[test]
 fn serde_carries_the_bare_bits() {
-    let sens = PitchBendSensitivity::from_semitones(U7::new(48).unwrap());
+    let sens = PitchBendSensitivity::from(U7::new(48).unwrap());
     let json = serde_json::to_string(&sens).unwrap();
     assert_eq!(json, (48u32 << 25).to_string());
     assert_eq!(
@@ -57,7 +52,7 @@ fn serde_carries_the_bare_bits() {
     let max = serde_json::to_string(&u32::MAX).unwrap();
     assert_eq!(
         serde_json::from_str::<PitchBendSensitivity>(&max).unwrap(),
-        PitchBendSensitivity::from_rpn_bits(u32::MAX)
+        PitchBendSensitivity::from(u32::MAX)
     );
 }
 
@@ -81,9 +76,7 @@ fn channel_data_is_semitones_and_cents() {
         sens
     );
     // The word read as the per-note 7.25 fixed point is another figure.
-    let binary = PitchBendSensitivity::from_rpn_bits(data.to_word())
-        .semitones()
-        .get();
+    let binary = PitchBendSensitivity::from(data.to_word()).semitones().get();
     assert_eq!(binary, 2.0 + 50.0 / 128.0);
     assert_ne!(binary, 2.5);
 }
@@ -106,9 +99,9 @@ fn channel_data_round_trips_every_cent() {
 /// channel data, and a whole-semitone range writes no cents.
 #[test]
 fn channel_data_saturates_at_127_semitones_99_cents() {
-    let top = PitchBendSensitivity::from_rpn_bits(u32::MAX).to_channel_data();
+    let top = PitchBendSensitivity::from(u32::MAX).to_channel_data();
     assert_eq!((top.msb().get(), top.lsb().get()), (127, 99));
-    let whole = PitchBendSensitivity::from_semitones(U7::new(48).unwrap()).to_channel_data();
+    let whole = PitchBendSensitivity::from(U7::new(48).unwrap()).to_channel_data();
     assert_eq!((whole.msb().get(), whole.lsb().get()), (48, 0));
 }
 
@@ -124,7 +117,7 @@ fn every_fractional_bit_of_the_word_is_read() {
         let bits = 1u32 << k;
         let want = 2f64.powi(k as i32 - 25);
         assert_eq!(
-            PitchBendSensitivity::from_rpn_bits(bits).semitones().get(),
+            PitchBendSensitivity::from(bits).semitones().get(),
             want,
             "bit {k}"
         );
@@ -135,7 +128,7 @@ fn every_fractional_bit_of_the_word_is_read() {
         (0x0520_0200, 2.5625 + 2f64.powi(-16)),
     ] {
         assert_eq!(
-            PitchBendSensitivity::from_rpn_bits(bits).semitones().get(),
+            PitchBendSensitivity::from(bits).semitones().get(),
             want,
             "{bits:#010x}"
         );

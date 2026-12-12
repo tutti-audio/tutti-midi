@@ -36,18 +36,18 @@ use winnow::combinator::{alt, eof, fail, preceded, seq};
 use winnow::error::ContextError;
 use winnow::token::{any, literal};
 
-use tutti_ump::{ManufacturerId, NoteNumber, U7, U14};
+use crate::{MidiSet, machine_control};
+use tutti_ump::{ManufacturerId, MidiChannel, NoteNumber, U7, U14};
 
 use super::{UNIVERSAL_NON_REAL_TIME, UNIVERSAL_REAL_TIME};
 use tutti_ump::stream::{DeviceIdentity, SoftwareRevision};
 
 use super::{
     Addressed, BadChecksum, GeneralMidiMode, MtcFullMessage, Recipient, Universal, UniversalRead,
-    machine_control,
 };
 use crate::tuning::{
-    ChannelMask, KeyChange, KeyChanges, KeyTable, MAX_KEY_CHANGES, OctaveOffsets, Timing,
-    TuningFrequency, TuningMessage, TuningName,
+    KeyChange, KeyChanges, KeyTable, MAX_KEY_CHANGES, OctaveOffsets, Timing, TuningFrequency,
+    TuningMessage, TuningName,
 };
 
 type Res<T> = winnow::ModalResult<T, ContextError>;
@@ -209,12 +209,10 @@ fn key_changes(input: &mut &[u8]) -> Res<KeyChanges> {
 /// The three channel bytes of Scale/Octave Tuning, `ff gg hh`: channels 15 and
 /// 16 in the low two bits of `ff`, 8 to 14 in `gg` and 1 to 7 in `hh`. The
 /// five other bits of `ff` are reserved and must be 0, so a message with one set does not match.
-fn channel_mask(input: &mut &[u8]) -> Res<ChannelMask> {
+fn channel_mask(input: &mut &[u8]) -> Res<MidiSet<MidiChannel>> {
     (any.verify(|&f| f <= 0b11), u7, u7)
         .map(|(f, g, h)| {
-            ChannelMask::from_bits(
-                u16::from(f) << 14 | u16::from(g.get()) << 7 | u16::from(h.get()),
-            )
+            MidiSet::from_bits(u16::from(f) << 14 | u16::from(g.get()) << 7 | u16::from(h.get()))
         })
         .parse_next(input)
 }

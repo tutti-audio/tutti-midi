@@ -2,10 +2,11 @@
 //! reads back equal, and a document that names no value is refused with its text.
 
 use tutti_midi_protocol::{
-    ChannelMask, KeyChange, KeyChanges, KeyTable, MtcRate, MtcTimeCode, OctaveOffsets,
-    PerNotePolicy, Timing, TuningFrequency, TuningName,
+    KeyChange, KeyChanges, KeyTable, MidiSet, MtcRate, MtcTimeCode, OctaveOffsets, PerNotePolicy,
+    Timing, TuningFrequency, TuningName,
 };
-use tutti_ump::{NoteNumber, PerNoteManagement, U7, U14};
+use tutti_music::SmpteFrameRate;
+use tutti_ump::{MidiChannel, NoteNumber, PerNoteManagement, U7, U14};
 
 fn round_trip<T>(value: &T) -> T
 where
@@ -20,10 +21,11 @@ where
 #[test]
 fn an_mtc_time_code_reads_back_only_when_its_labels_are_in_range_for_its_rate() {
     for rate in MtcRate::ALL {
-        let at = MtcTimeCode::new(rate, 1, 2, 3, rate.labels_per_second() - 1).unwrap();
+        let labels = SmpteFrameRate::from(rate).labels_per_second();
+        let at = MtcTimeCode::new(rate, 1, 2, 3, u8::try_from(labels - 1).unwrap()).unwrap();
         assert_eq!(round_trip(&at), at);
         let mut json = serde_json::to_value(at).unwrap();
-        json["frames"] = rate.labels_per_second().into();
+        json["frames"] = labels.into();
         assert!(
             serde_json::from_value::<MtcTimeCode>(json).is_err(),
             "{rate:?}"
@@ -87,8 +89,9 @@ fn the_tuning_values_read_back_and_a_frequency_above_21_bits_is_refused() {
     assert!(serde_json::from_value::<TuningFrequency>(0x20_0000u32.into()).is_err());
 
     assert_eq!(round_trip(&Timing::NonRealTime), Timing::NonRealTime);
-    let mask = ChannelMask::from_bits(0x8001);
+    let mask = MidiSet::<MidiChannel>::from_bits(0x8001);
     assert_eq!(round_trip(&mask), mask);
+    assert_eq!(serde_json::to_string(&mask).unwrap(), "32769");
     let name = TuningName::new([U7::new(0x41).unwrap(); 16]);
     assert_eq!(round_trip(&name), name);
     for offsets in [

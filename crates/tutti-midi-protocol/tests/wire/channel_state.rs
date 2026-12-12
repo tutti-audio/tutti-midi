@@ -1,7 +1,7 @@
 //! Which channel state a message sets: MIDI 1.0 Detailed Specification (Control
 //! Change, Channel Mode messages), M2-104 section 7.4.
 
-use tutti_midi_protocol::{ChannelEffect, ChannelMode, ChannelState, ParameterKind};
+use tutti_midi_protocol::{ChannelEffect, ChannelMode, ChannelState};
 use tutti_ump::{
     BendValue, ControlValue, ControllerNumber, NoteNumber, Nrpn, Rpn, U7, U14, Voice1, Voice2,
 };
@@ -107,12 +107,20 @@ fn a_registered_and_an_assignable_controller_are_distinct_parameters() {
         controller: Nrpn::new(U7::new(0).unwrap(), U7::new(2).unwrap()),
         value: ControlValue::new(0),
     };
-    let kind = |voice| match ChannelEffect::of_midi2(voice) {
-        Some(ChannelEffect::Sets(ChannelState::Parameter(kind, ..))) => kind,
-        other => panic!("{other:?}"),
-    };
-    assert_eq!(kind(registered), ParameterKind::Registered);
-    assert_eq!(kind(assignable), ParameterKind::Assignable);
+    assert_eq!(
+        ChannelEffect::of_midi2(registered),
+        Some(ChannelEffect::Sets(ChannelState::Registered(Rpn::new(
+            U7::new(0).unwrap(),
+            U7::new(2).unwrap()
+        ))))
+    );
+    assert_eq!(
+        ChannelEffect::of_midi2(assignable),
+        Some(ChannelEffect::Sets(ChannelState::Assignable(Nrpn::new(
+            U7::new(0).unwrap(),
+            U7::new(2).unwrap()
+        ))))
+    );
 }
 
 #[test]
@@ -137,11 +145,14 @@ fn notes_and_polyphonic_pressure_are_not_channel_state() {
 
 #[test]
 fn the_order_of_the_state_is_the_order_a_receiver_is_told_it_in() {
-    let parameter = |kind| ChannelState::Parameter(kind, U7::new(0).unwrap(), U7::new(0).unwrap());
+    let zero = U7::new(0).unwrap();
     let order = [
         ChannelState::Program,
-        parameter(ParameterKind::Registered),
-        parameter(ParameterKind::Assignable),
+        ChannelState::Registered(Rpn::new(zero, zero)),
+        ChannelState::Registered(Rpn::new(zero, U7::new(1).unwrap())),
+        ChannelState::Registered(Rpn::new(U7::new(1).unwrap(), zero)),
+        ChannelState::Assignable(Nrpn::new(zero, zero)),
+        ChannelState::Assignable(Nrpn::new(U7::new(1).unwrap(), zero)),
         ChannelState::Controller(ControllerNumber::MOD_WHEEL),
         ChannelState::Pressure,
         ChannelState::Bend,
@@ -180,8 +191,11 @@ fn reset_all_controllers_resets_exactly_the_rp015_states_to_their_values() {
         Some(Voice2::ChannelPressure(ControlValue::new(0)))
     );
     assert_eq!(ChannelState::Program.reset_value(), None);
-    for kind in [ParameterKind::Registered, ParameterKind::Assignable] {
-        let parameter = ChannelState::Parameter(kind, U7::new(0).unwrap(), U7::new(0).unwrap());
+    let zero = U7::new(0).unwrap();
+    for parameter in [
+        ChannelState::Registered(Rpn::new(zero, zero)),
+        ChannelState::Assignable(Nrpn::new(zero, zero)),
+    ] {
         assert_eq!(parameter.reset_value(), None);
     }
     assert_eq!(ChannelState::RESET_ALL_CONTROLLERS.len(), 10);

@@ -8,8 +8,9 @@
 //! place the distinction bites is the two MPE 1.1 zone anchors: the lower
 //! zone's master is `0` and the upper zone's is `15`.
 
+use crate::channel_state::msb_value;
 use alloc::vec::Vec;
-use tutti_ump::{Address, ControlValue, Message, MidiChannel, MidiGroup, Rpn, Ump, Voice2};
+use tutti_ump::{Address, Message, MidiChannel, MidiGroup, Rpn, U7, Ump, Voice2};
 use tutti_units::Unit;
 
 use crate::{
@@ -69,6 +70,46 @@ pub enum Mcm {
     },
 }
 
+/// The packet is no MPE Configuration Message the crate accepts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, thiserror::Error)]
+#[error("the packet is no MPE Configuration Message on a zone's master channel")]
+pub struct NotMcm;
+
+impl TryFrom<&Ump> for Mcm {
+    type Error = NotMcm;
+
+    /// Decodes an MCM into the zone it addresses and what it asks, if `ump` is
+    /// an MPE Configuration Message (RPN bank `0x00`, index `0x06`) on a zone's
+    /// master channel; [`NotMcm`] for any other message.
+    ///
+    /// A count of `0` is the spec's disable-this-zone value, an
+    /// [`Mcm::Disable`]. A message is rejected, not clamped, when RP-053 does
+    /// not allow it: an MCM goes on Ch1 or Ch16 only, and a zone has at most
+    /// 15 members. Clamping would silently reconfigure the zone to something
+    /// the sender never asked for; the error lets the caller keep the zone it
+    /// had.
+    fn try_from(ump: &Ump) -> Result<Self, NotMcm> {
+        let Ok(Message::Midi2(address, Voice2::Registered { controller, value })) = ump.decode()
+        else {
+            return Err(NotMcm);
+        };
+        if controller != Rpn::MPE_CONFIGURATION {
+            return Err(NotMcm);
+        }
+        let zone = [MpeZone::Lower, MpeZone::Upper]
+            .into_iter()
+            .find(|z| z.master_channel() == address.channel)
+            .ok_or(NotMcm)?;
+        // The member count is the top 7 bits of the 32-bit data.
+        match value.to_u7().get() {
+            0 => Ok(Self::Disable { zone }),
+            count => MemberCount::new(count)
+                .map(|members| Self::Configure { zone, members })
+                .ok_or(NotMcm),
+        }
+    }
+}
+
 impl Mcm {
     /// The zone the message addresses and its member count: `0` disables it.
     fn zone_and_count(self) -> (MpeZone, u8) {
@@ -111,7 +152,7 @@ impl Mcm {
             },
             Voice2::Registered {
                 controller: Rpn::MPE_CONFIGURATION,
-                value: ControlValue::new(u32::from(members) << 25),
+                value: msb_value(U7::masked(members)),
             },
         )
         .into()
@@ -148,8 +189,7 @@ struct MpeLayoutRaw {
     member_count: MemberCount,
 }
 
-/// A persisted layout that is not a layout.
-#[cfg(feature = "serde")]
+/// A master, first member and member count that are not a layout.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, thiserror::Error)]
 #[error("an MPE layout's master is directly below its members, or channel 16 directly above them")]
 pub struct InvalidMpeLayout;
@@ -170,33 +210,35 @@ impl TryFrom<MpeLayoutRaw> for MpeLayout {
     type Error = InvalidMpeLayout;
 
     fn try_from(raw: MpeLayoutRaw) -> Result<Self, Self::Error> {
-        Self::new(raw.master, raw.first_member, raw.member_count).ok_or(InvalidMpeLayout)
+        Self::try_from((raw.master, raw.first_member, raw.member_count))
     }
 }
 
-impl MpeLayout {
+impl TryFrom<(MidiChannel, MidiChannel, MemberCount)> for MpeLayout {
+    type Error = InvalidMpeLayout;
+
     /// The layout of `member_count` members from `first_member` up with
     /// `master` directly below the first (an MPE 1.1 lower zone, a Profile
     /// zone) or on channel 16 directly above the last (an MPE 1.1 upper zone),
-    /// or `None` for any other placement.
-    /// A persisted layout is read back through it.
-    #[cfg(feature = "serde")]
-    const fn new(
-        master: MidiChannel,
-        first_member: MidiChannel,
-        member_count: MemberCount,
-    ) -> Option<Self> {
+    /// given as `(master, first_member, member_count)`; any other placement is
+    /// refused.
+    fn try_from(
+        (master, first_member, member_count): (MidiChannel, MidiChannel, MemberCount),
+    ) -> Result<Self, InvalidMpeLayout> {
         let end = first_member.get() + member_count.get();
         let below = master.get() + 1 == first_member.get();
         let above = master.get() == MidiChannel::MAX.get() && master.get() == end;
         if end <= (MidiChannel::MAX.get() + 1) && (below || above) {
-            Some(Self::unchecked(master, first_member, member_count))
+            Ok(Self::unchecked(master, first_member, member_count))
         } else {
-            None
+            Err(InvalidMpeLayout)
         }
     }
+}
 
-    /// A layout its caller has placed as [`new`](Self::new) requires.
+impl MpeLayout {
+    /// A layout its caller has placed as the `TryFrom` of a master, first member and
+    /// member count requires.
     const fn unchecked(
         master: MidiChannel,
         first_member: MidiChannel,
@@ -285,7 +327,7 @@ impl MpeLayout {
 /// One MPE 1.1 zone (RP-053 / M1-100): a side, which fixes the master at
 /// channel 1 or 16 and the way the members count, a bend range for the master
 /// and one for the members, a member count and a response. It is what an MPE
-/// Configuration Message declares ([`Mpe11Zones::configuration`], [`from_mcm`](Self::from_mcm)).
+/// Configuration Message declares ([`Mpe11Zones::configuration`], [`Mcm`]).
 ///
 /// The MIDI-CI MPE Profile's zone is a [`ProfileZone`], which has no
 /// Configuration Message.
@@ -432,34 +474,6 @@ impl Mpe11Zone {
             ),
         }
     }
-
-    /// Decodes an MCM into the zone it addresses and what it asks, if `ump` is
-    /// an MPE Configuration Message (RPN bank `0x00`, index `0x06`) on a zone's
-    /// master channel. `None` for any other message.
-    ///
-    /// A count of `0` is the spec's disable-this-zone value, an
-    /// [`Mcm::Disable`]. A message is rejected, not clamped, when RP-053 does
-    /// not allow it: an MCM goes on Ch1 or Ch16 only, and a zone has at most
-    /// 15 members. Clamping would silently reconfigure the zone to something
-    /// the sender never asked for; `None` lets the caller keep the zone it had.
-    #[must_use]
-    pub fn from_mcm(ump: &Ump) -> Option<Mcm> {
-        let Ok(Message::Midi2(address, Voice2::Registered { controller, value })) = (*ump).decode()
-        else {
-            return None;
-        };
-        if controller != Rpn::MPE_CONFIGURATION {
-            return None;
-        }
-        let zone = [MpeZone::Lower, MpeZone::Upper]
-            .into_iter()
-            .find(|z| z.master_channel() == address.channel)?;
-        // The member count is the top 7 bits of the 32-bit data.
-        match (value.get() >> 25) as u8 {
-            0 => Some(Mcm::Disable { zone }),
-            count => MemberCount::new(count).map(|members| Mcm::Configure { zone, members }),
-        }
-    }
 }
 
 /// One zone of the MIDI-CI MPE Profile (M2-120): a Manager Channel enabled
@@ -495,8 +509,7 @@ struct ProfileZoneRaw {
     features: MpeFeatures,
 }
 
-/// A persisted Profile zone whose members run past channel 16.
-#[cfg(feature = "serde")]
+/// A manager and member count whose zone runs past channel 16, or has no member.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, thiserror::Error)]
 #[error("a Profile zone has a manager, 1 or more members, and ends by channel 16")]
 pub struct InvalidProfileZone;
@@ -519,11 +532,25 @@ impl TryFrom<ProfileZoneRaw> for ProfileZone {
     type Error = InvalidProfileZone;
 
     fn try_from(raw: ProfileZoneRaw) -> Result<Self, Self::Error> {
-        let channels = MpeChannels::new(raw.member_count.get() + 1).ok_or(InvalidProfileZone)?;
-        let span = MpeZoneSpan::new(raw.manager, channels).ok_or(InvalidProfileZone)?;
-        Ok(Self::new(span, raw.range)
+        Ok(Self::try_from((raw.manager, raw.member_count, raw.range))?
             .channel_response(raw.response)
             .mpe_features(raw.features))
+    }
+}
+
+impl TryFrom<(MidiChannel, MemberCount, PitchBendSensitivity)> for ProfileZone {
+    type Error = InvalidProfileZone;
+
+    /// The Profile zone of `member_count` members above `manager`, with `range` as
+    /// its bend range, given as `(manager, member_count, range)`; refused when the
+    /// zone runs past channel 16. It has a polyphonic response and the default
+    /// [`MpeFeatures`], as [`ProfileZone::new`] gives.
+    fn try_from(
+        (manager, member_count, range): (MidiChannel, MemberCount, PitchBendSensitivity),
+    ) -> Result<Self, InvalidProfileZone> {
+        let channels = MpeChannels::new(member_count.get() + 1).ok_or(InvalidProfileZone)?;
+        let span = MpeZoneSpan::new(manager, channels).ok_or(InvalidProfileZone)?;
+        Ok(Self::new(span, range))
     }
 }
 
@@ -717,7 +744,7 @@ impl Mpe11Zones {
     /// Ch16 upper, which is how a receiver knows the zone): the data is the
     /// member count, in the top 7 bits of the 32-bit field (MSB-aligned, the
     /// spec's 7 to 32 convention) so it round-trips with
-    /// [`Mpe11Zone::from_mcm`].
+    /// [`Mcm::try_from`].
     pub fn configuration(
         had: Option<Self>,
         want: Option<Self>,
@@ -857,16 +884,6 @@ impl ProfileZones {
         let mut zones = [None; Self::MAX];
         zones[0] = Some(zone);
         Self { zones }
-    }
-
-    /// The set of `zones`, or `None` for none. A zone that shares a channel
-    /// with an earlier one is left out (M2-120 section 3.4).
-    #[must_use]
-    pub fn from_zones(zones: impl Iterator<Item = ProfileZone>) -> Option<Self> {
-        zones.fold(None, |all, zone| match all {
-            Some(held) => Some(held.with(zone).unwrap_or(held)),
-            None => Some(Self::single(zone)),
-        })
     }
 
     /// The set with `zone` added, or `None` when it shares a channel with one

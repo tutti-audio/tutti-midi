@@ -991,7 +991,6 @@ name = "tutti-midi-protocol"
 version = "0.1.0"
 dependencies = [
  "assert_no_alloc",
- "libm",
  "proptest",
  "serde",
  "serde_json",

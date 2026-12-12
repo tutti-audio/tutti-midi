@@ -2,7 +2,7 @@
 //! and the instrument's edge that reassembles, filters by device id and reads.
 
 use tutti_midi_protocol::{
-    Addressed, Addressee, GeneralMidiMode, Heard, MtcFullMessage, MtcRate, MtcTimeCode,
+    Addressed, Addressee, GeneralMidiMode, Heard, MtcFullMessage, MtcRate, MtcTimeCode, NoMtcRate,
     QuarterFrame, Recipient, SysexDeviceId, Universal, UniversalRead, UniversalReader, read,
 };
 use tutti_music::{SmpteFrameRate, SmpteTimecode};
@@ -193,7 +193,7 @@ fn the_hours_byte_is_the_rate_over_the_hours_in_every_encoding() {
 fn an_mtc_time_code_reads_as_a_smpte_position_at_its_one_rate() {
     for rate in MtcRate::ALL {
         let time = MtcTimeCode::new(rate, 1, 2, 3, 4).unwrap();
-        assert_eq!(time.timecode().frame_rate(), rate.frame_rate());
+        assert_eq!(time.timecode().frame_rate(), SmpteFrameRate::from(rate));
         assert_eq!(
             (
                 time.timecode().hours(),
@@ -203,7 +203,7 @@ fn an_mtc_time_code_reads_as_a_smpte_position_at_its_one_rate() {
             ),
             (1, 2, 3, 4)
         );
-        assert_eq!(MtcTimeCode::from_timecode(time.timecode()), Some(time));
+        assert_eq!(MtcTimeCode::try_from(time.timecode()), Ok(time));
     }
 }
 
@@ -212,7 +212,7 @@ fn an_mtc_time_code_reads_as_a_smpte_position_at_its_one_rate() {
 #[test]
 fn a_frame_at_or_past_the_rate_count_and_a_non_mtc_rate_are_refused() {
     for rate in MtcRate::ALL {
-        let count = rate.labels_per_second();
+        let count = u8::try_from(SmpteFrameRate::from(rate).labels_per_second()).unwrap();
         assert!(
             MtcTimeCode::new(rate, 0, 0, 0, count - 1).is_some(),
             "{rate:?}"
@@ -221,7 +221,10 @@ fn a_frame_at_or_past_the_rate_count_and_a_non_mtc_rate_are_refused() {
         assert_eq!(MtcTimeCode::new(rate, 0, 0, 0, 31), None, "{rate:?}");
     }
     let non_drop = SmpteTimecode::new(0, 0, 1, 5, SmpteFrameRate::Fps2997Ndf).unwrap();
-    assert_eq!(MtcTimeCode::from_timecode(non_drop), None);
+    assert_eq!(
+        MtcTimeCode::try_from(non_drop),
+        Err(NoMtcRate(SmpteFrameRate::Fps2997Ndf))
+    );
 }
 
 /// UMP section 7.7 (System Exclusive 7): the Full Message of 25 fps
@@ -276,7 +279,15 @@ fn a_quarter_frame_is_the_piece_over_the_nibble_of_its_data_byte() {
 #[test]
 fn nibbles_invert_for_every_rate_and_refuse_a_position_no_clock_reads() {
     for rate in MtcRate::ALL {
-        for (h, m, s, f) in [(0, 0, 0, 0), (23, 59, 59, rate.labels_per_second() - 1)] {
+        for (h, m, s, f) in [
+            (0, 0, 0, 0),
+            (
+                23,
+                59,
+                59,
+                u8::try_from(SmpteFrameRate::from(rate).labels_per_second() - 1).unwrap(),
+            ),
+        ] {
             let at = MtcTimeCode::new(rate, h, m, s, f).unwrap();
             assert_eq!(MtcTimeCode::from_nibbles(at.nibbles()), Some(at));
         }
@@ -501,16 +512,17 @@ fn the_all_call_is_no_devices_own_id() {
 
 mod machine_control {
     use super::*;
-    use tutti_midi_protocol::{
-        MMC_MAX_DATA, McpSuccess, McsSuccess, MmcCodeStatus, MmcCommand, MmcCommandReassembler,
-        MmcCommands, MmcDirection, MmcErrorCode, MmcErrorKind, MmcEventDirection, MmcEventFlags,
-        MmcFields, MmcGroup, MmcInfoField, MmcLocate, MmcMantissa, MmcName, MmcPosition,
-        MmcProcedure, MmcResponseReassembler, MmcSegment, MmcSegmentBytes, MmcSegmentCount,
-        MmcSegmentError, MmcSegmentPlace, MmcSegments, MmcSegmentsRefused, MmcSelection, MmcShift,
-        MmcShortTimeCode, MmcSign, MmcSlot, MmcSpeed, MmcStep, MmcStepCount, MmcSubframes,
-        MmcTimeCode, MmcTimeCodeName, MmcTimeLabel, MmcTimeTail, MmcUpdate, MotionControlState,
-        MotionControlTally, MotionProcess, MtcRate, MtcTimeCode,
+    use tutti_midi_protocol::machine_control::{
+        MMC_MAX_DATA, McpSuccess, McsSuccess, MmcBytesRefused, MmcCodeStatus, MmcCommand,
+        MmcCommandReassembler, MmcCommands, MmcDirection, MmcErrorCode, MmcErrorKind,
+        MmcEventDirection, MmcEventFlags, MmcFields, MmcGroup, MmcInfoField, MmcLocate,
+        MmcMantissa, MmcName, MmcPosition, MmcProcedure, MmcResponseReassembler, MmcSegment,
+        MmcSegmentBytes, MmcSegmentCount, MmcSegmentError, MmcSegmentPlace, MmcSegments,
+        MmcSelection, MmcShift, MmcShortTimeCode, MmcSign, MmcSlot, MmcSpeed, MmcStep,
+        MmcStepCount, MmcSubframes, MmcTimeCode, MmcTimeCodeName, MmcTimeLabel, MmcTimeTail,
+        MmcUpdate, MotionControlState, MotionControlTally, MotionProcess,
     };
+    use tutti_midi_protocol::{MtcRate, MtcTimeCode};
 
     fn framed(device: u8, sub_id: u8, data: &[u8]) -> Vec<u8> {
         let mut bytes = vec![0xF0, 0x7F, device, sub_id];
@@ -883,7 +895,8 @@ mod machine_control {
         ]) else {
             panic!()
         };
-        let tutti_midi_protocol::MmcEvent::Define { flags, command, .. } = event else {
+        let tutti_midi_protocol::machine_control::MmcEvent::Define { flags, command, .. } = event
+        else {
             panic!()
         };
         assert_eq!(
@@ -925,7 +938,7 @@ mod machine_control {
         assert!(matches!(commands[0], MmcCommand::Reserved(r) if r.name == MmcName::of(0x0E)));
         assert!(matches!(commands[1], MmcCommand::Reserved(r) if r.data.as_bytes() == [1, 2]));
         assert!(matches!(commands[2], MmcCommand::Reserved(r)
-            if r.name.extension() == tutti_midi_protocol::MmcExtension::First));
+            if r.name.extension() == tutti_midi_protocol::machine_control::MmcExtension::First));
         assert_eq!(commands[3], MmcCommand::Play);
         assert_eq!(
             parse(&framed(0x7F, 0x06, &[0x00, 0x00, 0x00])),
@@ -1145,7 +1158,7 @@ mod machine_control {
     /// tracks to a byte.
     #[test]
     fn a_track_bitmap_places_each_track() {
-        use tutti_midi_protocol::{MmcAudioTrack, MmcTrack, MmcTrackBitmap};
+        use tutti_midi_protocol::machine_control::{MmcAudioTrack, MmcTrack, MmcTrackBitmap};
         let audio = |n| MmcTrack::Audio(MmcAudioTrack::new(n).unwrap());
         let [MmcInfoField::TrackRecordReady(bitmap)] =
             fields(1, &[0x4F, 0x02, 0b0100000, 0b0000001])[..]
@@ -1172,13 +1185,13 @@ mod machine_control {
         assert!(matches!(
             fields(1, &[0x60, 0x01, 0x7F])[..],
             [MmcInfoField::ProcedureResponse(
-                tutti_midi_protocol::MmcProcedureResponse::Invalid
+                tutti_midi_protocol::machine_control::MmcProcedureResponse::Invalid
             )]
         ));
         assert!(matches!(
             fields(1, &[0x61, 0x01, 0x7F])[..],
             [MmcInfoField::EventResponse(
-                tutti_midi_protocol::MmcEventResponse::Invalid
+                tutti_midi_protocol::machine_control::MmcEventResponse::Invalid
             )]
         ));
     }
@@ -1190,7 +1203,7 @@ mod machine_control {
         let commands = [
             MmcCommand::Locate(MmcLocate::Field(MmcName::of(0x09))),
             MmcCommand::Update(MmcUpdate::Begin({
-                let mut n = tutti_midi_protocol::MmcNames::new();
+                let mut n = tutti_midi_protocol::machine_control::MmcNames::new();
                 n.push(&MmcName::of(0x48)).unwrap();
                 n
             })),
@@ -1198,20 +1211,24 @@ mod machine_control {
                 MmcDirection::Reverse,
                 MmcStepCount::new(3).unwrap(),
             )),
-            MmcCommand::AssignSystemMaster(tutti_midi_protocol::MmcSystemMaster::Nobody),
-            MmcCommand::GeneratorCommand(tutti_midi_protocol::GeneratorAction::CopyJam),
-            MmcCommand::MtcCommand(tutti_midi_protocol::MtcAction::Follow),
-            MmcCommand::Move(tutti_midi_protocol::MmcMove {
+            MmcCommand::AssignSystemMaster(
+                tutti_midi_protocol::machine_control::MmcSystemMaster::Nobody,
+            ),
+            MmcCommand::GeneratorCommand(
+                tutti_midi_protocol::machine_control::GeneratorAction::CopyJam,
+            ),
+            MmcCommand::MtcCommand(tutti_midi_protocol::machine_control::MtcAction::Follow),
+            MmcCommand::Move(tutti_midi_protocol::machine_control::MmcMove {
                 destination: MmcName::of(0x08),
                 source: MmcName::of(0x01),
             }),
-            MmcCommand::Add(tutti_midi_protocol::MmcArithmetic {
+            MmcCommand::Add(tutti_midi_protocol::machine_control::MmcArithmetic {
                 destination: MmcName::of(0x09),
                 first: MmcName::of(0x08),
                 second: MmcName::of(0x0A),
             }),
             MmcCommand::DropFrameAdjust(MmcName::of(0x09)),
-            MmcCommand::Event(tutti_midi_protocol::MmcEvent::Test(
+            MmcCommand::Event(tutti_midi_protocol::machine_control::MmcEvent::Test(
                 MmcSlot::new(1).unwrap(),
             )),
         ];
@@ -1562,11 +1579,11 @@ mod machine_control {
         assert_eq!(done.len(), 2880);
         assert_eq!(
             MmcSegments::new(&[0x02; 2881]).unwrap_err(),
-            MmcSegmentsRefused::TooLong
+            MmcBytesRefused::TooLong { max: 2880 }
         );
         assert_eq!(
             MmcSegments::new(&[0x80]).unwrap_err(),
-            MmcSegmentsRefused::NotSevenBit
+            MmcBytesRefused::NotSevenBit
         );
         assert_eq!(MmcSegments::new(&[]).unwrap().count(), 0);
     }
@@ -1585,7 +1602,9 @@ mod machine_control {
     fn a_position_splits_into_a_label_and_hundredths_of_a_frame() {
         let at = |seconds: f64| {
             let rate = MtcRate::Fps25;
-            let (whole, fraction) = rate.frame_rate().to_frames(Seconds::new(seconds)).split()?;
+            let (whole, fraction) = SmpteFrameRate::from(rate)
+                .to_frames(Seconds::new(seconds))
+                .split()?;
             MmcPosition::from_frames(whole, fraction, rate)
         };
         let half = at(0.5).unwrap();
@@ -1612,7 +1631,9 @@ mod machine_control {
     fn a_position_outside_the_day_is_refused() {
         let at = |seconds: f64| {
             let rate = MtcRate::Fps30;
-            let (whole, fraction) = rate.frame_rate().to_frames(Seconds::new(seconds)).split()?;
+            let (whole, fraction) = SmpteFrameRate::from(rate)
+                .to_frames(Seconds::new(seconds))
+                .split()?;
             MmcPosition::from_frames(whole, fraction, rate)
         };
         let label = |p: MmcPosition| {
@@ -1635,7 +1656,7 @@ mod machine_control {
 /// RP-013 p.8: a subframe count is hundredths of a frame, 0 to 99.
 #[test]
 fn a_subframe_count_keeps_the_range_contract() {
-    use tutti_midi_protocol::MmcSubframes;
+    use tutti_midi_protocol::machine_control::MmcSubframes;
     tutti_test_support::range_contract::check_range_contract(
         &tutti_test_support::range_contract::RangeContract {
             new: MmcSubframes::new,
@@ -1650,7 +1671,7 @@ fn a_subframe_count_keeps_the_range_contract() {
 /// refuses `7F` and every byte above.
 #[test]
 fn a_device_id_and_a_slot_keep_the_range_contract() {
-    use tutti_midi_protocol::MmcSlot;
+    use tutti_midi_protocol::machine_control::MmcSlot;
     use tutti_test_support::range_contract::{
         RangeContract, check_range_contract, check_range_serde,
     };
@@ -1676,7 +1697,7 @@ fn a_device_id_and_a_slot_keep_the_range_contract() {
 /// count and a segment count six, and an audio track of the bitmap is 1 to 317.
 #[test]
 fn the_machine_control_fields_keep_the_range_contract() {
-    use tutti_midi_protocol::{
+    use tutti_midi_protocol::machine_control::{
         MmcAudioTrack, MmcMantissa, MmcSegmentCount, MmcShift, MmcStepCount,
     };
     use tutti_test_support::range_contract::{RangeContract, check_range_contract};
@@ -1717,8 +1738,8 @@ fn the_machine_control_fields_keep_the_range_contract() {
 mod write {
     use super::*;
     use tutti_midi_protocol::{
-        ChannelMask, KeyChange, KeyChanges, KeyTable, OctaveOffsets, TuningFrequency,
-        TuningMessage, TuningName,
+        KeyChange, KeyChanges, KeyTable, MidiSet, OctaveOffsets, TuningFrequency, TuningMessage,
+        TuningName,
     };
     use tutti_ump::U14;
 
@@ -1856,7 +1877,7 @@ mod write {
             },
             TuningMessage::OctaveTuning {
                 timing: tutti_midi_protocol::Timing::RealTime,
-                channels: ChannelMask::from_bits(0b1010_0000_0000_0101),
+                channels: MidiSet::from_bits(0b1010_0000_0000_0101),
                 offsets: OctaveOffsets::ZERO,
             },
         ] {
@@ -1868,10 +1889,10 @@ mod write {
     /// device, and read back as one from that device.
     #[test]
     fn a_response_reads_back_from_its_source() {
-        let mut fields = tutti_midi_protocol::MmcFields::new();
+        let mut fields = tutti_midi_protocol::machine_control::MmcFields::new();
         assert!(
             fields
-                .push(&tutti_midi_protocol::MmcInfoField::Wait)
+                .push(&tutti_midi_protocol::machine_control::MmcInfoField::Wait)
                 .is_ok()
         );
         let source = SysexDeviceId::new(5).unwrap();

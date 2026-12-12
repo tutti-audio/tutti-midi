@@ -4,6 +4,7 @@
 use core::cell::Cell;
 use core::iter::FusedIterator;
 
+use crate::MidiSet;
 use tutti_ump::sysex as ump;
 use tutti_ump::sysex::{Sysex8StreamCount, Sysex8StreamId};
 use tutti_ump::{Data128, Message, MidiGroup, Ump};
@@ -65,8 +66,8 @@ use tutti_ump::{Data128, Message, MidiGroup, Ump};
 pub struct Sysex8StreamIds {
     /// The streams the receiver takes.
     count: Sysex8StreamCount,
-    /// Bit `i` is set while Stream ID `i` is in use.
-    used: Cell<[u64; 4]>,
+    /// The Stream IDs in use.
+    used: Cell<MidiSet<Sysex8StreamId>>,
     /// The Group of the unfinished message of each Stream ID that is owed an
     /// abort; the ID stays in use until [`take_abort`](Self::take_abort).
     owed: Cell<[Option<MidiGroup>; 255]>,
@@ -87,7 +88,7 @@ impl Sysex8StreamIds {
     pub const fn discovered(max_streams: Sysex8StreamCount) -> Self {
         Self {
             count: max_streams,
-            used: Cell::new([0; 4]),
+            used: Cell::new(MidiSet::EMPTY),
             owed: Cell::new([None; 255]),
         }
     }
@@ -104,8 +105,8 @@ impl Sysex8StreamIds {
     pub fn open(&self) -> Option<Sysex8Stream<'_>> {
         let used = self.used.get();
         let id = (0..self.count.get())
-            .find(|&i| used[usize::from(i / 64)] & (1 << (i % 64)) == 0)
-            .map(Sysex8StreamId::new)?;
+            .map(Sysex8StreamId::new)
+            .find(|&id| !used.contains(id))?;
         self.set(id, true);
         Some(Sysex8Stream {
             ids: self,
@@ -137,12 +138,10 @@ impl Sysex8StreamIds {
 
     fn set(&self, id: Sysex8StreamId, on: bool) {
         let mut used = self.used.get();
-        let id = id.get();
-        let (word, bit) = (usize::from(id / 64), 1u64 << (id % 64));
         if on {
-            used[word] |= bit;
+            used.insert(id);
         } else {
-            used[word] &= !bit;
+            used.remove(id);
         }
         self.used.set(used);
     }

@@ -1,6 +1,6 @@
 use super::*;
 use crate::{ControllerSupport, PitchBendSupport};
-use tutti_ump::{NoteNumber, NoteVelocity, U7, Voice2};
+use tutti_ump::{ControlValue, NoteNumber, NoteVelocity, U7, Voice2};
 
 /// The MPE Configuration Message of `zone` in the first Group.
 fn mcm_of(zone: Mpe11Zone) -> Ump {
@@ -135,16 +135,16 @@ fn the_bend_ranges_are_set_independently() {
     let config = ranged(
         MpeZone::Lower,
         5,
-        PitchBendSensitivity::from_semitones(U7::new(96).unwrap()),
+        PitchBendSensitivity::from(U7::new(96).unwrap()),
         MEMBER,
     );
     assert_eq!(
         config.pitch_bend_range_for(config.master_channel()),
-        PitchBendSensitivity::from_semitones(U7::new(96).unwrap())
+        PitchBendSensitivity::from(U7::new(96).unwrap())
     );
     assert_eq!(
         config.pitch_bend_range_for(ch(1)),
-        PitchBendSensitivity::from_semitones(U7::new(48).unwrap()),
+        PitchBendSensitivity::from(U7::new(48).unwrap()),
         "member range untouched"
     );
     assert_eq!(config.member_count().get(), 5);
@@ -153,15 +153,15 @@ fn the_bend_ranges_are_set_independently() {
         MpeZone::Lower,
         5,
         MASTER,
-        PitchBendSensitivity::from_semitones(U7::new(12).unwrap()),
+        PitchBendSensitivity::from(U7::new(12).unwrap()),
     );
     assert_eq!(
         config.pitch_bend_range_for(ch(1)),
-        PitchBendSensitivity::from_semitones(U7::new(12).unwrap())
+        PitchBendSensitivity::from(U7::new(12).unwrap())
     );
     assert_eq!(
         config.pitch_bend_range_for(config.master_channel()),
-        PitchBendSensitivity::from_semitones(U7::new(2).unwrap()),
+        PitchBendSensitivity::from(U7::new(2).unwrap()),
         "master range untouched"
     );
 }
@@ -175,13 +175,13 @@ fn zones_default_to_rp053_ranges_per_role() {
         let config = zone(z, 7);
         assert_eq!(
             config.pitch_bend_range_for(config.master_channel()),
-            PitchBendSensitivity::from_semitones(U7::new(2).unwrap())
+            PitchBendSensitivity::from(U7::new(2).unwrap())
         );
         // Resolving by channel picks the right one for every member.
         for member in config.layout().member_channels() {
             assert_eq!(
                 config.pitch_bend_range_for(member),
-                PitchBendSensitivity::from_semitones(U7::new(48).unwrap()),
+                PitchBendSensitivity::from(U7::new(48).unwrap()),
                 "member channel {member:?} must use the member range"
             );
         }
@@ -189,7 +189,7 @@ fn zones_default_to_rp053_ranges_per_role() {
 }
 
 #[test]
-fn from_mcm_rejects_non_mcm() {
+fn a_packet_that_is_no_mcm_is_refused() {
     let note: Ump = Message::Midi2(
         Address {
             group: MidiGroup::MIN,
@@ -202,10 +202,10 @@ fn from_mcm_rejects_non_mcm() {
         },
     )
     .into();
-    assert_eq!(Mpe11Zone::from_mcm(&note), None);
+    assert_eq!(Mcm::try_from(&note), Err(NotMcm));
     // An RPN with a different address is not an MCM.
     let other = registered(ch(0), Rpn::PITCH_BEND_SENSITIVITY, 3 << 25);
-    assert_eq!(Mpe11Zone::from_mcm(&other), None);
+    assert_eq!(Mcm::try_from(&other), Err(NotMcm));
     // A MIDI 1.0 Control Change on the MCM's channel is not one either.
     let cc: Ump = Message::Midi1(
         Address {
@@ -218,23 +218,23 @@ fn from_mcm_rejects_non_mcm() {
         },
     )
     .into();
-    assert_eq!(Mpe11Zone::from_mcm(&cc), None);
+    assert_eq!(Mcm::try_from(&cc), Err(NotMcm));
 }
 
 #[test]
-fn from_mcm_rejects_out_of_range_configurations() {
+fn an_out_of_range_mcm_is_refused() {
     // RP-053 puts the MCM on Ch1 or Ch16 only; RPN 0x00/0x06 elsewhere is
     // ordinary parameter traffic and must not be read as configuration.
     for c in 1..15 {
         let on = registered(ch(c), Rpn::MPE_CONFIGURATION, 3 << 25);
-        assert_eq!(Mpe11Zone::from_mcm(&on), None, "channel {c}");
+        assert_eq!(Mcm::try_from(&on), Err(NotMcm), "channel {c}");
     }
     // A zone has at most 15 member channels: rejected, not clamped, so a bogus
     // count leaves the existing zone alone.
     let too_many = registered(ch(0), Rpn::MPE_CONFIGURATION, 100 << 25);
-    assert_eq!(Mpe11Zone::from_mcm(&too_many), None);
+    assert_eq!(Mcm::try_from(&too_many), Err(NotMcm));
     let sixteen = registered(ch(15), Rpn::MPE_CONFIGURATION, 16 << 25);
-    assert_eq!(Mpe11Zone::from_mcm(&sixteen), None);
+    assert_eq!(Mcm::try_from(&sixteen), Err(NotMcm));
 }
 
 /// An MPE Configuration Message declares its member count in the top 7 bits
@@ -246,16 +246,16 @@ fn an_mcm_ignores_the_low_25_bits_of_its_data() {
     for below in [0, 1, 0x00FF_FFFF, 0x01FF_FFFF] {
         let mcm = registered(ch(0), Rpn::MPE_CONFIGURATION, 7 << 25 | below);
         assert_eq!(
-            Mpe11Zone::from_mcm(&mcm),
-            Some(Mcm::Configure {
+            Mcm::try_from(&mcm),
+            Ok(Mcm::Configure {
                 zone: MpeZone::Lower,
                 members: MemberCount::new(7).unwrap()
             })
         );
         let upper = registered(ch(15), Rpn::MPE_CONFIGURATION, 4 << 25 | below);
         assert_eq!(
-            Mpe11Zone::from_mcm(&upper),
-            Some(Mcm::Configure {
+            Mcm::try_from(&upper),
+            Ok(Mcm::Configure {
                 zone: MpeZone::Upper,
                 members: MemberCount::new(4).unwrap()
             })
@@ -268,8 +268,8 @@ fn an_mcm_round_trips_and_zero_disables() {
     for z in [MpeZone::Lower, MpeZone::Upper] {
         for n in 1..=15 {
             assert_eq!(
-                Mpe11Zone::from_mcm(&mcm_of(zone(z, n))),
-                Some(Mcm::Configure {
+                Mcm::try_from(&mcm_of(zone(z, n))),
+                Ok(Mcm::Configure {
                     zone: z,
                     members: MemberCount::new(n).unwrap()
                 })
@@ -296,8 +296,8 @@ fn an_mcm_round_trips_and_zero_disables() {
     // Zero members: the zone is disabled, not a zone.
     let off = registered(ch(0), Rpn::MPE_CONFIGURATION, 0);
     assert_eq!(
-        Mpe11Zone::from_mcm(&off),
-        Some(Mcm::Disable {
+        Mcm::try_from(&off),
+        Ok(Mcm::Disable {
             zone: MpeZone::Lower
         })
     );
@@ -398,15 +398,15 @@ fn a_zone_starts_with_the_default_features_and_takes_others() {
 fn the_profile_defaults_the_manager_to_48_and_mpe_1_1_to_2() {
     assert_eq!(
         PitchBendSensitivity::MPE_PROFILE_DEFAULT,
-        PitchBendSensitivity::from_semitones(U7::new(48).unwrap())
+        PitchBendSensitivity::from(U7::new(48).unwrap())
     );
     assert_eq!(
         PitchBendSensitivity::MPE_MEMBER_DEFAULT,
-        PitchBendSensitivity::from_semitones(U7::new(48).unwrap())
+        PitchBendSensitivity::from(U7::new(48).unwrap())
     );
     assert_eq!(
         PitchBendSensitivity::MPE_MASTER_DEFAULT,
-        PitchBendSensitivity::from_semitones(U7::new(2).unwrap())
+        PitchBendSensitivity::from(U7::new(2).unwrap())
     );
 }
 
@@ -483,13 +483,29 @@ fn eight_profile_zones_fill_the_channels_and_a_ninth_is_refused() {
     }
 }
 
-/// A zone sharing a channel with an earlier one is left out of the set
-/// (M2-120 section 3.4).
+/// A zone sharing a channel with an earlier one is refused, whole (M2-120
+/// section 3.4), and a list of no zone is no set.
 #[test]
-fn from_zones_leaves_out_a_zone_sharing_a_channel_with_an_earlier_one() {
-    let set = ProfileZones::from_zones([pzone(8, 4), pzone(10, 4), pzone(0, 4)].into_iter());
-    assert_eq!(set, ProfileZones::single(pzone(0, 4)).with(pzone(8, 4)));
-    assert_eq!(ProfileZones::from_zones(std::iter::empty()), None);
+fn a_profile_zone_sharing_a_channel_with_an_earlier_one_is_refused() {
+    let set = ProfileZones::single(pzone(8, 4));
+    assert_eq!(set.with(pzone(10, 4)), None);
+    assert_eq!(set.with(pzone(8, 4)), None);
+    assert_eq!(
+        set.with(pzone(0, 4)),
+        Some(ProfileZones::single(pzone(0, 4)).with(pzone(8, 4)).unwrap())
+    );
+    assert_eq!(
+        ProfileZones::try_from(vec![pzone(8, 4), pzone(10, 4), pzone(0, 4)]),
+        Err(InvalidMpeZones::Overlap)
+    );
+    assert_eq!(
+        ProfileZones::try_from(vec![pzone(8, 4), pzone(0, 4)]),
+        Ok(ProfileZones::single(pzone(0, 4)).with(pzone(8, 4)).unwrap())
+    );
+    assert_eq!(
+        ProfileZones::try_from(Vec::new()),
+        Err(InvalidMpeZones::Empty)
+    );
 }
 
 /// Both kinds keep a response for the members: the Profile's Channel Response,
@@ -565,15 +581,15 @@ mod serde_tests {
     fn the_bend_ranges_keep_their_exact_bits() {
         // 2.5 semitones is representable in 7.25 fixed point, not in whole
         // semitones, so a semitone round trip would lose it.
-        let fractional = PitchBendSensitivity::from_rpn_bits(
-            PitchBendSensitivity::from_semitones(U7::new(2).unwrap()).to_rpn_bits() + (1 << 24),
+        let fractional = PitchBendSensitivity::from(
+            u32::from(PitchBendSensitivity::from(U7::new(2).unwrap())) + (1 << 24),
         );
         let cfg = ranged(MpeZone::Lower, 4, MASTER, fractional);
         let back: Mpe11Zone = serde_json::from_str(&serde_json::to_string(&cfg).unwrap()).unwrap();
         let (master, member) = (ch(0), ch(1));
         assert_eq!(
-            back.pitch_bend_range_for(member).to_rpn_bits(),
-            fractional.to_rpn_bits()
+            u32::from(back.pitch_bend_range_for(member)),
+            u32::from(fractional)
         );
         assert_eq!(back, cfg);
         assert_ne!(
@@ -622,7 +638,7 @@ mod serde_tests {
         )
         .with(ProfileZone::new(
             MpeZoneSpan::new(ch(8), MpeChannels::new(8).unwrap()).unwrap(),
-            PitchBendSensitivity::from_semitones(U7::new(24).unwrap()),
+            PitchBendSensitivity::from(U7::new(24).unwrap()),
         ))
         .unwrap();
         let json = serde_json::to_string(&set).unwrap();

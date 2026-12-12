@@ -10,7 +10,7 @@ use tutti_ump::sysex::first_non_seven_bit;
 
 use super::field::{MmcSegment, MmcSegmentCount, MmcSegmentPlace};
 use super::values::{MMC_SEGMENT_BYTES, MmcSegmentBytes};
-use super::{MmcCommand, MmcInfoField, MmcItem};
+use super::{MmcBytesRefused, MmcCommand, MmcInfoField, MmcItem};
 
 /// The most segments a string has: the identification byte counts down from 63.
 pub const MMC_MAX_SEGMENTS: usize = 64;
@@ -18,22 +18,12 @@ pub const MMC_MAX_SEGMENTS: usize = 64;
 /// The longest string that goes in segments.
 pub const MMC_MAX_SEGMENTED: usize = MMC_MAX_SEGMENTS * MMC_SEGMENT_BYTES;
 
-/// A string that cannot go in segments.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, thiserror::Error)]
-pub enum MmcSegmentsRefused {
-    /// More than [`MMC_MAX_SEGMENTED`] bytes.
-    #[error("a segmented string holds at most {MMC_MAX_SEGMENTED} bytes")]
-    TooLong,
-    /// A byte above 127, which no data byte is.
-    #[error("a segmented string holds data bytes, each below 128")]
-    NotSevenBit,
-}
-
 /// The segments of one string, first to last: each [`MmcSegment`] names its
 /// place and how many segments follow it.
 ///
 /// ```
-/// use tutti_midi_protocol::{MmcCommand, MmcCommands, MmcSegments, Recipient};
+/// use tutti_midi_protocol::Recipient;
+/// use tutti_midi_protocol::machine_control::{MmcCommand, MmcCommands, MmcSegments};
 ///
 /// // 100 bytes of PLAY: 45, 45 and 10 of them, counting down from 2.
 /// let string = [0x02; 100];
@@ -59,14 +49,16 @@ impl<'a> MmcSegments<'a> {
     ///
     /// # Errors
     ///
-    /// [`MmcSegmentsRefused`] for a string over [`MMC_MAX_SEGMENTED`] bytes or
+    /// [`MmcBytesRefused`] for a string over [`MMC_MAX_SEGMENTED`] bytes or
     /// holding a byte above 127.
-    pub fn new(string: &'a [u8]) -> Result<Self, MmcSegmentsRefused> {
+    pub fn new(string: &'a [u8]) -> Result<Self, MmcBytesRefused> {
         if string.len() > MMC_MAX_SEGMENTED {
-            return Err(MmcSegmentsRefused::TooLong);
+            return Err(MmcBytesRefused::TooLong {
+                max: MMC_MAX_SEGMENTED,
+            });
         }
         if first_non_seven_bit(string).is_some() {
-            return Err(MmcSegmentsRefused::NotSevenBit);
+            return Err(MmcBytesRefused::NotSevenBit);
         }
         Ok(Self {
             rest: string,
@@ -203,7 +195,7 @@ impl<'a, T: MmcItem> IntoIterator for MmcString<'a, T> {
 /// [`push`](Self::push) allocates nothing.
 ///
 /// ```
-/// use tutti_midi_protocol::{MmcCommand, MmcCommandReassembler, MmcSegments};
+/// use tutti_midi_protocol::machine_control::{MmcCommand, MmcCommandReassembler, MmcSegments};
 ///
 /// let string = [0x02; 100]; // a hundred PLAYs
 /// let mut reassembler = MmcCommandReassembler::new();

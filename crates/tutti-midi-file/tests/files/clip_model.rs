@@ -11,7 +11,7 @@ use tutti_midi_file::{
     MidiFile, MidiFileKind, ReadError, SmfDivision, SmfEvent, SmfParseError, SmfReadError,
     StandardMidiFile, Tick,
 };
-use tutti_midi_protocol::note_key_event;
+use tutti_midi_protocol::NoteKeyEvent;
 use tutti_midi_test_support::{note_off, note_on};
 use tutti_music::{BarNumber, TimeSignature};
 use tutti_ump::ControlValue;
@@ -1255,8 +1255,12 @@ fn a_written_clip_stamps_every_message_and_ends_the_header_at_start_of_clip() {
     }
     let header = &packets[..s - 1];
     assert!(header.contains(&program_change()) && header.contains(&sysex));
-    assert!(header.iter().all(|p| note_key_event(p).is_none()));
-    assert!(packets[s..].iter().any(|p| note_key_event(p).is_some()));
+    assert!(header.iter().all(|p| NoteKeyEvent::try_from(p).is_err()));
+    assert!(
+        packets[s..]
+            .iter()
+            .any(|p| NoteKeyEvent::try_from(p).is_ok())
+    );
 }
 
 /// Events that follow one Delta Clockstamp are at one tick and keep the order

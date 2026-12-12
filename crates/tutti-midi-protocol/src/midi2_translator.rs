@@ -13,17 +13,9 @@ const NULL: u8 = 0x7F;
 /// Every channel of every group.
 const SLOTS: usize = (MidiGroup::MAX.index() + 1) * (MidiChannel::MAX.index() + 1);
 
-/// A parameter number, both halves.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct Number {
-    bank: U7,
-    index: U7,
-}
-
-impl Number {
-    fn is_null(self) -> bool {
-        self.bank.get() == NULL && self.index.get() == NULL
-    }
+/// Whether a parameter number is the Null Function: both halves 127.
+fn is_null(bank: U7, index: U7) -> bool {
+    bank.get() == NULL && index.get() == NULL
 }
 
 /// Which kind of parameter the channel last selected.
@@ -37,12 +29,12 @@ enum Kind {
 }
 
 /// One channel's assembly state.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 struct Channel {
     /// The registered and the assignable number, each kept whole: a select of
     /// one half keeps the other half as last selected.
-    rpn: Number,
-    nrpn: Number,
+    rpn: Rpn,
+    nrpn: Nrpn,
     kind: Kind,
     /// The Data Entry MSB of the selected parameter, once one has arrived.
     msb: Option<U7>,
@@ -168,14 +160,8 @@ impl Midi2Translator {
     pub const fn new() -> Self {
         const ZERO: U7 = U7::new(0).unwrap();
         const EMPTY: Channel = Channel {
-            rpn: Number {
-                bank: ZERO,
-                index: ZERO,
-            },
-            nrpn: Number {
-                bank: ZERO,
-                index: ZERO,
-            },
+            rpn: Rpn::new(ZERO, ZERO),
+            nrpn: Nrpn::new(ZERO, ZERO),
             kind: Kind::None,
             msb: None,
             pending: false,
@@ -315,20 +301,25 @@ fn controller_change(
                 controller,
                 ControllerNumber::RPN_MSB | ControllerNumber::RPN_LSB
             );
-            let number = if registered {
-                &mut channel.rpn
+            let (bank, index) = if registered {
+                (channel.rpn.bank(), channel.rpn.index())
             } else {
-                &mut channel.nrpn
+                (channel.nrpn.bank(), channel.nrpn.index())
             };
-            if matches!(
+            let (bank, index) = if matches!(
                 controller,
                 ControllerNumber::RPN_MSB | ControllerNumber::NRPN_MSB
             ) {
-                number.bank = value;
+                (value, index)
             } else {
-                number.index = value;
+                (bank, value)
+            };
+            if registered {
+                channel.rpn = Rpn::new(bank, index);
+            } else {
+                channel.nrpn = Nrpn::new(bank, index);
             }
-            channel.kind = match (number.is_null(), registered) {
+            channel.kind = match (is_null(bank, index), registered) {
                 (true, _) => Kind::None,
                 (false, true) => Kind::Registered,
                 (false, false) => Kind::Assignable,
@@ -361,12 +352,9 @@ fn controller_change(
         // run had not sent is dropped with it (sending it as well would make
         // two packets of one); the message itself goes on.
         ControllerNumber::RESET_ALL => {
-            let null = Number {
-                bank: U7::new(NULL).unwrap(),
-                index: U7::new(NULL).unwrap(),
-            };
-            channel.rpn = null;
-            channel.nrpn = null;
+            let null = U7::new(NULL).unwrap();
+            channel.rpn = Rpn::new(null, null);
+            channel.nrpn = Nrpn::new(null, null);
             channel.kind = Kind::None;
             channel.msb = None;
             channel.pending = false;
@@ -422,20 +410,36 @@ fn emit(channel: &mut Channel, lsb: Option<U7>, send: &mut impl FnMut(Voice2)) {
     let voice = match channel.kind {
         Kind::None => return,
         Kind::Registered => {
-            let Number { bank, index } = channel.rpn;
-            let value = ControlValue::from_registered(index, data);
+            let controller = channel.rpn;
             Voice2::Registered {
-                controller: Rpn::new(bank, index),
-                value,
+                controller,
+                value: ControlValue::from_registered(controller.index(), data),
             }
         }
-        Kind::Assignable => {
-            let Number { bank, index } = channel.nrpn;
-            Voice2::Assignable {
-                controller: Nrpn::new(bank, index),
-                value: ControlValue::from(data),
-            }
-        }
+        Kind::Assignable => Voice2::Assignable {
+            controller: channel.nrpn,
+            value: ControlValue::from(data),
+        },
     };
     send(voice);
+}
+
+/// The channel voice message `ump` carries, as the MIDI 2.0 message it means
+/// (M2-104 Appendix D.3: a MIDI 1.0 one is translated, so its Note On at velocity
+/// 0 is a Note Off, while a MIDI 2.0 Note On at velocity 0 stays a Note On), or
+/// `None` for any other packet, one [`Ump::decode`] cannot frame included. A MIDI 1.0 Control
+/// Change that a MIDI 2.0 receiver ignores (Bank Select, Data Entry and the RPN and NRPN
+/// selects, `tutti_ump::Voice2`'s `TryFrom<Voice1>`) is not a channel voice message here: a
+/// [`Midi2Translator`] assembles them into the messages they stand for.
+///
+/// What an instrument reads: one match on [`Voice2`], whichever protocol the
+/// packet was sent in.
+#[inline]
+#[must_use]
+pub fn channel_voice(packet: impl Into<Ump>) -> Option<(Address, Voice2)> {
+    match packet.into().decode().ok()? {
+        Message::Midi1(address, voice) => Some((address, Voice2::try_from(voice).ok()?)),
+        Message::Midi2(address, voice) => Some((address, voice)),
+        _ => None,
+    }
 }

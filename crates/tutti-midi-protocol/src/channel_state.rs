@@ -2,18 +2,11 @@
 
 use tutti_units::Unit;
 
-use tutti_ump::{BendValue, ControlValue, ControllerNumber, U7, Voice1, Voice2};
+use core::cmp::Ordering;
 
-/// Which kind of parameter number a [`ChannelState::Parameter`] is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum ParameterKind {
-    /// A Registered Parameter Number (MIDI 1.0 CC 101/100, MIDI 2.0 Registered
-    /// Controller).
-    Registered,
-    /// An Assignable (Non-Registered) Parameter Number (CC 99/98, Assignable
-    /// Controller).
-    Assignable,
-}
+use tutti_ump::{
+    BendValue, ControlValue, ControllerNumber, Nrpn, RegisteredData, Rpn, U7, Voice1, Voice2,
+};
 
 /// A channel mode: a command whose setting a receiver keeps, not a value a chase
 /// restores. Each is one setting, the last message of its pair being the one in
@@ -30,7 +23,7 @@ pub enum ChannelMode {
 
 /// The value of a controller, the channel pressure or the pitch bend: what a
 /// Control Change, a Channel Pressure or a Pitch Bend sets, in MIDI 2.0 resolution.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum StateValue {
     /// A controller's value.
     Controller {
@@ -58,16 +51,20 @@ impl From<StateValue> for Voice2 {
 /// One value of a channel's state: what a receiver that joins late has to be told
 /// to sound as the channel does.
 ///
-/// The derived order is the order to tell them in: the program first (a
+/// The order is the order to tell them in: the program first (a
 /// controller's meaning can depend on the patch), the parameters (a bend range
 /// among them) before the bend they scale, then the controllers, the pressure and
-/// the bend.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+/// the bend. The parameters go by bank, then index.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ChannelState {
     /// The program (MIDI 2.0: with its bank).
     Program,
-    /// A registered or assignable parameter, by its bank (MSB) and index (LSB).
-    Parameter(ParameterKind, U7, U7),
+    /// A Registered Parameter Number (MIDI 1.0 CC 101/100, MIDI 2.0 Registered
+    /// Controller).
+    Registered(Rpn),
+    /// An Assignable (Non-Registered) Parameter Number (CC 99/98, Assignable
+    /// Controller).
+    Assignable(Nrpn),
     /// A controller's value.
     Controller(ControllerNumber),
     /// The channel pressure.
@@ -77,6 +74,18 @@ pub enum ChannelState {
 }
 
 impl ChannelState {
+    /// The place in the order, then the position within it.
+    fn order(self) -> (u8, u8, u8) {
+        match self {
+            Self::Program => (0, 0, 0),
+            Self::Registered(rpn) => (1, rpn.bank().get(), rpn.index().get()),
+            Self::Assignable(nrpn) => (2, nrpn.bank().get(), nrpn.index().get()),
+            Self::Controller(controller) => (3, controller.get(), 0),
+            Self::Pressure => (4, 0, 0),
+            Self::Bend => (5, 0, 0),
+        }
+    }
+
     /// The states Reset All Controllers (CC 121) returns to a normal position
     /// (RP-015, Response to Reset All Controllers; M2-104 Appendix B.2 alike):
     /// Modulation (CC 1), Expression (CC 11), the pedals (CC 64 to 67), the
@@ -117,7 +126,7 @@ impl ChannelState {
             }
             Self::Pressure => Some(StateValue::Pressure(ControlValue::MIN)),
             Self::Bend => Some(StateValue::Bend(BendValue::CENTER)),
-            Self::Program | Self::Parameter(..) => None,
+            Self::Program | Self::Registered(_) | Self::Assignable(_) => None,
         }
     }
 }
@@ -129,7 +138,7 @@ impl ChannelState {
 /// channel state ([`of_midi1`](Self::of_midi1) and [`of_midi2`](Self::of_midi2)
 /// answer `None`): a per-note controller ends with its note (M2-104 section
 /// 7.4) and a relative one adds to what is there.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ChannelEffect {
     /// Sets an absolute value of the channel's state.
     Sets(ChannelState),
@@ -144,6 +153,18 @@ pub enum ChannelEffect {
     /// Reset All Controllers (CC 121): returns what RP-015 lists to its normal
     /// position.
     ResetsControllers,
+}
+
+impl PartialOrd for ChannelState {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for ChannelState {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.order().cmp(&other.order())
+    }
 }
 
 impl ChannelEffect {
@@ -166,8 +187,6 @@ impl ChannelEffect {
     /// ([`ControllerNumber::is_ignored_in_midi2`]) are none.
     #[must_use]
     pub fn of_midi2(voice: Voice2) -> Option<Self> {
-        let parameter =
-            |kind, bank, index| Some(Self::Sets(ChannelState::Parameter(kind, bank, index)));
         match voice {
             Voice2::ControlChange { controller, .. } if !controller.is_ignored_in_midi2() => {
                 Self::of_controller(controller)
@@ -175,16 +194,12 @@ impl ChannelEffect {
             Voice2::ProgramChange { .. } => Some(Self::Sets(ChannelState::Program)),
             Voice2::ChannelPressure(_) => Some(Self::Sets(ChannelState::Pressure)),
             Voice2::PitchBend(_) => Some(Self::Sets(ChannelState::Bend)),
-            Voice2::Registered { controller, .. } => parameter(
-                ParameterKind::Registered,
-                controller.bank(),
-                controller.index(),
-            ),
-            Voice2::Assignable { controller, .. } => parameter(
-                ParameterKind::Assignable,
-                controller.bank(),
-                controller.index(),
-            ),
+            Voice2::Registered { controller, .. } => {
+                Some(Self::Sets(ChannelState::Registered(controller)))
+            }
+            Voice2::Assignable { controller, .. } => {
+                Some(Self::Sets(ChannelState::Assignable(controller)))
+            }
             _ => None,
         }
     }
@@ -220,6 +235,14 @@ impl ChannelEffect {
     }
 }
 
+/// The 32-bit value that carries `msb` in its top 7 bits and zero below: the form of a
+/// Control Change 126's channel count and an MPE Configuration Message's member count
+/// (M2-104 sections 7.4.6.1 and 7.4.7.1). `tutti-ump` has the word of a [`RegisteredData`]
+/// but no conversion to a [`ControlValue`].
+pub(crate) fn msb_value(msb: U7) -> ControlValue {
+    ControlValue::new(RegisteredData::new(msb, U7::MIN).to_word())
+}
+
 /// The channel count M of Mono Mode On, Control Change 126 (MIDI 1.0
 /// Detailed Specification, Channel Mode Messages, Omni-Off/Mono): `1..=16`
 /// channels from the Basic Channel, or `0`, which assigns every voice the
@@ -239,15 +262,15 @@ impl MonoChannels {
     /// the other 25 ignored (M2-104 §7.4.6.1). `None` for a count past 16,
     /// which the MIDI 1.0 specification does not define.
     #[must_use]
-    pub const fn from_value(value: ControlValue) -> Option<Self> {
-        Self::new((value.get() >> 25) as u8)
+    pub fn from_value(value: ControlValue) -> Option<Self> {
+        Self::new(value.to_u7().get())
     }
 
     /// The value that carries this count: the count in the top 7 bits, the
     /// other 25 zero.
     #[must_use]
-    pub const fn to_value(self) -> ControlValue {
-        ControlValue::new((self.0 as u32) << 25)
+    pub fn to_value(self) -> ControlValue {
+        msb_value(U7::masked(self.0))
     }
 
     /// The count in a MIDI 1.0 Control Change 126's data byte, or `None` for a

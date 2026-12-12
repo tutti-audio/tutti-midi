@@ -13,7 +13,7 @@
 //! seen per Group, Channel and Note Number, allocates nothing after
 //! construction, and sends nothing.
 
-use crate::address_index;
+use crate::{MidiSet, address_index};
 use alloc::boxed::Box;
 use tutti_ump::{Address, MidiChannel, MidiGroup, NoteNumber, PerNoteManagement, Voice2};
 
@@ -48,25 +48,25 @@ impl PerNotePolicy {
     }
 }
 
-/// The keys of one channel, a bit per Note Number.
+/// The keys of one channel, a member per Note Number.
 #[derive(Clone, Copy, Debug, Default)]
 struct Keys {
     /// Struck, and not yet detached: a note on the number may still answer the
     /// controllers.
-    struck: u128,
+    struck: MidiSet<NoteNumber>,
     /// A Note On with no Note Off since.
-    sounding: u128,
+    sounding: MidiSet<NoteNumber>,
     /// A Per-Note Controller was sent since the strike.
-    touched: u128,
+    touched: MidiSet<NoteNumber>,
     /// Managed since the last strike: the next note's setup has begun.
-    managed: u128,
+    managed: MidiSet<NoteNumber>,
 }
 
 impl Keys {
     /// The controllers of the number are detached: nothing is attached.
-    fn detach(&mut self, bit: u128) {
-        self.struck &= !bit;
-        self.touched &= !bit;
+    fn detach(&mut self, note: NoteNumber) {
+        self.struck.remove(note);
+        self.touched.remove(note);
     }
 }
 
@@ -111,56 +111,48 @@ impl PerNoteManager {
         let every = matches!(self.policy, PerNotePolicy::EveryNote(_));
         match *message {
             Voice2::NoteOn { note, .. } => {
-                let bit = bit(note);
                 let owed = if every {
-                    keys.managed & bit == 0
+                    !keys.managed.contains(note)
                 } else {
-                    keys.struck & keys.touched & bit != 0
+                    keys.struck.contains(note) && keys.touched.contains(note)
                 };
-                keys.detach(bit);
-                keys.struck |= bit;
-                keys.sounding |= bit;
-                keys.managed &= !bit;
+                keys.detach(note);
+                keys.struck.insert(note);
+                keys.sounding.insert(note);
+                keys.managed.remove(note);
                 owed.then(|| management.voice(note))
             }
             Voice2::NoteOff { note, .. } => {
-                keys.sounding &= !bit(note);
+                keys.sounding.remove(note);
                 None
             }
             Voice2::PerNoteManagement { note, .. } => {
-                let bit = bit(note);
-                keys.detach(bit);
-                keys.managed |= bit;
+                keys.detach(note);
+                keys.managed.insert(note);
                 None
             }
             Voice2::RegisteredPerNote { note, .. }
             | Voice2::AssignablePerNote { note, .. }
             | Voice2::PolyPressure { note, .. }
             | Voice2::PerNotePitchBend { note, .. } => {
-                let bit = bit(note);
-                if keys.sounding & bit != 0 {
-                    keys.touched |= bit;
+                if keys.sounding.contains(note) {
+                    keys.touched.insert(note);
                     return None;
                 }
                 if every {
-                    let owed = keys.managed & bit == 0;
-                    keys.managed |= bit;
+                    let owed = keys.managed.insert(note);
                     return owed.then(|| management.voice(note));
                 }
-                if keys.struck & bit == 0 {
+                if !keys.struck.contains(note) {
                     return None;
                 }
-                let owed = keys.touched & bit != 0;
-                keys.detach(bit);
+                let owed = keys.touched.contains(note);
+                keys.detach(note);
                 owed.then(|| management.voice(note))
             }
             _ => None,
         }
     }
-}
-
-const fn bit(note: NoteNumber) -> u128 {
-    1 << note.get()
 }
 
 #[cfg(test)]

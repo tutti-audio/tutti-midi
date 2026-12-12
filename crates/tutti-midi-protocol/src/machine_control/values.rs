@@ -6,7 +6,7 @@ use tutti_ump::sysex::first_non_seven_bit;
 use tutti_ump::{U4, U7};
 
 use super::MmcBytes;
-use tutti_units::{TimecodeFrames, Unit};
+use tutti_units::{Real, TimecodeFrames, Unit};
 
 use crate::smpte::MtcRate;
 use crate::universal::MtcTimeCode;
@@ -274,8 +274,8 @@ impl MmcPosition {
     pub fn from_frames(whole: i64, fraction: TimecodeFrames, rate: MtcRate) -> Option<Self> {
         let count = u64::try_from(whole)
             .ok()
-            .filter(|count| *count < rate.frame_rate().frames_per_day())?;
-        let hundredths = libm::floor(fraction.get() * 100.0).clamp(0.0, 99.0);
+            .filter(|count| *count < rate.smpte().frames_per_day())?;
+        let hundredths = Real::floor(fraction.get() * 100.0).clamp(0.0, 99.0);
         Some(Self {
             label: MmcTimeLabel::new(MtcTimeCode::from_frame_count(count, rate)),
             // `hundredths` is a whole number in 0..=99 (a NaN reads 0).

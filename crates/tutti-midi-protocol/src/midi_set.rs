@@ -1,5 +1,6 @@
-//! [`MidiSet`]: a subset of the sixteen channels or groups, one bit each, over the
-//! [`MidiSlot`] its members implement.
+//! [`MidiSet`]: a set of the members of one small, numbered range (the sixteen channels or
+//! groups, the thirty-two Function Blocks, the 128 notes, the 256 Stream IDs), one bit each,
+//! over the [`MidiSlot`] its members implement.
 
 use core::{
     fmt,
@@ -8,59 +9,213 @@ use core::{
     marker::PhantomData,
 };
 
-use tutti_ump::{MidiChannel, MidiGroup};
+use tutti_ump::{
+    MidiChannel, MidiGroup, NoteNumber,
+    stream::{FunctionBlockCount, FunctionBlockId},
+    sysex::Sysex8StreamId,
+};
 
 mod sealed {
+    use core::fmt::Debug;
+    use core::hash::Hash;
+
     pub trait Sealed {}
+
+    /// The storage of a set: a fixed number of bits, addressed by slot.
+    pub trait Word: Copy + Eq + Hash + Debug {
+        /// No bit set.
+        const EMPTY: Self;
+        /// Every bit set.
+        const ALL: Self;
+        /// How many bits the word holds.
+        const BITS: u32;
+
+        /// Sets the bit of `slot`.
+        fn set(&mut self, slot: u8);
+        /// Clears the bit of `slot`.
+        fn clear(&mut self, slot: u8);
+        /// Whether the bit of `slot` is set.
+        fn has(&self, slot: u8) -> bool;
+        /// How many bits are set.
+        fn count(&self) -> u32;
+        /// The lowest set slot.
+        fn lowest(&self) -> Option<u8>;
+        /// The highest set slot.
+        fn highest(&self) -> Option<u8>;
+        /// The word with the bits below `slot` cleared.
+        fn at_or_above(self, slot: u8) -> Self;
+        /// The word with the lowest `n` bits set: `n` is at most `BITS`.
+        fn below(n: u32) -> Self;
+        /// The bits of either word.
+        fn or(self, other: Self) -> Self;
+        /// The bits of both words.
+        fn and(self, other: Self) -> Self;
+    }
 }
 
-/// A value that names one of sixteen slots: a [`MidiChannel`] or a [`MidiGroup`].
+use sealed::Word;
+
+macro_rules! word_of_integer {
+    ($($int:ty),*) => {$(
+        impl Word for $int {
+            const EMPTY: Self = 0;
+            const ALL: Self = <$int>::MAX;
+            const BITS: u32 = <$int>::BITS;
+
+            fn set(&mut self, slot: u8) {
+                *self |= 1 << slot;
+            }
+            fn clear(&mut self, slot: u8) {
+                *self &= !(1 << slot);
+            }
+            fn has(&self, slot: u8) -> bool {
+                *self >> slot & 1 != 0
+            }
+            fn count(&self) -> u32 {
+                self.count_ones()
+            }
+            fn lowest(&self) -> Option<u8> {
+                (*self != 0).then(|| self.trailing_zeros() as u8)
+            }
+            fn highest(&self) -> Option<u8> {
+                (*self != 0).then(|| (<$int>::BITS - 1 - self.leading_zeros()) as u8)
+            }
+            fn at_or_above(self, slot: u8) -> Self {
+                self & (<$int>::MAX << slot)
+            }
+            fn below(n: u32) -> Self {
+                if n >= <$int>::BITS { <$int>::MAX } else { (1 << n) - 1 }
+            }
+            fn or(self, other: Self) -> Self {
+                self | other
+            }
+            fn and(self, other: Self) -> Self {
+                self & other
+            }
+        }
+    )*};
+}
+
+word_of_integer!(u16, u32, u128);
+
+/// 256 bits: two `u128`, the low one first.
+impl Word for [u128; 2] {
+    const EMPTY: Self = [0; 2];
+    const ALL: Self = [u128::MAX; 2];
+    const BITS: u32 = 256;
+
+    fn set(&mut self, slot: u8) {
+        self[usize::from(slot / 128)].set(slot % 128);
+    }
+    fn clear(&mut self, slot: u8) {
+        self[usize::from(slot / 128)].clear(slot % 128);
+    }
+    fn has(&self, slot: u8) -> bool {
+        self[usize::from(slot / 128)].has(slot % 128)
+    }
+    fn count(&self) -> u32 {
+        self[0].count() + self[1].count()
+    }
+    fn lowest(&self) -> Option<u8> {
+        self[0]
+            .lowest()
+            .or_else(|| self[1].lowest().map(|slot| slot + 128))
+    }
+    fn highest(&self) -> Option<u8> {
+        self[1]
+            .highest()
+            .map(|slot| slot + 128)
+            .or_else(|| self[0].highest())
+    }
+    fn at_or_above(self, slot: u8) -> Self {
+        if slot < 128 {
+            [self[0].at_or_above(slot), self[1]]
+        } else {
+            [0, self[1].at_or_above(slot - 128)]
+        }
+    }
+    fn below(n: u32) -> Self {
+        [
+            <u128 as Word>::below(n.min(128)),
+            <u128 as Word>::below(n.saturating_sub(128)),
+        ]
+    }
+    fn or(self, other: Self) -> Self {
+        [self[0] | other[0], self[1] | other[1]]
+    }
+    fn and(self, other: Self) -> Self {
+        [self[0] & other[0], self[1] & other[1]]
+    }
+}
+
+/// A value that names one slot of a small range: a [`MidiChannel`], a [`MidiGroup`], a
+/// [`FunctionBlockId`], a [`NoteNumber`] or a [`Sysex8StreamId`]. Its `Word` is the
+/// storage a [`MidiSet`] of it uses, as wide as the range.
 pub trait MidiSlot: sealed::Sealed + Copy {
-    /// The member's slot, 0 to 15.
+    /// The bits of a set of this member: 16, 32, 128 or 256.
+    type Word: sealed::Word;
+
+    /// The member's slot, from 0.
     fn slot(self) -> u8;
 
-    /// The member of slot `slot`, which is below 16.
-    fn from_slot(slot: u8) -> Self;
+    /// The member of slot `slot`, or `None` past the range.
+    fn from_slot(slot: u8) -> Option<Self>;
 }
 
-impl sealed::Sealed for MidiChannel {}
+macro_rules! slot_of {
+    ($($ty:ty => $word:ty, $new:expr;)*) => {$(
+        impl sealed::Sealed for $ty {}
 
-impl MidiSlot for MidiChannel {
-    fn slot(self) -> u8 {
-        self.get()
-    }
+        impl MidiSlot for $ty {
+            type Word = $word;
 
-    fn from_slot(slot: u8) -> Self {
-        Self::masked(slot)
-    }
+            fn slot(self) -> u8 {
+                self.get()
+            }
+
+            fn from_slot(slot: u8) -> Option<Self> {
+                $new(slot)
+            }
+        }
+    )*};
 }
 
-impl sealed::Sealed for MidiGroup {}
-
-impl MidiSlot for MidiGroup {
-    fn slot(self) -> u8 {
-        self.get()
-    }
-
-    fn from_slot(slot: u8) -> Self {
-        Self::masked(slot)
-    }
+slot_of! {
+    MidiChannel => u16, MidiChannel::new;
+    MidiGroup => u16, MidiGroup::new;
+    FunctionBlockId => u32, FunctionBlockId::new;
+    NoteNumber => u128, NoteNumber::new;
+    Sysex8StreamId => [u128; 2], |slot| Some(Sysex8StreamId::new(slot));
 }
 
-/// A subset of the sixteen [`MidiChannel`]s or the sixteen [`MidiGroup`]s, one bit each.
-pub struct MidiSet<T>(u16, PhantomData<T>);
+/// A set of the members of one small range, one bit each: the sixteen [`MidiChannel`]s or
+/// [`MidiGroup`]s, the thirty-two [`FunctionBlockId`]s, the 128 [`NoteNumber`]s, the 256
+/// [`Sysex8StreamId`]s. It is `Copy`, and holds no allocation.
+pub struct MidiSet<T: MidiSlot>(T::Word, PhantomData<T>);
 
 impl<T: MidiSlot> MidiSet<T> {
     /// No member.
-    pub const EMPTY: Self = Self(0, PhantomData);
-    /// All sixteen.
-    pub const ALL: Self = Self(u16::MAX, PhantomData);
+    pub const EMPTY: Self = Self(<T::Word as Word>::EMPTY, PhantomData);
+    /// Every member of the range.
+    pub const ALL: Self = Self(<T::Word as Word>::ALL, PhantomData);
+
+    /// The set whose bit `n` is the member of slot `n`.
+    #[must_use]
+    pub const fn from_bits(bits: T::Word) -> Self {
+        Self(bits, PhantomData)
+    }
+
+    /// The bits: bit `n` is the member of slot `n`.
+    #[must_use]
+    pub const fn bits(self) -> T::Word {
+        self.0
+    }
 
     /// Adds `item`; whether it was not a member before.
     #[inline]
     pub fn insert(&mut self, item: T) -> bool {
         let was = self.contains(item);
-        self.0 |= 1 << item.slot();
+        self.0.set(item.slot());
         !was
     }
 
@@ -68,7 +223,7 @@ impl<T: MidiSlot> MidiSet<T> {
     #[inline]
     pub fn remove(&mut self, item: T) -> bool {
         let was = self.contains(item);
-        self.0 &= !(1 << item.slot());
+        self.0.clear(item.slot());
         was
     }
 
@@ -76,14 +231,44 @@ impl<T: MidiSlot> MidiSet<T> {
     #[inline]
     #[must_use]
     pub fn contains(self, item: T) -> bool {
-        self.0 >> item.slot() & 1 != 0
+        self.0.has(item.slot())
     }
 
     /// Whether there is no member.
     #[inline]
     #[must_use]
-    pub const fn is_empty(self) -> bool {
-        self.0 == 0
+    pub fn is_empty(self) -> bool {
+        self.0 == <T::Word as Word>::EMPTY
+    }
+
+    /// How many members there are.
+    #[inline]
+    #[must_use]
+    pub fn len(self) -> usize {
+        self.0.count() as usize
+    }
+
+    /// Empties the set.
+    #[inline]
+    pub fn clear(&mut self) {
+        self.0 = <T::Word as Word>::EMPTY;
+    }
+
+    /// Adds every member of `other`.
+    #[inline]
+    pub fn union_with(&mut self, other: Self) {
+        self.0 = self.0.or(other.0);
+    }
+
+    /// The first member at or after `from`, or `None`: a walk that may remove what it has
+    /// passed.
+    #[inline]
+    #[must_use]
+    pub fn next_from(self, from: T) -> Option<T> {
+        self.0
+            .at_or_above(from.slot())
+            .lowest()
+            .and_then(T::from_slot)
     }
 
     /// The members, lowest first.
@@ -96,9 +281,20 @@ impl<T: MidiSlot> MidiSet<T> {
     }
 }
 
+impl MidiSet<FunctionBlockId> {
+    /// Whether every block numbered below `count` is a member. An Endpoint that
+    /// declares `count` blocks numbers them from 0, so this answers whether all of
+    /// them are in the set.
+    #[must_use]
+    pub fn covers(self, count: FunctionBlockCount) -> bool {
+        let below = <u32 as Word>::below(u32::from(count.get()));
+        self.0.and(below) == below
+    }
+}
+
 /// The members of a [`MidiSet`], lowest first.
-pub struct MidiSetIter<T> {
-    bits: u16,
+pub struct MidiSetIter<T: MidiSlot> {
+    bits: T::Word,
     slots: PhantomData<T>,
 }
 
@@ -106,35 +302,29 @@ impl<T: MidiSlot> Iterator for MidiSetIter<T> {
     type Item = T;
 
     fn next(&mut self) -> Option<T> {
-        if self.bits == 0 {
-            return None;
-        }
-        let slot = self.bits.trailing_zeros() as u8;
-        self.bits &= self.bits - 1;
-        Some(T::from_slot(slot))
+        let slot = self.bits.lowest()?;
+        self.bits.clear(slot);
+        T::from_slot(slot)
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
-        let n = self.bits.count_ones() as usize;
+        let n = self.bits.count() as usize;
         (n, Some(n))
     }
 }
 
 impl<T: MidiSlot> DoubleEndedIterator for MidiSetIter<T> {
     fn next_back(&mut self) -> Option<T> {
-        if self.bits == 0 {
-            return None;
-        }
-        let slot = 15 - self.bits.leading_zeros() as u8;
-        self.bits &= !(1 << slot);
-        Some(T::from_slot(slot))
+        let slot = self.bits.highest()?;
+        self.bits.clear(slot);
+        T::from_slot(slot)
     }
 }
 
 impl<T: MidiSlot> ExactSizeIterator for MidiSetIter<T> {}
 impl<T: MidiSlot> FusedIterator for MidiSetIter<T> {}
 
-impl<T> Clone for MidiSetIter<T> {
+impl<T: MidiSlot> Clone for MidiSetIter<T> {
     fn clone(&self) -> Self {
         Self {
             bits: self.bits,
@@ -143,11 +333,9 @@ impl<T> Clone for MidiSetIter<T> {
     }
 }
 
-impl<T> fmt::Debug for MidiSetIter<T> {
+impl<T: MidiSlot> fmt::Debug for MidiSetIter<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_tuple("MidiSetIter")
-            .field(&format_args!("{:#018b}", self.bits))
-            .finish()
+        f.debug_tuple("MidiSetIter").field(&self.bits).finish()
     }
 }
 
@@ -185,39 +373,58 @@ impl<T: MidiSlot> Extend<T> for MidiSet<T> {
     }
 }
 
-impl<T> Clone for MidiSet<T> {
+impl<T: MidiSlot> Clone for MidiSet<T> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<T> Copy for MidiSet<T> {}
+impl<T: MidiSlot> Copy for MidiSet<T> {}
 
-impl<T> Default for MidiSet<T> {
+impl<T: MidiSlot> Default for MidiSet<T> {
     fn default() -> Self {
-        Self(0, PhantomData)
+        Self::EMPTY
     }
 }
 
-impl<T> PartialEq for MidiSet<T> {
+impl<T: MidiSlot> PartialEq for MidiSet<T> {
     fn eq(&self, other: &Self) -> bool {
         self.0 == other.0
     }
 }
 
-impl<T> Eq for MidiSet<T> {}
+impl<T: MidiSlot> Eq for MidiSet<T> {}
 
-impl<T> Hash for MidiSet<T> {
+impl<T: MidiSlot> Hash for MidiSet<T> {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.0.hash(state);
     }
 }
 
-impl<T> fmt::Debug for MidiSet<T> {
+impl<T: MidiSlot> fmt::Debug for MidiSet<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_tuple("MidiSet")
-            .field(&format_args!("{:#018b}", self.0))
-            .finish()
+        f.debug_tuple("MidiSet").field(&self.0).finish()
+    }
+}
+
+/// A set is its bits.
+#[cfg(feature = "serde")]
+impl<T: MidiSlot> serde::Serialize for MidiSet<T>
+where
+    T::Word: serde::Serialize,
+{
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.serialize(serializer)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<'de, T: MidiSlot> serde::Deserialize<'de> for MidiSet<T>
+where
+    T::Word: serde::Deserialize<'de>,
+{
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        T::Word::deserialize(deserializer).map(Self::from_bits)
     }
 }
 
@@ -266,5 +473,102 @@ mod tests {
         assert_eq!(ends.next().map(MidiChannel::get), Some(0));
         assert_eq!(ends.next_back().map(MidiChannel::get), Some(12));
         assert_eq!(ends.len(), 2);
+    }
+
+    /// A Function Block set covers the blocks numbered below a count.
+    #[test]
+    fn a_function_block_set_covers_the_blocks_below_a_count() {
+        let mut set = MidiSet::<FunctionBlockId>::EMPTY;
+        assert!(set.covers(FunctionBlockCount::new(0).unwrap()));
+        assert!(!set.covers(FunctionBlockCount::new(1).unwrap()));
+        set.insert(FunctionBlockId::new(1).unwrap());
+        assert!(!set.covers(FunctionBlockCount::new(2).unwrap()));
+        set.insert(FunctionBlockId::new(0).unwrap());
+        assert!(set.covers(FunctionBlockCount::new(2).unwrap()));
+        assert!(!set.covers(FunctionBlockCount::new(3).unwrap()));
+        for id in 0..32 {
+            set.insert(FunctionBlockId::new(id).unwrap());
+        }
+        assert!(set.covers(FunctionBlockCount::MAX));
+        assert_eq!(set, MidiSet::ALL);
+    }
+
+    /// A Function Block set collects, removes and iterates from either end.
+    #[test]
+    fn a_function_block_set_has_the_same_set_operations() {
+        let id = |raw| FunctionBlockId::new(raw).unwrap();
+        let mut set: MidiSet<FunctionBlockId> = [31, 0, 7, 7].map(id).into_iter().collect();
+        assert_eq!(
+            set.iter().map(FunctionBlockId::get).collect::<Vec<_>>(),
+            [0, 7, 31]
+        );
+        assert_eq!(
+            (&set)
+                .into_iter()
+                .rev()
+                .map(FunctionBlockId::get)
+                .collect::<Vec<_>>(),
+            [31, 7, 0]
+        );
+        assert!(set.contains(id(7)));
+        assert!(set.remove(id(7)));
+        assert!(!set.remove(id(7)));
+        assert!(set.insert(id(7)));
+        assert!(!set.insert(id(7)));
+        assert_eq!(set.iter().len(), 3);
+    }
+
+    /// A channel set is its bits: bit n is channel n.
+    #[test]
+    fn a_channel_set_names_the_channels_of_its_bits() {
+        let set = MidiSet::<MidiChannel>::from_bits(0b1000_0000_0000_0101);
+        let named: Vec<u8> = set.iter().map(MidiChannel::get).collect();
+        assert_eq!(named, [0, 2, 15]);
+        assert!(set.contains(MidiChannel::new(15).unwrap()));
+        assert!(!set.contains(MidiChannel::new(1).unwrap()));
+        assert_eq!(set.bits(), 0x8005);
+    }
+
+    /// A set over the 128 notes or the 256 Stream IDs holds each across its word
+    /// boundary, counts, and finds the first member at or above a slot.
+    #[test]
+    fn wide_sets_hold_every_slot_of_their_range() {
+        let notes: Vec<_> = (0..=127).map(|n| NoteNumber::new(n).unwrap()).collect();
+        let mut keys = MidiSet::<NoteNumber>::EMPTY;
+        for note in [0, 63, 64, 127] {
+            assert!(keys.insert(NoteNumber::new(note).unwrap()));
+        }
+        assert_eq!(keys.len(), 4);
+        assert_eq!(
+            keys.iter().map(NoteNumber::get).collect::<Vec<_>>(),
+            [0, 63, 64, 127]
+        );
+        assert_eq!(keys.next_from(notes[1]), Some(notes[63]));
+        assert_eq!(keys.next_from(notes[64]), Some(notes[64]));
+        assert_eq!(keys.next_from(notes[127]), Some(notes[127]));
+        keys.remove(notes[127]);
+        assert_eq!(keys.next_from(notes[65]), None);
+        assert_eq!(MidiSet::<NoteNumber>::ALL.len(), 128);
+
+        let mut ids = MidiSet::<Sysex8StreamId>::EMPTY;
+        for id in [0u8, 127, 128, 255] {
+            assert!(ids.insert(Sysex8StreamId::new(id)));
+        }
+        assert_eq!(
+            ids.iter().map(Sysex8StreamId::get).collect::<Vec<_>>(),
+            [0, 127, 128, 255]
+        );
+        assert_eq!(
+            ids.iter()
+                .rev()
+                .map(Sysex8StreamId::get)
+                .collect::<Vec<_>>(),
+            [255, 128, 127, 0]
+        );
+        assert_eq!(
+            ids.next_from(Sysex8StreamId::new(128)),
+            Some(Sysex8StreamId::new(128))
+        );
+        assert_eq!(MidiSet::<Sysex8StreamId>::ALL.len(), 256);
     }
 }

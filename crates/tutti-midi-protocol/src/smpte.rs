@@ -40,14 +40,6 @@ impl MtcRate {
         }
     }
 
-    /// The frame labels in a second at this rate: the exclusive bound of a
-    /// frame field.
-    #[must_use]
-    pub const fn labels_per_second(self) -> u8 {
-        // At most 30, so it fits a byte.
-        self.frame_rate().labels_per_second() as u8
-    }
-
     /// The hours byte `0rrhhhhh` of `hours` at this rate (M1 p.53): the rate
     /// code over the five hour bits. This pair is the one home of the layout.
     #[must_use]
@@ -69,9 +61,9 @@ impl MtcRate {
         self as u8
     }
 
-    /// The rate as a [`SmpteFrameRate`].
-    #[must_use]
-    pub const fn frame_rate(self) -> SmpteFrameRate {
+    /// The rate as a [`SmpteFrameRate`], for a `const fn`: [`From`] is the public
+    /// conversion and calls this.
+    pub(crate) const fn smpte(self) -> SmpteFrameRate {
         match self {
             Self::Fps24 => SmpteFrameRate::Fps24,
             Self::Fps25 => SmpteFrameRate::Fps25,
@@ -79,11 +71,23 @@ impl MtcRate {
             Self::Fps30 => SmpteFrameRate::Fps30,
         }
     }
+
+    /// The rate `rate` names, or `None` when MTC has no code for it.
+    #[must_use]
+    pub(crate) const fn of(rate: SmpteFrameRate) -> Option<Self> {
+        match rate {
+            SmpteFrameRate::Fps24 => Some(Self::Fps24),
+            SmpteFrameRate::Fps25 => Some(Self::Fps25),
+            SmpteFrameRate::Fps2997Df => Some(Self::Fps2997Df),
+            SmpteFrameRate::Fps30 => Some(Self::Fps30),
+            _ => None,
+        }
+    }
 }
 
 impl From<MtcRate> for SmpteFrameRate {
     fn from(rate: MtcRate) -> Self {
-        rate.frame_rate()
+        rate.smpte()
     }
 }
 
@@ -97,13 +101,7 @@ impl TryFrom<SmpteFrameRate> for MtcRate {
     type Error = NoMtcRate;
 
     fn try_from(rate: SmpteFrameRate) -> Result<Self, NoMtcRate> {
-        match rate {
-            SmpteFrameRate::Fps24 => Ok(Self::Fps24),
-            SmpteFrameRate::Fps25 => Ok(Self::Fps25),
-            SmpteFrameRate::Fps2997Df => Ok(Self::Fps2997Df),
-            SmpteFrameRate::Fps30 => Ok(Self::Fps30),
-            other => Err(NoMtcRate(other)),
-        }
+        Self::of(rate).ok_or(NoMtcRate(rate))
     }
 }
 

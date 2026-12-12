@@ -11,7 +11,7 @@ use tutti_units::Semitones;
 ///
 /// Every `u32` is a sensitivity (§7.4.13.3: just under 128 semitones; the top
 /// words round to 128.0 in `f32`), so the bits have no refused value, and a
-/// whole-semitone count ([`from_semitones`](Self::from_semitones)) is a `U7`.
+/// whole-semitone count (`PitchBendSensitivity::from(U7)`) is a `U7`.
 /// Serde carries the bits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -41,29 +41,6 @@ impl PitchBendSensitivity {
     /// The bend range a MIDI-CI MPE Profile zone starts at, for its Manager
     /// and every Member: 48 semitones (M2-120 section 3.5).
     pub const MPE_PROFILE_DEFAULT: Self = Self(48 << Self::FRAC_BITS);
-
-    /// Whole-semitone sensitivity (the common MPE case, e.g. 48). A seven-bit
-    /// count, not `Semitones`: this is an exact integer count, and 7 integer
-    /// bits is every count the word holds.
-    #[inline]
-    #[must_use]
-    pub const fn from_semitones(semitones: U7) -> Self {
-        Self((semitones.get() as u32) << Self::FRAC_BITS)
-    }
-
-    /// The raw 32-bit RPN data field.
-    #[inline]
-    #[must_use]
-    pub const fn to_rpn_bits(self) -> u32 {
-        self.0
-    }
-
-    /// From the raw 32-bit RPN data field. Total: every value is in range.
-    #[inline]
-    #[must_use]
-    pub const fn from_rpn_bits(bits: u32) -> Self {
-        Self(bits)
-    }
 
     /// The sensitivity a Channel Pitch Bend Sensitivity message (RPN #00/00)
     /// sets: its MSB is whole semitones and its LSB cents (M2-104 section 7.4.7.1,
@@ -105,6 +82,29 @@ impl PitchBendSensitivity {
     #[must_use]
     pub fn semitones(self) -> Semitones {
         Semitones::new(Pitch::from_q7_25(self.0).note_number())
+    }
+}
+
+impl From<U7> for PitchBendSensitivity {
+    /// Whole-semitone sensitivity (the common MPE case, e.g. 48). A seven-bit
+    /// count, not `Semitones`: this is an exact integer count, and 7 integer
+    /// bits is every count the word holds.
+    fn from(semitones: U7) -> Self {
+        Self(u32::from(semitones.get()) << Self::FRAC_BITS)
+    }
+}
+
+impl From<u32> for PitchBendSensitivity {
+    /// From the raw 32-bit RPN data field. Total: every value is in range.
+    fn from(bits: u32) -> Self {
+        Self(bits)
+    }
+}
+
+impl From<PitchBendSensitivity> for u32 {
+    /// The raw 32-bit RPN data field.
+    fn from(sensitivity: PitchBendSensitivity) -> Self {
+        sensitivity.0
     }
 }
 

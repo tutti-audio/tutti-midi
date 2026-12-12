@@ -1,7 +1,7 @@
 //! The byte-valued Machine Control enums: each writes the byte RP-013 gives and reads back
 //! only the bytes it defines.
 
-use tutti_midi_protocol::{
+use tutti_midi_protocol::machine_control::{
     JamReference, MmcDirection, MmcEventDirection, MmcSegmentPlace, MmcSign, MmcTimeCodeName,
 };
 

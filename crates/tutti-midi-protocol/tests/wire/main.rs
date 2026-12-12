@@ -7,7 +7,6 @@ static ALLOC: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
 
 mod address_index;
 mod channel_state;
-mod common;
 mod flex;
 mod mono_mode;
 mod mpe_zone_span;
@@ -15,7 +14,6 @@ mod name;
 mod note_id;
 mod note_key_event;
 mod persisted;
-mod properties;
 mod ranges;
 mod software_revision;
 mod spans;

@@ -16,9 +16,9 @@
 
 use std::sync::Arc;
 
+use tutti_midi_protocol::NoteKeyEvent;
 use tutti_midi_protocol::{MtcRate, channel_voice};
-use tutti_midi_protocol::{NoteKeyEvent, note_key_event};
-use tutti_music::{MeterChange, MeterMap, TimeSignature};
+use tutti_music::{MeterChange, MeterMap, SmpteFrameRate, TimeSignature};
 use tutti_tempo::{TempoMap, TempoPoint, Transition};
 use tutti_ump::flex::FlexTimeSignature;
 use tutti_ump::sysex::{Sysex7Packets, Sysex7Part};
@@ -1102,11 +1102,10 @@ pub(crate) fn pair_notes(packets: impl Iterator<Item = (Tick, Ump)>) -> Vec<Pair
     let mut out: Vec<PairedNote> = Vec::new();
 
     for (tick, ump) in packets {
-        // `note_key_event` reads the status, group, channel and note bits of a
-        // MIDI 1.0 or 2.0 channel-voice packet and counts a MIDI 1.0 Note
-        // On at velocity 0 as an off, as `Ump::is_note_off` does.
-        let Some(note_key_event @ (NoteKeyEvent::On(key) | NoteKeyEvent::Off(key))) =
-            note_key_event(&ump)
+        // `NoteKeyEvent` reads a MIDI 1.0 or 2.0 channel-voice packet and counts a
+        // MIDI 1.0 Note On at velocity 0 as an off, as `Ump::is_note_off` does.
+        let Ok(note_key_event @ (NoteKeyEvent::On(key) | NoteKeyEvent::Off(key))) =
+            NoteKeyEvent::try_from(&ump)
         else {
             continue;
         };
@@ -2123,7 +2122,7 @@ impl<'a> SmpteSequence<'a> {
 fn smpte_seconds(fps: MtcRate, ticks_per_frame: SmfTicksPerFrame, tick: Tick) -> Seconds {
     // The header's -29 is 29.97: the specification says "-29 corresponds to 30
     // drop frame", the 30 drop-frame rate being 30000/1001.
-    let (frames, per) = fps.frame_rate().ratio();
+    let (frames, per) = SmpteFrameRate::from(fps).ratio();
     let ticks = frames * u64::from(ticks_per_frame.get());
     Seconds::new(tick.0 as f64 * per as f64 / ticks as f64)
 }

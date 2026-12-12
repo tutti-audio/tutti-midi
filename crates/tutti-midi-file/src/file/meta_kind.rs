@@ -52,7 +52,7 @@ impl SmpteOffset {
     /// `time` is counted at a rate MTC has no code for.
     #[must_use]
     pub fn new(time: SmpteTimecode, fractional: SmpteFractionalFrames) -> Option<Self> {
-        let time = MtcTimeCode::from_timecode(time)?;
+        let time = MtcTimeCode::try_from(time).ok()?;
         Some(Self { time, fractional })
     }
 

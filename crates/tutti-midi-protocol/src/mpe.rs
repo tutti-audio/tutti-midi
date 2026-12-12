@@ -30,8 +30,7 @@ pub use span::{MpeOverlap, MpeZoneSet, MpeZoneSpan};
 pub use expression::MpeExpression;
 pub use profile::{ChannelResponse, ControllerSupport, MpeFeatures, PitchBendSupport};
 pub use zone::InvalidMpeZones;
-#[cfg(feature = "serde")]
-pub use zone::{InvalidMpeLayout, InvalidProfileZone};
+pub use zone::{InvalidMpeLayout, InvalidProfileZone, NotMcm};
 pub use zone::{
     Mcm, MemberCount, Mpe11Zone, Mpe11Zones, MpeLayout, MpeMode, MpeZone, ProfileZone, ProfileZones,
 };

@@ -28,8 +28,6 @@ tutti-units = { workspace = true }
 tutti-music = { workspace = true }
 tutti-ump = { workspace = true }
 serde = { version = "1.0.200", optional = true, default-features = false, features = ["derive", "alloc"] }
-# Pure-Rust `round` and `floor`, which `core` lacks.
-libm = "0.2.15"
 winnow = { workspace = true }
 thiserror = { workspace = true }
 unicode-normalization = { workspace = true }

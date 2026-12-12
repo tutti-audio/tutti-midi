@@ -35,7 +35,8 @@
 //! the bytes between `F0` and `F7`, which tutti-ump's `Sysex7Packets` packs.
 //!
 //! ```
-//! use tutti_midi_protocol::{MmcCommand, MmcCommands, Recipient};
+//! use tutti_midi_protocol::Recipient;
+//! use tutti_midi_protocol::machine_control::{MmcCommand, MmcCommands};
 //!
 //! let mut commands = MmcCommands::new();
 //! commands.push(&MmcCommand::DeferredPlay).unwrap();
@@ -61,10 +62,20 @@ pub use command::{
     MmcArithmetic, MmcCommand, MmcEvent, MmcGroup, MmcLocate, MmcMaskedWrite, MmcMove,
     MmcProcedure, MmcReservedCommand, MmcSystemMaster, MmcUpdate,
 };
-pub use field::*;
+pub use field::{
+    GeneratorAction, GeneratorSetUp, GeneratorTally, JamMode, JamReference, McpSuccess, McsSuccess,
+    MmcChaseMode, MmcCommandSuccess, MmcControlDisable, MmcErrorCode, MmcErrorCommand,
+    MmcErrorFlags, MmcErrorKind, MmcErrorReport, MmcEventDirection, MmcEventFlags,
+    MmcEventResponse, MmcFastMode, MmcGlobalMonitor, MmcInfoField, MmcLifterDefeat, MmcOtherField,
+    MmcPlaySpeedReference, MmcProcedureResponse, MmcRecordActivity, MmcRecordMode,
+    MmcRecordMonitor, MmcRecordStatus, MmcResolvedPlayMode, MmcSegment, MmcSegmentCount,
+    MmcSegmentPlace, MmcSignature, MmcStopMode, MmcSupportBitmap, MmcTimeCodeName,
+    MmcTimeCodeSource, MotionControlState, MotionControlTally, MotionProcess, MtcAction, MtcFlags,
+    MtcSetUp, MtcTally, RunReference, VitcInsert,
+};
 pub use segmentation::{
     MMC_MAX_SEGMENTED, MMC_MAX_SEGMENTS, MmcCommandReassembler, MmcReassembler,
-    MmcResponseReassembler, MmcSegmentError, MmcSegments, MmcSegmentsRefused, MmcString,
+    MmcResponseReassembler, MmcSegmentError, MmcSegments, MmcString,
 };
 pub use values::{
     MMC_MAX_TRACK_BITMAP_BYTES, MMC_SEGMENT_BYTES, MmcAudioTrack, MmcCodeStatus, MmcDirection,
@@ -79,14 +90,18 @@ pub(crate) use read::{commands, fields, truncated_segment};
 /// The most bytes a message holds after its sub-ID (RP-013 p.2).
 pub const MMC_MAX_DATA: usize = 48;
 
-/// Bytes a Machine Control message cannot hold.
+/// Bytes a Machine Control message, or a string that goes in segments, cannot hold.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, thiserror::Error)]
 pub enum MmcBytesRefused {
-    /// More than [`MMC_MAX_DATA`] bytes.
-    #[error("a Machine Control message holds at most {MMC_MAX_DATA} bytes")]
-    TooLong,
+    /// More bytes than the message or string holds: [`MMC_MAX_DATA`] for a message,
+    /// [`MMC_MAX_SEGMENTED`] for a segmented string.
+    #[error("a Machine Control message or string holds at most {max} bytes")]
+    TooLong {
+        /// The most bytes it holds.
+        max: usize,
+    },
     /// A byte above 127, which no data byte is.
-    #[error("a Machine Control message holds data bytes, each below 128")]
+    #[error("a Machine Control message or string holds data bytes, each below 128")]
     NotSevenBit,
 }
 
@@ -127,7 +142,7 @@ impl MmcBytes {
         let len = u8::try_from(end)
             .ok()
             .filter(|&len| usize::from(len) <= MMC_MAX_DATA)
-            .ok_or(MmcBytesRefused::TooLong)?;
+            .ok_or(MmcBytesRefused::TooLong { max: MMC_MAX_DATA })?;
         if first_non_seven_bit(bytes).is_some() {
             return Err(MmcBytesRefused::NotSevenBit);
         }

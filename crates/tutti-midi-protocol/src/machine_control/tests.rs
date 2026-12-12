@@ -1,5 +1,6 @@
 use super::*;
 use crate::MtcRate;
+use tutti_music::SmpteFrameRate;
 use tutti_units::Seconds;
 
 /// **The transport commands are their RP-013 codes**: STOP `01`, PLAY `02`.
@@ -16,8 +17,7 @@ fn stop_and_play_are_their_command_codes() {
 #[test]
 fn locate_is_the_target_time_code_and_then_deferred_play() {
     let rate = MtcRate::Fps30;
-    let (whole, fraction) = rate
-        .frame_rate()
+    let (whole, fraction) = SmpteFrameRate::from(rate)
         .to_frames(Seconds::new(3661.5))
         .split()
         .expect("a time of day");
@@ -38,7 +38,10 @@ fn a_list_refuses_the_49th_byte_and_a_byte_above_127_by_name() {
     for _ in 0..MMC_MAX_DATA {
         list.push(&MmcCommand::Play).unwrap();
     }
-    assert_eq!(list.push(&MmcCommand::Play), Err(MmcBytesRefused::TooLong));
+    assert_eq!(
+        list.push(&MmcCommand::Play),
+        Err(MmcBytesRefused::TooLong { max: MMC_MAX_DATA })
+    );
     assert_eq!(list.as_bytes().len(), MMC_MAX_DATA);
 
     let mut bytes = MmcBytes::EMPTY;
@@ -49,7 +52,7 @@ fn a_list_refuses_the_49th_byte_and_a_byte_above_127_by_name() {
     assert_eq!(bytes.len(), 0);
     assert_eq!(
         bytes.extend(&[0x7F; MMC_MAX_DATA + 1]),
-        Err(MmcBytesRefused::TooLong)
+        Err(MmcBytesRefused::TooLong { max: MMC_MAX_DATA })
     );
     assert_eq!(bytes.extend(&[0x7F; MMC_MAX_DATA]), Ok(()));
 }
@@ -61,7 +64,7 @@ fn a_list_refuses_the_49th_byte_and_a_byte_above_127_by_name() {
 fn from_frames_labels_every_frame_of_the_day_once_and_refuses_the_rest() {
     use tutti_units::TimecodeFrames;
     for rate in [MtcRate::Fps25, MtcRate::Fps30, MtcRate::Fps2997Df] {
-        let day = i64::try_from(rate.frame_rate().frames_per_day()).unwrap();
+        let day = i64::try_from(SmpteFrameRate::from(rate).frames_per_day()).unwrap();
         let none = TimecodeFrames::ZERO;
         for whole in 0..day {
             let position = MmcPosition::from_frames(whole, none, rate).expect("in the day");

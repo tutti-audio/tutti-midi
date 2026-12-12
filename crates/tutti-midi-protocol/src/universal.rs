@@ -20,7 +20,7 @@
 //! - MIDI Machine Control (RP-013): Real Time `06` commands as [`MmcCommands`]
 //!   and `07` responses as [`MmcFields`] ([`UniversalRead::MachineControlResponse`]),
 //!   with every command and information field of the specification typed
-//!   ([`MmcCommand`], [`MmcInfoField`]).
+//!   ([`MmcCommand`](crate::machine_control::MmcCommand), [`MmcInfoField`](crate::machine_control::MmcInfoField)).
 //! - The MIDI Tuning Standard (`08`): [`TuningMessage`], with its
 //!   [frequency data](crate::TuningFrequency). A dump whose checksum does not hold is
 //!   [`UniversalRead::BadChecksum`], not `Unread`.
@@ -48,22 +48,27 @@ pub const UNIVERSAL_NON_REAL_TIME: u8 = 0x7E;
 /// `0x7F` (M1 p.34).
 pub const UNIVERSAL_REAL_TIME: u8 = 0x7F;
 
+/// The longest SysEx7 payload (the bytes between `0xF0` and `0xF7`) a host passes a
+/// `Sysex7Assembler` as its `max_message` less the two delimiters: 64 KiB. It is this crate's
+/// cap on one message, not a limit the spec sets (M2-104 §7.7 states no maximum); an assembler
+/// drops and counts a message past its `max_message`.
+pub const SYSEX7_MAX_PAYLOAD: usize = 64 * 1024;
+
 /// The payload of an Identity Request to every device, between `F0` and `F7`
 /// (M1 p.40): Universal Non-Real Time, device id `7F` (every device should
 /// answer, whatever its own device id), General Information `06`, Identity
 /// Request `01`.
 pub const IDENTITY_REQUEST: [u8; 4] = [UNIVERSAL_NON_REAL_TIME, 0x7F, 0x06, 0x01];
 
-mod machine_control;
 mod read;
 mod write;
 
-use crate::smpte::MtcRate;
+use crate::machine_control::{MmcCommands, MmcFields};
+use crate::smpte::{MtcRate, NoMtcRate};
 use crate::tuning::TuningMessage;
 use alloc::boxed::Box;
 use tutti_music::SmpteTimecode;
 
-pub use machine_control::*;
 pub use write::{UNIVERSAL_MAX_PAYLOAD, UniversalPayload};
 
 use tutti_ump::{Form, Message, MidiGroup, Step, U4, U7, U14, Ump};
@@ -167,63 +172,34 @@ impl QuarterFrameCycle {
 /// A time code at a rate that has an MTC code (24, 25, 29.97 drop-frame or 30
 /// frames): the labels `hours:minutes:seconds:frames` checked against their
 /// ranges, so a value of this type is a position some clock can read. It is
-/// what an MTC Full Message and an MMC [`MmcTimeLabel`] both state.
+/// what an MTC Full Message and an MMC [`MmcTimeLabel`](crate::machine_control::MmcTimeLabel) both state.
 ///
-/// It is a [`SmpteTimecode`] restricted to an [`MtcRate`]: [`timecode`](Self::timecode)
-/// is the position, for counting frames and reading seconds, and the rate is
-/// held here as the two-bit MTC code it travels as. An MMC
-/// [`MmcTimeCode`] is a different thing: the five-byte field of RP-013, a label
-/// and its tail.
+/// It is a [`SmpteTimecode`] restricted to a rate with an [`MtcRate`]:
+/// [`timecode`](Self::timecode) is the position, for counting frames and reading
+/// seconds, and [`rate`](Self::rate) is its rate as the two-bit MTC code it
+/// travels as. An MMC [`MmcTimeCode`](crate::machine_control::MmcTimeCode) is a different thing: the five-byte field of
+/// RP-013, a label and its tail.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
     feature = "serde",
-    serde(try_from = "MtcTimeCodeRaw", into = "MtcTimeCodeRaw")
+    serde(try_from = "SmpteTimecode", into = "SmpteTimecode")
 )]
-pub struct MtcTimeCode {
-    rate: MtcRate,
-    /// Counted at `rate.frame_rate()`.
-    timecode: SmpteTimecode,
-}
+pub struct MtcTimeCode(SmpteTimecode);
 
-/// The persisted shape of an [`MtcTimeCode`]: its rate and labels as written,
-/// the frames checked against the rate by `TryFrom` on the way back in.
-#[cfg(feature = "serde")]
-#[derive(serde::Serialize, serde::Deserialize)]
-struct MtcTimeCodeRaw {
-    rate: MtcRate,
-    hours: u8,
-    minutes: u8,
-    seconds: u8,
-    frames: u8,
-}
+impl TryFrom<SmpteTimecode> for MtcTimeCode {
+    type Error = NoMtcRate;
 
-/// A persisted position with a frame label out of range for its rate.
-#[cfg(feature = "serde")]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, thiserror::Error)]
-#[error("a time code frame label is out of range for its MTC rate")]
-pub struct InvalidMtcTimeCode;
-
-#[cfg(feature = "serde")]
-impl From<MtcTimeCode> for MtcTimeCodeRaw {
-    fn from(t: MtcTimeCode) -> Self {
-        Self {
-            rate: t.rate,
-            hours: t.timecode.hours(),
-            minutes: t.timecode.minutes(),
-            seconds: t.timecode.seconds(),
-            frames: t.timecode.frames(),
-        }
+    /// The position of `timecode`, refused when its rate has no MTC code (MTC carries
+    /// 24, 25, 29.97 drop and 30 fps only).
+    fn try_from(timecode: SmpteTimecode) -> Result<Self, NoMtcRate> {
+        MtcRate::try_from(timecode.frame_rate()).map(|_| Self(timecode))
     }
 }
 
-#[cfg(feature = "serde")]
-impl TryFrom<MtcTimeCodeRaw> for MtcTimeCode {
-    type Error = InvalidMtcTimeCode;
-
-    fn try_from(raw: MtcTimeCodeRaw) -> Result<Self, Self::Error> {
-        Self::new(raw.rate, raw.hours, raw.minutes, raw.seconds, raw.frames)
-            .ok_or(InvalidMtcTimeCode)
+impl From<MtcTimeCode> for SmpteTimecode {
+    fn from(time: MtcTimeCode) -> Self {
+        time.0
     }
 }
 
@@ -231,14 +207,11 @@ impl MtcTimeCode {
     /// `00:00:00:00` at `rate`.
     #[must_use]
     pub const fn origin(rate: MtcRate) -> Self {
-        Self {
-            rate,
-            timecode: SmpteTimecode::zero(rate.frame_rate()),
-        }
+        Self(SmpteTimecode::zero(rate.smpte()))
     }
 
     /// The position `hours:minutes:seconds:frames` at `rate`, or `None` when
-    /// `frames` is not below [`MtcRate::labels_per_second`].
+    /// `frames` is not below the rate's labels per second.
     #[must_use]
     pub const fn new(
         rate: MtcRate,
@@ -247,40 +220,33 @@ impl MtcTimeCode {
         seconds: u8,
         frames: u8,
     ) -> Option<Self> {
-        match SmpteTimecode::new(hours, minutes, seconds, frames, rate.frame_rate()) {
-            Some(timecode) => Some(Self { rate, timecode }),
+        match SmpteTimecode::new(hours, minutes, seconds, frames, rate.smpte()) {
+            Some(timecode) => Some(Self(timecode)),
             None => None,
         }
-    }
-
-    /// The position of `timecode`, or `None` when its rate has no MTC code
-    /// (MTC carries 24, 25, 29.97 drop and 30 fps only).
-    #[must_use]
-    pub fn from_timecode(timecode: SmpteTimecode) -> Option<Self> {
-        let rate = MtcRate::try_from(timecode.frame_rate()).ok()?;
-        Some(Self { rate, timecode })
     }
 
     /// The position of frame number `count` since `00:00:00:00` at `rate`
     /// ([`SmpteTimecode::from_frame_count`]); hours wrap at 24.
     #[must_use]
     pub fn from_frame_count(count: u64, rate: MtcRate) -> Self {
-        Self {
-            rate,
-            timecode: SmpteTimecode::from_frame_count(count, rate.frame_rate()),
-        }
+        Self(SmpteTimecode::from_frame_count(count, rate.smpte()))
     }
 
     /// The frame rate.
+    ///
+    /// # Panics
+    ///
+    /// Never: every constructor refuses a rate without an MTC code.
     #[must_use]
     pub const fn rate(self) -> MtcRate {
-        self.rate
+        MtcRate::of(self.0.frame_rate()).expect("an MtcTimeCode holds a rate with an MTC code")
     }
 
     /// The time code, for counting frames and reading seconds.
     #[must_use]
     pub const fn timecode(self) -> SmpteTimecode {
-        self.timecode
+        self.0
     }
 
     /// The hours byte `0rrhhhhh` of a Full Message and of an MMC time code: the
@@ -288,7 +254,7 @@ impl MtcTimeCode {
     /// Frame nibbles are its halves.
     #[must_use]
     pub const fn hours_byte(self) -> u8 {
-        self.rate.hours_byte(self.timecode.hours())
+        self.rate().hours_byte(self.0.hours())
     }
 
     /// The position the four bytes `hr mn sc fr` state, with `hr` as
@@ -305,11 +271,7 @@ impl MtcTimeCode {
     /// minutes low and high, and the hours byte low and high.
     #[must_use]
     pub const fn nibbles(self) -> [u8; 8] {
-        let (m, s, f) = (
-            self.timecode.minutes(),
-            self.timecode.seconds(),
-            self.timecode.frames(),
-        );
+        let (m, s, f) = (self.0.minutes(), self.0.seconds(), self.0.frames());
         let hr = self.hours_byte();
         [
             f & 0x0F,
@@ -541,7 +503,7 @@ pub enum Universal {
     MtcFullMessage(MtcFullMessage),
     /// MIDI Machine Control commands (Real Time `06`, RP-013 p.2). The
     /// header's recipient is the destination: a device, a group or all.
-    MachineControl(machine_control::MmcCommands),
+    MachineControl(crate::machine_control::MmcCommands),
 }
 
 /// A Universal message and who its header names.
@@ -550,7 +512,8 @@ pub enum Universal {
 /// has no recipient ([`UniversalRead::MachineControlResponse`]):
 ///
 /// ```compile_fail,E0599
-/// use tutti_midi_protocol::{Addressed, MmcFields, Recipient, Universal};
+/// use tutti_midi_protocol::machine_control::MmcFields;
+/// use tutti_midi_protocol::{Addressed, Recipient, Universal};
 ///
 /// let _ = Addressed {
 ///     to: Recipient::AllCall,
@@ -590,7 +553,7 @@ pub enum UniversalRead {
         /// The device that sent it.
         from: SysexDeviceId,
         /// The information fields.
-        fields: machine_control::MmcFields,
+        fields: MmcFields,
     },
     /// A Machine Control Command message that ends in a COMMAND SEGMENT whose
     /// count is more than the bytes left in the message (RP-013 p.40 b): the
@@ -600,7 +563,7 @@ pub enum UniversalRead {
         to: Recipient,
         /// The commands before the segment, whole and not yet acted on, and
         /// none when the segment is first.
-        before: machine_control::MmcCommands,
+        before: MmcCommands,
     },
     /// A tuning dump whose checksum field is not the XOR of the bytes before it
     /// (MTS, Checksum Calculation). The spec says nothing of what a receiver
@@ -669,7 +632,7 @@ pub struct UniversalReader {
     group: MidiGroup,
     device: SysexDeviceId,
     assembler: Sysex7Assembler<Box<[u8]>>,
-    corrupt: u64,
+    corrupt: Losses,
 }
 
 impl UniversalReader {
@@ -684,7 +647,7 @@ impl UniversalReader {
             group,
             device,
             assembler: Sysex7Assembler::boxed(MAX_MESSAGE, 1, 1).expect("one lane"),
-            corrupt: 0,
+            corrupt: Losses::ZERO,
         }
     }
 
@@ -712,7 +675,7 @@ impl UniversalReader {
             UniversalRead::Universal(Addressed { to, message }) => (to, message),
             UniversalRead::BadChecksum(bad) => {
                 if self.is_for_us(bad.to).is_some() {
-                    self.corrupt += 1;
+                    self.corrupt += Losses::lost(1);
                 }
                 return None;
             }
@@ -737,7 +700,7 @@ impl UniversalReader {
     /// device that failed its checksum ([`UniversalRead::BadChecksum`]).
     #[must_use]
     pub fn losses(&self) -> Losses {
-        self.assembler.dropped() + Losses::lost(self.corrupt)
+        self.assembler.dropped() + self.corrupt
     }
 
     /// Forgets an open message.

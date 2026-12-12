@@ -1,142 +1,31 @@
-//! `Ump::note_key_event` reads the same facts `decode` does, and the closing
-//! packets it builds decode back to what they close.
-//!
-//! The expectation comes from `decode`, so the raw bit reads in `note_key_event`
-//! cannot drift from the codec.
-
-use crate::common;
+//! The held-key event of a packet, and the closing packets that read back as the
+//! events they close.
 
 use proptest::prelude::*;
 use tutti_midi_protocol::{
-    NoteKey, NoteKeyEvent, address_from_index, address_index, note_key_event, note_off, sustain_up,
+    NotNoteKeyEvent, NoteKey, NoteKeyEvent, address_from_index, address_index, is_panic_controller,
+    must_arrive, sustain_up,
 };
 use tutti_ump::{
     Address, ControlValue, ControllerNumber, Message, MidiChannel, MidiGroup, NoteNumber,
     NoteVelocity, Protocol, U7, Ump, Voice1, Voice2,
 };
 
-const SUSTAIN: u8 = 64;
-
-fn expected(message: Message) -> Option<NoteKeyEvent> {
-    match message {
-        Message::Midi1(a, v) => {
-            let key = |note: NoteNumber| NoteKey::new(a, note);
-            match v {
-                Voice1::NoteOn { note, velocity } if velocity.get() == 0 => {
-                    Some(NoteKeyEvent::Off(key(note)))
-                }
-                Voice1::NoteOn { note, .. } => Some(NoteKeyEvent::On(key(note))),
-                Voice1::NoteOff { note, .. } => Some(NoteKeyEvent::Off(key(note))),
-                Voice1::ControlChange { controller, value } if controller.get() == SUSTAIN => {
-                    Some(NoteKeyEvent::Sustain {
-                        protocol: Protocol::Midi1,
-                        address: a,
-                        down: value.get() >= 64,
-                    })
-                }
-                _ => None,
-            }
-        }
-        Message::Midi2(a, v) => {
-            let key = |note: NoteNumber| NoteKey::new(a, note);
-            match v {
-                Voice2::NoteOn { note, .. } => Some(NoteKeyEvent::On(key(note))),
-                Voice2::NoteOff { note, .. } => Some(NoteKeyEvent::Off(key(note))),
-                Voice2::ControlChange { controller, value } if controller.get() == SUSTAIN => {
-                    Some(NoteKeyEvent::Sustain {
-                        protocol: Protocol::Midi2,
-                        address: a,
-                        down: value >= ControlValue::new(0x8000_0000),
-                    })
-                }
-                _ => None,
-            }
-        }
-        _ => None,
-    }
-}
-
-fn words() -> impl Strategy<Value = [u32; 4]> {
-    prop_oneof![
-        any::<[u32; 4]>(),
-        (any::<[u32; 4]>(), any::<u8>()).prop_map(|(w, sel)| common::shape(w, sel)),
-        // Channel voice words, so the note and pedal arms are reached often.
-        (
-            prop_oneof![Just(0x2u32), Just(0x4)],
-            0u32..16,
-            prop_oneof![Just(0x8u32), Just(0x9), Just(0xb)],
-            0u32..16,
-            any::<u32>(),
-            prop_oneof![Just(0u32), 0u32..128],
-            any::<u32>()
-        )
-            .prop_map(|(t, g, s, c, low, vel, w1)| {
-                let note = if s == 0xb && low % 2 == 0 {
-                    64
-                } else {
-                    low & 0x7f
-                };
-                // The M2 velocity is in the second word; M1 carries it in the first.
-                let w1 = if t == 0x4 {
-                    (vel << 16) | (w1 & 0xffff)
-                } else {
-                    w1
-                };
-                let vel0 = if t == 0x2 { vel } else { 0 };
-                [
-                    (t << 28) | (g << 24) | (s << 20) | (c << 16) | (note << 8) | vel0,
-                    w1,
-                    0,
-                    0,
-                ]
-            }),
-    ]
-}
-
 proptest! {
-    #[test]
-    fn key_event_agrees_with_decode(w in words()) {
-        let ump = Ump(w);
-        let want = ump.decode().ok().and_then(expected);
-        prop_assert_eq!(note_key_event(&ump), want);
-    }
-
     /// The close of every key is an off of that key, and
     /// the pedal-up is a pedal event, up.
     #[test]
     fn a_close_decodes_to_the_off_of_its_key(index in any::<u16>(), m2 in any::<bool>(), lane_ in any::<u8>()) {
         let key = NoteKey::masked(index);
-        let off = note_off(key);
-        prop_assert_eq!(note_key_event(&off), Some(NoteKeyEvent::Off(key)));
+        let off = key.close();
+        prop_assert_eq!(NoteKeyEvent::try_from(&off), Ok(NoteKeyEvent::Off(key)));
         prop_assert!(off.is_note_off());
         prop_assert!(off.decode().is_ok());
         let protocol = if m2 { Protocol::Midi2 } else { Protocol::Midi1 };
         let address = address_from_index(usize::from(lane_)).unwrap();
         let up = sustain_up(protocol, address);
-        prop_assert_eq!(note_key_event(&up), Some(NoteKeyEvent::Sustain { protocol, address, down: false }));
+        prop_assert_eq!(NoteKeyEvent::try_from(&up), Ok(NoteKeyEvent::Sustain { protocol, address, down: false }));
         prop_assert!(up.decode().is_ok());
-    }
-
-    /// The writers `note_off` and `sustain_up` build the packet `encode` builds
-    /// for the same message: a velocity-0 Note Off of the key, a CC 64 of 0.
-    #[test]
-    fn the_closing_writers_equal_the_encoded_messages(index in any::<u16>(), m2 in any::<bool>(), lane_ in any::<u8>()) {
-        let key = NoteKey::masked(index);
-        let (address, note) = (key.address(), key.note());
-        let want = Message::Midi2(address, Voice2::note_off(note, NoteVelocity::MIN));
-        prop_assert_eq!(note_off(key), Ump::from(want));
-        prop_assert_eq!(note_off(key).decode(), Ok(want));
-
-        let protocol = if m2 { Protocol::Midi2 } else { Protocol::Midi1 };
-        let address = address_from_index(usize::from(lane_)).unwrap();
-        let want = if m2 {
-            Message::Midi2(address, Voice2::control_change(ControllerNumber::SUSTAIN, ControlValue::new(0)))
-        } else {
-            Message::Midi1(address, Voice1::control_change(ControllerNumber::SUSTAIN, U7::new(0).unwrap()))
-        };
-        let up = sustain_up(protocol, address);
-        prop_assert_eq!(up, Ump::from(want));
-        prop_assert_eq!(up.decode(), Ok(want));
     }
 }
 
@@ -171,12 +60,12 @@ fn an_address_index_is_group_times_sixteen_plus_channel() {
 }
 
 /// MIDI 2.0 reads the pedal from the 32-bit value (down from half), and the
-/// controller index as `decode` does: seven bits, the eighth ignored.
+/// controller index as `decode` does.
 #[test]
 fn the_midi2_pedal_reads_index_and_value_as_decode_does() {
-    let pedal = |w0: u32, w1: u32| note_key_event(&Ump([w0, w1, 0, 0]));
+    let pedal = |w0: u32, w1: u32| NoteKeyEvent::try_from(&Ump([w0, w1, 0, 0]));
     let sustain = |down| {
-        Some(NoteKeyEvent::Sustain {
+        Ok(NoteKeyEvent::Sustain {
             protocol: Protocol::Midi2,
             address: Address {
                 group: MidiGroup::new(3).unwrap(),
@@ -189,12 +78,138 @@ fn the_midi2_pedal_reads_index_and_value_as_decode_does() {
     assert_eq!(pedal(0x43b3_4000, 0x7fff_ffff), sustain(false));
     assert_eq!(pedal(0x43b3_4000, 0), sustain(false));
     // Controller 65 is not the pedal.
-    assert_eq!(pedal(0x43b3_4100, 0xffff_ffff), None);
-    // The eighth index bit is ignored, as in `decode`.
-    let w = [0x43b3_c000, 0xffff_ffff, 0, 0];
+    assert_eq!(pedal(0x43b3_4100, 0xffff_ffff), Err(NotNoteKeyEvent));
+}
+
+/// **M2-104 D.3.1 and the MIDI 1.0 pedal**: a MIDI 1.0 Note On at velocity 0 is an
+/// off and a MIDI 2.0 one an on; a MIDI 1.0 pedal is down from 64; a packet that
+/// is no note or pedal is no key event.
+#[test]
+fn a_note_on_at_velocity_zero_is_an_off_in_midi1_only_and_a_pedal_is_down_from_64() {
+    let address = Address {
+        group: MidiGroup::new(1).unwrap(),
+        channel: MidiChannel::new(2).unwrap(),
+    };
+    let key = NoteKey::new(address, NoteNumber::new(60).unwrap());
+    let event = |message: Message| NoteKeyEvent::try_from(&Ump::from(message));
+    let m1 = |voice| event(Message::midi1(address, voice));
+    let note = NoteNumber::new(60).unwrap();
     assert_eq!(
-        Ump(w).decode().ok().and_then(expected),
-        note_key_event(&Ump(w)),
-        "agrees with decode on an index with bit 7 set"
+        m1(Voice1::note_on(note, U7::MIN)),
+        Ok(NoteKeyEvent::Off(key))
     );
+    assert_eq!(
+        m1(Voice1::note_on(note, U7::new(1).unwrap())),
+        Ok(NoteKeyEvent::On(key))
+    );
+    assert_eq!(
+        event(Message::midi2(
+            address,
+            Voice2::note_on(note, NoteVelocity::MIN)
+        )),
+        Ok(NoteKeyEvent::On(key))
+    );
+    let pedal = |value| {
+        m1(Voice1::control_change(
+            ControllerNumber::SUSTAIN,
+            U7::new(value).unwrap(),
+        ))
+    };
+    let sustain = |down| {
+        Ok(NoteKeyEvent::Sustain {
+            protocol: Protocol::Midi1,
+            address,
+            down,
+        })
+    };
+    assert_eq!(pedal(63), sustain(false));
+    assert_eq!(pedal(64), sustain(true));
+    assert_eq!(
+        m1(Voice1::PitchBend(tutti_ump::U14::CENTER)),
+        Err(NotNoteKeyEvent)
+    );
+    assert_eq!(
+        event(Message::System(address.group, tutti_ump::System::Start)),
+        Err(NotNoteKeyEvent)
+    );
+}
+
+fn control_change(protocol: Protocol, address: Address, controller: u8) -> Ump {
+    let controller = ControllerNumber::new(controller).unwrap();
+    Ump::from(match protocol {
+        Protocol::Midi1 => Message::midi1(
+            address,
+            Voice1::control_change(controller, U7::new(5).unwrap()),
+        ),
+        Protocol::Midi2 => Message::midi2(
+            address,
+            Voice2::control_change(controller, ControlValue::new(5 << 25)),
+        ),
+    })
+}
+
+/// **The channel-mode controllers that end every sounding note are panics**
+/// (M2-121 section 5.1.4): All Sound Off (120), All Notes Off (123) and the mode
+/// switches 124 to 127, in either protocol, on any channel and group. Reset All
+/// Controllers (121), Local Control (122) and every other controller are not, nor
+/// is any other message with the same data byte.
+#[test]
+fn panic_controllers_are_120_and_123_to_127_in_either_protocol() {
+    for protocol in [Protocol::Midi1, Protocol::Midi2] {
+        for group in [0, 7, 15] {
+            for channel in [0, 3, 15] {
+                let address = Address {
+                    group: MidiGroup::new(group).unwrap(),
+                    channel: MidiChannel::new(channel).unwrap(),
+                };
+                for cc in 0..=127 {
+                    assert_eq!(
+                        is_panic_controller(&control_change(protocol, address, cc)),
+                        matches!(cc, 120 | 123..=127),
+                        "{protocol:?} CC {cc}"
+                    );
+                }
+            }
+        }
+    }
+    let address = Address {
+        group: MidiGroup::new(0).unwrap(),
+        channel: MidiChannel::new(0).unwrap(),
+    };
+    let key = |n: u8| NoteNumber::new(n).unwrap();
+    let packets = [
+        Message::midi1(address, Voice1::note_on(key(120), U7::new(64).unwrap())),
+        Message::midi1(address, Voice1::note_off(key(123), U7::new(64).unwrap())),
+        Message::midi2(address, Voice2::note_on(key(120), NoteVelocity::MIN)),
+        Message::System(address.group, tutti_ump::System::Start),
+    ];
+    for packet in packets {
+        assert!(!is_panic_controller(&Ump::from(packet)), "{packet:?}");
+    }
+}
+
+/// What must arrive is a note-off or a panic controller, and nothing else: a
+/// note-on and Mod Wheel (CC 1) may be lost.
+#[test]
+fn only_note_offs_and_panics_must_arrive() {
+    let address = Address {
+        group: MidiGroup::new(0).unwrap(),
+        channel: MidiChannel::new(0).unwrap(),
+    };
+    let note = NoteNumber::new(60).unwrap();
+    let velocity = U7::new(64).unwrap();
+    assert!(must_arrive(&Ump::from(Message::midi1(
+        address,
+        Voice1::note_off(note, velocity)
+    ))));
+    assert!(must_arrive(&NoteKey::new(address, note).close()));
+    assert!(!must_arrive(&Ump::from(Message::midi1(
+        address,
+        Voice1::note_on(note, velocity)
+    ))));
+    for protocol in [Protocol::Midi1, Protocol::Midi2] {
+        assert!(must_arrive(&control_change(protocol, address, 123)));
+        assert!(must_arrive(&control_change(protocol, address, 120)));
+        assert!(!must_arrive(&control_change(protocol, address, 1)));
+    }
 }

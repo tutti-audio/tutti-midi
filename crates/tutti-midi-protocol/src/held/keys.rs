@@ -3,10 +3,10 @@
 
 use alloc::boxed::Box;
 
-use crate::{HeldControllers, NoteKey, NoteKeyEvent, note_key_event, note_off};
-use tutti_ump::{MidiGroup, Ump};
+use crate::{HeldControllers, MidiSet, NoteKey, NoteKeyEvent};
+use tutti_ump::{MidiGroup, NoteNumber, Ump};
 
-const WORDS: usize = 1 << 9;
+const LANES: usize = 1 << 8;
 
 /// A set of [`NoteKey`]s: one bit for each of the 32768 packed keys, 4 KiB, kept in
 /// key order. It holds no allocation: a caller that wants it off the stack boxes
@@ -26,7 +26,8 @@ const WORDS: usize = 1 << 9;
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KeyBitset {
-    words: [u64; WORDS],
+    /// The notes of each Group and Channel, in lane order.
+    lanes: [MidiSet<NoteNumber>; LANES],
     len: u32,
 }
 
@@ -41,25 +42,21 @@ impl KeyBitset {
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            words: [0; WORDS],
+            lanes: [MidiSet::EMPTY; LANES],
             len: 0,
         }
     }
 
     /// Adds `key`; whether it was not there.
     pub fn insert(&mut self, key: NoteKey) -> bool {
-        let (word, bit) = Self::place(key);
-        let added = self.words[word] & bit == 0;
-        self.words[word] |= bit;
+        let added = self.lanes[Self::lane(key)].insert(key.note());
         self.len += u32::from(added);
         added
     }
 
     /// Removes `key`; whether it was there.
     pub fn remove(&mut self, key: NoteKey) -> bool {
-        let (word, bit) = Self::place(key);
-        let removed = self.words[word] & bit != 0;
-        self.words[word] &= !bit;
+        let removed = self.lanes[Self::lane(key)].remove(key.note());
         self.len -= u32::from(removed);
         removed
     }
@@ -78,30 +75,24 @@ impl KeyBitset {
 
     /// Empties the set.
     pub fn clear(&mut self) {
-        self.words.fill(0);
+        self.lanes.fill(MidiSet::EMPTY);
         self.len = 0;
     }
 
     /// Adds every key of `other`.
     pub fn union_with(&mut self, other: &Self) {
-        for (a, b) in self.words.iter_mut().zip(&other.words) {
-            *a |= b;
+        for (a, b) in self.lanes.iter_mut().zip(&other.lanes) {
+            a.union_with(*b);
         }
-        self.len = self.words.iter().map(|w| w.count_ones()).sum();
+        self.len = self.lanes.iter().map(|lane| lane.len() as u32).sum();
     }
 
     /// The keys, in key order.
     pub fn iter(&self) -> impl Iterator<Item = NoteKey> + '_ {
-        self.words.iter().enumerate().flat_map(|(w, &word)| {
-            let mut bits = word;
-            core::iter::from_fn(move || {
-                if bits == 0 {
-                    return None;
-                }
-                let b = bits.trailing_zeros() as usize;
-                bits &= bits - 1;
-                Some(NoteKey::masked((w * 64 + b) as u16))
-            })
+        (0..LANES).flat_map(move |lane| {
+            self.lanes[lane]
+                .iter()
+                .map(move |note| NoteKey::masked((lane << 7) as u16 | u16::from(note.get())))
         })
     }
 
@@ -109,25 +100,23 @@ impl KeyBitset {
     /// `None`: a walk that may remove what it has passed.
     #[must_use]
     pub fn next_from(&self, from: u32) -> Option<NoteKey> {
-        let mut w = (from >> 6) as usize;
-        if w >= WORDS {
-            return None;
+        let first = (from >> 7) as usize;
+        let lane = self.lanes.get(first)?;
+        let note = NoteNumber::masked((from & 0x7f) as u8);
+        if let Some(found) = lane.next_from(note) {
+            return Some(NoteKey::masked(
+                (first << 7) as u16 | u16::from(found.get()),
+            ));
         }
-        let mut bits = self.words[w] & (!0u64 << (from & 63));
-        loop {
-            if bits != 0 {
-                return Some(NoteKey::masked(
-                    (w * 64 + bits.trailing_zeros() as usize) as u16,
-                ));
-            }
-            w += 1;
-            bits = *self.words.get(w)?;
-        }
+        (first + 1..LANES).find_map(|lane| {
+            let note = self.lanes[lane].iter().next()?;
+            Some(NoteKey::masked((lane << 7) as u16 | u16::from(note.get())))
+        })
     }
 
-    const fn place(key: NoteKey) -> (usize, u64) {
-        let i = key.index();
-        ((i >> 6) as usize, 1u64 << (i & 63))
+    /// The lane of `key`: its Group and Channel.
+    const fn lane(key: NoteKey) -> usize {
+        (key.index() >> 7) as usize
     }
 }
 
@@ -241,7 +230,7 @@ impl Held {
     #[inline]
     pub fn observe(&mut self, ump: impl Into<Ump>) {
         let ump = ump.into();
-        match note_key_event(&ump) {
+        match NoteKeyEvent::try_from(&ump).ok() {
             Some(NoteKeyEvent::On(key)) => {
                 self.keys.insert(key);
             }
@@ -270,7 +259,7 @@ impl Held {
             if group.is_some_and(|g| key.address().group != g) {
                 continue;
             }
-            if !accept(note_off(key)) {
+            if !accept(key.close()) {
                 return false;
             }
             self.keys.remove(key);
@@ -369,7 +358,7 @@ mod tests {
             group,
             channel: MidiChannel::new(channel).unwrap(),
         };
-        note_off(NoteKey::new(address, NoteNumber::new(note).unwrap()))
+        NoteKey::new(address, NoteNumber::new(note).unwrap()).close()
     }
 
     fn drain(held: &mut Held, group: Option<MidiGroup>) -> Vec<Ump> {

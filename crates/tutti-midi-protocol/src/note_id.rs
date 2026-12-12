@@ -14,7 +14,7 @@ use tutti_ump::{MidiChannel, NoteNumber};
 ///
 /// An allocator that gives two notes of one number their own identity mints
 /// ids above [`MAX_CHANNEL_NOTE`](Self::MAX_CHANNEL_NOTE) with
-/// [`from_raw`](Self::from_raw); those name no pair.
+/// with `NoteId::from(u32)`; those name no pair.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default)]
 pub struct NoteId(u32);
 
@@ -22,7 +22,7 @@ impl NoteId {
     /// The largest id a `(channel, note)` pair names: channel 16, note 127.
     pub const MAX_CHANNEL_NOTE: u32 = 15 * 128 + 127;
 
-    /// The first id [`from_raw`](Self::from_raw) mints: one above
+    /// The first id a minting allocator hands out: one above
     /// [`MAX_CHANNEL_NOTE`](Self::MAX_CHANNEL_NOTE).
     pub const FIRST_MINTED: Self = Self(Self::MAX_CHANNEL_NOTE + 1);
 
@@ -31,14 +31,6 @@ impl NoteId {
     #[must_use]
     pub const fn from_channel_note(channel: MidiChannel, note: NoteNumber) -> Self {
         Self(channel.get() as u32 * 128 + note.get() as u32)
-    }
-
-    /// An id as it was stored or minted. One above
-    /// [`MAX_CHANNEL_NOTE`](Self::MAX_CHANNEL_NOTE) names no pair.
-    #[inline]
-    #[must_use]
-    pub const fn from_raw(raw: u32) -> Self {
-        Self(raw)
     }
 
     /// The pair this id names, or `None` for a minted id (above
@@ -66,12 +58,13 @@ impl NoteId {
             None => Self::FIRST_MINTED,
         }
     }
+}
 
-    /// The stored value.
-    #[inline]
-    #[must_use]
-    pub const fn raw(self) -> u32 {
-        self.0
+impl From<u32> for NoteId {
+    /// An id as it was stored or minted. One above
+    /// [`MAX_CHANNEL_NOTE`](NoteId::MAX_CHANNEL_NOTE) names no pair.
+    fn from(raw: u32) -> Self {
+        Self(raw)
     }
 }
 

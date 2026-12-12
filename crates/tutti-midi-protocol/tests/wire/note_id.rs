@@ -34,9 +34,9 @@ fn the_id_is_the_plugin_wire_value() {
     for channel in 0..16u8 {
         for note in 0..128u8 {
             let (c, n) = pair(channel, note);
-            let raw = NoteId::from_channel_note(c, n).raw();
+            let raw = u32::from(NoteId::from_channel_note(c, n));
             assert_eq!(raw, u32::from(channel) * 128 + u32::from(note));
-            assert_eq!(u32::from(NoteId::from_raw(raw)), raw);
+            assert_eq!(u32::from(NoteId::from(raw)), raw);
             assert!(!std::mem::replace(&mut seen[raw as usize], true));
         }
     }
@@ -48,21 +48,21 @@ fn the_id_is_the_plugin_wire_value() {
 #[test]
 fn a_raw_above_the_max_names_no_pair() {
     assert_eq!(
-        NoteId::from_raw(NoteId::MAX_CHANNEL_NOTE).channel_note(),
+        NoteId::from(NoteId::MAX_CHANNEL_NOTE).channel_note(),
         Some(pair(15, 127))
     );
     for raw in [NoteId::MAX_CHANNEL_NOTE + 1, 0xDEAD_0000, u32::MAX] {
-        assert_eq!(NoteId::from_raw(raw).channel_note(), None, "{raw}");
+        assert_eq!(NoteId::from(raw).channel_note(), None, "{raw}");
     }
-    assert_eq!(NoteId::FIRST_MINTED.raw(), NoteId::MAX_CHANNEL_NOTE + 1);
     assert_eq!(
-        NoteId::FIRST_MINTED.next_minted().raw(),
+        u32::from(NoteId::FIRST_MINTED),
+        NoteId::MAX_CHANNEL_NOTE + 1
+    );
+    assert_eq!(
+        u32::from(NoteId::FIRST_MINTED.next_minted()),
         NoteId::MAX_CHANNEL_NOTE + 2
     );
-    assert_eq!(
-        NoteId::from_raw(u32::MAX).next_minted(),
-        NoteId::FIRST_MINTED
-    );
+    assert_eq!(NoteId::from(u32::MAX).next_minted(), NoteId::FIRST_MINTED);
 }
 
 /// `Ord` makes an id a `BTreeMap` key, in raw order.

@@ -27,7 +27,8 @@ use std::time::Duration;
 use web_time::Instant;
 
 use bitflags::bitflags;
-use tutti_midi_protocol::FunctionBlockSet;
+use tutti_midi_protocol::MidiSet;
+use tutti_ump::stream::FunctionBlockId;
 use tutti_ump::stream::{
     BlockFilter, BlockSelect, DiscoveryFilter, Stream, StreamConfig, StreamText,
     StreamTextAssembler,
@@ -102,8 +103,8 @@ enum Step {
     /// The blocks whose Info has arrived, and whose Name has. `infos`
     /// is when the last Info came, which starts the [`NAME_GRACE`].
     Blocks {
-        info: FunctionBlockSet,
-        name: FunctionBlockSet,
+        info: MidiSet<FunctionBlockId>,
+        name: MidiSet<FunctionBlockId>,
         infos: Option<Instant>,
     },
     Done(DiscoveryEnding),
@@ -297,8 +298,8 @@ impl EndpointDiscovery {
             return self.end(DiscoveryEnding::Negotiated);
         }
         self.step = Step::Blocks {
-            info: FunctionBlockSet::EMPTY,
-            name: FunctionBlockSet::EMPTY,
+            info: MidiSet::EMPTY,
+            name: MidiSet::EMPTY,
             infos: None,
         };
         self.send_step(now)
@@ -306,8 +307,8 @@ impl EndpointDiscovery {
 
     fn blocks(
         &mut self,
-        mut info: FunctionBlockSet,
-        mut name: FunctionBlockSet,
+        mut info: MidiSet<FunctionBlockId>,
+        mut name: MidiSet<FunctionBlockId>,
         mut infos: Option<Instant>,
         stream: Stream,
         now: Instant,

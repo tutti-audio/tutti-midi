@@ -33,9 +33,9 @@
 //! [`read()`](fn@read) parses one whole System Exclusive message as a Universal one
 //! ([`Universal`]: Identity Request and Reply, General MIDI On and Off, Master
 //! Volume, Balance, Fine and Coarse Tuning, and MIDI Machine Control commands,
-//! [`MmcCommand`]). A Machine Control response, which only a device sends,
+//! [`MmcCommand`](machine_control::MmcCommand)). A Machine Control response, which only a device sends,
 //! is read as [`UniversalRead::MachineControlResponse`]: its
-//! [`MmcInfoField`]s and the device they are from. [`UniversalReader`] is an
+//! [`MmcInfoField`](machine_control::MmcInfoField)s and the device they are from. [`UniversalReader`] is an
 //! instrument's edge for it: a Group's UMPs in, the messages addressed to the
 //! instrument ([`SysexDeviceId`], or the all-call) out.
 //!
@@ -141,91 +141,59 @@ extern crate alloc;
 
 mod address_index;
 mod channel_state;
-mod flex;
-mod function_block_set;
 mod group_channel_index;
 mod held;
+mod identity;
+pub mod machine_control;
 mod midi1_translator;
 mod midi2_translator;
 mod midi_set;
 mod mpe;
-mod name;
 mod note_id;
 mod note_key;
 mod per_note_management;
 mod sensitivity;
 mod smpte;
-mod software_revision;
-mod song_position;
 mod spans;
-mod sysex7_max_payload;
 mod sysex8_stream_ids;
+mod time;
 mod tuning;
 mod universal;
-mod voice;
 
 pub use address_index::{address_from_index, address_index};
-pub use channel_state::{
-    ChannelEffect, ChannelMode, ChannelState, MonoChannels, ParameterKind, StateValue,
-};
-pub use flex::flex_metronome;
-pub use function_block_set::{FunctionBlockSet, FunctionBlockSetIter};
+pub use channel_state::{ChannelEffect, ChannelMode, ChannelState, MonoChannels, StateValue};
 pub use group_channel_index::GroupChannelIndex;
 pub use held::{Held, HeldControllers, KeyBitset};
+pub use identity::{
+    SoftwareRevisionDisplay, SoftwareRevisionError, name_truncated, parse_software_revision,
+    random_instance_id,
+};
 pub use midi_set::{MidiSet, MidiSetIter, MidiSlot};
 pub use midi1_translator::Midi1Translator;
-pub use midi2_translator::Midi2Translator;
-pub use mpe::InvalidMpeZones;
+pub use midi2_translator::{Midi2Translator, channel_voice};
 pub use mpe::{
-    ChannelResponse, ControllerSupport, Mcm, MemberCount, Mpe11Zone, Mpe11Zones, MpeChannels,
-    MpeExpression, MpeFeatures, MpeLayout, MpeMode, MpeOverlap, MpeZone, MpeZoneSet, MpeZoneSpan,
-    PitchBendSupport, ProfileZone, ProfileZones,
+    ChannelResponse, ControllerSupport, InvalidMpeLayout, InvalidMpeZones, InvalidProfileZone, Mcm,
+    MemberCount, Mpe11Zone, Mpe11Zones, MpeChannels, MpeExpression, MpeFeatures, MpeLayout,
+    MpeMode, MpeOverlap, MpeZone, MpeZoneSet, MpeZoneSpan, NotMcm, PitchBendSupport, ProfileZone,
+    ProfileZones,
 };
-#[cfg(feature = "serde")]
-pub use mpe::{InvalidMpeLayout, InvalidProfileZone};
-pub use name::{name_truncated, random_instance_id};
 pub use note_id::NoteId;
 pub use note_key::{
-    NoteKey, NoteKeyEvent, is_panic_controller, must_arrive, note_key_event, note_off, sustain_up,
+    NotNoteKeyEvent, NoteKey, NoteKeyEvent, is_panic_controller, must_arrive, sustain_up,
 };
 pub use per_note_management::{PerNoteManager, PerNotePolicy};
 pub use sensitivity::PitchBendSensitivity;
 pub use smpte::{MtcRate, NoMtcRate};
-pub use software_revision::{
-    SoftwareRevisionDisplay, SoftwareRevisionError, parse_software_revision,
-};
-pub use song_position::song_position;
 pub use spans::{Join, spans};
-pub use sysex7_max_payload::SYSEX7_MAX_PAYLOAD;
 pub use sysex8_stream_ids::{Sysex8Packets, Sysex8Stream, Sysex8StreamIds};
+pub use time::{flex_metronome, song_position};
 pub use tuning::{
-    ChannelMask, InvalidKeyChanges, InvalidKeyTable, KeyChange, KeyChanges, KeyTable,
-    MAX_KEY_CHANGES, OctaveOffsets, Timing, TuningFrequency, TuningMessage, TuningName,
+    InvalidKeyChanges, InvalidKeyTable, KeyChange, KeyChanges, KeyTable, MAX_KEY_CHANGES,
+    OctaveOffsets, Timing, TuningFrequency, TuningMessage, TuningName,
 };
-#[cfg(feature = "serde")]
-pub use universal::InvalidMtcTimeCode;
 pub use universal::{
-    Addressed, Addressee, BadChecksum, GeneralMidiMode, GeneratorAction, GeneratorSetUp,
-    GeneratorTally, Heard, IDENTITY_REQUEST, JamMode, JamReference, MMC_MAX_DATA,
-    MMC_MAX_SEGMENTED, MMC_MAX_SEGMENTS, MMC_MAX_TRACK_BITMAP_BYTES, MMC_SEGMENT_BYTES, McpSuccess,
-    McsSuccess, MmcArithmetic, MmcAudioTrack, MmcBytes, MmcBytesRefused, MmcChaseMode,
-    MmcCodeStatus, MmcCommand, MmcCommandReassembler, MmcCommandSuccess, MmcCommands,
-    MmcControlDisable, MmcDevices, MmcDirection, MmcErrorCode, MmcErrorCommand, MmcErrorFlags,
-    MmcErrorKind, MmcErrorReport, MmcEvent, MmcEventDirection, MmcEventFlags, MmcEventResponse,
-    MmcExtension, MmcFastMode, MmcFields, MmcFragment, MmcGlobalMonitor, MmcGroup, MmcInfoField,
-    MmcItem, MmcItems, MmcLifterDefeat, MmcLocate, MmcMantissa, MmcMaskedWrite, MmcMove, MmcName,
-    MmcNames, MmcOtherField, MmcPayload, MmcPlaySpeedReference, MmcPosition, MmcProcedure,
-    MmcProcedureResponse, MmcReassembler, MmcRecordActivity, MmcRecordMode, MmcRecordMonitor,
-    MmcRecordStatus, MmcReservedCommand, MmcResolvedPlayMode, MmcResponseReassembler, MmcSegment,
-    MmcSegmentBytes, MmcSegmentCount, MmcSegmentError, MmcSegmentPlace, MmcSegments,
-    MmcSegmentsRefused, MmcSelection, MmcSequence, MmcShift, MmcShortTimeCode, MmcSign,
-    MmcSignature, MmcSlot, MmcSpeed, MmcStep, MmcStepCount, MmcStopMode, MmcString, MmcSubframes,
-    MmcSupportBitmap, MmcSystemMaster, MmcTimeCode, MmcTimeCodeName, MmcTimeCodeSource,
-    MmcTimeLabel, MmcTimeTail, MmcTrack, MmcTrackBitmap, MmcUpdate, MmcUserBitFlags, MmcUserBits,
-    MotionControlState, MotionControlTally, MotionProcess, MtcAction, MtcFlags, MtcFullMessage,
-    MtcSetUp, MtcTally, MtcTimeCode, NotMmcPosition, QuarterFrame, QuarterFrameCycle,
-    QuarterFramePiece, Recipient, RunReference, SysexDeviceId, UNIVERSAL_MAX_PAYLOAD,
-    UNIVERSAL_NON_REAL_TIME, UNIVERSAL_REAL_TIME, Universal, UniversalPayload, UniversalRead,
-    UniversalReader, VitcInsert, read,
+    Addressed, Addressee, BadChecksum, GeneralMidiMode, Heard, IDENTITY_REQUEST, MtcFullMessage,
+    MtcTimeCode, QuarterFrame, QuarterFrameCycle, QuarterFramePiece, Recipient, SYSEX7_MAX_PAYLOAD,
+    SysexDeviceId, UNIVERSAL_MAX_PAYLOAD, UNIVERSAL_NON_REAL_TIME, UNIVERSAL_REAL_TIME, Universal,
+    UniversalPayload, UniversalRead, UniversalReader, read,
 };
-pub use voice::channel_voice;

@@ -325,7 +325,8 @@ impl Addressed {
 mod tests {
     use super::*;
     use crate::UniversalRead;
-    use crate::{MmcCommands, MtcFullMessage, MtcRate, Recipient, SysexDeviceId, read};
+    use crate::machine_control::MmcCommands;
+    use crate::{MtcFullMessage, MtcRate, Recipient, SysexDeviceId, read};
     use tutti_ump::ManufacturerId;
     use tutti_ump::stream::SoftwareRevision;
     use tutti_ump::sysex::Sysex7Message;
