@@ -3,7 +3,7 @@ name = "tutti-midi-protocol"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Universal System Exclusive messages, MIDI Time Code, MPE zones and channel state over UMP"
+description = "Held keys and controllers, note keys, channel state, Per-Note Management, SysEx8 stream allocation and the MPE zone layout, over UMP"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
@@ -16,20 +16,16 @@ workspace = true
 
 [features]
 default = []
-# serde for the values a project saves: `PitchBendSensitivity`, the MPE values, the
-# time codes and frame rates, the per-note policies, and the tuning
-# values. `Universal` and `MmcCommand` are wire data (a SysEx message is read from
-# and written to bytes, never stored as a value), so they have no serde.
-serde = ["dep:serde", "tutti-ump/serde", "tutti-midi-set/serde"]
+# serde for the values a project saves: `PitchBendSensitivity`, the MPE values and the
+# per-note policies.
+serde = ["dep:serde", "tutti-ump/serde"]
 
 [dependencies]
-tutti-midi-derive = { workspace = true }
 tutti-midi-set = { workspace = true }
 tutti-units = { workspace = true }
 tutti-music = { workspace = true }
 tutti-ump = { workspace = true }
 serde = { version = "1.0.200", optional = true, default-features = false, features = ["derive", "alloc"] }
-winnow = { workspace = true }
 thiserror = { workspace = true }
 unicode-normalization = { workspace = true }
 

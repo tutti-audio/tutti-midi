@@ -26,7 +26,7 @@
 use std::vec::Vec;
 use tutti_units::Unit;
 
-use tutti_midi_protocol::UNIVERSAL_NON_REAL_TIME;
+use tutti_midi_sysex::UNIVERSAL_NON_REAL_TIME;
 use tutti_ump::{ManufacturerId, MidiChannel, MidiGroup, U7, U14, U28, Ump};
 
 use super::{

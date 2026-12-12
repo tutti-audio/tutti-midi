@@ -14,7 +14,7 @@
 //! An [`IdentityInquiry`] is the pure state machine over the reply and time,
 //! shaped as `EndpointDiscovery` is: every step returns an [`InquiryAction`], and time
 //! comes in as an [`Instant`] value. It sends nothing and reads no clock. The
-//! reply itself is read by whoever owns the wire (`tutti_midi_protocol::read`
+//! reply itself is read by whoever owns the wire (`tutti_midi_sysex::read`
 //! gives the [`DeviceIdentity`]).
 //!
 //! M1 gives no timeout, so the two figures are ours: a request that gets no
@@ -31,7 +31,7 @@ use tutti_ump::{MidiGroup, Ump};
 
 use tutti_ump::stream::DeviceIdentity;
 
-use tutti_midi_protocol::IDENTITY_REQUEST;
+use tutti_midi_sysex::IDENTITY_REQUEST;
 use tutti_ump::sysex::{Sysex7Packets, Sysex7Payload};
 
 use crate::deadline::Retry;

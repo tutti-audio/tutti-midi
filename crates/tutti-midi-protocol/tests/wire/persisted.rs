@@ -1,37 +1,14 @@
 //! The values a project saves read back through their checks: what is written
 //! reads back equal, and a document that names no value is refused with its text.
 
-use tutti_midi_protocol::{
-    KeyChange, KeyChanges, KeyTable, MtcRate, MtcTimeCode, OctaveOffsets, PerNotePolicy, Timing,
-    TuningFrequency, TuningName,
-};
-use tutti_midi_set::MidiSet;
-use tutti_music::SmpteFrameRate;
-use tutti_ump::{MidiChannel, NoteNumber, PerNoteManagement, U7, U14};
+use tutti_midi_protocol::PerNotePolicy;
+use tutti_ump::PerNoteManagement;
 
 fn round_trip<T>(value: &T) -> T
 where
     T: serde::Serialize + serde::de::DeserializeOwned,
 {
     serde_json::from_str(&serde_json::to_string(value).unwrap()).unwrap()
-}
-
-/// **An MTC time code reads back through the label ranges of its rate**: a
-/// frame label below the rate's count reads back as written, one at the count is
-/// refused.
-#[test]
-fn an_mtc_time_code_reads_back_only_when_its_labels_are_in_range_for_its_rate() {
-    for rate in MtcRate::ALL {
-        let labels = SmpteFrameRate::from(rate).labels_per_second();
-        let at = MtcTimeCode::new(rate, 1, 2, 3, u8::try_from(labels - 1).unwrap()).unwrap();
-        assert_eq!(round_trip(&at), at);
-        let mut json = serde_json::to_value(at).unwrap();
-        json["frames"] = labels.into();
-        assert!(
-            serde_json::from_value::<MtcTimeCode>(json).is_err(),
-            "{rate:?}"
-        );
-    }
 }
 
 /// The policies read back as written.
@@ -42,64 +19,6 @@ fn a_policy_reads_back_as_written() {
         PerNotePolicy::EveryNote(PerNoteManagement::DetachAndReset),
     ] {
         assert_eq!(round_trip(&policy), policy);
-    }
-}
-
-/// **A key table is exactly 128 words and a change list at most 127 (MTS)**: a
-/// document with another count names no message.
-#[test]
-fn a_key_table_and_a_change_list_read_back_only_at_their_wire_counts() {
-    let table = KeyTable::equal_temperament();
-    assert_eq!(round_trip(&table), table);
-    for len in [0usize, 127, 129] {
-        let words = vec![TuningFrequency::NO_CHANGE; len];
-        let json = serde_json::to_value(&words).unwrap();
-        let refused = serde_json::from_value::<KeyTable>(json).unwrap_err();
-        assert!(refused.to_string().contains("128"), "{len}: {refused}");
-        assert!(
-            refused.to_string().contains(&len.to_string()),
-            "{len}: {refused}"
-        );
-    }
-
-    let words = vec![TuningFrequency::NO_CHANGE; 5];
-    assert_eq!(KeyTable::try_from(words).unwrap_err().count(), 5);
-
-    let change = KeyChange {
-        key: NoteNumber::new(60).unwrap(),
-        frequency: TuningFrequency::from_parts(U7::new(61).unwrap(), U14::new(8192).unwrap()),
-    };
-    let mut changes = KeyChanges::new();
-    assert!(changes.push(change));
-    assert_eq!(round_trip(&changes), changes);
-    let too_many = serde_json::to_value(vec![change; 128]).unwrap();
-    let refused = serde_json::from_value::<KeyChanges>(too_many).unwrap_err();
-    assert!(refused.to_string().contains("127"), "{refused}");
-    assert_eq!(
-        KeyChanges::try_from(vec![change; 128]).unwrap_err().count(),
-        128
-    );
-}
-
-/// A frequency word is 21 bits, and the small tuning values keep their bits.
-#[test]
-fn the_tuning_values_read_back_and_a_frequency_above_21_bits_is_refused() {
-    let word = TuningFrequency::from_parts(U7::new(69).unwrap(), U14::new(1).unwrap());
-    assert_eq!(round_trip(&word), word);
-    assert!(serde_json::from_value::<TuningFrequency>(0x1F_FFFFu32.into()).is_ok());
-    assert!(serde_json::from_value::<TuningFrequency>(0x20_0000u32.into()).is_err());
-
-    assert_eq!(round_trip(&Timing::NonRealTime), Timing::NonRealTime);
-    let mask = MidiSet::<MidiChannel>::from_bits(0x8001);
-    assert_eq!(round_trip(&mask), mask);
-    assert_eq!(serde_json::to_string(&mask).unwrap(), "32769");
-    let name = TuningName::new([U7::new(0x41).unwrap(); 16]);
-    assert_eq!(round_trip(&name), name);
-    for offsets in [
-        OctaveOffsets::ZERO,
-        OctaveOffsets::Fine([U14::new(0x2000).unwrap(); 12]),
-    ] {
-        assert_eq!(round_trip(&offsets), offsets);
     }
 }
 

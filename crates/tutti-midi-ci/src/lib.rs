@@ -40,7 +40,7 @@ use tutti_ump::{CiVersion, MidiChannel, MidiGroup, U7, U14, U28, Ump};
 
 use tutti_ump::stream::ProductInstanceId;
 
-use tutti_midi_protocol::UNIVERSAL_NON_REAL_TIME;
+use tutti_midi_sysex::UNIVERSAL_NON_REAL_TIME;
 use tutti_ump::sysex::{Sysex7Error, Sysex7Packets, Sysex7Payload};
 
 mod action;

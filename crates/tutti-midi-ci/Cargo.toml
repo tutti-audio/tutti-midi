@@ -28,6 +28,7 @@ bitflags = "2.9"
 thiserror = { workspace = true, features = ["std"] }
 tutti-midi-derive = { workspace = true }
 tutti-midi-protocol = { workspace = true }
+tutti-midi-sysex = { workspace = true }
 tutti-midi-set = { workspace = true }
 tutti-units = { workspace = true, default-features = false }
 tutti-ump = { workspace = true, default-features = false }

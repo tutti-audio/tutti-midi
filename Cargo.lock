@@ -914,6 +914,7 @@ dependencies = [
  "tutti-midi-derive",
  "tutti-midi-protocol",
  "tutti-midi-set",
+ "tutti-midi-sysex",
  "tutti-midi-test-support",
  "tutti-test-support",
  "tutti-ump",
@@ -944,6 +945,7 @@ dependencies = [
  "tutti-midi-ci",
  "tutti-midi-protocol",
  "tutti-midi-set",
+ "tutti-midi-sysex",
  "tutti-midi-test-support",
  "tutti-test-support",
  "tutti-ump",
@@ -959,6 +961,7 @@ dependencies = [
  "thiserror",
  "tutti-midi-ci",
  "tutti-midi-protocol",
+ "tutti-midi-sysex",
  "tutti-midi-test-support",
  "tutti-music",
  "tutti-tempo",
@@ -996,7 +999,6 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
- "tutti-midi-derive",
  "tutti-midi-protocol",
  "tutti-midi-set",
  "tutti-midi-test-support",
@@ -1005,7 +1007,6 @@ dependencies = [
  "tutti-ump",
  "tutti-units",
  "unicode-normalization",
- "winnow",
 ]
 
 [[package]]
@@ -1014,6 +1015,25 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "tutti-ump",
+]
+
+[[package]]
+name = "tutti-midi-sysex"
+version = "0.1.0"
+dependencies = [
+ "assert_no_alloc",
+ "proptest",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tutti-midi-derive",
+ "tutti-midi-set",
+ "tutti-midi-sysex",
+ "tutti-music",
+ "tutti-test-support",
+ "tutti-ump",
+ "tutti-units",
+ "winnow",
 ]
 
 [[package]]

@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/tutti-midi-derive",
     "crates/tutti-midi-set",
+    "crates/tutti-midi-sysex",
     "crates/tutti-midi-protocol",
     "crates/tutti-midi-ci",
     "crates/tutti-midi-device",
@@ -44,6 +45,7 @@ tutti-test-support = { git = "https://github.com/tutti-audio/tutti-units", rev =
 tutti-ump = { git = "https://github.com/tutti-audio/tutti-ump", rev = "67d9bdd21f686f83fb56beff6445c8cb2445290e", version = "0.1.0", default-features = false }
 tutti-midi-derive = { path = "crates/tutti-midi-derive", version = "0.1.0" }
 tutti-midi-set = { path = "crates/tutti-midi-set", version = "0.1.0" }
+tutti-midi-sysex = { path = "crates/tutti-midi-sysex", version = "0.1.0" }
 tutti-midi-protocol = { path = "crates/tutti-midi-protocol", version = "0.1.0" }
 tutti-midi-ci = { path = "crates/tutti-midi-ci", version = "0.1.0" }
 tutti-midi-test-support = { path = "testing/tutti-midi-test-support" }

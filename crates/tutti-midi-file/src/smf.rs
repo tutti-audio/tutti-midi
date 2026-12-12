@@ -28,7 +28,7 @@ mod write;
 pub(crate) use read::read;
 pub(crate) use write::{measure, write};
 
-use tutti_midi_protocol::MtcRate;
+use tutti_midi_sysex::MtcRate;
 use tutti_ump::TicksPerQuarterNote;
 use tutti_units::Unit;
 
@@ -69,7 +69,7 @@ impl From<SmfTicksPerQuarter> for TicksPerQuarterNote {
 ///
 /// ```
 /// use tutti_midi_file::{SmfDivision, SmfTicksPerFrame};
-/// use tutti_midi_protocol::MtcRate;
+/// use tutti_midi_sysex::MtcRate;
 ///
 /// // The specification's millisecond file: 25 frames a second, 40 ticks a frame.
 /// let ms = SmfDivision::Smpte { fps: MtcRate::Fps25, ticks_per_frame: SmfTicksPerFrame::new(40).unwrap() };

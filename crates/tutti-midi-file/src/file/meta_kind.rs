@@ -2,7 +2,7 @@
 //! 24-bit tempo, the SMPTE Offset, the type byte of an untyped meta event, and a
 //! meta event the reader could not type.
 
-use tutti_midi_protocol::{MtcRate, MtcTimeCode};
+use tutti_midi_sysex::{MtcRate, MtcTimeCode};
 use tutti_music::SmpteTimecode;
 use tutti_units::Unit;
 

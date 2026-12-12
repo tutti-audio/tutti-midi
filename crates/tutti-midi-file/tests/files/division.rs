@@ -9,7 +9,7 @@ use tutti_midi_file::{
     SmfReadError, SmfTicksPerFrame, SmfTicksPerQuarter, SmpteView, StandardMidiFile, Tick,
     Timebase,
 };
-use tutti_midi_protocol::MtcRate;
+use tutti_midi_sysex::MtcRate;
 use tutti_tempo::TempoMap;
 use tutti_test_support::range_contract::{RangeContract, check_range_contract};
 use tutti_units::Seconds;
