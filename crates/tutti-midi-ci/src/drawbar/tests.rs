@@ -1,11 +1,11 @@
-use tutti_fixtures::{RangeContract, check_range_contract};
+use tutti_test_support::range_contract::{RangeContract, check_range_contract};
 use tutti_ump::{ControlValue, MidiChannel, Rpn, U7, U14};
 
 use super::super::testing::{channel, profile_table};
 use super::super::*;
 
 fn rc(index: u8) -> Rpn {
-    Rpn::new(U7::of(0x40), U7::of(index))
+    Rpn::new(U7::new(0x40).unwrap(), U7::new(index).unwrap())
 }
 
 #[test]
@@ -42,7 +42,7 @@ fn the_nine_drawbars_are_the_registered_controllers_of_table_7() {
     assert_eq!(Drawbar::of_controller(rc(0x2F)), None);
     assert_eq!(Drawbar::of_controller(rc(0x39)), None);
     assert_eq!(
-        Drawbar::of_controller(Rpn::new(U7::of(0x41), U7::of(0x30))),
+        Drawbar::of_controller(Rpn::new(U7::new(0x41).unwrap(), U7::new(0x30).unwrap())),
         None
     );
 }
@@ -100,7 +100,6 @@ fn a_drawbar_setting_is_0_to_8() {
         invalid: &[9, 255],
         new: DrawbarSetting::new,
         get: DrawbarSetting::get,
-        of: Some(|raw| DrawbarSetting::new(raw).unwrap()),
     });
 }
 
@@ -181,7 +180,7 @@ fn the_key_range_is_36_to_96_with_69_sounding_a440() {
 fn the_features_data_is_the_byte_of_table_5() {
     // M2-121 Table 5: D0 soft pedal, D1 vibrato/chorus, D2 percussion, D3 key
     // click, D4 crosstalk.
-    assert_eq!(OrganFeatures::INQUIRY_TARGET.get(), U7::of(0x01));
+    assert_eq!(OrganFeatures::INQUIRY_TARGET.get(), U7::new(0x01).unwrap());
     assert_eq!(OrganFeatures::default().to_data(), [0x00]);
     let each = [
         (
@@ -239,7 +238,7 @@ fn features_data_refuses_the_reserved_bits_and_a_wrong_length() {
 #[test]
 fn the_profile_is_per_channel_and_only_an_enabled_one_counts() {
     // M2-121 §4: the Profile works on a Channel.
-    let ch = MidiChannel::of(0);
+    let ch = MidiChannel::new(0).unwrap();
     for level in [
         OrganLevel::Partial,
         OrganLevel::MeetsMinimum,
@@ -247,7 +246,10 @@ fn the_profile_is_per_channel_and_only_an_enabled_one_counts() {
     ] {
         let on = profile_table(channel(0), level.profile(), true);
         assert_eq!(OrganLevel::enabled_on(&on, ch), Some(level));
-        assert_eq!(OrganLevel::enabled_on(&on, MidiChannel::of(1)), None);
+        assert_eq!(
+            OrganLevel::enabled_on(&on, MidiChannel::new(1).unwrap()),
+            None
+        );
         let off = profile_table(channel(0), level.profile(), false);
         assert_eq!(OrganLevel::enabled_on(&off, ch), None);
     }

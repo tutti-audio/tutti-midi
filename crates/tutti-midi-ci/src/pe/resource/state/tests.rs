@@ -2,8 +2,7 @@
 
 use std::num::NonZeroU32;
 
-use std::sync::Arc;
-use tutti_rt::Mutex;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use tutti_ump::{ManufacturerId, U7};
 
@@ -38,16 +37,31 @@ fn text(t: &str) -> PeText {
 /// model 48, version 1.0.
 fn device() -> DeviceIdentity {
     DeviceIdentity {
-        manufacturer: ManufacturerId::try_from([U7::of(0x7D), U7::of(0), U7::of(0)]).unwrap(),
-        family: [U7::of(0), U7::of(0)],
-        model: [U7::of(48), U7::of(0)],
-        revision: SoftwareRevision::from([U7::of(0), U7::of(0), U7::of(1), U7::of(0)]),
+        manufacturer: ManufacturerId::try_from([
+            U7::new(0x7D).unwrap(),
+            U7::new(0).unwrap(),
+            U7::new(0).unwrap(),
+        ])
+        .unwrap(),
+        family: [U7::new(0).unwrap(), U7::new(0).unwrap()],
+        model: [U7::new(48).unwrap(), U7::new(0).unwrap()],
+        revision: SoftwareRevision::from([
+            U7::new(0).unwrap(),
+            U7::new(0).unwrap(),
+            U7::new(1).unwrap(),
+            U7::new(0).unwrap(),
+        ]),
     }
 }
 
 fn other_version() -> DeviceIdentity {
     DeviceIdentity {
-        revision: SoftwareRevision::from([U7::of(0), U7::of(0), U7::of(2), U7::of(0)]),
+        revision: SoftwareRevision::from([
+            U7::new(0).unwrap(),
+            U7::new(0).unwrap(),
+            U7::new(2).unwrap(),
+            U7::new(0).unwrap(),
+        ]),
         ..device()
     }
 }
@@ -456,7 +470,10 @@ fn a_restore_to_another_device_is_refused_and_sends_nothing() {
 fn the_initiator_tags_a_state_without_a_time_and_keeps_the_devices() {
     let bare = SavedState::new(device(), state_id("buffer"), PeState::octets(vec![1]));
     let tagged = bare.clone().stamped(UnixSeconds::new(5).unwrap());
-    assert_eq!(tagged.state().timestamp(), Some(UnixSeconds::new(5).unwrap()));
+    assert_eq!(
+        tagged.state().timestamp(),
+        Some(UnixSeconds::new(5).unwrap())
+    );
     let given = SavedState::new(device(), state_id("buffer"), stored(1));
     let kept = given.clone().stamped(UnixSeconds::new(5).unwrap());
     assert_eq!(
@@ -531,11 +548,19 @@ fn an_inquiry_for_state_without_a_res_id_is_refused_by_the_type() {
     ));
 }
 
+/// The guard of a lock, recovering one a panic poisoned.
+fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// What a device was asked: each prefix length judged, and whether it was the whole.
+type Asked = Arc<Mutex<Vec<(usize, bool)>>>;
+
 /// A device that logs what it is asked and answers as told.
 #[derive(Debug)]
 struct Device {
     /// Each prefix length judged, and `usize::MAX` for the whole body.
-    asked: Arc<Mutex<Vec<(usize, bool)>>>,
+    asked: Asked,
     /// The prefixes judged, kept for comparison.
     seen: Arc<Mutex<Vec<u8>>>,
     refuse_prefix_from: Option<usize>,
@@ -543,7 +568,7 @@ struct Device {
 }
 
 impl Device {
-    fn new() -> (Self, Arc<Mutex<Vec<(usize, bool)>>>, Arc<Mutex<Vec<u8>>>) {
+    fn new() -> (Self, Asked, Arc<Mutex<Vec<u8>>>) {
         let asked = Arc::new(Mutex::new(Vec::new()));
         let seen = Arc::new(Mutex::new(Vec::new()));
         let device = Self {
@@ -560,15 +585,15 @@ impl StateDevice for Device {
     fn judge(&mut self, _: &StateId, arrival: Arrival<'_>) -> StateVerdict {
         match arrival {
             Arrival::Prefix(prefix) => {
-                self.asked.lock().push((prefix.len(), false));
-                *self.seen.lock() = prefix.to_vec();
+                locked(&self.asked).push((prefix.len(), false));
+                *locked(&self.seen) = prefix.to_vec();
                 match self.refuse_prefix_from {
                     Some(at) if prefix.len() >= at => StateVerdict::Refuse,
                     _ => StateVerdict::Undecided,
                 }
             }
             Arrival::Whole(state) => {
-                self.asked.lock().push((state.to_wire().1.len(), true));
+                locked(&self.asked).push((state.to_wire().1.len(), true));
                 if self.refuse_whole {
                     StateVerdict::Refuse
                 } else {
@@ -717,7 +742,7 @@ fn a_refused_body_is_ended_midway_with_a_terminate_nak() {
     assert!(terminates(&link, false));
     let used = chunks(&link, true, PeMessageKind::SET_INQUIRY) - sent;
     assert!(used < 5, "{used} chunks of the body were sent");
-    assert!(asked.lock().iter().all(|(_, whole)| !whole));
+    assert!(locked(&asked).iter().all(|(_, whole)| !whole));
     assert_eq!(stored_state(&link, "buffer"), before);
     assert!(matches!(
         link.served.last(),
@@ -738,13 +763,13 @@ fn the_device_is_asked_after_each_chunk_with_the_decoded_start_of_the_body() {
     let body = bytes(3000);
     let call = restore(&mut link, PeState::octets(body.clone()));
     assert_eq!(link.set_result(call), Ok(PeStatus::Ok));
-    let asked = asked.lock();
-    let (whole, prefixes): (Vec<&(usize, bool)>, Vec<&(usize, bool)>) =
-        asked.iter().partition(|(_, w)| *w);
+    let asked = locked(&asked);
+    type Judged<'a> = Vec<&'a (usize, bool)>;
+    let (whole, prefixes): (Judged, Judged) = asked.iter().partition(|(_, w)| *w);
     assert_eq!(whole, [&(3000, true)]);
     assert!(prefixes.len() > 10);
     assert!(prefixes.windows(2).all(|w| w[0].0 < w[1].0));
-    let last = seen.lock();
+    let last = locked(&seen);
     assert_eq!(&body[..last.len()], &last[..]);
 }
 

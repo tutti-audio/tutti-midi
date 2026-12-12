@@ -2,9 +2,8 @@
 
 use std::time::Duration;
 
+use crate::{deadline_after, deadline_passed};
 use web_time::Instant;
-
-use tutti_platform::Deadline;
 
 /// The opening inquiry of an Initiator with one peer (Profile Inquiry, Process
 /// Inquiry Capabilities, Property Exchange Capabilities): not answered, waiting
@@ -21,7 +20,7 @@ pub(super) enum Handshake<K, A = ()> {
     /// The inquiry is out; the answer is not in.
     Asking {
         /// When the wait ends.
-        wait: Deadline,
+        wait: Option<Instant>,
         /// What the wait has collected.
         progress: A,
         /// The answer the peer gave before this inquiry, if it did.
@@ -40,7 +39,7 @@ impl<K, A> Handshake<K, A> {
             Self::Unanswered => None,
         };
         *self = Self::Asking {
-            wait: Deadline::after(now, wait),
+            wait: deadline_after(now, wait),
             progress,
             previous,
         };
@@ -56,7 +55,7 @@ impl<K, A> Handshake<K, A> {
     }
 
     /// The wait, while there is one.
-    pub(super) fn wait(&self) -> Option<Deadline> {
+    pub(super) fn wait(&self) -> Option<Option<Instant>> {
         match self {
             Self::Asking { wait, .. } => Some(*wait),
             _ => None,
@@ -64,7 +63,7 @@ impl<K, A> Handshake<K, A> {
     }
 
     /// The wait, to move its deadline.
-    pub(super) fn wait_mut(&mut self) -> Option<&mut Deadline> {
+    pub(super) fn wait_mut(&mut self) -> Option<&mut Option<Instant>> {
         match self {
             Self::Asking { wait, .. } => Some(wait),
             _ => None,
@@ -86,7 +85,7 @@ impl<K, A> Handshake<K, A> {
 
     /// The wait ends without an answer when `now` is at its deadline; whether it did.
     pub(super) fn expire(&mut self, now: Instant) -> bool {
-        if matches!(self, Self::Asking { wait, .. } if wait.passed(now)) {
+        if matches!(self, Self::Asking { wait, .. } if deadline_passed(*wait, now)) {
             *self = Self::Unanswered;
             true
         } else {

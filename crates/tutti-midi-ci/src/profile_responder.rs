@@ -38,8 +38,8 @@
 use std::collections::BTreeMap;
 use std::vec::Vec;
 
-use tutti_ump::{MidiChannel};
 use tutti_midi_protocol::{MpeChannels, MpeOverlap, MpeZoneSet, MpeZoneSpan};
+use tutti_ump::MidiChannel;
 
 use super::{
     CI_VERSION, ChannelsDetail, CiAction, CiDeviceId, CiHeader, CiMessage, InquiryTarget, Muid,

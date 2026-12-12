@@ -75,7 +75,7 @@ pub enum RotaryControl {
 }
 
 /// The bank of every Registered Controller of the Profile.
-const BANK: U7 = U7::of(0x60);
+const BANK: U7 = U7::new(0x60).unwrap();
 
 impl RotaryControl {
     /// Every control, in order of index.
@@ -99,7 +99,7 @@ impl RotaryControl {
     /// The Registered Controller.
     #[must_use]
     pub const fn controller(self) -> Rpn {
-        Rpn::new(BANK, U7::of(0x20 + self as u8))
+        Rpn::new(BANK, U7::masked(0x20 + self as u8))
     }
 
     /// The control a Registered Controller sets, or `None`.

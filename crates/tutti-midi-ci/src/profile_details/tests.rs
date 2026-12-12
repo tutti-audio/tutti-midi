@@ -10,21 +10,21 @@ fn data(bytes: &[u8]) -> SevenBitData<U14> {
 /// M2-121 Table 4 / M2-125 Table 4 / M2-123 Table 4 / M2-120 Table 4, typed out.
 fn id(bank: u8, number: u8, version: u8, level: u8) -> ProfileId {
     ProfileId::Standard(StandardProfile::new(
-        U7::of(bank),
-        U7::of(number),
-        U7::of(version),
-        U7::of(level),
+        U7::new(bank).unwrap(),
+        U7::new(number).unwrap(),
+        U7::new(version).unwrap(),
+        U7::new(level).unwrap(),
     ))
 }
 
 const ORGAN: ProfileId = ProfileId::Standard(StandardProfile::new(
-    U7::of(0x20),
-    U7::of(0x01),
-    U7::of(0x01),
-    U7::of(0x01),
+    U7::new(0x20).unwrap(),
+    U7::new(0x01).unwrap(),
+    U7::new(0x01).unwrap(),
+    U7::new(0x01).unwrap(),
 ));
 
-const FEATURES: InquiryTarget = InquiryTarget::new(U7::of(0x01));
+const FEATURES: InquiryTarget = InquiryTarget::new(U7::new(0x01).unwrap());
 
 #[test]
 fn number_of_channels_is_read_for_any_profile_by_the_registered_target() {
@@ -90,14 +90,17 @@ fn an_articulation_reply_is_130_bytes_and_its_custom_reply_96() {
     };
     assert!(details.features.mute_type && details.features.playing_position);
     assert!(!details.features.mute_amount && !details.features.note_off_velocity);
-    let core = details.counts(tutti_midi_ci::articulation::Classification::Core).unwrap();
-    assert_eq!(core.get(tutti_ump::U4::of(0)).get(), 3);
-    assert_eq!(core.get(tutti_ump::U4::of(1)).get(), 0);
+    let core = details.counts(crate::Classification::Core).unwrap();
+    assert_eq!(core.get(tutti_ump::U4::new(0).unwrap()).get(), 3);
+    assert_eq!(core.get(tutti_ump::U4::new(1).unwrap()).get(), 0);
 
     // §9.2.2: the first custom Classification's Subclass 0 has 2.
     let mut bytes = vec![0u8; 96];
     bytes[0] = 2;
-    let got = data(&bytes).decode(ProfileId::ARTICULATION, InquiryTarget::new(U7::of(0x40)));
+    let got = data(&bytes).decode(
+        ProfileId::ARTICULATION,
+        InquiryTarget::new(U7::new(0x40).unwrap()),
+    );
     assert!(
         matches!(got, Some(ProfileDetails::ArticulationCustom(_))),
         "{got:?}"
@@ -113,7 +116,10 @@ fn the_profile_id_and_target_decide_never_the_length() {
     assert_eq!(organ.decode(id(0x20, 0x03, 0x01, 0x01), FEATURES), None);
     assert_eq!(organ.decode(id(0x31, 0x00, 0x01, 0x01), FEATURES), None);
     assert_eq!(organ.decode(id(0x20, 0x01, 0x02, 0x01), FEATURES), None);
-    assert_eq!(organ.decode(ORGAN, InquiryTarget::new(U7::of(0x40))), None);
+    assert_eq!(
+        organ.decode(ORGAN, InquiryTarget::new(U7::new(0x40).unwrap())),
+        None
+    );
     assert_eq!(organ.decode(ProfileId::ARTICULATION, FEATURES), None);
 
     // Ten bytes that are a valid drum reply are not an organ's or an
@@ -141,7 +147,10 @@ fn a_reply_of_the_wrong_length_is_none_whatever_the_profile() {
         None
     );
     assert_eq!(
-        data(&[0u8; 95]).decode(ProfileId::ARTICULATION, InquiryTarget::new(U7::of(0x40))),
+        data(&[0u8; 95]).decode(
+            ProfileId::ARTICULATION,
+            InquiryTarget::new(U7::new(0x40).unwrap())
+        ),
         None
     );
 }
@@ -151,7 +160,10 @@ fn a_drum_reply_under_an_unknown_target_is_none() {
     let mut drum = [0u8; 10];
     drum[0] = 1;
     assert_eq!(
-        data(&drum).decode(id(0x20, 0x03, 0x01, 0x01), InquiryTarget::new(U7::of(0x40))),
+        data(&drum).decode(
+            id(0x20, 0x03, 0x01, 0x01),
+            InquiryTarget::new(U7::new(0x40).unwrap())
+        ),
         None
     );
 }

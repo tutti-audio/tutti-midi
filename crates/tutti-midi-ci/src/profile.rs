@@ -26,6 +26,7 @@
 use std::vec::Vec;
 use tutti_units::Unit;
 
+use tutti_midi_protocol::UNIVERSAL_NON_REAL_TIME;
 use tutti_ump::{ManufacturerId, MidiChannel, MidiGroup, U7, U14, U28, Ump};
 
 use super::{
@@ -72,27 +73,48 @@ pub struct StandardProfile {
 impl StandardProfile {
     /// The MPE Profile (M2-120 section 3.2, Table 4): bank `0x31`, number
     /// `0x00`, version `0x01`, level `0x01`.
-    pub const MPE: Self = Self::new(U7::of(0x31), U7::of(0x00), U7::of(0x01), U7::of(0x01));
+    pub const MPE: Self = Self::new(
+        U7::new(0x31).unwrap(),
+        U7::new(0x00).unwrap(),
+        U7::new(0x01).unwrap(),
+        U7::new(0x01).unwrap(),
+    );
 
     /// The Note On Orchestral Articulation Profile (M2-123 section 3.2, Table
     /// 4): bank `0x21`, number `0x01`, version `0x01`, level `0x01`.
-    pub const ARTICULATION: Self =
-        Self::new(U7::of(0x21), U7::of(0x01), U7::of(0x01), U7::of(0x01));
+    pub const ARTICULATION: Self = Self::new(
+        U7::new(0x21).unwrap(),
+        U7::new(0x01).unwrap(),
+        U7::new(0x01).unwrap(),
+        U7::new(0x01).unwrap(),
+    );
 
     /// The Rotary Speaker Profile (M2-122 §3.1, Table 4): bank `0x22`, number
     /// `0x00`, version `0x01`, level `0x01`.
-    pub const ROTARY_SPEAKER: Self =
-        Self::new(U7::of(0x22), U7::of(0x00), U7::of(0x01), U7::of(0x01));
+    pub const ROTARY_SPEAKER: Self = Self::new(
+        U7::new(0x22).unwrap(),
+        U7::new(0x00).unwrap(),
+        U7::new(0x01).unwrap(),
+        U7::new(0x01).unwrap(),
+    );
 
     /// The General MIDI 2 Function Block Profile (M2-118 §3.4, Table 4): bank
     /// `0x00`, number `0x00`, version `0x01`, level `0x01`.
-    pub const GM2_FUNCTION_BLOCK: Self =
-        Self::new(U7::of(0x00), U7::of(0x00), U7::of(0x01), U7::of(0x01));
+    pub const GM2_FUNCTION_BLOCK: Self = Self::new(
+        U7::new(0x00).unwrap(),
+        U7::new(0x00).unwrap(),
+        U7::new(0x01).unwrap(),
+        U7::new(0x01).unwrap(),
+    );
 
     /// The General MIDI 2 Single Channel Profile (M2-119 §3.2, Table 4): bank
     /// `0x20`, number `0x02`, version `0x01`, level `0x01`.
-    pub const GM2_SINGLE_CHANNEL: Self =
-        Self::new(U7::of(0x20), U7::of(0x02), U7::of(0x01), U7::of(0x01));
+    pub const GM2_SINGLE_CHANNEL: Self = Self::new(
+        U7::new(0x20).unwrap(),
+        U7::new(0x02).unwrap(),
+        U7::new(0x01).unwrap(),
+        U7::new(0x01).unwrap(),
+    );
 
     /// A Standard Defined Profile. Every combination of the four bytes is one;
     /// what each means is the Profile's specification's (byte 5, the level, is
@@ -146,7 +168,7 @@ impl ManufacturerProfile {
     /// read back.
     #[must_use]
     pub fn new(manufacturer: ManufacturerId, info: [U7; 2]) -> Option<Self> {
-        (manufacturer != ManufacturerId::UNIVERSAL_NON_REAL_TIME)
+        (manufacturer.get() != u16::from(UNIVERSAL_NON_REAL_TIME))
             .then_some(Self { manufacturer, info })
     }
 
@@ -242,7 +264,7 @@ pub struct ProfileChannels(u16);
 
 impl ProfileChannels {
     /// `0x0000`: the width of the Group or Function Block addressed.
-    pub(crate) const BY_ADDRESS: Self = Self::of(0);
+    pub(crate) const BY_ADDRESS: Self = Self::new(0).unwrap();
     /// The most the field holds, 16383.
     pub const MAX: u16 = U14::MAX.get();
 
@@ -253,7 +275,7 @@ impl ProfileChannels {
     }
 
     pub(crate) const fn from_wire(raw: U14) -> Self {
-        Self::of(raw.get())
+        Self::new(raw.get()).unwrap()
     }
 
     /// The two 7-bit wire bytes, least significant first.
@@ -349,7 +371,11 @@ impl ProfileLists {
     pub(crate) fn encode_body(&self, out: &mut impl Extend<u8>) {
         for list in [&self.enabled, &self.disabled] {
             // A `ProfileList` holds its length to 14 bits.
-            out.extend(U14::saturating_from_len(list.as_slice().len()).to_le7());
+            out.extend(
+                U14::from_len(list.as_slice().len())
+                    .unwrap_or(U14::MAX)
+                    .to_le7(),
+            );
             for id in list.as_slice() {
                 out.extend(id.to_bytes());
             }
@@ -364,7 +390,7 @@ pub struct InquiryTarget(U7);
 
 impl InquiryTarget {
     /// `Number of MIDI Channels`, the one Registered Target of M2-102 §2.5.1.
-    pub const NUMBER_OF_CHANNELS: Self = Self(U7::of(0x00));
+    pub const NUMBER_OF_CHANNELS: Self = Self(U7::new(0x00).unwrap());
 
     /// A target: any 7-bit value is one.
     #[must_use]
@@ -597,7 +623,7 @@ pub struct CountedVersion(u8);
 
 impl From<CountedVersion> for CiVersion {
     fn from(version: CountedVersion) -> Self {
-        Self::of(version.get())
+        Self::new(version.get()).unwrap()
     }
 }
 
@@ -630,7 +656,7 @@ impl ProfileFormat {
     #[must_use]
     pub const fn current(target: ProfileTarget) -> Self {
         Self::Counted {
-            ci_version: CountedVersion::new(CI_VERSION.get()).unwrap(),
+            ci_version: const { CountedVersion::new(CI_VERSION.get()).unwrap() },
             target,
         }
     }
@@ -648,7 +674,7 @@ impl ProfileFormat {
     #[must_use]
     pub fn ci_version(self) -> CiVersion {
         match self {
-            Self::Version1 { .. } => CiVersion::of(1),
+            Self::Version1 { .. } => const { CiVersion::new(1).unwrap() },
             Self::Counted { ci_version, .. } => ci_version.into(),
         }
     }

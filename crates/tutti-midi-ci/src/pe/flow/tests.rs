@@ -41,8 +41,14 @@ fn a_timeout_wait_ack_lays_out_table_61() {
     assert_eq!(wait.status.code().get(), 0x10);
     assert_eq!(wait.status.data().get(), 0x1E);
     assert_eq!(raw(&wait.details), [0x2A, 0x01, 0x01, 0, 0]);
-    assert_eq!(TimeoutWait::new(0x1E).unwrap().duration(), Duration::from_secs(3));
-    assert_eq!(TimeoutWait::new(0x3C).unwrap().duration(), Duration::from_secs(6));
+    assert_eq!(
+        TimeoutWait::new(0x1E).unwrap().duration(),
+        Duration::from_secs(3)
+    );
+    assert_eq!(
+        TimeoutWait::new(0x3C).unwrap().duration(),
+        Duration::from_secs(6)
+    );
     assert_eq!(
         TimeoutWait::new(0x7F).unwrap().duration(),
         Duration::from_millis(12_700)
@@ -171,11 +177,17 @@ fn every_signal_reads_back_from_its_message() {
 // another branch, are not read as a signal.
 #[test]
 fn other_acks_and_naks_are_not_signals() {
-    let plain = StatusMessage::new(U7::of(0x34), AckStatus::Ack);
+    let plain = StatusMessage::new(U7::new(0x34).unwrap(), AckStatus::Ack);
     assert_eq!(PeSignal::from_ack(&plain), None);
-    let profile = StatusMessage::new(U7::of(0x20), AckStatus::TimeoutWait(TimeoutWait::new(5).unwrap()));
+    let profile = StatusMessage::new(
+        U7::new(0x20).unwrap(),
+        AckStatus::TimeoutWait(TimeoutWait::new(5).unwrap()),
+    );
     assert_eq!(PeSignal::from_ack(&profile), None);
-    let busy = StatusMessage::new(U7::of(0x34), NakStatus::Busy(TimeoutWait::new(5).unwrap()));
+    let busy = StatusMessage::new(
+        U7::new(0x34).unwrap(),
+        NakStatus::Busy(TimeoutWait::new(5).unwrap()),
+    );
     assert_eq!(PeSignal::from_nak(&busy), None);
 }
 

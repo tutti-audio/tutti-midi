@@ -56,7 +56,13 @@ fn inquire(
     header: PeHeader,
     body: &[u8],
 ) -> Vec<ResponderAction> {
-    let chunks = split_message(PeRequestId::new(id).unwrap(), &header, body, MaxSysexSize::new(512).unwrap()).unwrap();
+    let chunks = split_message(
+        PeRequestId::new(id).unwrap(),
+        &header,
+        body,
+        MaxSysexSize::new(512).unwrap(),
+    )
+    .unwrap();
     let mut out = Vec::new();
     for chunk in chunks {
         out.extend(link.resp.on_message(
@@ -430,7 +436,11 @@ fn the_update_past_the_peers_count_waits_for_a_reply_and_then_goes() {
     ids.sort_unstable();
     ids.dedup();
     assert_eq!(ids.len(), usize::from(most), "127 distinct Request IDs");
-    assert_eq!(link.resp.queued(Muid::new(OURS).unwrap()), 1, "the 128th waits");
+    assert_eq!(
+        link.resp.queued(Muid::new(OURS).unwrap()),
+        1,
+        "the 128th waits"
+    );
     let after = reply_to_update(&mut link, request_id(&sent), PeStatus::Ok);
     assert_eq!(updates_of(&after).len(), 1, "it goes when one completes");
     assert_eq!(link.resp.queued(Muid::new(OURS).unwrap()), 0);
@@ -649,7 +659,8 @@ fn a_set_answers_407_without_flow_control_and_406_with_it_unasked() {
 fn a_busy_resource_is_answered_with_a_timeout_wait_and_then_the_reply() {
     let mut link = Link::new(store(), 256);
     let device = super::exchange::target(StandardResource::DeviceInfo);
-    link.resp.mark_busy(device.clone(), TimeoutWait::new(20).unwrap());
+    link.resp
+        .mark_busy(device.clone(), TimeoutWait::new(20).unwrap());
     let start = link.now;
     let made = link.init.get(&get(StandardResource::DeviceInfo), link.now);
     let call = link.call(made);
@@ -702,7 +713,8 @@ fn a_responder_asks_again_while_the_resource_stays_busy() {
 fn a_set_for_a_busy_resource_is_held_until_it_is_ready() {
     let mut link = Link::new(store(), 256);
     let local_on = super::exchange::target(StandardResource::LocalOn);
-    link.resp.mark_busy(local_on.clone(), TimeoutWait::new(10).unwrap());
+    link.resp
+        .mark_busy(local_on.clone(), TimeoutWait::new(10).unwrap());
     let set = ResourceSet::full(local_on.clone(), PeData::LocalOn(PeLocalOn(true))).unwrap();
     let made = link.init.set(&set, link.now);
     let call = link.call(made);

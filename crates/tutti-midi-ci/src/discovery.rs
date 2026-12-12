@@ -6,8 +6,8 @@
 //! shares the Discovery *body* format, so [`DeviceBody`] serves both.
 
 use bitflags::bitflags;
-use tutti_ump::{CiVersion, U7, U28};
 use tutti_ump::stream::{DeviceIdentity, FunctionBlockId};
+use tutti_ump::{CiVersion, U7, U28};
 use tutti_units::Unit;
 
 use super::CI_VERSION;
@@ -89,7 +89,7 @@ fn version_of(has_version_2_fields: bool) -> CiVersion {
     if has_version_2_fields {
         CI_VERSION
     } else {
-        CiVersion::of(1)
+        CiVersion::new(1).unwrap()
     }
 }
 

@@ -1,11 +1,13 @@
+use crate::{
+    Articulation, Classification, CoreSound, CustomClassification, NoteArticulation, ShortSound,
+};
 use tutti_ump::{MidiChannel, NoteNumber, NoteVelocity, U4, U14, Voice2};
-use tutti_midi_ci::articulation::{Articulation, Classification, CoreSound, CustomClassification, NoteArticulation, ShortSound};
 
 use super::super::testing::{self, channel, header_on};
 use super::super::*;
 
 fn u4(raw: u8) -> U4 {
-    U4::of(raw)
+    U4::new(raw).unwrap()
 }
 
 fn counts(raw: [u8; 16]) -> SubclassCounts {
@@ -29,7 +31,7 @@ fn the_profile_id_is_7e_21_01_01_01() {
 #[test]
 fn the_profile_is_per_channel_and_only_an_enabled_one_counts() {
     // M2-123 §3.1: a Single Channel Profile.
-    let ch = MidiChannel::of(5);
+    let ch = MidiChannel::new(5).unwrap();
     assert_eq!(
         ArticulationLevel::enabled_on(&table(channel(5), true), ch),
         Some(ArticulationLevel::One)
@@ -39,7 +41,7 @@ fn the_profile_is_per_channel_and_only_an_enabled_one_counts() {
         None
     );
     assert_eq!(
-        ArticulationLevel::enabled_on(&table(channel(5), true), MidiChannel::of(6)),
+        ArticulationLevel::enabled_on(&table(channel(5), true), MidiChannel::new(6).unwrap()),
         None
     );
     assert_eq!(
@@ -54,9 +56,9 @@ fn the_profile_is_per_channel_and_only_an_enabled_one_counts() {
 #[test]
 fn an_attribute_is_read_as_an_articulation_only_while_the_profile_is_enabled() {
     // M2-123 §5.1: otherwise the receiver decides which articulation to use.
-    let ch = MidiChannel::of(5);
+    let ch = MidiChannel::new(5).unwrap();
     let on = NoteArticulation::new(Articulation::Short(ShortSound::Pizzicato))
-        .note_on(NoteNumber::of(60), NoteVelocity::new(0x8000));
+        .note_on(NoteNumber::new(60).unwrap(), NoteVelocity::new(0x8000));
     assert_eq!(
         ArticulationLevel::read(&table(channel(5), false), ch, &on),
         None
@@ -67,10 +69,10 @@ fn an_attribute_is_read_as_an_articulation_only_while_the_profile_is_enabled() {
             ShortSound::Pizzicato
         ))))
     );
-    let plain = Voice2::note_on(NoteNumber::of(60), NoteVelocity::new(0x8000));
+    let plain = Voice2::note_on(NoteNumber::new(60).unwrap(), NoteVelocity::new(0x8000));
     assert_eq!(
         ArticulationLevel::read(&table(channel(5), true), ch, &plain),
-        Some(Err(tutti_midi_ci::articulation::ArticulationError::NotAnArticulation(0x00)))
+        Some(Err(crate::ArticulationError::NotAnArticulation(0x00)))
     );
 }
 
@@ -125,7 +127,8 @@ fn the_details_reply_is_130_bytes_a_bitmap_then_16_counts_per_classification() {
 #[test]
 fn each_feature_bit_is_its_own_bit_d0_to_d4() {
     // M2-123 Table 21.
-    let each: [(u8, fn(&mut ArticulationFeatures)); 5] = [
+    type Set = fn(&mut ArticulationFeatures);
+    let each: [(u8, Set); 5] = [
         (0x01, |f| f.mute_type = true),
         (0x02, |f| f.mute_amount = true),
         (0x04, |f| f.playing_position = true),

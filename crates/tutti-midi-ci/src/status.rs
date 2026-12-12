@@ -120,7 +120,7 @@ impl<S: StatusCode> StatusMessage<S> {
         self.message.encode(&mut text);
         // The length is a 14-bit field; the text of a message we hold
         // is at most 103 bytes, and one read from a peer fits it.
-        let len = U14::saturating_from_len(text.len());
+        let len = U14::from_len(text.len()).unwrap_or(U14::MAX);
         out.extend(len.to_le7());
         out.extend(text.into_iter().take(usize::from(len.get())));
     }
@@ -172,9 +172,9 @@ impl AckStatus {
     #[must_use]
     pub const fn code(self) -> U7 {
         match self {
-            Self::Ack => U7::of(0x00),
-            Self::TimeoutWait(_) => U7::of(0x10),
-            Self::FlowControlNextChunks => U7::of(0x11),
+            Self::Ack => U7::masked(0x00),
+            Self::TimeoutWait(_) => U7::masked(0x10),
+            Self::FlowControlNextChunks => U7::masked(0x11),
             Self::Other { code, .. } => code,
         }
     }
@@ -183,8 +183,8 @@ impl AckStatus {
     #[must_use]
     pub const fn data(self) -> U7 {
         match self {
-            Self::TimeoutWait(wait) => U7::of(wait.tenths()),
-            Self::Ack | Self::FlowControlNextChunks => U7::of(0x00),
+            Self::TimeoutWait(wait) => U7::masked(wait.tenths()),
+            Self::Ack | Self::FlowControlNextChunks => U7::masked(0x00),
             Self::Other { data, .. } => data,
         }
     }
@@ -265,18 +265,18 @@ impl NakStatus {
     #[must_use]
     pub const fn code(self) -> U7 {
         match self {
-            Self::Nak => U7::of(0x00),
-            Self::MessageNotSupported => U7::of(0x01),
-            Self::VersionNotSupported => U7::of(0x02),
-            Self::NotInUse => U7::of(0x03),
-            Self::ProfileNotSupported => U7::of(0x04),
-            Self::ResendLastChunk => U7::of(0x12),
-            Self::Terminate(_) => U7::of(0x20),
-            Self::ChunksOutOfSequence => U7::of(0x21),
-            Self::Retry => U7::of(0x40),
-            Self::Malformed => U7::of(0x41),
-            Self::Timeout => U7::of(0x42),
-            Self::Busy(_) => U7::of(0x43),
+            Self::Nak => U7::masked(0x00),
+            Self::MessageNotSupported => U7::masked(0x01),
+            Self::VersionNotSupported => U7::masked(0x02),
+            Self::NotInUse => U7::masked(0x03),
+            Self::ProfileNotSupported => U7::masked(0x04),
+            Self::ResendLastChunk => U7::masked(0x12),
+            Self::Terminate(_) => U7::masked(0x20),
+            Self::ChunksOutOfSequence => U7::masked(0x21),
+            Self::Retry => U7::masked(0x40),
+            Self::Malformed => U7::masked(0x41),
+            Self::Timeout => U7::masked(0x42),
+            Self::Busy(_) => U7::masked(0x43),
             Self::Other { code, .. } => code,
         }
     }
@@ -285,10 +285,10 @@ impl NakStatus {
     #[must_use]
     pub const fn data(self) -> U7 {
         match self {
-            Self::Terminate(PeTerminator::Initiator) => U7::of(0x01),
-            Self::Busy(wait) => U7::of(wait.tenths()),
+            Self::Terminate(PeTerminator::Initiator) => U7::masked(0x01),
+            Self::Busy(wait) => U7::masked(wait.tenths()),
             Self::Other { data, .. } => data,
-            _ => U7::of(0x00),
+            _ => U7::masked(0x00),
         }
     }
 }

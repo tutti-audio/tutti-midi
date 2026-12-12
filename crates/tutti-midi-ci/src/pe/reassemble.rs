@@ -6,15 +6,15 @@
 //! a chunk arrived, [`PeReassembler::expire`] the time now, and what the spec
 //! says to send comes back as a [`PeSignal`].
 
-use web_time::Instant;
+use crate::{deadline_after, deadline_passed, sooner};
 use tutti_units::Unit;
+use web_time::Instant;
 
 use super::chunk::{ChunkNo, ChunkPosition, ChunkTotal, PeChunk, PeRequestId};
 use super::flow::{PE_TIMEOUT, PeMessageKind, PeSignal, PeTerminator};
 use super::header::{PeHeader, PeHeaderError, PeSubscription};
 use crate::Muid;
 use crate::TimeoutWait;
-use tutti_platform::Deadline;
 
 /// The most messages received at once from all peers: 1 to 128, the Request IDs
 /// there are (M2-103 §5.3). A message past it is refused.
@@ -181,7 +181,7 @@ struct Stream {
     declared: ChunkTotal,
     /// The number of the last chunk taken.
     last: ChunkNo,
-    wait: Deadline,
+    wait: Option<Instant>,
     flow: PeFlowControl,
 }
 
@@ -238,11 +238,7 @@ impl PeReassembler {
     /// The instant the earliest message times out, or `None` when none is held.
     #[must_use]
     pub fn next_deadline(&self) -> Option<Instant> {
-        self.streams
-            .iter()
-            .map(|s| s.wait)
-            .fold(Deadline::never(), Deadline::sooner)
-            .instant()
+        self.streams.iter().map(|s| s.wait).fold(None, sooner)
     }
 
     /// Takes a chunk that arrived at `now`.
@@ -282,7 +278,7 @@ impl PeReassembler {
     ) -> Result<PeStep, PeRefused> {
         let id = chunk.request_id();
         self.streams
-            .retain(|s| !(s.is(peer, kind, id) && s.wait.passed(now)));
+            .retain(|s| !(s.is(peer, kind, id) && deadline_passed(s.wait, now)));
         let at = self.streams.iter().position(|s| s.is(peer, kind, id));
         let refuse = |error, send| Err(PeRefused { error, send });
         let number = match chunk.position() {
@@ -375,7 +371,7 @@ impl PeReassembler {
             header_len: 0,
             declared: chunk.total(),
             last: ChunkNo::FIRST,
-            wait: Deadline::after(now, PE_TIMEOUT),
+            wait: deadline_after(now, PE_TIMEOUT),
             flow: if reply_flow == PeFlowControl::On {
                 PeFlowControl::On
             } else {
@@ -448,7 +444,7 @@ impl PeReassembler {
         stream.header_len += chunk.header().len();
         stream.data.extend_from_slice(chunk.data());
         stream.last = number;
-        stream.wait.restart(now, PE_TIMEOUT);
+        stream.wait = deadline_after(now, PE_TIMEOUT);
         let acknowledge =
             stream.flow == PeFlowControl::On && (!last || stream.kind == PeMessageKind::GET_REPLY);
         let send = acknowledge.then_some(PeSignal::SendNext {
@@ -480,7 +476,7 @@ impl PeReassembler {
     pub fn expire(&mut self, now: Instant) -> Vec<PeExpired> {
         let mut expired = Vec::new();
         self.streams.retain(|s| {
-            let due = s.wait.passed(now);
+            let due = deadline_passed(s.wait, now);
             if due {
                 expired.push(PeExpired {
                     peer: s.peer,

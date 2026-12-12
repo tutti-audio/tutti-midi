@@ -88,8 +88,8 @@ use std::time::Duration;
 use std::vec::Vec;
 use web_time::Instant;
 
-use tutti_ump::stream::{DeviceIdentity};
-use tutti_midi_protocol::{MpeZoneSet};
+use tutti_midi_protocol::MpeZoneSet;
+use tutti_ump::stream::DeviceIdentity;
 
 use super::{
     CI_VERSION, CiCategories, CiDeviceId, CiHeader, CiMessage, Decoded, Destination, DeviceBody,

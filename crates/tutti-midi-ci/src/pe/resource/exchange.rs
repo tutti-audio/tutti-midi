@@ -73,10 +73,10 @@ pub(super) fn program(n: u8) -> PeProgramEntry {
         text(&format!("Program {n}")),
         PeBankProgram {
             bank: Bank {
-                msb: U7::of(0),
-                lsb: U7::of(0),
+                msb: U7::new(0).unwrap(),
+                lsb: U7::new(0).unwrap(),
             },
-            program: U7::of(n),
+            program: U7::new(n).unwrap(),
         },
     )
 }
@@ -583,8 +583,12 @@ pub(super) struct Raw {
 impl Raw {
     pub(super) fn new() -> Self {
         let now = Instant::now();
-        let (init, actions) =
-            PeInitiator::new(Muid::new(OURS).unwrap(), Muid::new(PEER).unwrap(), initiator_settings(256), now);
+        let (init, actions) = PeInitiator::new(
+            Muid::new(OURS).unwrap(),
+            Muid::new(PEER).unwrap(),
+            initiator_settings(256),
+            now,
+        );
         let mut resp = ResourceResponder::new(Muid::new(PEER).unwrap(), responder_settings());
         resp.accept(Muid::new(OURS).unwrap(), MaxSysexSize::new(256).unwrap());
         let mut raw = Self {
@@ -867,8 +871,12 @@ impl Script {
     /// An Initiator that has the peer's capabilities and a ResourceList of `list`.
     pub(super) fn new(list: &PeResourceList) -> Self {
         let now = Instant::now();
-        let (init, actions) =
-            ResourceInitiator::new(Muid::new(OURS).unwrap(), Muid::new(PEER).unwrap(), initiator_settings(512), now);
+        let (init, actions) = ResourceInitiator::new(
+            Muid::new(OURS).unwrap(),
+            Muid::new(PEER).unwrap(),
+            initiator_settings(512),
+            now,
+        );
         let mut script = Self {
             init,
             start: now,
@@ -877,7 +885,9 @@ impl Script {
             sent: Vec::new(),
         };
         script.take(actions);
-        let caps = PeCiMessage::CapabilitiesReply(PeCapabilities::new(SimultaneousRequests::new(4).unwrap()));
+        let caps = PeCiMessage::CapabilitiesReply(PeCapabilities::new(
+            SimultaneousRequests::new(4).unwrap(),
+        ));
         script.peer_sends(caps);
         let request = script.last_request_id();
         script.reply(
@@ -972,8 +982,13 @@ impl Script {
         header: PeReply,
         body: Vec<u8>,
     ) {
-        let chunks =
-            split_message(id, &PeHeader::Reply(header), &body, MaxSysexSize::new(512).unwrap()).unwrap();
+        let chunks = split_message(
+            id,
+            &PeHeader::Reply(header),
+            &body,
+            MaxSysexSize::new(512).unwrap(),
+        )
+        .unwrap();
         for chunk in chunks {
             self.peer_sends(PeCiMessage::Chunk { kind, chunk });
         }
@@ -1766,7 +1781,9 @@ fn a_responder_serves_only_the_peers_it_accepted() {
     let stranger = CiMessage::PropertyExchange {
         header: CiHeader::new(Muid::new(0x0400_0004).unwrap()),
         to: Muid::new(PEER).unwrap(),
-        message: PeCiMessage::CapabilitiesInquiry(PeCapabilities::new(SimultaneousRequests::new(1).unwrap())),
+        message: PeCiMessage::CapabilitiesInquiry(PeCapabilities::new(
+            SimultaneousRequests::new(1).unwrap(),
+        )),
     };
     assert!(
         link.resp

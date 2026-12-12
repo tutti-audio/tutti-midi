@@ -38,10 +38,10 @@ use tutti_units::Unit;
 
 use tutti_ump::{CiVersion, MidiChannel, MidiGroup, U7, U14, U28, Ump};
 
-use tutti_ump::stream::{ProductInstanceId};
+use tutti_ump::stream::ProductInstanceId;
 
-use tutti_ump::sysex::{Sysex7Packets, Sysex7Payload, Sysex7Error};
-use tutti_midi_protocol::{UNIVERSAL_NON_REAL_TIME};
+use tutti_midi_protocol::UNIVERSAL_NON_REAL_TIME;
+use tutti_ump::sysex::{Sysex7Error, Sysex7Packets, Sysex7Payload};
 
 mod action;
 mod articulation;
@@ -74,20 +74,25 @@ mod wait;
 
 pub use action::CiAction;
 pub use articulation::{
-    ArticulationDetails, ArticulationDetailsError, ArticulationFeatures, ArticulationLevel,
-    CustomSounds, Sound, SoundSet, SubclassCounts, VariationCount,
+    Articulation, ArticulationDetails, ArticulationDetailsError, ArticulationError,
+    ArticulationFeatures, ArticulationLevel, Classification, ColorSound, CoreSound,
+    CustomClassification, CustomSounds, EffectSound, GestureSound, IntervallicTrill, MuteAmount,
+    MuteError, MuteMessage, MuteState, MuteType, NoteArticulation, NoteEnding, NoteOffArticulation,
+    ORCHESTRAL_MUTE_AMOUNT, ORCHESTRAL_MUTE_TYPE, PlayingPosition, ReleaseTime, ReservedMuteType,
+    RunSound, SameNoteSound, ShortSound, Sound, SoundSet, StringAssignment, Stroke, SubclassCounts,
+    VariationCount,
 };
 pub use curve::{send_level, volume_gain};
 pub use default_cc::{CcFunction, CcPart, CcReset, CcValue, DefaultCcLevel, SuggestedCc};
 pub use device::{CiDevice, CiPeer, DISCOVERY_WINDOW};
 pub use discovery::{
-    CiCategories, DeviceBody, DiscoveryData, MaxSysexSize, ReplyData, ReplyVersion2,
-    SUB_ID2_ACK, SUB_ID2_DISCOVERY, SUB_ID2_DISCOVERY_REPLY, SUB_ID2_ENDPOINT_INQUIRY,
-    SUB_ID2_ENDPOINT_REPLY, SUB_ID2_INVALIDATE_MUID, SUB_ID2_NAK,
+    CiCategories, DeviceBody, DiscoveryData, MaxSysexSize, ReplyData, ReplyVersion2, SUB_ID2_ACK,
+    SUB_ID2_DISCOVERY, SUB_ID2_DISCOVERY_REPLY, SUB_ID2_ENDPOINT_INQUIRY, SUB_ID2_ENDPOINT_REPLY,
+    SUB_ID2_INVALIDATE_MUID, SUB_ID2_NAK,
 };
 pub use drawbar::{
-    Drawbar, DrawbarSetting, ORGAN_HIGHEST_NOTE, ORGAN_LOWEST_NOTE,
-    ORGAN_REFERENCE_NOTE, OrganFeatures, OrganLevel, OrganOption, OrganValue, VibratoChorus,
+    Drawbar, DrawbarSetting, ORGAN_HIGHEST_NOTE, ORGAN_LOWEST_NOTE, ORGAN_REFERENCE_NOTE,
+    OrganFeatures, OrganLevel, OrganOption, OrganValue, VibratoChorus,
 };
 pub use drum_map::{
     BitmapPosition, DrumControl, DrumFeatures, DrumInstrument, DrumNoteMapLevel, DrumSounds,
@@ -107,14 +112,15 @@ pub use pe::{
     ChunkPosition, ChunkTotal, ClusterKind, ColumnSource, CommonState, ConfirmIcon, ConfirmType,
     Confirmation, ControllerIndexError, CtrlControl, CtrlKind, CtrlRange, CtrlValueKind,
     CustomResource, EntryError, EntryList, ExtensionError, GetStateError, InvalidValue,
-    JsonPointer, LinkRole, ListedTwice, MAX_LIST_ENTRIES, MediaType, ModeId, NotAPeMidiMode, OpaqueBody, PE_JSON_MAX_DEPTH, PE_MAX_CHUNK_DATA_LEN, PE_MAX_HEADER_LEN,
-    PE_TIMEOUT, PaginationFault, ParamPath, ParamPathError, PartialError, PartialUpdate,
-    PartialValue, PeAction, PeAllCtrlEntry, PeAnswer, PeBankProgram, PeBasicChannelRx,
-    PeBasicChannelTx, PeBinary, PeBodyError, PeBuffered, PeCacheScope, PeCacheTime, PeCall,
-    PeCapabilities, PeCapabilitiesFailure, PeChCtrlEntry, PeChange, PeChannel, PeChannelEntry,
-    PeChannelMode, PeChunk, PeChunkError, PeCiMessage, PeCluster, PeColumn, PeController, PeCtrl,
-    PeCtrlMapEntry, PeCurrentMode, PeData, PeDataError, PeDataFault, PeDecimal, PeDeviceInfo,
-    PeEncoding, PeEndedBy, PeError, PeExpired, PeExtensions, PeExternalSync, PeExtra, PeExtraError,
+    JsonPointer, LinkRole, ListedTwice, MAX_LIST_ENTRIES, MediaType, ModeId, NotAPeMidiMode,
+    OpaqueBody, PE_JSON_MAX_DEPTH, PE_MAX_CHUNK_DATA_LEN, PE_MAX_HEADER_LEN, PE_TIMEOUT,
+    PaginationFault, ParamPath, ParamPathError, PartialError, PartialUpdate, PartialValue,
+    PeAction, PeAllCtrlEntry, PeAnswer, PeBankProgram, PeBasicChannelRx, PeBasicChannelTx,
+    PeBinary, PeBodyError, PeBuffered, PeCacheScope, PeCacheTime, PeCall, PeCapabilities,
+    PeCapabilitiesFailure, PeChCtrlEntry, PeChange, PeChannel, PeChannelEntry, PeChannelMode,
+    PeChunk, PeChunkError, PeCiMessage, PeCluster, PeColumn, PeController, PeCtrl, PeCtrlMapEntry,
+    PeCurrentMode, PeData, PeDataError, PeDataFault, PeDecimal, PeDeviceInfo, PeEncoding,
+    PeEndedBy, PeError, PeExpired, PeExtensions, PeExternalSync, PeExtra, PeExtraError,
     PeFlowControl, PeGet, PeHeader, PeHeaderError, PeHeaderTooLong, PeHeld, PeInitiator, PeJson,
     PeJsonError, PeJsonSchema, PeLink, PeLocalOn, PeMessage, PeMessageKind, PeMidiMode,
     PeModeEntry, PeNotification, PeObject, PeOpaque, PeOutcome, PePage, PeProgramEntry,
@@ -140,13 +146,13 @@ pub use process::{
 };
 pub use process_initiator::{ProcessAction, ProcessError, ProcessInitiator, ReportRequest};
 pub use profile::{
-    ChannelsDetail, CountedVersion, InquiryTarget, ListTooLong, ManufacturerProfile, NotSetProfileOn, ProfileChannels, ProfileFormat,
-    ProfileId, ProfileList, ProfileLists, ProfileOnRequest, ProfileSpecific, ProfileState,
-    ProfileTarget, SUB_ID2_PROFILE_ADDED, SUB_ID2_PROFILE_DETAILS_INQUIRY,
-    SUB_ID2_PROFILE_DETAILS_REPLY, SUB_ID2_PROFILE_DISABLED, SUB_ID2_PROFILE_ENABLED,
-    SUB_ID2_PROFILE_INQUIRY, SUB_ID2_PROFILE_REMOVED, SUB_ID2_PROFILE_REPLY,
-    SUB_ID2_PROFILE_SPECIFIC_DATA, SUB_ID2_SET_PROFILE_OFF, SUB_ID2_SET_PROFILE_ON,
-    StandardProfile,
+    ChannelsDetail, CountedVersion, InquiryTarget, ListTooLong, ManufacturerProfile,
+    NotSetProfileOn, ProfileChannels, ProfileFormat, ProfileId, ProfileList, ProfileLists,
+    ProfileOnRequest, ProfileSpecific, ProfileState, ProfileTarget, SUB_ID2_PROFILE_ADDED,
+    SUB_ID2_PROFILE_DETAILS_INQUIRY, SUB_ID2_PROFILE_DETAILS_REPLY, SUB_ID2_PROFILE_DISABLED,
+    SUB_ID2_PROFILE_ENABLED, SUB_ID2_PROFILE_INQUIRY, SUB_ID2_PROFILE_REMOVED,
+    SUB_ID2_PROFILE_REPLY, SUB_ID2_PROFILE_SPECIFIC_DATA, SUB_ID2_SET_PROFILE_OFF,
+    SUB_ID2_SET_PROFILE_ON, StandardProfile,
 };
 pub use profile_details::ProfileDetails;
 pub use profile_responder::{OfferError, ProfileOffer, ProfileOfferEntry};
@@ -155,7 +161,8 @@ pub use seven_bit::{LengthField, ProfileDataError, SevenBitData};
 pub use status::{AckStatus, NakStatus, StatusCode, StatusMessage};
 pub use text::MessageText;
 pub use two_state::{SwitchMeaning, TwoState};
-pub use wait::{ PEER_REPLY_TIMEOUT, TimeoutWait};
+pub use wait::{PEER_REPLY_TIMEOUT, TimeoutWait};
+pub(crate) use wait::{deadline_after, deadline_passed, sooner};
 
 /// Sub-ID#1 identifying a MIDI-CI message (M2-101 §5.2.1).
 pub const CI_SUB_ID_1: u8 = 0x0D;
@@ -212,7 +219,7 @@ pub fn is_set_profile_on(payload: &[u8]) -> bool {
 ///
 /// Changing the version a device sends is not a free edit (§5.3): the device
 /// must invalidate its MUID and start a new Discovery Transaction.
-pub const CI_VERSION: CiVersion = CiVersion::of(0x02);
+pub const CI_VERSION: CiVersion = CiVersion::new(0x02).unwrap();
 
 /// The Device ID byte of a message (M2-101 §3.2 and Table 5): which Channel,
 /// Group or Function Block it is to or from.
@@ -276,7 +283,7 @@ impl From<Whole> for CiDeviceId {
 
 /// A raw value that is not a Device ID.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("{:#04x} is not a MIDI-CI Device ID (reserved)", .0)]
+#[error("{0} ({0:#04x}) is not a MIDI-CI Device ID (reserved)")]
 pub struct NotADeviceId(pub u8);
 
 impl TryFrom<u8> for CiDeviceId {
@@ -348,7 +355,7 @@ pub enum Destination {
 impl Destination {
     fn to_bytes(self) -> [u8; 4] {
         match self {
-            Destination::Broadcast => U28::of(Muid::BROADCAST_RAW).to_le7(),
+            Destination::Broadcast => U28::new(Muid::BROADCAST_RAW).unwrap().to_le7(),
             Destination::Muid(muid) => muid.to_bytes(),
         }
     }
@@ -415,7 +422,10 @@ impl CiHeader {
 /// Every byte a CI message encodes is 7-bit (the fields are `U7`, the MUIDs
 /// and sizes are cut to 7-bit bytes and a text is ASCII), so a refusal is a
 /// codec fault, and it is returned rather than sent short.
-fn sysex7_packets(group: MidiGroup, payload: &[u8]) -> Result<std::vec::IntoIter<Ump>, Sysex7Error> {
+fn sysex7_packets(
+    group: MidiGroup,
+    payload: &[u8],
+) -> Result<std::vec::IntoIter<Ump>, Sysex7Error> {
     Ok(
         Sysex7Packets::from_payload(group, Sysex7Payload::try_from(payload)?)
             .collect::<Vec<_>>()

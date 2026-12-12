@@ -4,15 +4,15 @@
 use super::list::{EntryList, ListEntry};
 use std::fmt;
 use std::num::NonZeroU32;
-use tutti_derive::CheckedText;
+use tutti_midi_derive::CheckedText;
 use web_time::Instant;
 
 use tutti_ump::stream::DeviceIdentity;
 
 use super::super::body::BodyLimit;
 use super::super::header::PeEncoding;
-use tutti_units::{Unit};
-use tutti_ump::{BoundedText};
+use tutti_ump::BoundedText;
+use tutti_units::Unit;
 
 use super::super::limits::{Held, MediaType, PeTextError, PropertyName, ResourceId, alphabet};
 use super::super::tree::{PeJson, PeObject};

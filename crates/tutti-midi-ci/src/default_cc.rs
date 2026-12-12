@@ -33,10 +33,10 @@ impl DefaultCcLevel {
             Self::MeetsMinimum => 0x01,
         };
         ProfileId::Standard(StandardProfile::new(
-            U7::of(0x21),
-            U7::of(0x00),
-            U7::of(0x01),
-            U7::of(level),
+            U7::masked(0x21),
+            U7::masked(0x00),
+            U7::masked(0x01),
+            U7::masked(level),
         ))
     }
 
@@ -279,7 +279,7 @@ const fn table() -> [SuggestedCc; 128] {
     let mut rows = [single_row(0); 128];
     let mut n = 0;
     while n < 128 {
-        let controller = ControllerNumber::of(n);
+        let controller = ControllerNumber::new(n).unwrap();
         let mut row = if n < 32 {
             msb_row(n)
         } else if n < 64 {
@@ -312,7 +312,7 @@ const fn row(function: CcFunction, value: CcValue, part: CcPart, reset: CcReset)
 }
 
 const fn to(value: u8) -> CcReset {
-    CcReset::To(U7::of(value))
+    CcReset::To(U7::new(value).unwrap())
 }
 
 /// The rows of numbers 0 to 31, each the MSB of a 14-bit pair whose LSB is

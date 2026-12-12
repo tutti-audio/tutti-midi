@@ -1,4 +1,4 @@
-use tutti_fixtures::{RangeContract, check_range_contract};
+use tutti_test_support::range_contract::{RangeContract, check_range_contract};
 use tutti_ump::{ControllerNumber, MidiChannel, RegisteredPerNoteController, U7, U14};
 use tutti_units::Pan;
 
@@ -120,7 +120,7 @@ fn each_instrument_matches_its_row_of_table_5() {
 fn a_note_number_names_its_instrument_only_from_27_to_88() {
     // M2-125 §4.1: a device may add sounds on 0 to 26 and 89 to 127.
     for n in 0..=127u8 {
-        let found = DrumInstrument::of_note(U7::of(n));
+        let found = DrumInstrument::of_note(U7::new(n).unwrap());
         assert_eq!(found.is_some(), (27..=88).contains(&n), "note {n}");
         if let Some(i) = found {
             assert_eq!(i.note().get(), n);
@@ -155,7 +155,6 @@ fn a_bitmap_position_is_a_bit_of_data_bytes_2_to_10() {
         invalid: &[63, 255],
         new: BitmapPosition::new,
         get: BitmapPosition::get,
-        of: Some(|raw| BitmapPosition::new(raw).unwrap()),
     });
 }
 
@@ -167,7 +166,6 @@ fn a_mutually_exclusive_set_is_numbered_1_to_7() {
         invalid: &[0, 8, 255],
         new: MutuallyExclusiveSet::new,
         get: MutuallyExclusiveSet::get,
-        of: Some(|raw| MutuallyExclusiveSet::new(raw).unwrap()),
     });
 }
 
@@ -188,7 +186,11 @@ fn the_controls_are_table_8_and_the_per_note_controllers_of_section_6_1() {
     for (control, number, cc) in rows {
         assert_eq!(control.number().get(), number, "{control:?}");
         assert_eq!(control.per_note().number(), number, "{control:?}");
-        assert_eq!(control.channel_cc(), cc.map(ControllerNumber::of), "{control:?}");
+        assert_eq!(
+            control.channel_cc(),
+            cc.map(|raw| ControllerNumber::new(raw).unwrap()),
+            "{control:?}"
+        );
     }
     assert_eq!(
         DrumControl::Volume.per_note(),
@@ -217,7 +219,7 @@ fn the_defaults_are_the_figures_of_section_5_and_6() {
 #[test]
 fn the_optional_features_target_is_01() {
     // M2-125 §7.1.1, Table 9.
-    assert_eq!(DrumFeatures::INQUIRY_TARGET.get(), U7::of(0x01));
+    assert_eq!(DrumFeatures::INQUIRY_TARGET.get(), U7::new(0x01).unwrap());
 }
 
 #[test]
@@ -237,7 +239,7 @@ fn the_features_data_is_the_bytes_of_table_11() {
         per_note_controllers: false,
         key_based_controllers: true,
         sounds: [27, 35, 88]
-            .map(|n| DrumInstrument::of_note(U7::of(n)).unwrap())
+            .map(|n| DrumInstrument::of_note(U7::new(n).unwrap()).unwrap())
             .into_iter()
             .collect(),
     };
@@ -254,7 +256,7 @@ fn features_data_reads_back_and_refuses_what_table_11_reserves() {
         per_note_controllers: true,
         key_based_controllers: false,
         sounds: [36, 38, 42]
-            .map(|n| DrumInstrument::of_note(U7::of(n)).unwrap())
+            .map(|n| DrumInstrument::of_note(U7::new(n).unwrap()).unwrap())
             .into_iter()
             .collect(),
     };
@@ -284,11 +286,14 @@ fn features_data_reads_back_and_refuses_what_table_11_reserves() {
 #[test]
 fn the_profile_is_per_channel_and_only_an_enabled_one_counts() {
     // M2-125 §3: the Profile works on a Channel.
-    let ch = MidiChannel::of(9);
+    let ch = MidiChannel::new(9).unwrap();
     for level in [DrumNoteMapLevel::Partial, DrumNoteMapLevel::MeetsMinimum] {
         let on = profile_table(channel(9), level.profile(), true);
         assert_eq!(DrumNoteMapLevel::enabled_on(&on, ch), Some(level));
-        assert_eq!(DrumNoteMapLevel::enabled_on(&on, MidiChannel::of(8)), None);
+        assert_eq!(
+            DrumNoteMapLevel::enabled_on(&on, MidiChannel::new(8).unwrap()),
+            None
+        );
         let off = profile_table(channel(9), level.profile(), false);
         assert_eq!(DrumNoteMapLevel::enabled_on(&off, ch), None);
     }

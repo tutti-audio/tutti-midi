@@ -1,6 +1,6 @@
-use tutti_fixtures::{RangeContract, check_range_contract};
-use tutti_ump::{MidiChannel};
-use tutti_ump::stream::{GroupSpan};
+use tutti_test_support::range_contract::{RangeContract, check_range_contract};
+use tutti_ump::MidiChannel;
+use tutti_ump::stream::GroupSpan;
 
 use super::super::testing::{channel, profile_table};
 use super::super::*;
@@ -33,7 +33,7 @@ fn the_function_block_profile_is_addressed_to_7f() {
 fn channel_10_of_each_group_starts_as_rhythm_and_the_rest_as_melody() {
     // M2-118 §3.3: Channel 10 of every Group is a Rhythm Channel.
     for n in 0..16 {
-        let role = Gm2FunctionBlock::default_role(MidiChannel::of(n));
+        let role = Gm2FunctionBlock::default_role(MidiChannel::new(n).unwrap());
         assert_eq!(
             role,
             if n == 9 {
@@ -56,10 +56,15 @@ fn a_channel_count_is_a_multiple_of_16_up_to_256() {
         invalid: &[0, 1, 15, 17, 24, 255, 257, 272],
         new: Gm2ChannelCount::new,
         get: Gm2ChannelCount::get,
-        of: Some(|raw| Gm2ChannelCount::new(raw).unwrap()),
     });
-    assert_eq!(Gm2ChannelCount::new(48).unwrap().groups(), GroupSpan::of(3));
-    assert_eq!(Gm2ChannelCount::new(256).unwrap().groups(), GroupSpan::of(16));
+    assert_eq!(
+        Gm2ChannelCount::new(48).unwrap().groups(),
+        GroupSpan::new(3).unwrap()
+    );
+    assert_eq!(
+        Gm2ChannelCount::new(256).unwrap().groups(),
+        GroupSpan::new(16).unwrap()
+    );
 }
 
 #[test]
@@ -89,14 +94,26 @@ fn the_function_block_profile_counts_only_when_enabled_on_the_block() {
 #[test]
 fn the_single_channel_profile_counts_only_when_enabled_on_that_channel() {
     let on = profile_table(channel(4), ProfileId::GM2_SINGLE_CHANNEL, true);
-    assert!(Gm2SingleChannel::enabled_on(&on, MidiChannel::of(4)));
-    assert!(!Gm2SingleChannel::enabled_on(&on, MidiChannel::of(5)));
+    assert!(Gm2SingleChannel::enabled_on(
+        &on,
+        MidiChannel::new(4).unwrap()
+    ));
+    assert!(!Gm2SingleChannel::enabled_on(
+        &on,
+        MidiChannel::new(5).unwrap()
+    ));
     let off = profile_table(channel(4), ProfileId::GM2_SINGLE_CHANNEL, false);
-    assert!(!Gm2SingleChannel::enabled_on(&off, MidiChannel::of(4)));
+    assert!(!Gm2SingleChannel::enabled_on(
+        &off,
+        MidiChannel::new(4).unwrap()
+    ));
     let block = profile_table(
         CiDeviceId::FunctionBlock,
         ProfileId::GM2_SINGLE_CHANNEL,
         true,
     );
-    assert!(!Gm2SingleChannel::enabled_on(&block, MidiChannel::of(4)));
+    assert!(!Gm2SingleChannel::enabled_on(
+        &block,
+        MidiChannel::new(4).unwrap()
+    ));
 }

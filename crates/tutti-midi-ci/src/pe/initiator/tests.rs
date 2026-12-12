@@ -58,7 +58,12 @@ fn chunk_from_peer(kind: PeMessageKind, chunk: PeChunk) -> Decoded {
 /// A peer that takes `requests` at once, ready for requests at the returned time.
 fn ready(requests: u8) -> (PeInitiator, Instant) {
     let now = Instant::now();
-    let (mut initiator, _) = PeInitiator::new(Muid::new(OURS).unwrap(), Muid::new(PEER).unwrap(), settings(), now);
+    let (mut initiator, _) = PeInitiator::new(
+        Muid::new(OURS).unwrap(),
+        Muid::new(PEER).unwrap(),
+        settings(),
+        now,
+    );
     initiator.on_message(&caps_reply(requests), now);
     (initiator, now)
 }
@@ -198,9 +203,13 @@ fn received(sent_chunks: Vec<(PeMessageKind, PeChunk)>) -> PeReceived {
     let now = Instant::now();
     let mut done = None;
     for (kind, chunk) in sent_chunks {
-        if let Ok(PeStep::Complete { message, .. }) =
-            inbox.push(Muid::new(OURS).unwrap(), kind, chunk, PeFlowControl::Off, now)
-        {
+        if let Ok(PeStep::Complete { message, .. }) = inbox.push(
+            Muid::new(OURS).unwrap(),
+            kind,
+            chunk,
+            PeFlowControl::Off,
+            now,
+        ) {
             done = Some(*message);
         }
     }
@@ -213,7 +222,12 @@ fn received(sent_chunks: Vec<(PeMessageKind, PeChunk)>) -> PeReceived {
 #[test]
 fn the_capabilities_inquiry_is_the_first_message_and_nothing_is_asked_before_the_reply() {
     let now = Instant::now();
-    let (mut i, actions) = PeInitiator::new(Muid::new(OURS).unwrap(), Muid::new(PEER).unwrap(), settings(), now);
+    let (mut i, actions) = PeInitiator::new(
+        Muid::new(OURS).unwrap(),
+        Muid::new(PEER).unwrap(),
+        settings(),
+        now,
+    );
     let [message] = sent(&actions)[..] else {
         panic!("one message, got {actions:?}");
     };
@@ -246,7 +260,12 @@ fn the_capabilities_inquiry_is_the_first_message_and_nothing_is_asked_before_the
 #[test]
 fn a_version_1_capabilities_reply_is_enough() {
     let now = Instant::now();
-    let (mut i, _) = PeInitiator::new(Muid::new(OURS).unwrap(), Muid::new(PEER).unwrap(), settings(), now);
+    let (mut i, _) = PeInitiator::new(
+        Muid::new(OURS).unwrap(),
+        Muid::new(PEER).unwrap(),
+        settings(),
+        now,
+    );
     let reply = PeCapabilities {
         requests: SimultaneousRequests::ONE,
         version: None,
@@ -260,7 +279,12 @@ fn a_version_1_capabilities_reply_is_enough() {
 #[test]
 fn the_capabilities_inquiry_times_out_at_three_seconds_and_a_nak_refuses_it() {
     let now = Instant::now();
-    let (mut i, _) = PeInitiator::new(Muid::new(OURS).unwrap(), Muid::new(PEER).unwrap(), settings(), now);
+    let (mut i, _) = PeInitiator::new(
+        Muid::new(OURS).unwrap(),
+        Muid::new(PEER).unwrap(),
+        settings(),
+        now,
+    );
     assert_eq!(i.deadline(), Some(now + 3 * SECOND));
     assert!(
         i.on_timeout(now + 3 * SECOND - Duration::from_nanos(1))
@@ -278,8 +302,13 @@ fn the_capabilities_inquiry_times_out_at_three_seconds_and_a_nak_refuses_it() {
     );
     assert_eq!(i.deadline(), None);
 
-    let (mut i, _) = PeInitiator::new(Muid::new(OURS).unwrap(), Muid::new(PEER).unwrap(), settings(), now);
-    let nak = StatusMessage::new(U7::of(0x30), NakStatus::MessageNotSupported);
+    let (mut i, _) = PeInitiator::new(
+        Muid::new(OURS).unwrap(),
+        Muid::new(PEER).unwrap(),
+        settings(),
+        now,
+    );
+    let nak = StatusMessage::new(U7::new(0x30).unwrap(), NakStatus::MessageNotSupported);
     let refusal = Decoded::Message(CiMessage::Nak {
         header: CiHeader::new(Muid::new(PEER).unwrap()),
         to: Muid::new(OURS).unwrap(),

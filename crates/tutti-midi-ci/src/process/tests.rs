@@ -79,11 +79,10 @@ fn the_message_data_control_is_closed_over_table_44() {
 
 #[test]
 fn the_data_control_is_a_range_checked_value() {
-    use tutti_fixtures::{RangeContract, check_range_contract};
+    use tutti_test_support::range_contract::{RangeContract, check_range_contract};
     check_range_contract(&RangeContract {
         new: DataControl::new,
         get: DataControl::get,
-        of: None,
         valid: &[0x00, 0x01, 0x7F],
         invalid: &[0x02, 0x40, 0x7E, 0x80, 0xFF],
     });
@@ -233,7 +232,7 @@ fn the_message_report_inquiry_is_on_the_device_id_of_its_scope() {
 #[test]
 fn a_message_report_inquiry_of_a_channel_carries_its_channelized_bitmaps() {
     let scope = ReportScope::Channel {
-        channel: MidiChannel::of(5),
+        channel: MidiChannel::new(5).unwrap(),
         controllers: ChannelControllers::PROGRAM_CHANGE,
         notes: NoteData::POLY_PRESSURE,
     };

@@ -43,10 +43,10 @@ impl OrganLevel {
             Self::Extended => 0x02,
         };
         ProfileId::Standard(StandardProfile::new(
-            U7::of(0x20),
-            U7::of(0x01),
-            U7::of(0x01),
-            U7::of(level),
+            U7::masked(0x20),
+            U7::masked(0x01),
+            U7::masked(0x01),
+            U7::masked(level),
         ))
     }
 
@@ -74,12 +74,12 @@ impl OrganLevel {
 }
 
 /// The lowest Note Number the organ sounds (M2-121 §5.1.1): 36.
-pub const ORGAN_LOWEST_NOTE: U7 = U7::of(36);
+pub const ORGAN_LOWEST_NOTE: U7 = U7::new(36).unwrap();
 /// The highest Note Number the organ sounds (M2-121 §5.1.1): 96.
-pub const ORGAN_HIGHEST_NOTE: U7 = U7::of(96);
+pub const ORGAN_HIGHEST_NOTE: U7 = U7::new(96).unwrap();
 /// The Note Number that sounds A=440 Hz on the 8' drawbar by default (M2-121
 /// §5.1.1): 69.
-pub const ORGAN_REFERENCE_NOTE: U7 = U7::of(69);
+pub const ORGAN_REFERENCE_NOTE: U7 = U7::new(69).unwrap();
 
 /// One of the nine drawbars of a voice (M2-121 §3.1, §5.1.2, Table 7), named
 /// for its footage.
@@ -107,7 +107,7 @@ pub enum Drawbar {
 
 /// The bank of every Registered Controller of the Profile (M2-121 Table 7,
 /// Table 10).
-const BANK: U7 = U7::of(0x40);
+const BANK: U7 = U7::new(0x40).unwrap();
 /// The index of the first drawbar.
 const FIRST_DRAWBAR: u8 = 0x30;
 
@@ -128,7 +128,7 @@ impl Drawbar {
     /// The Registered Controller that sets the drawbar (Table 7).
     #[must_use]
     pub const fn controller(self) -> Rpn {
-        Rpn::new(BANK, U7::of(FIRST_DRAWBAR + self as u8))
+        Rpn::new(BANK, U7::masked(FIRST_DRAWBAR + self as u8))
     }
 
     /// The drawbar a Registered Controller sets, or `None`.
@@ -163,9 +163,9 @@ const SETTINGS: [(u32, u32); 9] = [
 
 impl DrawbarSetting {
     /// Off or In.
-    pub const OFF: Self = Self::of(0);
+    pub const OFF: Self = Self::new(0).unwrap();
     /// Full or Out.
-    pub const FULL: Self = Self::of(8);
+    pub const FULL: Self = Self::new(8).unwrap();
 
     /// The setting a received value falls in. A receiver supports the full
     /// range (§5.1.2): every value is in one of the nine.
@@ -174,9 +174,9 @@ impl DrawbarSetting {
         // The first row starts at 0, so at least one row starts at or below
         // any value, and at most nine do: the setting is `0..=8`.
         let started = SETTINGS.partition_point(|&(first, _)| first <= value.get());
-        match u8::try_from(started - 1) {
-            Ok(setting) if setting <= 8 => Self::of(setting),
-            _ => unreachable!("the nine rows of Table 6 cover every value"),
+        match u8::try_from(started - 1).ok().and_then(Self::new) {
+            Some(setting) => setting,
+            None => unreachable!("the nine rows of Table 6 cover every value"),
         }
     }
 
@@ -307,7 +307,7 @@ impl OrganOption {
             Self::KeyClick => 0x40,
             Self::Crosstalk => 0x41,
         };
-        Rpn::new(BANK, U7::of(index))
+        Rpn::new(BANK, U7::masked(index))
     }
 
     /// The option a Registered Controller sets, or `None`.
@@ -369,7 +369,7 @@ pub struct OrganFeatures {
 
 impl OrganFeatures {
     /// The Inquiry Target of the Optional Features Details message (§4.2.1).
-    pub const INQUIRY_TARGET: InquiryTarget = InquiryTarget::new(U7::of(0x01));
+    pub const INQUIRY_TARGET: InquiryTarget = InquiryTarget::new(U7::new(0x01).unwrap());
 
     /// The Inquiry Target Data. The reserved bits `D5` to `D7` are zero.
     #[must_use]

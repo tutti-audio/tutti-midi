@@ -105,13 +105,13 @@ mod value;
 mod write;
 
 pub use body::{BodyLimit, PeBodyError, decode_body, encode_body};
-pub use capabilities::{ PeCapabilities, PeCiMessage, PeVersion,
-    SUB_ID2_PE_CAPABILITIES_INQUIRY, SUB_ID2_PE_CAPABILITIES_REPLY, SUB_ID2_PE_NOTIFY,
-    SimultaneousRequests,
+pub use capabilities::{
+    PeCapabilities, PeCiMessage, PeVersion, SUB_ID2_PE_CAPABILITIES_INQUIRY,
+    SUB_ID2_PE_CAPABILITIES_REPLY, SUB_ID2_PE_NOTIFY, SimultaneousRequests,
 };
 pub use chunk::{
-    ChunkNo, ChunkPosition, ChunkTotal, PE_MAX_CHUNK_DATA_LEN, PeChunk,
-    PeChunkError, PeRequestId, split_message,
+    ChunkNo, ChunkPosition, ChunkTotal, PE_MAX_CHUNK_DATA_LEN, PeChunk, PeChunkError, PeRequestId,
+    split_message,
 };
 pub use flow::{PE_TIMEOUT, PeAnswer, PeMessageKind, PeSignal, PeTerminator, PeTransaction};
 pub use header::{
@@ -129,9 +129,8 @@ pub use limits::{
 };
 pub use partial::{JsonPointer, PartialError, PartialUpdate, PartialValue};
 pub use reassemble::{
-    BufferLimit, PeBuffered, PeExpired, PeFlowControl, PeHeld,
-    PeReassembler, PeReassemblyError, PeReassemblyLimits, PeReceived, PeRefused, PeStep,
-    StreamLimit,
+    BufferLimit, PeBuffered, PeExpired, PeFlowControl, PeHeld, PeReassembler, PeReassemblyError,
+    PeReassemblyLimits, PeReceived, PeRefused, PeStep, StreamLimit,
 };
 #[cfg(feature = "serde")]
 pub use resource::SavedStateError;
@@ -139,8 +138,7 @@ pub use resource::{
     ActionError, Arrival, CallError, CallId, CanSet, CcIndex, ClusterKind, ColumnSource,
     CommonState, ConfirmIcon, ConfirmType, Confirmation, ControllerIndexError, CtrlControl,
     CtrlKind, CtrlRange, CtrlValueKind, CustomResource, EntryError, EntryList, ExtensionError,
-    GetStateError, InvalidValue, LinkRole, ListedTwice, MAX_LIST_ENTRIES, ModeId,
-    NotAPeMidiMode,
+    GetStateError, InvalidValue, LinkRole, ListedTwice, MAX_LIST_ENTRIES, ModeId, NotAPeMidiMode,
     OpaqueBody, PaginationFault, ParamPath, ParamPathError, PeAllCtrlEntry, PeBankProgram,
     PeBasicChannelRx, PeBasicChannelTx, PeBinary, PeCacheScope, PeChCtrlEntry, PeChannel,
     PeChannelEntry, PeChannelMode, PeCluster, PeColumn, PeController, PeCtrl, PeCtrlMapEntry,

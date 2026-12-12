@@ -64,6 +64,7 @@
 //! A chunk that could not be read never reaches the machine, and its request times
 //! out.
 
+use crate::{deadline_after, deadline_passed, sooner};
 use web_time::Instant;
 
 use super::body::{BodyLimit, PeBodyError, decode_body, encode_body};
@@ -85,7 +86,6 @@ use crate::link::Link;
 use crate::{
     CiHeader, CiMessage, Decoded, MaxSysexSize, Muid, NakStatus, StatusMessage, TimeoutWait,
 };
-use tutti_platform::Deadline;
 
 /// The most times a chunk is sent again, whether for a NAK or for the lack of an
 /// ACK, before the transaction ends (M2-103 §15.5: it fails after three).
@@ -443,7 +443,7 @@ impl Work {
 struct InFlight {
     id: PeRequestId,
     work: Work,
-    wait: Deadline,
+    wait: Option<Instant>,
 }
 
 /// The Initiator of Property Exchange with one peer.
@@ -571,7 +571,7 @@ impl PeInitiator {
         self.pending.push(InFlight {
             id,
             work,
-            wait: Deadline::after(now, PE_TIMEOUT),
+            wait: deadline_after(now, PE_TIMEOUT),
         });
         Ok((id, actions))
     }
@@ -637,8 +637,7 @@ impl PeInitiator {
             .wait()
             .into_iter()
             .chain(self.pending.iter().map(|pending| pending.wait))
-            .fold(Deadline::never(), Deadline::sooner)
-            .instant();
+            .fold(None, sooner);
         waits
             .into_iter()
             .chain(self.reassembler.next_deadline())
@@ -663,7 +662,11 @@ impl PeInitiator {
                 self.conclude(at, PeOutcome::TimedOut, &mut actions);
             }
         }
-        while let Some(at) = self.pending.iter().position(|p| p.wait.passed(now)) {
+        while let Some(at) = self
+            .pending
+            .iter()
+            .position(|p| deadline_passed(p.wait, now))
+        {
             self.on_pending_timeout(at, now, &mut actions);
         }
         actions
@@ -684,7 +687,7 @@ impl PeInitiator {
             if *resends < MAX_RESENDS {
                 *resends += 1;
                 let chunk = chunks[*sent - 1].clone();
-                self.pending[at].wait.restart(now, PE_TIMEOUT);
+                self.pending[at].wait = deadline_after(now, PE_TIMEOUT);
                 let action = self.send_chunk(PeMessageKind::SET_INQUIRY, chunk);
                 actions.push(action);
             } else {
@@ -829,7 +832,7 @@ impl PeInitiator {
                 }
                 actions.extend(send.map(|s| self.signal_action(kind.transaction, s)));
                 if let Some(at) = self.find(id, kind) {
-                    self.pending[at].wait.restart(now, PE_TIMEOUT);
+                    self.pending[at].wait = deadline_after(now, PE_TIMEOUT);
                 }
             }
             Ok(PeStep::Complete { message, send }) => {
@@ -1109,7 +1112,7 @@ impl PeInitiator {
         let chunk = chunks[*sent].clone();
         *sent += 1;
         *resends = 0;
-        self.pending[at].wait.restart(now, PE_TIMEOUT);
+        self.pending[at].wait = deadline_after(now, PE_TIMEOUT);
         let action = self.send_chunk(PeMessageKind::SET_INQUIRY, chunk);
         actions.push(action);
     }
@@ -1137,7 +1140,7 @@ impl PeInitiator {
         }
         *resends += 1;
         let chunk = chunks[*sent - 1].clone();
-        self.pending[at].wait.restart(now, PE_TIMEOUT);
+        self.pending[at].wait = deadline_after(now, PE_TIMEOUT);
         let action = self.send_chunk(PeMessageKind::SET_INQUIRY, chunk);
         actions.push(action);
     }

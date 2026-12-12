@@ -16,9 +16,9 @@
 //! on or off by them reports the change with Profile Enabled or Disabled
 //! (M2-118 §3.2.1), which is the device's side.
 
-use tutti_ump::{MidiChannel};
+use tutti_ump::MidiChannel;
 
-use tutti_ump::stream::{GroupSpan};
+use tutti_ump::stream::GroupSpan;
 use tutti_units::Unit;
 
 use super::{CiDeviceId, ProfileId, ProfileState, ProfileTable};
@@ -47,7 +47,10 @@ impl Gm2ChannelCount {
     #[must_use]
     pub const fn groups(self) -> GroupSpan {
         // The count is 16 to 256 in steps of 16, so the Groups are 1 to 16.
-        GroupSpan::of((self.get() / 16) as u8)
+        match GroupSpan::new((self.get() / 16) as u8) {
+            Some(groups) => groups,
+            None => unreachable!(),
+        }
     }
 }
 
@@ -62,7 +65,7 @@ impl Gm2FunctionBlock {
 
     /// The Channel that starts as a Rhythm Channel in each Group: Channel 10
     /// (M2-118 §3.3).
-    pub const RHYTHM_CHANNEL: MidiChannel = MidiChannel::of(9);
+    pub const RHYTHM_CHANNEL: MidiChannel = MidiChannel::new(9).unwrap();
 
     /// The role `channel` has in each Group when the Profile turns on: Channel
     /// 10 is a Rhythm Channel and the others Melody Channels (M2-118 §3.3).

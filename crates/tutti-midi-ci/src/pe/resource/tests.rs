@@ -2,8 +2,8 @@
 //! M2-112, M2-117). Each test names the property of the spec it holds, and the
 //! Property Data of a figure is the figure's.
 
-use tutti_units::OutOfRange;
 use std::num::NonZeroU32;
+use tutti_units::OutOfRange;
 use web_time::Instant;
 
 use tutti_ump::{ControlValue, ManufacturerBytesError, ManufacturerId, MidiChannel, U7};
@@ -395,11 +395,11 @@ fn a_basic_channel_is_written_1_to_16() {
     let PeData::BasicChannelRx(rx) = round_trips(StandardResource::BasicChannelRx, "1") else {
         panic!("not BasicChannelRx");
     };
-    assert_eq!(rx.0, MidiChannel::of(0));
+    assert_eq!(rx.0, MidiChannel::new(0).unwrap());
     let PeData::BasicChannelTx(tx) = round_trips(StandardResource::BasicChannelTx, "16") else {
         panic!("not BasicChannelTx");
     };
-    assert_eq!(tx.0, MidiChannel::of(15));
+    assert_eq!(tx.0, MidiChannel::new(15).unwrap());
     for resource in [
         StandardResource::BasicChannelRx,
         StandardResource::BasicChannelTx,
@@ -448,8 +448,8 @@ fn all_ctrl_list_reads_table_6() {
     assert_eq!(
         volume.ctrl.controller,
         PeController::ControlChange(CcIndex::Pair {
-            msb: U7::of(7),
-            lsb: U7::of(39)
+            msb: U7::new(7).unwrap(),
+            lsb: U7::new(39).unwrap()
         })
     );
     assert_eq!(cutoff.ctrl.recognize, CtrlValueKind::Both);
@@ -1119,8 +1119,12 @@ fn only_a_list_resource_is_asked_for_a_page() {
 #[test]
 fn a_page_of_a_non_list_resource_is_refused_before_the_resource_list_is_known() {
     let now = Instant::now();
-    let (mut init, _) =
-        ResourceInitiator::new(Muid::new(OURS).unwrap(), Muid::new(PEER).unwrap(), initiator_settings(512), now);
+    let (mut init, _) = ResourceInitiator::new(
+        Muid::new(OURS).unwrap(),
+        Muid::new(PEER).unwrap(),
+        initiator_settings(512),
+        now,
+    );
     let paged = ResourceGet::new(ResourceTarget::try_from(StandardResource::LocalOn).unwrap())
         .paged(PePage {
             offset: 0,
@@ -1142,8 +1146,12 @@ fn a_page_of_a_non_list_resource_is_refused_before_the_resource_list_is_known() 
 #[test]
 fn the_initiator_refuses_resource_list_what_it_does_not_declare() {
     let now = Instant::now();
-    let (mut init, _) =
-        ResourceInitiator::new(Muid::new(OURS).unwrap(), Muid::new(PEER).unwrap(), initiator_settings(512), now);
+    let (mut init, _) = ResourceInitiator::new(
+        Muid::new(OURS).unwrap(),
+        Muid::new(PEER).unwrap(),
+        initiator_settings(512),
+        now,
+    );
     let target = || ResourceTarget::try_from(StandardResource::ResourceList).unwrap();
     let page = PePage {
         offset: 0,
@@ -1568,7 +1576,9 @@ fn a_channel_fault_carries_the_function_block_channel_error() {
     );
     assert_eq!(
         error.fault,
-        PeDataFault::NotValid(InvalidValue::FunctionBlockChannel(OutOfRange::<PeChannel>(257)))
+        PeDataFault::NotValid(InvalidValue::FunctionBlockChannel(OutOfRange::<PeChannel>(
+            257
+        )))
     );
 }
 

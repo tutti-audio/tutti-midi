@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use tutti_derive::CheckedText;
+use tutti_midi_derive::CheckedText;
 
 use tutti_ump::{BoundedText, BoundedTextError};
 
@@ -47,6 +47,9 @@ impl From<BoundedTextError> for PeTextError {
             BoundedTextError::Bom => Self::Character {
                 allowed: "text without a leading byte order mark",
             },
+            _ => Self::Character {
+                allowed: "text the bounded text type accepts",
+            },
         }
     }
 }
@@ -76,7 +79,7 @@ pub(crate) trait Held: Sized + AsRef<str> {
 
 impl<const MIN: usize, const MAX: usize> Held for BoundedText<MIN, MAX> {
     fn hold(text: &str) -> Result<Self, BoundedTextError> {
-        Self::try_from(text)
+        text.parse()
     }
 }
 
@@ -297,7 +300,7 @@ mod tests {
     use super::*;
     use crate::{ModeId, PeText, RoleName, StateId};
 
-    // `tutti_fixtures::check_range_contract` does not fit these types: it takes a
+    // `tutti_test_support::range_contract::check_range_contract` does not fit these types: it takes a
     // `Copy` value read back by `Into<raw>`, and these are built by a `Result`
     // that says why and leave as `as_str`. `new` is `try_from(..).ok()` by
     // definition, so no test compares the two.

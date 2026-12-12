@@ -65,6 +65,7 @@
 //! An inquiry waits [`PEER_REPLY_TIMEOUT`] for its reply.
 
 use crate::{AckStatus, NakStatus};
+use crate::{deadline_after, deadline_passed, sooner};
 use std::collections::{BTreeMap, BTreeSet};
 use std::vec::Vec;
 use web_time::Instant;
@@ -73,10 +74,9 @@ use super::Initiator;
 use super::TimeoutWait;
 use super::handshake::Handshake;
 use super::link::Link;
-use tutti_platform::Deadline;
 
-use tutti_ump::{U14, U28};
 use tutti_midi_protocol::{MpeChannels, MpeOverlap, MpeZoneSet, MpeZoneSpan};
+use tutti_ump::{U14, U28};
 
 use super::{
     CiDeviceId, CiHeader, CiMessage, Decoded, Destination, InquiryTarget, Muid, PEER_REPLY_TIMEOUT,
@@ -458,7 +458,7 @@ impl ProfileTable {
 #[derive(Clone, Debug)]
 struct InFlight {
     request: ProfileRequest,
-    wait: Deadline,
+    wait: Option<Instant>,
 }
 
 /// The Initiator of Profile Configuration with one peer.
@@ -754,7 +754,7 @@ impl ProfileInitiator {
         }
         self.pending.push(InFlight {
             request,
-            wait: Deadline::after(now, PEER_REPLY_TIMEOUT),
+            wait: deadline_after(now, PEER_REPLY_TIMEOUT),
         });
         Ok(())
     }
@@ -776,8 +776,7 @@ impl Initiator for ProfileInitiator {
             .wait()
             .into_iter()
             .chain(self.pending.iter().map(|pending| pending.wait))
-            .fold(Deadline::never(), Deadline::sooner)
-            .instant()
+            .fold(None, sooner)
     }
 
     fn on_message(&mut self, decoded: &Decoded, _now: Instant) -> Vec<ProfileAction> {
@@ -883,7 +882,7 @@ impl Initiator for ProfileInitiator {
         }
         let (expired, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.pending)
             .into_iter()
-            .partition(|pending| pending.wait.passed(now));
+            .partition(|pending| deadline_passed(pending.wait, now));
         self.pending = waiting;
         actions.extend(expired.into_iter().map(|pending| ProfileAction::Resolved {
             request: pending.request,

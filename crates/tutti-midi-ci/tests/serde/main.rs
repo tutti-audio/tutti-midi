@@ -3,9 +3,9 @@
 //! pinned. Run with `--features serde`.
 #![cfg(feature = "serde")]
 
-/// An allocation inside an `RtScope` aborts the running test.
+/// A test wraps what must not allocate in `assert_no_alloc`, which aborts on an allocation.
 #[global_allocator]
-static ALLOC: tutti_fixtures::RtAllocCheck = tutti_fixtures::RtAllocCheck;
+static ALLOC: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
 
 mod media_type;
 mod saved_state;

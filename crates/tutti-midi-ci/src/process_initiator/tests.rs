@@ -8,7 +8,8 @@ use super::super::*;
 
 fn start() -> (ProcessInitiator, Vec<ProcessAction>, Instant) {
     let now = Instant::now();
-    let (initiator, actions) = ProcessInitiator::new(Muid::new(OURS).unwrap(), Muid::new(PEER).unwrap(), now);
+    let (initiator, actions) =
+        ProcessInitiator::new(Muid::new(OURS).unwrap(), Muid::new(PEER).unwrap(), now);
     (initiator, actions, now)
 }
 
@@ -145,7 +146,7 @@ fn a_report_is_one_inquiry_a_reply_and_an_end_on_the_inquirys_device_id() {
     for address in [
         CiDeviceId::FunctionBlock,
         CiDeviceId::Group,
-        CiDeviceId::Channel(MidiChannel::of(6)),
+        CiDeviceId::Channel(MidiChannel::new(6).unwrap()),
     ] {
         let (mut initiator, now) = known(ProcessFeatures::MIDI_MESSAGE_REPORT);
         let request = ReportRequest::new(DataControl::NonDefault, everything(address));
@@ -258,7 +259,7 @@ fn a_nak_ends_the_report_without_an_end() {
 #[test]
 fn a_nak_of_the_report_before_the_reply_ends_it_too() {
     let (mut initiator, now) = known(ProcessFeatures::MIDI_MESSAGE_REPORT);
-    let channel = CiDeviceId::Channel(MidiChannel::of(2));
+    let channel = CiDeviceId::Channel(MidiChannel::new(2).unwrap());
     let request = ReportRequest::new(DataControl::Full, everything(channel));
     initiator.report(request, now).unwrap();
     let actions = initiator.on_message(

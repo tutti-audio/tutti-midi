@@ -26,12 +26,12 @@ web-time = { workspace = true }
 bitflags = "2"
 thiserror = { workspace = true, features = ["std"] }
 tutti-midi-derive = { workspace = true }
+tutti-midi-protocol = { workspace = true }
 tutti-units = { workspace = true, default-features = false }
 tutti-ump = { workspace = true, default-features = false }
 winnow = { workspace = true }
 miniz_oxide = { version = "0.9.1", default-features = false, features = ["with-alloc"] }
 serde = { version = "1", optional = true, features = ["derive"] }
-# `Instant`, the one clock type.
 
 [dev-dependencies]
 proptest = "1.9.0"

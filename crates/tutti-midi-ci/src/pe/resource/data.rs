@@ -1,6 +1,6 @@
 //! [`PeData`]: the Property Data of a Resource, typed.
 
-use tutti_derive::Payloads;
+use tutti_midi_derive::Payloads;
 
 use super::super::limits::MediaType;
 use super::super::tree::PeJson;

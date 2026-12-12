@@ -15,10 +15,10 @@ fn is_malformed(body: &[u8], is_reply: bool) -> bool {
 fn sample_body() -> DeviceBody {
     DeviceBody {
         identity: DeviceIdentity {
-            manufacturer: ManufacturerId::of(0xA109),
-            family: [0x34, 0x24].map(U7::of),
-            model: [0x55, 0x00].map(U7::of),
-            revision: SoftwareRevision::from([1, 2, 3, 4].map(U7::of)),
+            manufacturer: ManufacturerId::new(0xA109).unwrap(),
+            family: [0x34, 0x24].map(|raw| U7::new(raw).unwrap()),
+            model: [0x55, 0x00].map(|raw| U7::new(raw).unwrap()),
+            revision: SoftwareRevision::from([1, 2, 3, 4].map(|raw| U7::new(raw).unwrap())),
         },
         categories: CiCategories::PROFILE_CONFIGURATION | CiCategories::PROPERTY_EXCHANGE,
         max_sysex_size: MaxSysexSize::new(512).unwrap(),
@@ -28,7 +28,7 @@ fn sample_body() -> DeviceBody {
 fn sample_discovery() -> DiscoveryData {
     DiscoveryData {
         body: sample_body(),
-        output_path_id: Some(U7::of(0x05)),
+        output_path_id: Some(U7::new(0x05).unwrap()),
     }
 }
 
@@ -36,7 +36,7 @@ fn sample_reply() -> ReplyData {
     ReplyData {
         body: sample_body(),
         version_2: Some(ReplyVersion2 {
-            output_path_id: U7::of(0x05),
+            output_path_id: U7::new(0x05).unwrap(),
             function_block: FunctionBlockId::new(3),
         }),
     }
@@ -151,7 +151,7 @@ fn a_reply_answering_a_discovery_echoes_its_path_id_and_a_version_1_one_is_path_
     assert_eq!(
         reply.version_2,
         Some(ReplyVersion2 {
-            output_path_id: U7::of(0x05),
+            output_path_id: U7::new(0x05).unwrap(),
             function_block: None
         })
     );
@@ -163,7 +163,7 @@ fn a_reply_answering_a_discovery_echoes_its_path_id_and_a_version_1_one_is_path_
         ReplyData::answering(&version_1, sample_body())
             .version_2
             .map(|v2| v2.output_path_id),
-        Some(U7::of(0))
+        Some(U7::new(0).unwrap())
     );
 }
 
@@ -329,11 +329,10 @@ fn a_byte_with_its_top_bit_set_is_malformed() {
 
 #[test]
 fn the_receivable_size_is_a_range_checked_value() {
-    use tutti_fixtures::{RangeContract, check_range_contract};
+    use tutti_test_support::range_contract::{RangeContract, check_range_contract};
     let c = RangeContract {
         new: MaxSysexSize::new,
         get: MaxSysexSize::get,
-        of: Some(|raw| MaxSysexSize::new(raw).unwrap()),
         valid: &[128, 512, 0x0FFF_FFFF],
         invalid: &[0, 127, 0x1000_0000, u32::MAX],
     };
@@ -357,12 +356,18 @@ fn the_identity_is_written_in_the_tables_order() {
 /// M2-101 §5.5.3: the size is four 7-bit bytes, least significant first.
 #[test]
 fn a_max_sysex_size_is_four_seven_bit_bytes_least_significant_first() {
-    assert_eq!(MaxSysexSize::new(128).unwrap().to_le7(), [0x00, 0x01, 0x00, 0x00]);
+    assert_eq!(
+        MaxSysexSize::new(128).unwrap().to_le7(),
+        [0x00, 0x01, 0x00, 0x00]
+    );
     assert_eq!(
         MaxSysexSize::new(0x0123_4567).unwrap().to_le7(),
         [0x67, 0x0A, 0x0D, 0x09]
     );
-    assert_eq!(MaxSysexSize::new(MaxSysexSize::MAX).unwrap().to_le7(), [0x7F; 4]);
+    assert_eq!(
+        MaxSysexSize::new(MaxSysexSize::MAX).unwrap().to_le7(),
+        [0x7F; 4]
+    );
 }
 
 // M2-101 §5.3, §5.4: a message is written in one Message Format Version, and the

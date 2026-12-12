@@ -35,17 +35,17 @@ const CONTROLS: [(RotaryControl, u8, u32); 14] = [
 fn each_control_matches_its_row_of_the_tables() {
     assert_eq!(CONTROLS.map(|r| r.0), RotaryControl::ALL);
     for (control, index, default) in CONTROLS {
-        let rc = Rpn::new(U7::of(0x60), U7::of(index));
+        let rc = Rpn::new(U7::new(0x60).unwrap(), U7::new(index).unwrap());
         assert_eq!(control.controller(), rc, "{control:?}");
         assert_eq!(RotaryControl::of_controller(rc), Some(control));
         assert_eq!(control.default_value().get(), default, "{control:?}");
     }
     assert_eq!(
-        RotaryControl::of_controller(Rpn::new(U7::of(0x60), U7::of(0x2E))),
+        RotaryControl::of_controller(Rpn::new(U7::new(0x60).unwrap(), U7::new(0x2E).unwrap())),
         None
     );
     assert_eq!(
-        RotaryControl::of_controller(Rpn::new(U7::of(0x61), U7::of(0x20))),
+        RotaryControl::of_controller(Rpn::new(U7::new(0x61).unwrap(), U7::new(0x20).unwrap())),
         None
     );
 }
@@ -80,10 +80,19 @@ fn only_speed_is_required_and_the_value_kinds_follow_the_tables() {
 #[test]
 fn the_profile_is_per_channel_and_only_an_enabled_one_counts() {
     let on = profile_table(channel(2), ProfileId::ROTARY_SPEAKER, true);
-    assert!(RotarySpeaker::enabled_on(&on, MidiChannel::of(2)));
-    assert!(!RotarySpeaker::enabled_on(&on, MidiChannel::of(3)));
+    assert!(RotarySpeaker::enabled_on(&on, MidiChannel::new(2).unwrap()));
+    assert!(!RotarySpeaker::enabled_on(
+        &on,
+        MidiChannel::new(3).unwrap()
+    ));
     let off = profile_table(channel(2), ProfileId::ROTARY_SPEAKER, false);
-    assert!(!RotarySpeaker::enabled_on(&off, MidiChannel::of(2)));
+    assert!(!RotarySpeaker::enabled_on(
+        &off,
+        MidiChannel::new(2).unwrap()
+    ));
     let group = profile_table(CiDeviceId::Group, ProfileId::ROTARY_SPEAKER, true);
-    assert!(!RotarySpeaker::enabled_on(&group, MidiChannel::of(2)));
+    assert!(!RotarySpeaker::enabled_on(
+        &group,
+        MidiChannel::new(2).unwrap()
+    ));
 }

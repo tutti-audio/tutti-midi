@@ -35,10 +35,10 @@ impl DrumNoteMapLevel {
             Self::MeetsMinimum => 0x01,
         };
         ProfileId::Standard(StandardProfile::new(
-            U7::of(0x20),
-            U7::of(0x03),
-            U7::of(0x01),
-            U7::of(level),
+            U7::masked(0x20),
+            U7::masked(0x03),
+            U7::masked(0x01),
+            U7::masked(level),
         ))
     }
 
@@ -176,9 +176,9 @@ instruments! {
 
 impl DrumInstrument {
     /// The lowest Note Number of the map (27).
-    pub const FIRST_NOTE: U7 = U7::of(27);
+    pub const FIRST_NOTE: U7 = U7::new(27).unwrap();
     /// The highest Note Number of the map (88).
-    pub const LAST_NOTE: U7 = U7::of(88);
+    pub const LAST_NOTE: U7 = U7::new(88).unwrap();
 
     /// The instrument on `note`, or `None` for a Note Number outside 27 to 88.
     /// A device may place extra sounds on 0 through 26 and 89 through 127
@@ -233,7 +233,10 @@ impl DrumInstrument {
     #[must_use]
     pub const fn bitmap_position(self) -> BitmapPosition {
         // The index is at most 61, inside the position's range.
-        BitmapPosition::new(self.index() as u8).unwrap()
+        match BitmapPosition::new(self.index() as u8) {
+            Some(position) => position,
+            None => unreachable!(),
+        }
     }
 }
 
@@ -300,7 +303,7 @@ impl DrumControl {
     /// for Volume and Reverb Send, the Control Change's (§5.1, §5.2).
     #[must_use]
     pub const fn number(self) -> U7 {
-        U7::of(match self {
+        U7::masked(match self {
             Self::Volume => 7,
             Self::Pan => 10,
             Self::Timbre => 71,
@@ -332,8 +335,8 @@ impl DrumControl {
     #[must_use]
     pub const fn channel_cc(self) -> Option<ControllerNumber> {
         match self {
-            Self::Volume => Some(ControllerNumber::of(7)),
-            Self::ReverbSend => Some(ControllerNumber::of(91)),
+            Self::Volume => Some(ControllerNumber::masked(7)),
+            Self::ReverbSend => Some(ControllerNumber::masked(91)),
             _ => None,
         }
     }
@@ -402,7 +405,7 @@ pub struct DrumFeatures {
 
 impl DrumFeatures {
     /// The Inquiry Target of the Optional Features Details message (§7.1.1).
-    pub const INQUIRY_TARGET: InquiryTarget = InquiryTarget::new(U7::of(0x01));
+    pub const INQUIRY_TARGET: InquiryTarget = InquiryTarget::new(U7::new(0x01).unwrap());
 
     /// The length of the Inquiry Target Data in bytes: the features byte and
     /// nine bytes of sounds (Table 11).

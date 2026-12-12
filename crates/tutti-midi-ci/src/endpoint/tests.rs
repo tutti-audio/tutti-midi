@@ -137,9 +137,15 @@ fn an_inquiry_with_no_status_is_malformed() {
 
 #[test]
 fn an_entropy_word_is_a_muid_by_its_low_28_bits_or_none_in_the_reserved_range() {
-    assert_eq!(Muid::from_entropy(0xF123_4567), Some(Muid::new(0x0123_4567).unwrap()));
+    assert_eq!(
+        Muid::from_entropy(0xF123_4567),
+        Some(Muid::new(0x0123_4567).unwrap())
+    );
     assert_eq!(Muid::from_entropy(0), Some(Muid::new(0).unwrap()));
     assert_eq!(Muid::from_entropy(0x0FFF_FF00), None);
     assert_eq!(Muid::from_entropy(0xFFFF_FFFF), None, "the broadcast value");
-    assert_eq!(Muid::from_entropy(0x0FFF_FEFF), Some(Muid::new(0x0FFF_FEFF).unwrap()));
+    assert_eq!(
+        Muid::from_entropy(0x0FFF_FEFF),
+        Some(Muid::new(0x0FFF_FEFF).unwrap())
+    );
 }

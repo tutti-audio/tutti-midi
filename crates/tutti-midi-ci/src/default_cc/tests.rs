@@ -5,7 +5,7 @@ use super::super::*;
 use CcFunction as F;
 
 fn cc(n: u8) -> SuggestedCc {
-    SuggestedCc::of(ControllerNumber::of(n))
+    SuggestedCc::of(ControllerNumber::new(n).unwrap())
 }
 
 #[test]
@@ -29,14 +29,17 @@ fn table_with(address: CiDeviceId, level: DefaultCcLevel, enabled: bool) -> Prof
 #[test]
 fn the_profile_is_per_channel_and_only_an_enabled_one_counts() {
     // M2-113 §2.2.1: the Destination is a channel; §2.3: enabled by Set Profile On.
-    let ch = MidiChannel::of(3);
+    let ch = MidiChannel::new(3).unwrap();
     for level in [DefaultCcLevel::Partial, DefaultCcLevel::MeetsMinimum] {
         assert_eq!(
             DefaultCcLevel::enabled_on(&table_with(channel(3), level, true), ch),
             Some(level)
         );
         assert_eq!(
-            DefaultCcLevel::enabled_on(&table_with(channel(3), level, true), MidiChannel::of(4)),
+            DefaultCcLevel::enabled_on(
+                &table_with(channel(3), level, true),
+                MidiChannel::new(4).unwrap()
+            ),
             None
         );
         assert_eq!(
@@ -50,7 +53,10 @@ fn the_profile_is_per_channel_and_only_an_enabled_one_counts() {
 #[test]
 fn a_group_wide_enable_is_not_a_channel_enable() {
     let table = table_with(CiDeviceId::Group, DefaultCcLevel::MeetsMinimum, true);
-    assert_eq!(DefaultCcLevel::enabled_on(&table, MidiChannel::of(0)), None);
+    assert_eq!(
+        DefaultCcLevel::enabled_on(&table, MidiChannel::new(0).unwrap()),
+        None
+    );
 }
 
 #[test]
@@ -84,14 +90,14 @@ const APPENDIX_A: [(F, CcValue, CcPart, CcReset); 128] = [
         F::ModWheel,
         CcValue::Range,
         CcPart::Msb,
-        CcReset::To(U7::of(0)),
+        CcReset::To(U7::new(0).unwrap()),
     ),
     // 2
     (
         F::Breath,
         CcValue::Range,
         CcPart::Msb,
-        CcReset::To(U7::of(0)),
+        CcReset::To(U7::new(0).unwrap()),
     ),
     // 3
     (
@@ -101,13 +107,18 @@ const APPENDIX_A: [(F, CcValue, CcPart, CcReset); 128] = [
         CcReset::DeviceSpecific,
     ),
     // 4
-    (F::Foot, CcValue::Range, CcPart::Msb, CcReset::To(U7::of(0))),
+    (
+        F::Foot,
+        CcValue::Range,
+        CcPart::Msb,
+        CcReset::To(U7::new(0).unwrap()),
+    ),
     // 5
     (
         F::PortamentoTime,
         CcValue::Range,
         CcPart::Msb,
-        CcReset::To(U7::of(0)),
+        CcReset::To(U7::new(0).unwrap()),
     ),
     // 6
     (F::DataEntry, CcValue::Range, CcPart::Msb, CcReset::Keep),
@@ -118,7 +129,7 @@ const APPENDIX_A: [(F, CcValue, CcPart, CcReset); 128] = [
         F::Balance,
         CcValue::Range,
         CcPart::Msb,
-        CcReset::To(U7::of(64)),
+        CcReset::To(U7::new(64).unwrap()),
     ),
     // 9
     (
@@ -134,21 +145,21 @@ const APPENDIX_A: [(F, CcValue, CcPart, CcReset); 128] = [
         F::Expression,
         CcValue::Range,
         CcPart::Msb,
-        CcReset::To(U7::of(127)),
+        CcReset::To(U7::new(127).unwrap()),
     ),
     // 12
     (
         F::EffectControl1,
         CcValue::Range,
         CcPart::Msb,
-        CcReset::To(U7::of(0)),
+        CcReset::To(U7::new(0).unwrap()),
     ),
     // 13
     (
         F::EffectControl2,
         CcValue::Range,
         CcPart::Msb,
-        CcReset::To(U7::of(0)),
+        CcReset::To(U7::new(0).unwrap()),
     ),
     // 14
     (
@@ -283,14 +294,14 @@ const APPENDIX_A: [(F, CcValue, CcPart, CcReset); 128] = [
         F::ModWheel,
         CcValue::Range,
         CcPart::Lsb,
-        CcReset::To(U7::of(0)),
+        CcReset::To(U7::new(0).unwrap()),
     ),
     // 34
     (
         F::Breath,
         CcValue::Range,
         CcPart::Lsb,
-        CcReset::To(U7::of(0)),
+        CcReset::To(U7::new(0).unwrap()),
     ),
     // 35
     (
@@ -300,13 +311,18 @@ const APPENDIX_A: [(F, CcValue, CcPart, CcReset); 128] = [
         CcReset::DeviceSpecific,
     ),
     // 36
-    (F::Foot, CcValue::Range, CcPart::Lsb, CcReset::To(U7::of(0))),
+    (
+        F::Foot,
+        CcValue::Range,
+        CcPart::Lsb,
+        CcReset::To(U7::new(0).unwrap()),
+    ),
     // 37
     (
         F::PortamentoTime,
         CcValue::Range,
         CcPart::Lsb,
-        CcReset::To(U7::of(0)),
+        CcReset::To(U7::new(0).unwrap()),
     ),
     // 38
     (F::DataEntry, CcValue::Range, CcPart::Lsb, CcReset::Keep),
@@ -317,7 +333,7 @@ const APPENDIX_A: [(F, CcValue, CcPart, CcReset); 128] = [
         F::Balance,
         CcValue::Range,
         CcPart::Lsb,
-        CcReset::To(U7::of(64)),
+        CcReset::To(U7::new(64).unwrap()),
     ),
     // 41
     (
@@ -333,21 +349,21 @@ const APPENDIX_A: [(F, CcValue, CcPart, CcReset); 128] = [
         F::Expression,
         CcValue::Range,
         CcPart::Lsb,
-        CcReset::To(U7::of(127)),
+        CcReset::To(U7::new(127).unwrap()),
     ),
     // 44
     (
         F::EffectControl1,
         CcValue::Range,
         CcPart::Lsb,
-        CcReset::To(U7::of(0)),
+        CcReset::To(U7::new(0).unwrap()),
     ),
     // 45
     (
         F::EffectControl2,
         CcValue::Range,
         CcPart::Lsb,
-        CcReset::To(U7::of(0)),
+        CcReset::To(U7::new(0).unwrap()),
     ),
     // 46
     (
@@ -480,42 +496,42 @@ const APPENDIX_A: [(F, CcValue, CcPart, CcReset); 128] = [
         F::Sustain,
         CcValue::Switch,
         CcPart::Whole,
-        CcReset::To(U7::of(0)),
+        CcReset::To(U7::new(0).unwrap()),
     ),
     // 65
     (
         F::PortamentoSwitch,
         CcValue::Switch,
         CcPart::Whole,
-        CcReset::To(U7::of(0)),
+        CcReset::To(U7::new(0).unwrap()),
     ),
     // 66
     (
         F::Sostenuto,
         CcValue::Switch,
         CcPart::Whole,
-        CcReset::To(U7::of(0)),
+        CcReset::To(U7::new(0).unwrap()),
     ),
     // 67
     (
         F::SoftPedal,
         CcValue::Switch,
         CcPart::Whole,
-        CcReset::To(U7::of(0)),
+        CcReset::To(U7::new(0).unwrap()),
     ),
     // 68
     (
         F::Legato,
         CcValue::LegatoSwitch,
         CcPart::Whole,
-        CcReset::To(U7::of(0)),
+        CcReset::To(U7::new(0).unwrap()),
     ),
     // 69
     (
         F::Hold2,
         CcValue::Switch,
         CcPart::Whole,
-        CcReset::To(U7::of(0)),
+        CcReset::To(U7::new(0).unwrap()),
     ),
     // 70
     (
@@ -668,28 +684,28 @@ const APPENDIX_A: [(F, CcValue, CcPart, CcReset); 128] = [
         F::NrpnSelect,
         CcValue::Range,
         CcPart::Lsb,
-        CcReset::To(U7::of(127)),
+        CcReset::To(U7::new(127).unwrap()),
     ),
     // 99
     (
         F::NrpnSelect,
         CcValue::Range,
         CcPart::Msb,
-        CcReset::To(U7::of(127)),
+        CcReset::To(U7::new(127).unwrap()),
     ),
     // 100
     (
         F::RpnSelect,
         CcValue::Range,
         CcPart::Lsb,
-        CcReset::To(U7::of(127)),
+        CcReset::To(U7::new(127).unwrap()),
     ),
     // 101
     (
         F::RpnSelect,
         CcValue::Range,
         CcPart::Msb,
-        CcReset::To(U7::of(127)),
+        CcReset::To(U7::new(127).unwrap()),
     ),
     // 102
     (
@@ -903,7 +919,7 @@ fn a_function_has_the_name_cc_number_gives_its_number() {
 #[test]
 fn the_part_of_a_fine_control_follows_cc_number_lsb() {
     for n in 0..32 {
-        let msb = ControllerNumber::of(n);
+        let msb = ControllerNumber::new(n).unwrap();
         let lsb = msb.lsb().unwrap();
         assert_eq!(SuggestedCc::of(msb).part(), CcPart::Msb);
         assert_eq!(SuggestedCc::of(lsb).part(), CcPart::Lsb);

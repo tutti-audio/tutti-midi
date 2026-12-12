@@ -13,16 +13,26 @@ use super::super::{Unread, UnreadReason};
 use super::*;
 use crate::{PeStatus, ReplyVersion2};
 use tutti_ump::ManufacturerId;
-use tutti_ump::stream::SoftwareRevision;
 use tutti_ump::U7;
+use tutti_ump::stream::SoftwareRevision;
 use tutti_ump::{U14, U28};
 
 fn identity() -> DeviceIdentity {
     DeviceIdentity {
-        manufacturer: ManufacturerId::try_from([U7::of(0), U7::of(0x21), U7::of(0x09)]).unwrap(),
-        family: [U7::of(1), U7::of(2)],
-        model: [U7::of(3), U7::of(4)],
-        revision: SoftwareRevision::from([U7::of(5), U7::of(6), U7::of(7), U7::of(8)]),
+        manufacturer: ManufacturerId::try_from([
+            U7::new(0).unwrap(),
+            U7::new(0x21).unwrap(),
+            U7::new(0x09).unwrap(),
+        ])
+        .unwrap(),
+        family: [U7::new(1).unwrap(), U7::new(2).unwrap()],
+        model: [U7::new(3).unwrap(), U7::new(4).unwrap()],
+        revision: SoftwareRevision::from([
+            U7::new(5).unwrap(),
+            U7::new(6).unwrap(),
+            U7::new(7).unwrap(),
+            U7::new(8).unwrap(),
+        ]),
     }
 }
 
@@ -50,7 +60,11 @@ fn device(
 }
 
 fn body() -> DeviceBody {
-    DeviceBody::new(identity(), CiCategories::empty(), MaxSysexSize::new(128).unwrap())
+    DeviceBody::new(
+        identity(),
+        CiCategories::empty(),
+        MaxSysexSize::new(128).unwrap(),
+    )
 }
 
 fn reply(from: u32, to: u32, block: Option<u8>) -> Decoded {
@@ -61,7 +75,7 @@ fn reply(from: u32, to: u32, block: Option<u8>) -> Decoded {
         data: ReplyData {
             body: body(),
             version_2: Some(ReplyVersion2 {
-                output_path_id: U7::of(0),
+                output_path_id: U7::new(0).unwrap(),
                 function_block: block.map(|b| FunctionBlockId::new(b).unwrap()),
             }),
         },
@@ -74,7 +88,7 @@ fn discovery(from: u32, path: u8) -> Decoded {
         source: Muid::new(from).unwrap(),
         data: DiscoveryData {
             body: body(),
-            output_path_id: Some(U7::of(path)),
+            output_path_id: Some(U7::new(path).unwrap()),
         },
     })
 }
@@ -104,7 +118,7 @@ fn a_new_device_sends_a_discovery_from_its_muid_to_everyone_on_output_path_0() {
     };
     assert_eq!(*source, Muid::new(OURS).unwrap());
     assert_eq!(*device_id, CiDeviceId::FunctionBlock);
-    assert_eq!(data.output_path_id, Some(U7::of(0)));
+    assert_eq!(data.output_path_id, Some(U7::new(0).unwrap()));
     assert_eq!(data.body.max_sysex_size, MaxSysexSize::new(512).unwrap());
     assert_eq!(
         sent(&actions)[0].destination(),
@@ -161,7 +175,10 @@ fn two_replies_with_one_muid_in_a_round_are_a_collision_invalidated_and_dropped(
     let [CiMessage::InvalidateMuid { header, target }] = sent(&actions)[..] else {
         panic!("an Invalidate MUID, got {actions:?}");
     };
-    assert_eq!((header.source, *target), (Muid::new(OURS).unwrap(), Muid::new(PEER).unwrap()));
+    assert_eq!(
+        (header.source, *target),
+        (Muid::new(OURS).unwrap(), Muid::new(PEER).unwrap())
+    );
     assert!(actions.contains(&CiAction::Lost(Muid::new(PEER).unwrap())));
     assert!(device.peer(Muid::new(PEER).unwrap()).is_none());
     // A third one is still a collision, not a fresh find.
@@ -189,7 +206,7 @@ fn a_discovery_is_answered_to_its_sender_echoing_the_output_path_with_no_functio
     assert_eq!(
         data.version_2,
         Some(ReplyVersion2 {
-            output_path_id: U7::of(9),
+            output_path_id: U7::new(9).unwrap(),
             function_block: None
         })
     );
@@ -238,7 +255,9 @@ fn a_discovery_with_our_muid_is_answered_by_option_b() {
 fn a_reply_from_our_muid_to_us_is_a_collision_on_us() {
     let (mut device, _, now) = device([OURS]);
     let actions = device.on_message(&reply(OURS, OURS, None), now);
-    assert!(matches!(actions[0], CiAction::MuidChanged { old, .. } if old == Muid::new(OURS).unwrap()));
+    assert!(
+        matches!(actions[0], CiAction::MuidChanged { old, .. } if old == Muid::new(OURS).unwrap())
+    );
     assert_ne!(device.muid(), Muid::new(OURS).unwrap());
     assert_eq!(device.peers().count(), 0);
 }
@@ -296,7 +315,7 @@ fn a_message_to_us_we_do_not_support_is_nakked_with_0x01_naming_it() {
     };
     assert_eq!(header.source, Muid::new(OURS).unwrap());
     assert_eq!(*to, Muid::new(PEER).unwrap());
-    assert_eq!(nak.original_sub_id2, U7::of(0x3E));
+    assert_eq!(nak.original_sub_id2, U7::new(0x3E).unwrap());
     assert_eq!(nak.status, NakStatus::MessageNotSupported);
 }
 
@@ -308,7 +327,10 @@ fn a_notify_to_us_is_not_nakked() {
     let notify = CiMessage::PropertyExchange {
         header: CiHeader::new(Muid::new(PEER).unwrap()),
         to: Muid::new(OURS).unwrap(),
-        message: PeCiMessage::Notify(PeChunk::notify(PeRequestId::new(3).unwrap(), PeStatus::Terminate)),
+        message: PeCiMessage::Notify(PeChunk::notify(
+            PeRequestId::new(3).unwrap(),
+            PeStatus::Terminate,
+        )),
     };
     let decoded = CiMessage::decode(&notify.encode());
     assert_eq!(decoded, Decoded::Message(notify));
@@ -422,7 +444,10 @@ fn an_endpoint_reply_nobody_asked_for_is_ignored() {
             .is_empty()
     );
     assert_eq!(
-        device.peer(Muid::new(PEER).unwrap()).unwrap().product_instance_id(),
+        device
+            .peer(Muid::new(PEER).unwrap())
+            .unwrap()
+            .product_instance_id(),
         None
     );
 }
@@ -434,7 +459,7 @@ fn a_nak_of_the_endpoint_inquiry_leaves_the_id_unknown() {
     let nak = Decoded::Message(CiMessage::Nak {
         header: CiHeader::new(Muid::new(PEER).unwrap()),
         to: Muid::new(OURS).unwrap(),
-        nak: StatusMessage::new(U7::of(SUB_ID2_ENDPOINT_INQUIRY), NakStatus::Nak),
+        nak: StatusMessage::new(U7::new(SUB_ID2_ENDPOINT_INQUIRY).unwrap(), NakStatus::Nak),
     });
     assert!(device.on_message(&nak, now).is_empty(), "never answered");
     // The inquiry is over: a reply after the NAK is not the answer to one.
@@ -444,7 +469,10 @@ fn a_nak_of_the_endpoint_inquiry_leaves_the_id_unknown() {
             .is_empty()
     );
     assert_eq!(
-        device.peer(Muid::new(PEER).unwrap()).unwrap().product_instance_id(),
+        device
+            .peer(Muid::new(PEER).unwrap())
+            .unwrap()
+            .product_instance_id(),
         None
     );
 }
@@ -456,7 +484,10 @@ fn a_second_endpoint_reply_replaces_the_id_and_updates() {
     device.on_message(&id_reply(PEER, OURS, "first"), now);
     let actions = device.on_message(&id_reply(PEER, OURS, "second"), now);
     assert_eq!(actions, vec![CiAction::Updated(Muid::new(PEER).unwrap())]);
-    let id = device.peer(Muid::new(PEER).unwrap()).unwrap().product_instance_id();
+    let id = device
+        .peer(Muid::new(PEER).unwrap())
+        .unwrap()
+        .product_instance_id();
     assert_eq!(id.map(ProductInstanceId::as_str), Some("second"));
 }
 
@@ -476,7 +507,7 @@ fn an_endpoint_inquiry_to_us_is_nakked_for_we_have_no_id_to_give() {
         panic!("a NAK, got {actions:?}");
     };
     assert_eq!(*to, Muid::new(PEER).unwrap());
-    assert_eq!(nak.original_sub_id2, U7::of(0x72));
+    assert_eq!(nak.original_sub_id2, U7::new(0x72).unwrap());
     assert_eq!(nak.status, NakStatus::Nak);
     assert!(device.on_message(&inquiry(OTHER), now).is_empty());
 }
@@ -551,7 +582,7 @@ fn a_profile_inquiry_to_us_is_answered_on_its_address_with_both_lists_empty() {
     for address in [
         CiDeviceId::FunctionBlock,
         CiDeviceId::Group,
-        CiDeviceId::Channel(tutti_ump::MidiChannel::of(5)),
+        CiDeviceId::Channel(tutti_ump::MidiChannel::new(5).unwrap()),
     ] {
         let (mut device, _, now) = device([OURS]);
         let inquiry = on(address, PEER, OURS, |header, to| {
@@ -588,7 +619,7 @@ fn a_profile_inquiry_for_another_muid_is_not_answered() {
 #[test]
 fn a_set_on_set_off_or_details_inquiry_to_us_is_nakked_0x04_with_the_profile_id() {
     // M2-101 §5.11.3 (details are the Profile Id), M2-102 §2.4, §2.6, §2.7.
-    let channel = CiDeviceId::Channel(tutti_ump::MidiChannel::of(2));
+    let channel = CiDeviceId::Channel(tutti_ump::MidiChannel::new(2).unwrap());
     let messages = [
         (
             0x22u8,
@@ -627,7 +658,7 @@ fn a_set_on_set_off_or_details_inquiry_to_us_is_nakked_0x04_with_the_profile_id(
         };
         assert_eq!(header.device_id, channel, "{sub:#x}");
         assert_eq!(*to, Muid::new(PEER).unwrap());
-        assert_eq!(nak.original_sub_id2, U7::of(sub));
+        assert_eq!(nak.original_sub_id2, U7::new(sub).unwrap());
         assert_eq!(nak.status, NakStatus::ProfileNotSupported);
         assert_eq!(nak.details.map(U7::get), [0x7E, 1, 2, 3, 4]);
     }
@@ -755,7 +786,7 @@ fn a_report_inquiry_to_us_is_handed_to_the_caller_unanswered_whatever_its_addres
         for address in [
             CiDeviceId::FunctionBlock,
             CiDeviceId::Group,
-            CiDeviceId::Channel(tutti_ump::MidiChannel::of(3)),
+            CiDeviceId::Channel(tutti_ump::MidiChannel::new(3).unwrap()),
         ] {
             let (mut device, now) = process_device();
             let scope = ReportScope::from_wire(address, 0, 0x3F, 0x1F).unwrap();
@@ -807,7 +838,7 @@ fn a_device_not_declaring_process_inquiry_nakks_both_inquiries_0x01() {
             panic!("one NAK, got {actions:?}");
         };
         assert_eq!(*to, Muid::new(PEER).unwrap());
-        assert_eq!(nak.original_sub_id2, U7::of(original));
+        assert_eq!(nak.original_sub_id2, U7::new(original).unwrap());
         assert_eq!(nak.status, NakStatus::MessageNotSupported);
     }
 }
@@ -936,7 +967,7 @@ fn an_inquiry_a_responder_did_not_accept_is_refused_with_a_nak() {
 #[test]
 fn an_offered_profile_is_answered_and_a_peers_switch_is_told_to_the_caller() {
     use super::super::{ProfileChannels, ProfileOffer, ProfileOfferEntry};
-    let channel = CiDeviceId::Channel(tutti_ump::MidiChannel::of(2));
+    let channel = CiDeviceId::Channel(tutti_ump::MidiChannel::new(2).unwrap());
     let (mut device, _, now) = device([OURS]);
     let offer = ProfileOffer::try_from(vec![(
         channel,

@@ -143,7 +143,7 @@ impl DataControl {
 
 /// A raw value that is not a Message Data Control.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("{:#04x} is not a MIDI Message Report data control (reserved)", .0)]
+#[error("{0} ({0:#04x}) is not a MIDI Message Report data control (reserved)")]
 pub struct NotADataControl(pub u8);
 
 impl TryFrom<u8> for DataControl {

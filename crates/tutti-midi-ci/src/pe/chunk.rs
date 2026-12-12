@@ -4,8 +4,8 @@
 
 use super::header::{MESSAGE_OVERHEAD, PE_MAX_HEADER_LEN, PeHeader, PeHeaderTooLong, PeStatus};
 use crate::MaxSysexSize;
-use tutti_ump::{U14};
-use tutti_ump::sysex::{first_non_seven_bit};
+use tutti_ump::U14;
+use tutti_ump::sysex::first_non_seven_bit;
 use tutti_units::Unit;
 
 /// The most bytes the Property Data of one chunk holds, 16383: its length is a
@@ -40,7 +40,7 @@ impl ChunkNo {
     pub const MAX: u16 = 0x3FFF;
 
     /// The first chunk.
-    pub const FIRST: Self = Self::of(1);
+    pub const FIRST: Self = Self::new(1).unwrap();
 
     /// The number after this one, or `None` past the 14-bit limit.
     #[must_use]
@@ -283,7 +283,7 @@ impl PeChunk {
             position: ChunkPosition::Number(ChunkNo::FIRST),
             header,
             data: Vec::new(),
-            data_len: U14::of(0),
+            data_len: U14::masked(0),
         }
     }
 

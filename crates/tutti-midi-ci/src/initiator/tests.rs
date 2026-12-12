@@ -1,9 +1,9 @@
 use std::time::Duration;
-use web_time::Instant;
-use tutti_ump::stream::DeviceIdentity;
-use tutti_ump::{MidiChannel, U7};
-use tutti_ump::stream::{SoftwareRevision};
 use tutti_midi_protocol::{MpeChannels, MpeOverlap, MpeZoneSpan};
+use tutti_ump::stream::DeviceIdentity;
+use tutti_ump::stream::SoftwareRevision;
+use tutti_ump::{MidiChannel, U7};
+use web_time::Instant;
 
 use super::super::testing::{
     OTHER, OURS, PEER, channel, header_from, nak_with, target_at, wait, wait_with,
@@ -16,7 +16,8 @@ fn profile(n: u8) -> ProfileId {
 
 fn start() -> (ProfileInitiator, Vec<ProfileAction>, Instant) {
     let now = Instant::now();
-    let (initiator, actions) = ProfileInitiator::new(Muid::new(OURS).unwrap(), Muid::new(PEER).unwrap(), now);
+    let (initiator, actions) =
+        ProfileInitiator::new(Muid::new(OURS).unwrap(), Muid::new(PEER).unwrap(), now);
     (initiator, actions, now)
 }
 
@@ -234,7 +235,7 @@ fn a_nak_of_the_inquiry_ends_it() {
     let refusal = Decoded::Message(CiMessage::Nak {
         header: header_from(PEER, CiDeviceId::FunctionBlock),
         to: Muid::new(OURS).unwrap(),
-        nak: StatusMessage::new(U7::of(0x20), NakStatus::MessageNotSupported),
+        nak: StatusMessage::new(U7::new(0x20).unwrap(), NakStatus::MessageNotSupported),
     });
     let actions = i.on_message(&refusal, Instant::now());
     assert!(
@@ -276,7 +277,10 @@ fn the_reports_update_the_table_and_say_what_changed() {
     let entry = *i.table().get(channel(1), p).unwrap();
     assert_eq!(
         (entry.state(), entry.channels()),
-        (ProfileState::Enabled, Some(ProfileChannels::new(3).unwrap()))
+        (
+            ProfileState::Enabled,
+            Some(ProfileChannels::new(3).unwrap())
+        )
     );
     assert!(
         i.on_message(&enabled(channel(1), p, 3), Instant::now())
@@ -356,7 +360,7 @@ fn a_report_at_one_address_leaves_the_same_profile_at_another_alone() {
 fn a_version_1_peers_report_has_no_channel_count() {
     let (mut i, _, now) = start();
     let target = ProfileTarget::Channel {
-        channel: MidiChannel::of(0),
+        channel: MidiChannel::new(0).unwrap(),
         channels: ProfileChannels::new(1).unwrap(),
     };
     i.set_on(target, profile(1), now).unwrap();
@@ -392,7 +396,7 @@ fn a_version_1_peers_report_has_no_channel_count() {
 fn set_on_a_channel_sends_the_request_with_its_channel_count() {
     let (mut i, _, now) = start();
     let target = ProfileTarget::Channel {
-        channel: MidiChannel::of(6),
+        channel: MidiChannel::new(6).unwrap(),
         channels: ProfileChannels::new(7).unwrap(),
     };
     let actions = i.set_on(target, profile(1), now).unwrap();
@@ -410,7 +414,11 @@ fn set_on_a_channel_sends_the_request_with_its_channel_count() {
     };
     assert_eq!(
         (*source, *to, *p),
-        (Muid::new(OURS).unwrap(), Muid::new(PEER).unwrap(), profile(1))
+        (
+            Muid::new(OURS).unwrap(),
+            Muid::new(PEER).unwrap(),
+            profile(1)
+        )
     );
     assert_eq!(*sent, ProfileFormat::current(target));
 }
@@ -438,7 +446,7 @@ fn set_on_a_group_or_function_block_asks_for_zero_channels() {
 fn set_on_resolves_on_the_enabled_report_of_that_profile_at_that_address() {
     let (mut i, now) = known();
     let target = ProfileTarget::Channel {
-        channel: MidiChannel::of(0),
+        channel: MidiChannel::new(0).unwrap(),
         channels: ProfileChannels::new(2).unwrap(),
     };
     i.set_on(target, profile(1), now).unwrap();
@@ -609,8 +617,8 @@ fn a_nak_from_another_muid_resolves_nothing() {
     let foreign = Decoded::Message(CiMessage::Nak {
         header: header_from(OTHER, CiDeviceId::Group),
         to: Muid::new(OURS).unwrap(),
-        nak: StatusMessage::new(U7::of(0x22), NakStatus::ProfileNotSupported)
-            .details(profile(1).to_bytes().map(U7::of)),
+        nak: StatusMessage::new(U7::new(0x22).unwrap(), NakStatus::ProfileNotSupported)
+            .details(profile(1).to_bytes().map(|raw| U7::new(raw).unwrap())),
     });
     assert!(i.on_message(&foreign, now).is_empty());
 }
@@ -695,7 +703,7 @@ fn details_resolves_on_the_reply_that_echoes_the_profile_and_target() {
         answer(
             channel(2),
             profile(1),
-            InquiryTarget::new(U7::of(0x40)),
+            InquiryTarget::new(U7::new(0x40).unwrap()),
             OURS,
         ),
         answer(channel(2), profile(2), target, OURS),
@@ -751,7 +759,10 @@ fn details_is_refused_by_a_nak_0x04_and_times_out() {
 fn profile_specific_data_from_the_peer_is_handed_out_whole() {
     let (mut i, _, _) = start();
     let data = SevenBitData::<U28>::try_from(vec![1, 2, 3]).unwrap();
-    for to in [Destination::Broadcast, Destination::Muid(Muid::new(OURS).unwrap())] {
+    for to in [
+        Destination::Broadcast,
+        Destination::Muid(Muid::new(OURS).unwrap()),
+    ] {
         let message = Decoded::Message(CiMessage::ProfileSpecificData(
             ProfileSpecific::new(header_from(PEER, channel(9)), to, profile(1), data.clone())
                 .unwrap(),
@@ -798,7 +809,7 @@ fn the_wire_of_what_it_sends_decodes_back() {
     for actions in [
         i.set_on(
             ProfileTarget::Channel {
-                channel: MidiChannel::of(1),
+                channel: MidiChannel::new(1).unwrap(),
                 channels: ProfileChannels::new(2).unwrap(),
             },
             profile(1),
@@ -872,14 +883,20 @@ fn a_timeout_wait_that_is_not_for_the_set_extends_nothing() {
         Decoded::Message(CiMessage::Ack {
             header: header_from(OTHER, CiDeviceId::Group),
             to: Muid::new(OURS).unwrap(),
-            ack: StatusMessage::new(U7::of(0x22), AckStatus::TimeoutWait(TimeoutWait::new(100).unwrap()))
-                .details(profile(1).to_bytes().map(U7::of)),
+            ack: StatusMessage::new(
+                U7::new(0x22).unwrap(),
+                AckStatus::TimeoutWait(TimeoutWait::new(100).unwrap()),
+            )
+            .details(profile(1).to_bytes().map(|raw| U7::new(raw).unwrap())),
         }),
         Decoded::Message(CiMessage::Ack {
             header: header_from(PEER, CiDeviceId::Group),
             to: Muid::new(OTHER).unwrap(),
-            ack: StatusMessage::new(U7::of(0x22), AckStatus::TimeoutWait(TimeoutWait::new(100).unwrap()))
-                .details(profile(1).to_bytes().map(U7::of)),
+            ack: StatusMessage::new(
+                U7::new(0x22).unwrap(),
+                AckStatus::TimeoutWait(TimeoutWait::new(100).unwrap()),
+            )
+            .details(profile(1).to_bytes().map(|raw| U7::new(raw).unwrap())),
         }),
     ] {
         assert!(i.on_message(&ack, now).is_empty());
@@ -916,8 +933,8 @@ fn a_success_ack_does_not_end_a_set() {
     let ack = Decoded::Message(CiMessage::Ack {
         header: header_from(PEER, CiDeviceId::Group),
         to: Muid::new(OURS).unwrap(),
-        ack: StatusMessage::new(U7::of(0x22), AckStatus::Ack)
-            .details(profile(1).to_bytes().map(U7::of)),
+        ack: StatusMessage::new(U7::new(0x22).unwrap(), AckStatus::Ack)
+            .details(profile(1).to_bytes().map(|raw| U7::new(raw).unwrap())),
     });
     assert!(i.on_message(&ack, now).is_empty());
     assert_eq!(i.deadline(), Some(now + PEER_REPLY_TIMEOUT));
@@ -983,10 +1000,15 @@ fn an_inquiry_of_tuttis_own_responder_completes_with_an_empty_table() {
     use tutti_ump::ManufacturerId;
     let now = Instant::now();
     let identity = DeviceIdentity {
-        manufacturer: ManufacturerId::of(0x41),
-        family: [U7::of(1), U7::of(2)],
-        model: [U7::of(3), U7::of(4)],
-        revision: SoftwareRevision::from([U7::of(5), U7::of(6), U7::of(7), U7::of(8)]),
+        manufacturer: ManufacturerId::new(0x41).unwrap(),
+        family: [U7::new(1).unwrap(), U7::new(2).unwrap()],
+        model: [U7::new(3).unwrap(), U7::new(4).unwrap()],
+        revision: SoftwareRevision::from([
+            U7::new(5).unwrap(),
+            U7::new(6).unwrap(),
+            U7::new(7).unwrap(),
+            U7::new(8).unwrap(),
+        ]),
     };
     let (mut device, _) = CiDevice::new(
         identity,
@@ -996,7 +1018,8 @@ fn an_inquiry_of_tuttis_own_responder_completes_with_an_empty_table() {
         now,
     );
     assert_eq!(device.muid(), Muid::new(PEER).unwrap());
-    let (mut initiator, mut to_device) = ProfileInitiator::new(Muid::new(OURS).unwrap(), device.muid(), now);
+    let (mut initiator, mut to_device) =
+        ProfileInitiator::new(Muid::new(OURS).unwrap(), device.muid(), now);
 
     let mut events = Vec::new();
     for _ in 0..4 {
@@ -1027,7 +1050,7 @@ fn an_inquiry_of_tuttis_own_responder_completes_with_an_empty_table() {
 
 fn zone(manager: u8, channels: u8) -> MpeZoneSpan {
     MpeZoneSpan::new(
-        MidiChannel::of(manager),
+        MidiChannel::new(manager).unwrap(),
         MpeChannels::new(channels).unwrap(),
     )
     .unwrap()

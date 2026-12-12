@@ -2,20 +2,21 @@
 //! numbers, limited text, the closed sets of their enumerated properties, the
 //! manufacturer-specific properties, and the reader of an object's properties.
 
-use tutti_units::OutOfRange;
 use std::fmt;
 use std::num::TryFromIntError;
+use tutti_units::OutOfRange;
 use tutti_units::Unit;
 
-use tutti_ump::{Bank, ManufacturerBytesError, MidiChannelOutOfRange, U7};
+use tutti_ump::{Bank, ManufacturerBytesError, MidiChannel, U7};
 
-use tutti_derive::{CheckedText, TextEnum};
+use tutti_midi_derive::{CheckedText, TextEnum};
 
 use super::super::limits::{Held, PeTextError, PropertyName, PropertyNameError};
 use super::super::tree::{PeJson, PeJsonError, PeObject};
 use super::controllers::{ControllerIndexError, ListedTwice};
 use super::entry::EntryError;
 use super::kind::PeResource;
+use super::state::UnixSeconds;
 
 /// A MIDI Channel of a Function Block: 1 to 256, counted from the first
 /// Channel of the first Group of the block and on across its Groups
@@ -344,7 +345,7 @@ pub(super) fn u7_array<const N: usize>(json: &PeJson) -> Option<[U7; N]> {
     if items.len() != N {
         return None;
     }
-    let mut out = [U7::of(0); N];
+    let mut out = [U7::new(0).unwrap(); N];
     for (slot, item) in out.iter_mut().zip(items) {
         let PeJson::Integer(n) = item else {
             return None;
@@ -409,7 +410,7 @@ pub enum InvalidValue {
     FunctionBlockChannel(#[from] OutOfRange<PeChannel>),
     /// A number that is no MIDI Channel.
     #[error(transparent)]
-    MidiChannel(#[from] MidiChannelOutOfRange),
+    MidiChannel(#[from] OutOfRange<MidiChannel>),
     /// A number that is no MIDI mode.
     #[error(transparent)]
     MidiMode(#[from] NotAPeMidiMode),

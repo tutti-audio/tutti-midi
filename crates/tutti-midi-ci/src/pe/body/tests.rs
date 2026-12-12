@@ -182,11 +182,10 @@ fn a_limit_is_at_least_one_byte() {
 
 #[test]
 fn the_body_limit_is_a_range_checked_value() {
-    use tutti_fixtures::{RangeContract, check_range_contract};
+    use tutti_test_support::range_contract::{RangeContract, check_range_contract};
     check_range_contract(&RangeContract {
         new: BodyLimit::new,
         get: BodyLimit::get,
-        of: Some(|raw| BodyLimit::new(raw).unwrap()),
         valid: &[1, usize::MAX],
         invalid: &[0],
     });

@@ -3,8 +3,8 @@
 
 use std::borrow::Cow;
 
-use tutti_platform::{Deadline};
-use web_time::{Instant};
+use crate::{deadline_after, deadline_passed};
+use web_time::Instant;
 
 use super::super::body::{BodyLimit, decode_body, encode_body};
 use super::super::capabilities::{PeCapabilities, PeCiMessage, SimultaneousRequests};
@@ -179,7 +179,7 @@ struct Outgoing {
     peer: Muid,
     id: PeRequestId,
     sub: SubscribeId,
-    wait: Deadline,
+    wait: Option<Instant>,
 }
 
 /// What waits for a free Request ID of a peer: one item per Subscription, which
@@ -211,7 +211,7 @@ struct Stream {
     /// How many chunks have been sent: the last is the one waiting for its ACK.
     sent: usize,
     resends: u8,
-    wait: Deadline,
+    wait: Option<Instant>,
 }
 
 /// An inquiry held while its Resource is busy.
@@ -477,7 +477,7 @@ impl ResourceResponder {
             .iter()
             .map(|o| o.wait)
             .chain(self.streams.iter().map(|s| s.wait))
-            .filter_map(Deadline::instant)
+            .flatten()
             .chain(self.deferred.iter().map(|d| d.renew))
             .chain(self.reassembler.next_deadline())
             .min()
@@ -494,7 +494,7 @@ impl ResourceResponder {
         }
         let (live, expired): (Vec<_>, Vec<_>) = std::mem::take(&mut self.outgoing)
             .into_iter()
-            .partition(|o| !o.wait.passed(now));
+            .partition(|o| !deadline_passed(o.wait, now));
         self.outgoing = live;
         for o in expired {
             self.release(o.peer, o.id);
@@ -524,7 +524,7 @@ impl ResourceResponder {
     fn streams_timed_out(&mut self, now: Instant, out: &mut Vec<ResponderAction>) {
         let mut at = 0;
         while at < self.streams.len() {
-            if !self.streams[at].wait.passed(now) {
+            if !deadline_passed(self.streams[at].wait, now) {
                 at += 1;
                 continue;
             }
@@ -545,7 +545,7 @@ impl ResourceResponder {
     fn resend(&mut self, at: usize, now: Instant, out: &mut Vec<ResponderAction>) {
         let s = &mut self.streams[at];
         s.resends += 1;
-        s.wait.restart(now, PE_TIMEOUT);
+        s.wait = deadline_after(now, PE_TIMEOUT);
         let (peer, chunk) = (s.peer, s.chunks[s.sent - 1].clone());
         self.send_chunks(peer, PeMessageKind::GET_REPLY, vec![chunk], out);
     }
@@ -636,7 +636,7 @@ impl ResourceResponder {
                         let next = s.chunks[s.sent].clone();
                         s.sent += 1;
                         s.resends = 0;
-                        s.wait.restart(now, PE_TIMEOUT);
+                        s.wait = deadline_after(now, PE_TIMEOUT);
                         self.send_chunks(peer, PeMessageKind::GET_REPLY, vec![next], out);
                     }
                     PeSignal::Resend { .. } => {
@@ -904,7 +904,7 @@ impl ResourceResponder {
                 chunks,
                 sent: 1,
                 resends: 0,
-                wait: Deadline::after(now, PE_TIMEOUT),
+                wait: deadline_after(now, PE_TIMEOUT),
             });
             self.send_chunks(peer, kind, vec![first], out);
         } else {
@@ -1373,6 +1373,7 @@ impl ResourceResponder {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn send_pending(
         &mut self,
         store: &mut ResourceStore,
@@ -1484,7 +1485,7 @@ impl ResourceResponder {
             peer,
             id,
             sub: sub.clone(),
-            wait: Deadline::after(now, PE_TIMEOUT),
+            wait: deadline_after(now, PE_TIMEOUT),
         });
         self.send_chunks(peer, PeMessageKind::SUBSCRIPTION_INQUIRY, chunks, out);
     }

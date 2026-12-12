@@ -44,7 +44,9 @@ fn the_capabilities_inquiry_lays_out_table_30() {
 fn the_capabilities_reply_lays_out_table_32() {
     let message = pe(
         CiHeader::new(Muid::new(1).unwrap()),
-        PeCiMessage::CapabilitiesReply(PeCapabilities::new(SimultaneousRequests::new(127).unwrap())),
+        PeCiMessage::CapabilitiesReply(PeCapabilities::new(
+            SimultaneousRequests::new(127).unwrap(),
+        )),
     );
     let bytes = message.encode();
     assert_eq!(bytes[3], 0x31);
@@ -58,7 +60,7 @@ fn the_capabilities_reply_lays_out_table_32() {
 #[test]
 fn a_version_1_capabilities_message_has_no_version() {
     let header = CiHeader {
-        ci_version: CiVersion::of(1),
+        ci_version: CiVersion::new(1).unwrap(),
         ..CiHeader::new(Muid::new(1).unwrap())
     };
     let message = pe(
@@ -90,7 +92,10 @@ fn fields_a_later_version_appends_are_ignored() {
     else {
         panic!("not a reply");
     };
-    assert_eq!(caps, PeCapabilities::new(SimultaneousRequests::new(2).unwrap()));
+    assert_eq!(
+        caps,
+        PeCapabilities::new(SimultaneousRequests::new(2).unwrap())
+    );
 }
 
 // The count is 1 to 127 (a device supports at least the one request of §8.4),
@@ -99,7 +104,9 @@ fn fields_a_later_version_appends_are_ignored() {
 fn a_capabilities_body_of_no_requests_or_half_a_version_is_malformed() {
     let base = pe(
         CiHeader::new(Muid::new(1).unwrap()),
-        PeCiMessage::CapabilitiesInquiry(PeCapabilities::new(SimultaneousRequests::new(2).unwrap())),
+        PeCiMessage::CapabilitiesInquiry(PeCapabilities::new(
+            SimultaneousRequests::new(2).unwrap(),
+        )),
     )
     .encode();
     for body in [vec![], vec![0], vec![0, 0, 0], vec![2, 0], vec![2, 0x80, 0]] {
@@ -216,11 +223,10 @@ fn an_unused_sub_id2_is_unsupported_and_a_broadcast_pe_message_is_misaddressed()
 
 #[test]
 fn the_request_count_is_a_range_checked_value() {
-    use tutti_fixtures::{RangeContract, check_range_contract};
+    use tutti_test_support::range_contract::{RangeContract, check_range_contract};
     check_range_contract(&RangeContract {
         new: SimultaneousRequests::new,
         get: SimultaneousRequests::get,
-        of: Some(|raw| SimultaneousRequests::new(raw).unwrap()),
         valid: &[1, 2, 127],
         invalid: &[0, 128, 255],
     });

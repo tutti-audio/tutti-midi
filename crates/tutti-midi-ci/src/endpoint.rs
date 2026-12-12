@@ -38,7 +38,7 @@ impl EndpointStatus {
     #[must_use]
     pub const fn get(self) -> U7 {
         match self {
-            Self::ProductInstanceId => U7::of(Self::PRODUCT_INSTANCE_ID),
+            Self::ProductInstanceId => U7::masked(Self::PRODUCT_INSTANCE_ID),
         }
     }
 }
@@ -70,7 +70,7 @@ impl EndpointInfo {
             Self::ProductInstanceId(id) => {
                 let text = id.as_str().as_bytes();
                 // An Instance Id is 42 bytes at most.
-                out.extend(U14::saturating_from_len(text.len()).to_le7());
+                out.extend(U14::from_len(text.len()).unwrap_or(U14::MAX).to_le7());
                 out.extend(text.iter().copied());
             }
         }

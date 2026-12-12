@@ -40,7 +40,7 @@ impl SimultaneousRequests {
     /// The most a 7-bit field reports, 127.
     pub const MAX: u8 = 127;
     /// One request at a time, the default of a device (M2-101 §8.4).
-    pub const ONE: Self = Self::of(1);
+    pub const ONE: Self = Self::new(1).unwrap();
 }
 
 impl fmt::Display for SimultaneousRequests {
@@ -63,8 +63,8 @@ pub struct PeVersion {
 impl PeVersion {
     /// Common Rules versions 1.0 and 1.1, which Table 31 gives `0x00` and `0x00`.
     pub const COMMON_RULES_1_1: Self = Self {
-        major: U7::of(0),
-        minor: U7::of(0),
+        major: U7::new(0).unwrap(),
+        minor: U7::new(0).unwrap(),
     };
 }
 

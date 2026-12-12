@@ -241,7 +241,8 @@ fn a_repeat_of_the_last_chunk_is_taken_once() {
 fn a_repeated_chunk_is_acknowledged_again_under_flow_control() {
     let now = Instant::now();
     let mut r = reassembler();
-    let on = |r: &mut PeReassembler, c| r.push(Muid::new(1).unwrap(), KIND, c, PeFlowControl::On, now);
+    let on =
+        |r: &mut PeReassembler, c| r.push(Muid::new(1).unwrap(), KIND, c, PeFlowControl::On, now);
     pending(on(&mut r, chunk(1, 3, 1, b"ab")));
     let again = pending(on(&mut r, chunk(1, 3, 1, b"ab")));
     assert_eq!(
@@ -290,8 +291,9 @@ fn an_id_is_free_again_when_its_message_is_complete() {
 fn an_id_is_unique_to_a_peer_and_a_direction() {
     let now = Instant::now();
     let mut r = reassembler();
-    let on =
-        |r: &mut PeReassembler, p, kind, c| r.push(Muid::new(p).unwrap(), kind, c, PeFlowControl::Off, now);
+    let on = |r: &mut PeReassembler, p, kind, c| {
+        r.push(Muid::new(p).unwrap(), kind, c, PeFlowControl::Off, now)
+    };
     pending(on(&mut r, 1, KIND, chunk(1, 2, 1, b"aa")));
     pending(on(&mut r, 2, KIND, chunk(1, 2, 1, b"bb")));
     pending(on(
@@ -410,13 +412,23 @@ fn a_timeout_wait_extends_the_deadline_by_the_wait() {
     let t0 = Instant::now();
     let mut r = reassembler();
     pending(push(&mut r, KIND, chunk(1, 3, 1, b"ab"), t0));
-    assert!(r.extend(Muid::new(1).unwrap(), KIND, id(1), TimeoutWait::new(0x3C).unwrap()));
+    assert!(r.extend(
+        Muid::new(1).unwrap(),
+        KIND,
+        id(1),
+        TimeoutWait::new(0x3C).unwrap()
+    ));
     assert!(
         r.expire(t0 + 9 * SECOND - Duration::from_nanos(1))
             .is_empty()
     );
     assert_eq!(r.expire(t0 + 9 * SECOND).len(), 1);
-    assert!(!r.extend(Muid::new(1).unwrap(), KIND, id(1), TimeoutWait::new(1).unwrap()));
+    assert!(!r.extend(
+        Muid::new(1).unwrap(),
+        KIND,
+        id(1),
+        TimeoutWait::new(1).unwrap()
+    ));
 }
 
 // M2-103 §12.1: a Terminate NAK concludes the transaction at once.
@@ -574,7 +586,8 @@ fn flow_control_acknowledges_every_chunk_of_a_get_reply() {
     let reply = PeHeader::Reply(crate::PeReply::new(crate::PeStatus::Ok))
         .encode(MaxSysexSize::new(512).unwrap())
         .unwrap();
-    let on = |r: &mut PeReassembler, c| r.push(Muid::new(1).unwrap(), kind, c, PeFlowControl::On, now);
+    let on =
+        |r: &mut PeReassembler, c| r.push(Muid::new(1).unwrap(), kind, c, PeFlowControl::On, now);
     assert_eq!(
         pending(on(&mut r, with_header(reply.clone(), 2, 1, b"ab"))),
         next(1)
@@ -642,18 +655,16 @@ fn a_first_chunk_with_a_bad_header_is_malformed() {
 
 #[test]
 fn the_stream_and_buffer_limits_are_range_checked_values() {
-    use tutti_fixtures::{RangeContract, check_range_contract};
+    use tutti_test_support::range_contract::{RangeContract, check_range_contract};
     check_range_contract(&RangeContract {
         new: StreamLimit::new,
         get: StreamLimit::get,
-        of: Some(|raw| StreamLimit::new(raw).unwrap()),
         valid: &[1, 128],
         invalid: &[0, 129, 255],
     });
     check_range_contract(&RangeContract {
         new: BufferLimit::new,
         get: BufferLimit::get,
-        of: Some(|raw| BufferLimit::new(raw).unwrap()),
         valid: &[1, usize::MAX],
         invalid: &[0],
     });

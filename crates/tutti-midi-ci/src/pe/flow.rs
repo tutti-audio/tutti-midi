@@ -184,7 +184,7 @@ pub enum PeAnswer {
 }
 
 fn u7(raw: u8) -> U7 {
-    U7::new(raw).unwrap_or(U7::of(0))
+    U7::new(raw).unwrap_or(U7::new(0).unwrap())
 }
 
 impl PeSignal {

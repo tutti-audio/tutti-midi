@@ -45,8 +45,8 @@ use winnow::token::{any, literal, take};
 
 use tutti_ump::{ManufacturerId, U7, U14, U28};
 
+use tutti_midi_protocol::UNIVERSAL_NON_REAL_TIME;
 use tutti_ump::stream::{DeviceIdentity, FunctionBlockId, SoftwareRevision};
-use tutti_midi_protocol::{UNIVERSAL_NON_REAL_TIME};
 
 use super::{
     CI_SUB_ID_1, CiCategories, CiDeviceId, CiHeader, DataControl, Destination, DeviceBody,

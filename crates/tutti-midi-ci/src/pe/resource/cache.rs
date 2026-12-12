@@ -1,12 +1,12 @@
 //! The Property Data a Get got, kept for the `cacheTime` of its reply
 //! (M2-103 §7.4.3). Every method takes the `now` it is asked at.
 
+use crate::{deadline_after, deadline_passed, sooner};
 use web_time::Instant;
 
 use super::super::header::{PeCacheTime, PePage};
 use super::data::PeData;
 use super::request::ResourceTarget;
-use tutti_platform::Deadline;
 
 /// What a reply gave: its Property Data and the `totalCount` of its header.
 #[derive(Debug)]
@@ -21,7 +21,7 @@ struct Held {
     target: ResourceTarget,
     page: Option<PePage>,
     cached: Cached,
-    life: Deadline,
+    life: Option<Instant>,
 }
 
 /// Whether the `cacheTime`s of a Resource's requests are kept apart or as one
@@ -72,7 +72,7 @@ impl GetCache {
 
     /// Drops what has expired at `now`.
     pub(super) fn prune(&mut self, now: Instant) {
-        self.held.retain(|h| !h.life.passed(now));
+        self.held.retain(|h| !deadline_passed(h.life, now));
     }
 
     /// The data of the request, while its `cacheTime` has not elapsed at `now`.
@@ -84,7 +84,7 @@ impl GetCache {
     ) -> Option<&Cached> {
         self.held
             .iter()
-            .find(|h| h.is(target, page) && !h.life.passed(now))
+            .find(|h| h.is(target, page) && !deadline_passed(h.life, now))
             .map(|h| &h.cached)
     }
 
@@ -102,20 +102,20 @@ impl GetCache {
     ) {
         let keeping = time.as_secs() > 0 && began_at == self.drops;
         let life = keeping.then(|| {
-            let own = Deadline::after(now, time.into());
+            let own = deadline_after(now, time.into());
             if self.scope == PeCacheScope::PerResource {
                 // The entry's time held, this request's own reply included, as the
                 // retain below has not yet dropped it: the reply may not outlive it.
                 self.held
                     .iter()
-                    .filter(|h| h.target == *target && !h.life.passed(now))
-                    .fold(own, |life, h| life.sooner(h.life))
+                    .filter(|h| h.target == *target && !deadline_passed(h.life, now))
+                    .fold(own, |life, h| sooner(life, h.life))
             } else {
                 own
             }
         });
         self.held.retain_mut(|h| {
-            if h.life.passed(now) || h.is(target, page) {
+            if deadline_passed(h.life, now) || h.is(target, page) {
                 return false;
             }
             if let Some(life) = life

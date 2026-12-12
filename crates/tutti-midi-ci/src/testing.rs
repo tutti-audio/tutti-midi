@@ -66,7 +66,7 @@ pub(super) fn preamble(device_id: u8, sub: u8, destination: [u8; 4]) -> Vec<u8> 
 
 /// The Channel `n`.
 pub(super) fn channel(n: u8) -> CiDeviceId {
-    CiDeviceId::Channel(MidiChannel::of(n))
+    CiDeviceId::Channel(MidiChannel::new(n).unwrap())
 }
 
 /// The message `bytes` decode to.
@@ -96,7 +96,8 @@ pub(super) fn nak_with(
     Decoded::Message(CiMessage::Nak {
         header: header_from(PEER, address),
         to: Muid::new(OURS).unwrap(),
-        nak: StatusMessage::new(U7::of(original), status).details(details.map(U7::of)),
+        nak: StatusMessage::new(U7::new(original).unwrap(), status)
+            .details(details.map(|raw| U7::new(raw).unwrap())),
     })
 }
 
@@ -117,10 +118,10 @@ pub(super) fn wait_with(
         header: header_from(PEER, address),
         to: Muid::new(OURS).unwrap(),
         ack: StatusMessage::new(
-            U7::of(original),
+            U7::new(original).unwrap(),
             AckStatus::TimeoutWait(TimeoutWait::new(tenths).unwrap()),
         )
-        .details(details.map(U7::of)),
+        .details(details.map(|raw| U7::new(raw).unwrap())),
     })
 }
 

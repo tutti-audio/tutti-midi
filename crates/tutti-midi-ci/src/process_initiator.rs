@@ -44,6 +44,7 @@
 //! the peer's silence, not by how much it has to say.
 
 use crate::NakStatus;
+use crate::{deadline_after, deadline_passed, sooner};
 use std::vec::Vec;
 use web_time::Instant;
 
@@ -51,7 +52,6 @@ use super::Initiator;
 use super::handshake::Handshake;
 use super::link::Link;
 use super::{PEER_REPLY_TIMEOUT, TimeoutWait};
-use tutti_platform::Deadline;
 
 use super::{
     CiDeviceId, CiHeader, CiMessage, DataControl, Decoded, Muid, ProcessFeatures, ReportScope,
@@ -128,7 +128,7 @@ enum Stage {
 struct Report {
     request: ReportRequest,
     stage: Stage,
-    wait: Deadline,
+    wait: Option<Instant>,
 }
 
 /// The Initiator of Process Inquiry with one peer.
@@ -204,7 +204,7 @@ impl ProcessInitiator {
         self.report = Some(Report {
             request,
             stage: Stage::AwaitingReply,
-            wait: Deadline::after(now, PEER_REPLY_TIMEOUT),
+            wait: deadline_after(now, PEER_REPLY_TIMEOUT),
         });
         let ReportRequest { control, scope } = request;
         Ok(vec![self.send(scope.address(), |header, to| {
@@ -287,8 +287,7 @@ impl Initiator for ProcessInitiator {
             .wait()
             .into_iter()
             .chain(self.report.map(|report| report.wait))
-            .fold(Deadline::never(), Deadline::sooner)
-            .instant()
+            .fold(None, sooner)
     }
 
     fn on_message(&mut self, decoded: &Decoded, now: Instant) -> Vec<ProcessAction> {
@@ -313,7 +312,7 @@ impl Initiator for ProcessInitiator {
                     && scope.address() == report.request.scope.address()
                 {
                     report.stage = Stage::Reporting;
-                    report.wait.restart(now, PEER_REPLY_TIMEOUT);
+                    report.wait = deadline_after(now, PEER_REPLY_TIMEOUT);
                     actions.push(ProcessAction::ReportBegan {
                         declared: scope.within(&report.request.scope),
                     });
@@ -344,7 +343,10 @@ impl Initiator for ProcessInitiator {
         if self.capabilities.expire(now) {
             actions.push(ProcessAction::CapabilitiesTimedOut);
         }
-        if self.report.is_some_and(|report| report.wait.passed(now)) {
+        if self
+            .report
+            .is_some_and(|report| deadline_passed(report.wait, now))
+        {
             self.report = None;
             actions.push(ProcessAction::ReportTimedOut);
         }

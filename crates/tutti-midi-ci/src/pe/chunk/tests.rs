@@ -75,7 +75,10 @@ fn a_body_that_fits_exactly_is_one_chunk() {
     let chunks = split_message(id(), &header(), &body(FIRST_ROOM), SMALLEST).unwrap();
     assert_eq!(chunks.len(), 1);
     assert_eq!(chunks[0].sysex_len(), 128);
-    assert_eq!(chunks[0].total(), ChunkTotal::Known(ChunkNo::new(1).unwrap()));
+    assert_eq!(
+        chunks[0].total(),
+        ChunkTotal::Known(ChunkNo::new(1).unwrap())
+    );
     assert_eq!(chunks[0].position(), ChunkPosition::Number(ChunkNo::FIRST));
 }
 
@@ -292,18 +295,16 @@ fn a_body_with_a_top_bit_is_refused() {
 
 #[test]
 fn the_numbers_are_range_checked_values() {
-    use tutti_fixtures::{RangeContract, check_range_contract};
+    use tutti_test_support::range_contract::{RangeContract, check_range_contract};
     check_range_contract(&RangeContract {
         new: PeRequestId::new,
         get: PeRequestId::get,
-        of: Some(|raw| PeRequestId::new(raw).unwrap()),
         valid: &[0, 1, 127],
         invalid: &[128, 255],
     });
     check_range_contract(&RangeContract {
         new: ChunkNo::new,
         get: ChunkNo::get,
-        of: Some(|raw| ChunkNo::new(raw).unwrap()),
         valid: &[1, 2, 0x3FFF],
         invalid: &[0, 0x4000, u16::MAX],
     });

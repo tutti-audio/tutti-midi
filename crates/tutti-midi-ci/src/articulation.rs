@@ -3,7 +3,7 @@
 //! The Profile is a Single Channel Profile (M2-123 §3.1) with one Level
 //! (§3.2.2): [`ArticulationLevel`] is its Profile Id and says whether a peer has
 //! it enabled on a channel. While it is enabled a Note On's attribute is an
-//! articulation, which `tutti_midi_ci::articulation::NoteArticulation` types;
+//! articulation, which [`NoteArticulation`] types;
 //! [`ArticulationLevel::read`] reads it only then, because the Profile defines
 //! nothing for a channel it is not enabled on and the receiver chooses the
 //! articulation itself (§5.1).
@@ -17,8 +17,20 @@
 //! §6.1 to a requested sound.
 
 use tutti_ump::{MidiChannel, U4, U7, U14, Voice2};
-use tutti_midi_ci::articulation::{Articulation, ArticulationError, Classification, CustomClassification, NoteArticulation};
 use tutti_units::Unit;
+
+mod note;
+mod orchestral;
+
+pub use note::{
+    Articulation, ArticulationError, Classification, ColorSound, CoreSound, CustomClassification,
+    EffectSound, GestureSound, IntervallicTrill, NoteArticulation, NoteEnding, NoteOffArticulation,
+    ReleaseTime, RunSound, SameNoteSound, ShortSound, StringAssignment, Stroke,
+};
+pub use orchestral::{
+    MuteAmount, MuteError, MuteMessage, MuteState, MuteType, ORCHESTRAL_MUTE_AMOUNT,
+    ORCHESTRAL_MUTE_TYPE, PlayingPosition, ReservedMuteType,
+};
 
 use super::{
     CiDeviceId, InquiryTarget, ProfileDataError, ProfileId, ProfileState, ProfileTable,
@@ -251,7 +263,7 @@ impl TryFrom<&SevenBitData<U14>> for ArticulationDetails {
 impl ArticulationDetails {
     /// Inquiry Target `0x01`, Profile Optional Features Supported (M2-123
     /// §9.1.1).
-    pub const TARGET: InquiryTarget = InquiryTarget::new(U7::of(0x01));
+    pub const TARGET: InquiryTarget = InquiryTarget::new(U7::new(0x01).unwrap());
 
     /// The Target Data length: the two bitmap bytes and 16 counts for each of
     /// eight Classifications.
@@ -324,7 +336,7 @@ impl TryFrom<&SevenBitData<U14>> for CustomSounds {
 impl CustomSounds {
     /// Inquiry Target `0x40`, Profile Specific, Discover Manufacturer Specific
     /// Sounds (M2-123 §9.2.1).
-    pub const TARGET: InquiryTarget = InquiryTarget::new(U7::of(0x40));
+    pub const TARGET: InquiryTarget = InquiryTarget::new(U7::new(0x40).unwrap());
 
     /// The Target Data length: 16 counts for each of six Classifications.
     pub const LEN: usize = 6 * 16;
@@ -399,7 +411,7 @@ impl SoundSet {
     #[must_use]
     pub fn resolve(&self, wanted: Sound) -> Option<Sound> {
         let class = wanted.articulation.classification();
-        let subclass_zero = Articulation::from_parts(class, U4::of(0)).ok()?;
+        let subclass_zero = Articulation::from_parts(class, U4::masked(0)).ok()?;
         [wanted.articulation, subclass_zero, Articulation::NORMAL]
             .into_iter()
             .find_map(|articulation| {
@@ -409,7 +421,7 @@ impl SoundSet {
                     variation: if wanted.variation.get() < count {
                         wanted.variation
                     } else {
-                        U4::of(0)
+                        U4::masked(0)
                     },
                 })
             })
