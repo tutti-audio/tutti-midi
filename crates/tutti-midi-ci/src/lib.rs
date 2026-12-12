@@ -75,39 +75,21 @@ pub use initiator::{
     ProfileAction, ProfileChange, ProfileEntry, ProfileInitiator, ProfileOutcome, ProfileRequest,
     ProfileRequestError, ProfileTable,
 };
-#[cfg(feature = "serde")]
-pub use pe::SavedStateError;
 pub use pe::{
-    ActionError, Arrival, BodyLimit, BufferLimit, CallError, CallId, CanSet, CcIndex, ChunkNo,
-    ChunkPosition, ChunkTotal, ClusterKind, ColumnSource, CommonState, ConfirmIcon, ConfirmType,
-    Confirmation, ControllerIndexError, ControllerListError, CtrlControl, CtrlKind, CtrlRange,
-    CtrlValueKind, CustomResource, DEFAULT_MAX_SUBSCRIPTIONS, EntryError, EntryList,
-    ExtensionError, GetStateError, InvalidValueError, JsonPointer, LinkRole, MAX_LIST_ENTRIES,
-    MediaType, ModeId, NoChunkZero, OpaqueBody, PE_JSON_MAX_DEPTH, PE_MAX_CHUNK_DATA_LEN,
-    PE_MAX_HEADER_LEN, PE_TIMEOUT, PaginationError, Pairs, ParamPath, ParamPathError, PartialError,
-    PartialUpdate, PartialValue, PeAction, PeAllCtrlEntry, PeAnswer, PeBankProgram, PeBinary,
-    PeBodyError, PeBuffered, PeCacheScope, PeCacheTime, PeCall, PeCapabilities,
-    PeCapabilitiesOutcome, PeChCtrlEntry, PeChange, PeChannel, PeChannelEntry, PeChunk,
-    PeChunkError, PeCiMessage, PeCluster, PeColumn, PeController, PeCtrl, PeCtrlMapEntry, PeData,
-    PeDataError, PeDataValueError, PeDecimal, PeDeviceInfo, PeEncoding, PeEndedBy, PeError,
-    PeExpired, PeExtensions, PeExtra, PeExtraError, PeFlowControl, PeGet, PeHeader, PeHeaderError,
-    PeHeaderSizeError, PeHeld, PeInitiator, PeJson, PeJsonError, PeJsonSchema, PeLink, PeMessage,
-    PeMessageKind, PeMidiMode, PeMidiModeError, PeModeEntry, PeNotification, PeObject, PeOpaque,
-    PeOutcome, PePage, PeProgramEntry, PeReassembler, PeReassemblyError, PeReassemblyLimits,
-    PeReceived, PeRefusedError, PeReply, PeReplyError, PeRequest, PeRequestId, PeResource,
-    PeResourceList, PeResponse, PeSet, PeSetScope, PeSettings, PeSignal, PeState, PeStateEntry,
-    PeStatus, PeStatusClass, PeStep, PeSubscribed, PeSubscription, PeText, PeTextError,
-    PeTransaction, PeUpdateCommand, PeVersion, Place, Priority, PropertyName, PropertyNameError,
-    PublishError, RefusedAt, RequestRefusedError, ResIdUse, ResourceAction, ResourceDefaults,
-    ResourceEntry, ResourceEntryBuilder, ResourceError, ResourceEvent, ResourceGet, ResourceId,
-    ResourceInitiator, ResourceName, ResourceResponder, ResourceSet, ResourceStore, ResourceTarget,
-    ResponderAction, ResponderEvent, ResponderSettings, RestoreError, RoleName,
-    SUB_ID2_PE_CAPABILITIES_INQUIRY, SUB_ID2_PE_CAPABILITIES_REPLY, SUB_ID2_PE_NOTIFY, SavedState,
-    SelectorAction, SetBody, SignificantBits, SimpleAction, SimultaneousRequests, StandardResource,
-    StateDevice, StateDeviceError, StateId, StateRev, StateSize, StateStamp, StateVerdict,
-    StepCount, StoreError, StreamLimit, SubscribeId, TypeHint, UnixSeconds, UnlistedTextError,
-    UnmodelledResource, UntypedResource, UpdateKind, decode_body, encode_body, mcoded7,
-    split_message,
+    BodyLimit, BufferLimit, ChunkNo, ChunkPosition, ChunkTotal, Held, JsonPointer, MediaType,
+    NoChunkZero, PE_JSON_MAX_DEPTH, PE_MAX_CHUNK_DATA_LEN, PE_MAX_HEADER_LEN, PE_TIMEOUT, Pairs,
+    PartialError, PartialUpdate, PartialValue, PeAction, PeAnswer, PeBodyError, PeBuffered,
+    PeCacheTime, PeCall, PeCapabilities, PeCapabilitiesOutcome, PeChange, PeChunk, PeChunkError,
+    PeCiMessage, PeDecimal, PeEncoding, PeEndedBy, PeError, PeExpired, PeExtra, PeExtraError,
+    PeFlowControl, PeGet, PeHeader, PeHeaderError, PeHeaderSizeError, PeHeld, PeInitiator, PeJson,
+    PeJsonError, PeMessage, PeMessageKind, PeNotification, PeObject, PeOutcome, PePage,
+    PeReassembler, PeReassemblyError, PeReassemblyLimits, PeReceived, PeRefusedError, PeReply,
+    PeReplyError, PeRequest, PeRequestId, PeResponse, PeSet, PeSetScope, PeSettings, PeSignal,
+    PeStatus, PeStatusClass, PeStep, PeSubscribed, PeSubscription, PeTextError, PeTransaction,
+    PeUpdateCommand, PeVersion, PropertyName, PropertyNameError, RequestIds, ResourceId,
+    ResourceName, SUB_ID2_PE_CAPABILITIES_INQUIRY, SUB_ID2_PE_CAPABILITIES_REPLY,
+    SUB_ID2_PE_NOTIFY, SimultaneousRequests, StreamLimit, SubscribeId, alphabet, decode_body,
+    encode_body, mcoded7, split_message,
 };
 pub use process::{
     ChannelControllers, DataControl, DataControlError, NoteData, ProcessFeatures, ReportScope,
@@ -129,8 +111,7 @@ pub use profile_rule::{AdmitAll, ProfileRule};
 pub use seven_bit::{LengthField, ProfileDataError, SevenBitData};
 pub use status::{AckStatus, NakStatus, PeTerminator, StatusCode, StatusMessage};
 pub use text::MessageText;
-pub use wait::{PEER_REPLY_TIMEOUT, TimeoutWait};
-pub(crate) use wait::{deadline_passed, sooner};
+pub use wait::{PEER_REPLY_TIMEOUT, TimeoutWait, deadline_passed, sooner};
 
 /// Sub-ID#1 identifying a MIDI-CI message (M2-101 §5.2.1).
 pub const CI_SUB_ID_1: u8 = 0x0D;

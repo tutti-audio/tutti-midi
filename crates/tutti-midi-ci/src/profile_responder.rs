@@ -2,7 +2,7 @@
 //! Profile Configuration from it (M2-101 §7, M2-102 §2.4 to §2.7).
 //!
 //! The Responder is a pure state machine in the shape of
-//! [`ResourceResponder`](super::ResourceResponder): every step returns the
+//! the Property Exchange resource responder: every step returns the
 //! [`CiAction`]s to carry out and nothing here reads a clock or sends a byte.
 //! A [`CiDevice`](super::CiDevice) holds one and routes it the Profile messages
 //! addressed to the device.

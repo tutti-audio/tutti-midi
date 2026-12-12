@@ -440,42 +440,6 @@ fn the_ci_ranged_values_keep_the_range_contract() {
         invalid: &[0, 0x4000],
     });
     check_range_contract(&RangeContract {
-        new: PeChannel::new,
-        get: PeChannel::get,
-        valid: &[1, 256],
-        invalid: &[0, 257, u16::MAX],
-    });
-    check_range_contract(&RangeContract {
-        new: Priority::new,
-        get: Priority::get,
-        valid: &[1, 5],
-        invalid: &[0, 6],
-    });
-    check_range_contract(&RangeContract {
-        new: SignificantBits::new,
-        get: SignificantBits::get,
-        valid: &[1, 32],
-        invalid: &[0, 33],
-    });
-    check_range_contract(&RangeContract {
-        new: StepCount::new,
-        get: StepCount::get,
-        valid: &[1, u32::MAX],
-        invalid: &[0],
-    });
-    check_range_contract(&RangeContract {
-        new: UnixSeconds::new,
-        get: UnixSeconds::get,
-        valid: &[0, 0x7FFF_FFFF_FFFF_FFFF],
-        invalid: &[0x8000_0000_0000_0000, u64::MAX],
-    });
-    check_range_contract(&RangeContract {
-        new: StateSize::new,
-        get: StateSize::get,
-        valid: &[0, 0x7FFF_FFFF_FFFF_FFFF],
-        invalid: &[0x8000_0000_0000_0000, u64::MAX],
-    });
-    check_range_contract(&RangeContract {
         new: ProfileChannels::new,
         get: ProfileChannels::get,
         valid: &[0, 1, 0x3FFF],

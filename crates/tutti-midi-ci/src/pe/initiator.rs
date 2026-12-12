@@ -327,7 +327,6 @@ pub struct PeSubscribed {
 
 /// What a Subscription update says.
 #[derive(Clone, Debug, PartialEq)]
-#[non_exhaustive]
 pub enum PeChange {
     /// `full`: the whole Property Data, decoded.
     Full(Vec<u8>),
@@ -343,7 +342,6 @@ pub enum PeChange {
 
 /// A message the Responder sent about a Subscription.
 #[derive(Clone, Debug, PartialEq)]
-#[non_exhaustive]
 pub enum PeNotification {
     /// An update (§11.1).
     Changed {
@@ -376,7 +374,6 @@ pub enum PeCapabilitiesOutcome {
 
 /// What the driver does next.
 #[derive(Clone, Debug, PartialEq)]
-#[non_exhaustive]
 pub enum PeAction {
     /// Send this message to the peer, on the Group of the connection.
     Send(CiMessage),
@@ -460,7 +457,7 @@ pub struct PeInitiator {
     reassembler: PeReassembler,
     /// The Subscription Ids the Responder may address, which decide how a
     /// Subscription message is answered; the typed target and the data of each are in
-    /// [`ResourceInitiator`](crate::ResourceInitiator)'s table.
+    /// the resource initiator's table.
     subscriptions: Vec<(SubscribeId, PeSubscribed)>,
 }
 

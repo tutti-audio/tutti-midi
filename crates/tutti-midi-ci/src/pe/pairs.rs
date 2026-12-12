@@ -10,7 +10,9 @@ pub struct Pairs<'a, N, V> {
 }
 
 impl<'a, N, V> Pairs<'a, N, V> {
-    pub(crate) fn new(entries: &'a [(N, V)]) -> Self {
+    /// The pairs of `entries`, in order.
+    #[must_use]
+    pub fn new(entries: &'a [(N, V)]) -> Self {
         Self {
             inner: entries.iter(),
         }

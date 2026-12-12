@@ -37,20 +37,20 @@ impl TimeoutWait {
     ///
     /// A deadline that never passes (`None`) stays so, and so does one pushed past
     /// what the clock represents.
-    pub(crate) fn extend(self, wait: &mut Option<Instant>) {
+    pub fn extend(self, wait: &mut Option<Instant>) {
         *wait = wait.and_then(|at| at.checked_add(self.duration()));
     }
 }
 
 /// Whether a deadline's time is up at `now`: at the deadline itself, and after. A
 /// deadline that never passes (`None`) is never up.
-pub(crate) fn deadline_passed(deadline: Option<Instant>, now: Instant) -> bool {
+pub fn deadline_passed(deadline: Option<Instant>, now: Instant) -> bool {
     deadline.is_some_and(|at| now >= at)
 }
 
 /// The earlier of two deadlines, a wait bounded by both; `None` never passes, so it
 /// bounds nothing.
-pub(crate) fn sooner(a: Option<Instant>, b: Option<Instant>) -> Option<Instant> {
+pub fn sooner(a: Option<Instant>, b: Option<Instant>) -> Option<Instant> {
     match (a, b) {
         (Some(a), Some(b)) => Some(a.min(b)),
         (a, b) => a.or(b),

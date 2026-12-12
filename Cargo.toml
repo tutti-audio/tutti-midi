@@ -8,6 +8,7 @@ members = [
     "crates/tutti-midi-protocol",
     "crates/tutti-midi-ci",
     "crates/tutti-midi-profiles",
+    "crates/tutti-midi-pe-resources",
     "crates/tutti-midi-device",
     "crates/tutti-midi-network",
     "crates/tutti-midi-file",

@@ -21,8 +21,8 @@ pub enum PeTextError {
         /// The most bytes the type holds.
         max: usize,
     },
-    /// The text has more than `max` characters (a [`ModeId`](super::ModeId) or
-    /// [`RoleName`](super::RoleName), whose limit counts characters).
+    /// The text has more than `max` characters (a Mode Id or a Role Name of the
+    /// standard Resources, whose limit counts characters).
     #[error("the text has more than {max} characters")]
     TooManyChars {
         /// The most characters the type holds.
@@ -57,8 +57,12 @@ impl From<BoundedTextError> for PropertyNameError {
 }
 
 /// How a text type holds its characters, so one derive writes them all.
-pub(crate) trait Held: Sized + AsRef<str> {
-    /// The text held, or why its length or bytes are refused.
+pub trait Held: Sized + AsRef<str> {
+    /// The text held.
+    ///
+    /// # Errors
+    ///
+    /// The [`BoundedTextError`] that says why its length or bytes are refused.
     fn hold(text: &str) -> Result<Self, BoundedTextError>;
 }
 
@@ -126,7 +130,11 @@ pub struct SubscribeId(BoundedText<1, 8>);
 
 /// `text` made only of the bytes `allowed` accepts, which `named` describes in
 /// the error.
-pub(super) fn alphabet(
+///
+/// # Errors
+///
+/// [`PeTextError::Character`] naming `named` when a byte is not allowed.
+pub fn alphabet(
     text: &str,
     allowed: fn(u8) -> bool,
     named: &'static str,
@@ -217,7 +225,7 @@ impl MediaType {
 
     /// Whether `other` has this type and subtype, whatever their case and
     /// parameters: the one rule by which a media type is matched.
-    pub(crate) fn same_type(&self, other: &Self) -> bool {
+    pub fn same_type(&self, other: &Self) -> bool {
         self.essence().eq_ignore_ascii_case(other.essence())
     }
 
@@ -283,7 +291,6 @@ impl fmt::Display for PeMessage {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ModeId, PeText, RoleName, StateId};
 
     // `tutti_test_support::range_contract::check_range_contract` does not fit these types: it takes a
     // `Copy` value read back by `Into<raw>`, and these are built by a `Result`
@@ -331,7 +338,6 @@ mod tests {
         bound::<ResourceId>(36);
         bound::<SubscribeId>(8);
         bound::<MediaType>(75);
-        bound::<StateId>(36);
     }
 
     /// M2-103 §8.4: the `X-` of a custom Resource counts in the 36, and a name
@@ -370,10 +376,6 @@ mod tests {
         for bad in ["prog-1", "prog 1", "prog\u{e9}"] {
             assert!(matches!(
                 ResourceId::try_from(bad),
-                Err(PeTextError::Character { .. })
-            ));
-            assert!(matches!(
-                StateId::try_from(bad),
                 Err(PeTextError::Character { .. })
             ));
         }
@@ -462,35 +464,6 @@ mod tests {
         assert_eq!(ok(&format!("{notes}aa")), Ok(()));
         assert_eq!(ok(&format!("{notes}aaa")), too_long(512));
         assert_eq!(ok(&format!("{notes}\u{266a}")), too_long(512));
-    }
-
-    /// M2-106 §2.2 and M2-103 Table 64: the limit counts characters, so a
-    /// multibyte character is one and the bytes held can pass the count.
-    #[test]
-    fn a_character_bounded_text_counts_characters() {
-        fn chars<T>(max: usize)
-        where
-            for<'a> T: TryFrom<&'a str, Error = PeTextError> + fmt::Debug,
-        {
-            assert!(T::try_from("é".repeat(max).as_str()).is_ok());
-            assert_eq!(
-                T::try_from("é".repeat(max + 1).as_str()).map(drop),
-                Err(PeTextError::TooManyChars { max })
-            );
-            assert_eq!(T::try_from("").map(drop), Err(PeTextError::Empty));
-        }
-        chars::<ModeId>(36);
-        chars::<RoleName>(32);
-    }
-
-    /// M2-103 §8.3: a required string is not empty, and has no bound.
-    #[test]
-    fn a_required_text_is_refused_only_when_empty() {
-        assert_eq!(PeText::try_from("").map(drop), Err(PeTextError::Empty));
-        assert_eq!(
-            PeText::new(&"é".repeat(10_000)).unwrap().as_str().len(),
-            20_000
-        );
     }
 
     /// The refusal of the inline text is carried whole, whatever its cause.
@@ -590,10 +563,6 @@ mod tests {
             round_trip::<SubscribeId>("sub_1", "Sub1");
             round_trip::<PropertyName>("x-key", "12");
             round_trip::<MediaType>("audio/midi", "caf\u{e9}");
-            round_trip::<StateId>("fullState", "full state");
-            round_trip::<ModeId>("mode é", "");
-            round_trip::<RoleName>("role", "");
-            round_trip::<PeText>("title", "");
         }
     }
 }

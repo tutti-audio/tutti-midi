@@ -177,7 +177,7 @@ impl PartialUpdate {
     }
 
     /// The object of [`to_json`](Self::to_json).
-    pub(super) fn object(&self) -> PeObject {
+    pub fn object(&self) -> PeObject {
         let mut object = PeObject::new();
         for (pointer, value) in &self.0 {
             object.insert(pointer.as_str(), value.clone().into());

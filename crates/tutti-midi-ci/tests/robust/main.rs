@@ -2,15 +2,7 @@
 //! payloads: some are arbitrary bytes, and most carry a valid preamble addressed from the
 //! peer to the machine, so the bytes reach the body decoders and the transitions behind them.
 
-use std::time::{Duration, Instant};
-
-use tutti_midi_ci::{
-    BodyLimit, BufferLimit, CiCategories, CiDevice, CiMessage, Decoded, Initiator, MaxSysexSize,
-    Muid, PeCapabilities, PeEncoding, PeInitiator, PeJson, PeReassemblyLimits, PeSettings,
-    ProfileInitiator, ResourceResponder, ResourceStore, ResponderSettings, SimultaneousRequests,
-    StreamLimit,
-};
-use tutti_midi_test_support::device_identity_one_byte_manufacturer;
+use tutti_midi_ci::{BodyLimit, CiMessage, Decoded, Muid, PeEncoding, PeJson};
 
 const ROUNDS: usize = 4000;
 const OWN: u32 = 0x0100_0001;
@@ -102,58 +94,4 @@ fn the_property_exchange_parsers_never_panic_on_any_bytes() {
     // Deep nesting is refused, not recursed into without bound.
     let deep = vec![b'['; 100_000];
     assert!(PeJson::try_from(deep.as_slice()).is_err());
-}
-
-fn reassembly() -> PeReassemblyLimits {
-    PeReassemblyLimits {
-        streams: StreamLimit::new(4).unwrap(),
-        bytes: BufferLimit::new(1 << 16).unwrap(),
-    }
-}
-
-#[test]
-fn the_state_machines_never_panic_on_any_message() {
-    let t0 = Instant::now();
-    let (mut device, _) = CiDevice::new(
-        device_identity_one_byte_manufacturer(),
-        CiCategories::PROFILE_CONFIGURATION | CiCategories::PROPERTY_EXCHANGE,
-        MaxSysexSize::new(512).unwrap(),
-        || 0x0200_0001,
-        t0,
-    );
-    let own = Muid::new(OWN).unwrap();
-    let peer = Muid::new(PEER).unwrap();
-    let (mut profiles, _) = ProfileInitiator::new(own, peer, t0);
-    let settings = PeSettings {
-        capabilities: PeCapabilities::new(SimultaneousRequests::new(2).unwrap()),
-        peer_max_sysex: MaxSysexSize::new(512).unwrap(),
-        reassembly: reassembly(),
-        body_limit: BodyLimit::new(1 << 12).unwrap(),
-    };
-    let (mut exchange, _) = PeInitiator::new(own, peer, settings, t0);
-    let mut responder = ResourceResponder::new(
-        own,
-        ResponderSettings {
-            capabilities: PeCapabilities::new(SimultaneousRequests::new(2).unwrap()),
-            reassembly: reassembly(),
-            body_limit: BodyLimit::new(1 << 12).unwrap(),
-        },
-    );
-    let mut store = ResourceStore::new();
-    let mut rng = Rng(0xC1);
-    let mut now = t0;
-    for _ in 0..ROUNDS {
-        now += Duration::from_millis(rng.below(400));
-        let decoded = CiMessage::decode(&payload(&mut rng));
-        let _ = device.on_message(&decoded, now);
-        let _ = profiles.on_message(&decoded, now);
-        let _ = exchange.on_message(&decoded, now);
-        let _ = responder.on_message(&mut store, &decoded, now);
-        if rng.below(4) == 0 {
-            let _ = device.on_timeout(now);
-            let _ = profiles.on_timeout(now);
-            let _ = exchange.on_timeout(now);
-            let _ = responder.on_timeout(&mut store, now);
-        }
-    }
 }

@@ -1005,6 +1005,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-midi-pe-resources"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tutti-midi-ci",
+ "tutti-midi-derive",
+ "tutti-midi-pe-resources",
+ "tutti-midi-test-support",
+ "tutti-test-support",
+ "tutti-ump",
+ "tutti-units",
+ "web-time",
+]
+
+[[package]]
 name = "tutti-midi-profiles"
 version = "0.1.0"
 dependencies = [

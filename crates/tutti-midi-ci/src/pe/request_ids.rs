@@ -20,7 +20,7 @@ impl MidiSlot for PeRequestId {
 /// The Request IDs of one peer: a set of the 128 that are in use, and where the
 /// next search starts.
 #[derive(Clone, Debug, Default)]
-pub(super) struct RequestIds {
+pub struct RequestIds {
     used: MidiSet<PeRequestId>,
     next: u8,
 }
@@ -30,7 +30,7 @@ impl RequestIds {
 
     /// An ID not in use, searching on from the one after the last given, unless
     /// `limit` IDs are in use already.
-    pub(super) fn allocate(&mut self, limit: SimultaneousRequests) -> Option<PeRequestId> {
+    pub fn allocate(&mut self, limit: SimultaneousRequests) -> Option<PeRequestId> {
         if self.used.len() >= usize::from(limit.get()) {
             return None;
         }
@@ -43,7 +43,8 @@ impl RequestIds {
             })
     }
 
-    pub(super) fn release(&mut self, id: PeRequestId) {
+    /// Gives `id` back, so it can be allocated again.
+    pub fn release(&mut self, id: PeRequestId) {
         self.used.remove(id);
     }
 }

@@ -31,15 +31,8 @@
 //! [`PeCall`], each ending in a [`PeOutcome`]. The messages it sends and reads are
 //! [`CiMessage::PropertyExchange`](crate::CiMessage::PropertyExchange).
 //!
-//! The Resources ride on that: [`PeData`] is the Property Data of a standard Resource
-//! (ResourceList, DeviceInfo, ChannelList, JSONSchema, ModeList, CurrentMode,
-//! ChannelMode, BasicChannelRx and Tx, ProgramList, LocalOn, ExternalSync, AllCtrlList,
-//! ChCtrlList, CtrlMapList, StateList, State), typed; [`ResourceInitiator`] makes checked Get, Set and
-//! Subscribe calls over [`PeInitiator`], walks paginated lists and keeps the data of a
-//! Subscription; [`ResourceResponder`] serves the [`ResourceStore`] it is handed and tells subscribers
-//! what changes. [`PartialUpdate`] is a Partial Set or `partial` update, applied to the data.
-//! A device's states are saved with [`ResourceInitiator::get_state`] as a [`SavedState`],
-//! which [`ResourceInitiator::restore_state`] sends back to the device it came from only.
+//! The standard Resources ride on that, typed in `tutti-midi-pe-resources`; [`PartialUpdate`] is a
+//! Partial Set or `partial` update, applied to the data.
 //!
 //! ```
 //! use tutti_midi_ci::{PeHeader, MaxSysexSize, PeRequest, ResourceName};
@@ -100,7 +93,6 @@ mod pairs;
 mod partial;
 mod reassemble;
 mod request_ids;
-mod resource;
 mod tree;
 mod value;
 mod write;
@@ -125,8 +117,8 @@ pub use initiator::{
     PeOutcome, PeReplyError, PeResponse, PeSet, PeSettings, PeSubscribed,
 };
 pub use limits::{
-    MediaType, PeMessage, PeTextError, PropertyName, PropertyNameError, ResourceId, ResourceName,
-    SubscribeId,
+    Held, MediaType, PeMessage, PeTextError, PropertyName, PropertyNameError, ResourceId,
+    ResourceName, SubscribeId, alphabet,
 };
 pub use pairs::Pairs;
 pub use partial::{JsonPointer, PartialError, PartialUpdate, PartialValue};
@@ -134,27 +126,7 @@ pub use reassemble::{
     BufferLimit, PeBuffered, PeExpired, PeFlowControl, PeHeld, PeReassembler, PeReassemblyError,
     PeReassemblyLimits, PeReceived, PeRefusedError, PeStep, StreamLimit,
 };
-#[cfg(feature = "serde")]
-pub use resource::SavedStateError;
-pub use resource::{
-    ActionError, Arrival, CallError, CallId, CanSet, CcIndex, ClusterKind, ColumnSource,
-    CommonState, ConfirmIcon, ConfirmType, Confirmation, ControllerIndexError, ControllerListError,
-    CtrlControl, CtrlKind, CtrlRange, CtrlValueKind, CustomResource, DEFAULT_MAX_SUBSCRIPTIONS,
-    EntryError, EntryList, ExtensionError, GetStateError, InvalidValueError, LinkRole,
-    MAX_LIST_ENTRIES, ModeId, OpaqueBody, PaginationError, ParamPath, ParamPathError,
-    PeAllCtrlEntry, PeBankProgram, PeBinary, PeCacheScope, PeChCtrlEntry, PeChannel,
-    PeChannelEntry, PeCluster, PeColumn, PeController, PeCtrl, PeCtrlMapEntry, PeData, PeDataError,
-    PeDataValueError, PeDeviceInfo, PeExtensions, PeJsonSchema, PeLink, PeMidiMode,
-    PeMidiModeError, PeModeEntry, PeOpaque, PeProgramEntry, PeResource, PeResourceList, PeState,
-    PeStateEntry, PeText, Place, Priority, PublishError, RefusedAt, RequestRefusedError, ResIdUse,
-    ResourceAction, ResourceDefaults, ResourceEntry, ResourceEntryBuilder, ResourceError,
-    ResourceEvent, ResourceGet, ResourceInitiator, ResourceResponder, ResourceSet, ResourceStore,
-    ResourceTarget, ResponderAction, ResponderEvent, ResponderSettings, RestoreError, RoleName,
-    SavedState, SelectorAction, SetBody, SignificantBits, SimpleAction, StandardResource,
-    StateDevice, StateDeviceError, StateId, StateRev, StateSize, StateStamp, StateVerdict,
-    StepCount, StoreError, TypeHint, UnixSeconds, UnlistedTextError, UnmodelledResource,
-    UntypedResource, UpdateKind,
-};
+pub use request_ids::RequestIds;
 pub use tree::{PE_JSON_MAX_DEPTH, PeDecimal, PeJson, PeJsonError, PeObject};
 pub use value::{PeExtra, PeExtraError};
 
