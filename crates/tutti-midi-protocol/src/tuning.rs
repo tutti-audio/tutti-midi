@@ -102,7 +102,7 @@ impl TuningFrequency {
 
 /// A tuning's frequency data for all 128 keys, in order from note 0 to
 /// note 127: what a Bulk Tuning Dump holds and what a tuning program stores.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
     feature = "serde",
@@ -113,9 +113,9 @@ pub struct KeyTable([TuningFrequency; 128]);
 /// A list of frequency words that is not a key table: it does not hold 128.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, thiserror::Error)]
 #[error("a key table holds 128 frequency words, not {0}")]
-pub struct InvalidKeyTable(usize);
+pub struct KeyTableError(usize);
 
-impl InvalidKeyTable {
+impl KeyTableError {
     /// How many words the list held.
     #[must_use]
     pub const fn count(self) -> usize {
@@ -130,13 +130,13 @@ impl From<KeyTable> for Vec<TuningFrequency> {
 }
 
 impl TryFrom<Vec<TuningFrequency>> for KeyTable {
-    type Error = InvalidKeyTable;
+    type Error = KeyTableError;
 
     fn try_from(words: Vec<TuningFrequency>) -> Result<Self, Self::Error> {
         let len = words.len();
         <[TuningFrequency; 128]>::try_from(words)
             .map(Self)
-            .map_err(|_| InvalidKeyTable(len))
+            .map_err(|_| KeyTableError(len))
     }
 }
 
@@ -183,7 +183,7 @@ impl KeyTable {
 
 /// A tuning's name: 16 ASCII characters. A data byte is 7-bit before it gets
 /// here, so every byte is ASCII.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct TuningName([U7; 16]);
 
@@ -216,7 +216,7 @@ pub enum Timing {
 
 /// One change of a Single Note Tuning Change: a key and its new word
 /// (`kk xx yy zz`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct KeyChange {
     /// The key.
@@ -276,9 +276,9 @@ impl KeyChanges {
 /// A list of key changes longer than [`MAX_KEY_CHANGES`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, thiserror::Error)]
 #[error("a Single Note Tuning Change holds at most {MAX_KEY_CHANGES} changes, not {0}")]
-pub struct InvalidKeyChanges(usize);
+pub struct KeyChangesError(usize);
 
-impl InvalidKeyChanges {
+impl KeyChangesError {
     /// How many changes the list held.
     #[must_use]
     pub const fn count(self) -> usize {
@@ -293,13 +293,13 @@ impl From<KeyChanges> for Vec<KeyChange> {
 }
 
 impl TryFrom<Vec<KeyChange>> for KeyChanges {
-    type Error = InvalidKeyChanges;
+    type Error = KeyChangesError;
 
     fn try_from(list: Vec<KeyChange>) -> Result<Self, Self::Error> {
         let mut changes = Self::new();
         for change in &list {
             if !changes.push(*change) {
-                return Err(InvalidKeyChanges(list.len()));
+                return Err(KeyChangesError(list.len()));
             }
         }
         Ok(changes)
@@ -320,10 +320,25 @@ impl PartialEq for KeyChanges {
 
 impl Eq for KeyChanges {}
 
+impl<'a> IntoIterator for &'a KeyChanges {
+    type Item = &'a KeyChange;
+    type IntoIter = core::slice::Iter<'a, KeyChange>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.as_slice().iter()
+    }
+}
+
+impl core::hash::Hash for KeyChanges {
+    fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
+        self.as_slice().hash(state);
+    }
+}
+
 /// The twelve offsets of a Scale/Octave Tuning message, C to B, in the form the
 /// wire gave them (CA-021: a single octave calibrated in small fractions of an
 /// equal-tempered half-step).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum OctaveOffsets {
     /// The 1-byte form: `00` is -64 cents, `40` is 0 and `7F` is +63, a cent a
@@ -358,7 +373,7 @@ impl OctaveOffsets {
 /// Request and Single Note Tuning Change) has `bank: None`.
 // Copy, and read on the audio thread: boxing the table or the changes would allocate there.
 #[allow(clippy::large_enum_variant)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TuningMessage {
     /// Bulk Tuning Dump Request (`08 00`) or its bank form (`08 03`): the
     /// receiving instrument answers with the bulk tuning dump.

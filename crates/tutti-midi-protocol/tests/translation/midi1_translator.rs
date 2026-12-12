@@ -16,7 +16,7 @@ const A: Address = Address {
 
 fn feed(n: &Midi1Translator, message: Message) -> Vec<Vec<u8>> {
     let mut out = Vec::new();
-    n.feed(message, |b: Midi1Bytes| out.push(b.as_slice().to_vec()));
+    n.translate(message, |b: Midi1Bytes| out.push(b.as_slice().to_vec()));
     out
 }
 
@@ -325,7 +325,7 @@ fn the_round_trip_returns_the_controller_sequence() {
             let mut back = Vec::new();
             for ump in sent {
                 if let Some(u) = t.translate(ump) {
-                    n.feed(u, |b| back.push(b.as_slice().to_vec()));
+                    n.translate(u, |b| back.push(b.as_slice().to_vec()));
                 }
             }
             let want: Vec<Vec<u8>> = [

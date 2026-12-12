@@ -34,6 +34,6 @@ fn a_rate_without_an_mtc_code_is_refused_with_itself() {
         .collect::<Vec<_>>();
     assert_eq!(uncoded.len(), 7);
     for rate in uncoded {
-        assert_eq!(MtcRate::try_from(rate), Err(NoMtcRate(rate)), "{rate:?}");
+        assert_eq!(MtcRate::try_from(rate), Err(MtcRateError(rate)), "{rate:?}");
     }
 }

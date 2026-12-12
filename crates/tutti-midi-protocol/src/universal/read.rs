@@ -43,7 +43,7 @@ use super::{UNIVERSAL_NON_REAL_TIME, UNIVERSAL_REAL_TIME};
 use tutti_ump::stream::{DeviceIdentity, SoftwareRevision};
 
 use super::{
-    Addressed, BadChecksum, GeneralMidiMode, MtcFullMessage, Recipient, Universal, UniversalRead,
+    Addressed, BadChecksum, GeneralMidiMode, MtcTimeCode, Recipient, Universal, UniversalRead,
 };
 use crate::tuning::{
     KeyChange, KeyChanges, KeyTable, MAX_KEY_CHANGES, OctaveOffsets, Timing, TuningFrequency,
@@ -65,7 +65,7 @@ fn u14(input: &mut &[u8]) -> Res<U14> {
 }
 
 fn device(input: &mut &[u8]) -> Res<Recipient> {
-    u7.map(Recipient::of_byte).parse_next(input)
+    u7.map(Recipient::from).parse_next(input)
 }
 
 /// The manufacturer id of an Identity Reply: one byte, or `00` and two more
@@ -136,8 +136,9 @@ fn device_control(input: &mut &[u8]) -> Res<Universal> {
 fn mtc_full(input: &mut &[u8]) -> Res<Universal> {
     preceded(
         (literal(0x01_u8), literal(0x01_u8)),
-        (any, any, any, any)
-            .verify_map(|(hr, mn, sc, fr)| MtcFullMessage::from_wire(hr, mn, sc, fr)),
+        (u7, u7, u7, u7).verify_map(|(hr, mn, sc, fr)| {
+            MtcTimeCode::from_hours_byte(hr.get(), mn.get(), sc.get(), fr.get())
+        }),
     )
     .map(Universal::MtcFullMessage)
     .parse_next(input)
@@ -345,21 +346,25 @@ fn tuning(timing: Timing) -> impl FnMut(&mut &[u8]) -> Res<Tuned> {
 
 /// `06` and its commands, or `07` and its responses from `to`, the rest of the
 /// message (RP-013 p.2).
-fn machine_control(to: Recipient) -> impl FnMut(&mut &[u8]) -> Res<UniversalRead> {
+fn machine_control(destination: Recipient) -> impl FnMut(&mut &[u8]) -> Res<UniversalRead> {
     move |input: &mut &[u8]| {
         let sub_id = u7.parse_next(input)?.get();
         let rest = take_rest(input);
-        match (sub_id, to) {
+        match (sub_id, destination) {
             (0x06, _) => machine_control::commands(rest)
                 .map(|commands| {
                     UniversalRead::Universal(Addressed {
-                        to,
+                        destination,
                         message: Universal::MachineControl(commands),
                     })
                 })
                 .or_else(|| {
-                    machine_control::truncated_segment(rest)
-                        .map(|before| UniversalRead::MachineControlTruncated { to, before })
+                    machine_control::truncated_segment(rest).map(|before| {
+                        UniversalRead::MachineControlTruncated {
+                            destination,
+                            before,
+                        }
+                    })
                 }),
             (0x07, Recipient::Device(from)) => machine_control::fields(rest)
                 .map(|fields| UniversalRead::MachineControlResponse { from, fields }),
@@ -377,8 +382,13 @@ fn take_rest<'a>(input: &mut &'a [u8]) -> &'a [u8] {
 /// to check.
 fn addressed(input: &mut &[u8]) -> Res<(UniversalRead, Option<U7>)> {
     let class = any.parse_next(input)?;
-    let to = device.parse_next(input)?;
-    let sent = |message| UniversalRead::Universal(Addressed { to, message });
+    let destination = device.parse_next(input)?;
+    let sent = |message| {
+        UniversalRead::Universal(Addressed {
+            destination,
+            message,
+        })
+    };
     let plain = |message| (sent(message), None);
     let tuned = |t: Tuned| (sent(Universal::Tuning(t.message)), t.checksum);
     let read = match class {
@@ -389,7 +399,7 @@ fn addressed(input: &mut &[u8]) -> Res<(UniversalRead, Option<U7>)> {
         .parse_next(input)?,
         UNIVERSAL_REAL_TIME => alt((
             mtc_full.map(plain),
-            machine_control(to).map(|read| (read, None)),
+            machine_control(destination).map(|read| (read, None)),
             device_control.map(plain),
             tuning(Timing::RealTime).map(tuned),
         ))
@@ -445,13 +455,13 @@ pub(super) fn parse(payload: &[u8]) -> UniversalRead {
         };
     };
     // Only a tuning dump has a checksum, and it is an `Addressed` message.
-    if let (Some(found), UniversalRead::Universal(Addressed { to, .. }), Some((_, body))) =
+    if let (Some(found), UniversalRead::Universal(Addressed { destination, .. }), Some((_, body))) =
         (checksum, read, payload.split_last())
     {
         let expected = U7::masked(body.iter().fold(0, |acc, b| acc ^ b));
         if expected != found {
             return UniversalRead::BadChecksum(BadChecksum {
-                to,
+                destination,
                 expected,
                 found,
             });

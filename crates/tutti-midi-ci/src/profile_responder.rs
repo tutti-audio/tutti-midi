@@ -38,7 +38,7 @@
 use std::collections::BTreeMap;
 use std::vec::Vec;
 
-use tutti_midi_protocol::{MpeChannels, MpeOverlap, MpeZoneSet, MpeZoneSpan};
+use tutti_midi_protocol::{MpeChannels, MpeOverlapError, MpeZoneSet, MpeZoneSpan};
 use tutti_ump::{MidiChannel, U7};
 
 use super::{
@@ -163,7 +163,7 @@ pub enum OfferError {
     /// The entry enables an MPE zone that shares a Channel with one the offer
     /// already enables (M2-120 §3.4).
     #[error(transparent)]
-    MpeOverlap(#[from] MpeOverlap),
+    MpeOverlap(#[from] MpeOverlapError),
 }
 
 /// The Profiles a device offers, each at a Channel, the Group or the Function

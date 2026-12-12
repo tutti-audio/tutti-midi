@@ -10,11 +10,11 @@ use super::values::{
     MmcExtension, MmcName, MmcPosition, MmcSelection, MmcShortTimeCode, MmcSlot, MmcTimeCode,
     MmcTimeLabel, MmcTimeTail, MmcUserBits,
 };
-use super::{MmcBytes, MmcBytesRefused};
+use super::{MmcBytes, MmcBytesError};
 use crate::universal::Recipient;
 
 type Out<'a> = &'a mut MmcBytes;
-type Done = Result<(), MmcBytesRefused>;
+type Done = Result<(), MmcBytesError>;
 
 pub(crate) fn name(name: MmcName, out: Out<'_>) -> Done {
     match name.extension() {
@@ -25,8 +25,8 @@ pub(crate) fn name(name: MmcName, out: Out<'_>) -> Done {
     out.push(name.code().get())
 }
 
-pub(crate) fn recipient(to: Recipient, out: Out<'_>) -> Done {
-    out.push(match to {
+pub(crate) fn recipient(destination: Recipient, out: Out<'_>) -> Done {
+    out.push(match destination {
         Recipient::AllCall => 0x7F,
         Recipient::Device(device) => device.get(),
     })
@@ -92,7 +92,7 @@ fn event_flags(flags: MmcEventFlags) -> u8 {
     u8::from(flags.keep) << 6 | u8::from(flags.all_speeds) << 4 | flags.direction.wire()
 }
 
-fn names(names: &super::MmcNames, out: Out<'_>) -> Done {
+fn names(names: &super::MmcSequence<MmcName>, out: Out<'_>) -> Done {
     out.extend(names.as_bytes())
 }
 

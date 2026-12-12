@@ -25,12 +25,12 @@ mod span;
 mod zone;
 
 pub use channels::MpeChannels;
-pub use span::{MpeOverlap, MpeZoneSet, MpeZoneSpan};
+pub use span::{MpeOverlapError, MpeZoneSet, MpeZoneSpan};
 
 pub use expression::MpeExpression;
 pub use profile::{ChannelResponse, ControllerSupport, MpeFeatures, PitchBendSupport};
-pub use zone::InvalidMpeZones;
-pub use zone::{InvalidMpeLayout, InvalidProfileZone, NotMcm};
+pub use zone::MpeZonesError;
 pub use zone::{
     Mcm, MemberCount, Mpe11Zone, Mpe11Zones, MpeLayout, MpeMode, MpeZone, ProfileZone, ProfileZones,
 };
+pub use zone::{McmError, MpeLayoutError, ProfileZoneError};

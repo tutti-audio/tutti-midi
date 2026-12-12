@@ -2,9 +2,9 @@
 //! and the instrument's edge that reassembles, filters by device id and reads.
 
 use tutti_midi_protocol::{
-    Addressed, Addressee, GeneralMidiMode, Heard, MtcFullMessage, MtcRate, MtcTimeCode, NoMtcRate,
-    QuarterFrame, QuarterFrameCycle, QuarterFramePiece, Recipient, SysexDeviceId, Universal,
-    UniversalRead, UniversalReader, read,
+    Addressed, Addressee, GeneralMidiMode, Heard, MtcRate, MtcRateError, MtcTimeCode, QuarterFrame,
+    QuarterFrameCycle, QuarterFramePiece, Recipient, SysexDeviceId, Universal, UniversalRead,
+    UniversalReader, read,
 };
 use tutti_music::{SmpteFrameRate, SmpteTimecode};
 use tutti_ump::Voice1;
@@ -36,9 +36,12 @@ fn u7s<const N: usize>(bytes: [u8; N]) -> [U7; N] {
 fn an_identity_request_is_the_inquiry_of_p40() {
     let a = heard(&[0xF0, 0x7E, 0x7F, 0x06, 0x01, 0xF7]);
     assert_eq!(a.message, Universal::IdentityRequest);
-    assert_eq!(a.to, Recipient::AllCall);
+    assert_eq!(a.destination, Recipient::AllCall);
     let a = heard(&[0xF0, 0x7E, 0x05, 0x06, 0x01, 0xF7]);
-    assert_eq!(a.to, Recipient::Device(SysexDeviceId::new(5).unwrap()));
+    assert_eq!(
+        a.destination,
+        Recipient::Device(SysexDeviceId::new(5).unwrap())
+    );
 }
 
 /// M1 p.40: `06 02 mm ff ff dd dd ss ss ss ss`, the 14-bit family and member
@@ -132,10 +135,10 @@ fn an_mtc_full_message_reads_its_position_and_rate_code() {
         (3, MtcRate::Fps30),
     ] {
         let a = full(code << 5 | 23, 59, 58, 17);
-        assert_eq!(a.to, Recipient::AllCall);
+        assert_eq!(a.destination, Recipient::AllCall);
         assert_eq!(
             a.message,
-            Universal::MtcFullMessage(MtcFullMessage::new(rate, 23, 59, 58, 17).unwrap())
+            Universal::MtcFullMessage(MtcTimeCode::new(rate, 23, 59, 58, 17).unwrap())
         );
     }
 }
@@ -145,17 +148,17 @@ fn an_mtc_full_message_reads_its_position_and_rate_code() {
 /// is `7F 7F 01 01 21 02 03 04`.
 #[test]
 fn an_mtc_full_message_writes_the_bytes_of_t9_and_reads_back() {
-    let message = MtcFullMessage::new(MtcRate::Fps25, 1, 2, 3, 4).unwrap();
+    let at = MtcTimeCode::new(MtcRate::Fps25, 1, 2, 3, 4).unwrap();
     assert_eq!(
-        message.payload(),
+        full_message_payload(at),
         [0x7F, 0x7F, 0x01, 0x01, 0x21, 0x02, 0x03, 0x04]
     );
     for rate in MtcRate::ALL {
-        let message = MtcFullMessage::new(rate, 23, 59, 58, 17).unwrap();
+        let time = MtcTimeCode::new(rate, 23, 59, 58, 17).unwrap();
         let mut framed = vec![0xF0];
-        framed.extend(message.payload());
+        framed.extend(full_message_payload(time));
         framed.push(0xF7);
-        assert_eq!(heard(&framed).message, Universal::MtcFullMessage(message));
+        assert_eq!(heard(&framed).message, Universal::MtcFullMessage(time));
     }
 }
 
@@ -176,7 +179,7 @@ fn the_hours_byte_is_the_rate_over_the_hours_in_every_encoding() {
             let time = MtcTimeCode::new(rate, hours, 0, 0, 0).unwrap();
             let spec = (code << 5) | hours;
             assert_eq!(time.hours_byte(), spec, "{rate:?} hour {hours}");
-            assert_eq!(MtcFullMessage::from(time).payload()[4], spec);
+            assert_eq!(full_message_payload(time)[4], spec);
             let nibbles = nibbles(time);
             assert_eq!(nibbles[6], hours & 0x0F, "hours low nibble");
             assert_eq!(
@@ -226,7 +229,7 @@ fn a_frame_at_or_past_the_rate_count_and_a_non_mtc_rate_are_refused() {
     let non_drop = SmpteTimecode::new(0, 0, 1, 5, SmpteFrameRate::Fps2997Ndf).unwrap();
     assert_eq!(
         MtcTimeCode::try_from(non_drop),
-        Err(NoMtcRate(SmpteFrameRate::Fps2997Ndf))
+        Err(MtcRateError(SmpteFrameRate::Fps2997Ndf))
     );
 }
 
@@ -235,10 +238,27 @@ fn a_frame_at_or_past_the_rate_count_and_a_non_mtc_rate_are_refused() {
 /// words `3616_7F7F 0101_2102` and `3632_0304 0`, on Group 6.
 #[test]
 fn an_mtc_full_message_is_a_start_and_an_end_packet() {
-    let message = MtcFullMessage::new(MtcRate::Fps25, 1, 2, 3, 4).unwrap();
-    let [start, end] = message.packets(tutti_ump::MidiGroup::new(6).unwrap());
-    assert_eq!(start.0, [0x3616_7F7F, 0x0101_2102, 0, 0]);
-    assert_eq!(end.0, [0x3632_0304, 0, 0, 0]);
+    let at = MtcTimeCode::new(MtcRate::Fps25, 1, 2, 3, 4).unwrap();
+    let bytes = full_message_payload(at);
+    let payload = Sysex7Payload::try_from(&bytes[..]).unwrap();
+    let packets: Vec<Ump> =
+        Sysex7Packets::from_payload(tutti_ump::MidiGroup::new(6).unwrap(), payload).collect();
+    assert_eq!(
+        packets.iter().map(|packet| packet.0).collect::<Vec<_>>(),
+        [[0x3616_7F7F, 0x0101_2102, 0, 0], [0x3632_0304, 0, 0, 0]]
+    );
+}
+
+/// The payload of the Full Message of `time` to every device.
+fn full_message_payload(time: MtcTimeCode) -> Vec<u8> {
+    Addressed {
+        destination: Recipient::AllCall,
+        message: Universal::MtcFullMessage(time),
+    }
+    .payload()
+    .iter()
+    .map(|byte| byte.get())
+    .collect()
 }
 
 /// The eight nibbles of a position's cycle, in piece order.
@@ -265,9 +285,7 @@ fn cycle_of(nibbles: [u8; 8]) -> QuarterFrameCycle {
 /// is the nibbles `6 1 5 1 4 1 3 7` and the data bytes `0n` through `7n`.
 #[test]
 fn the_quarter_frame_pieces_of_a_position_are_the_nibbles_of_t9() {
-    let at = MtcFullMessage::new(MtcRate::Fps30, 19, 20, 21, 22)
-        .unwrap()
-        .time_code();
+    let at = MtcTimeCode::new(MtcRate::Fps30, 19, 20, 21, 22).unwrap();
     assert_eq!(nibbles(at), [6, 1, 5, 1, 4, 1, 3, 7]);
     assert_eq!(
         at.cycle().frames().map(|q| q.data().get()),
@@ -317,7 +335,7 @@ fn cycles_invert_for_every_rate_and_refuse_a_position_no_clock_reads() {
         MtcTimeCode::from_cycle(cycle_of([15, 1, 0, 0, 0, 0, 0, 6])),
         None
     );
-    let origin = MtcTimeCode::origin(MtcRate::Fps24);
+    let origin = MtcTimeCode::from_frame_count(0, MtcRate::Fps24);
     let mut n = nibbles(origin);
     n[1] |= 0x0E;
     n[3] |= 0x0C;
@@ -343,8 +361,8 @@ fn an_mtc_full_message_out_of_range_is_unread() {
             "{hr} {mn} {sc} {fr}"
         );
     }
-    assert!(MtcFullMessage::new(MtcRate::Fps25, 0, 0, 0, 24).is_some());
-    assert!(MtcFullMessage::new(MtcRate::Fps25, 0, 0, 0, 25).is_none());
+    assert!(MtcTimeCode::new(MtcRate::Fps25, 0, 0, 0, 24).is_some());
+    assert!(MtcTimeCode::new(MtcRate::Fps25, 0, 0, 0, 25).is_none());
 }
 
 /// A message that is not one this crate reads is a typed outcome, never a
@@ -415,22 +433,22 @@ const REPLY: [u8; 15] = [
 #[test]
 fn the_all_call_and_the_own_id_are_heard_and_no_other() {
     let mut r = reader(5);
-    let to = |id: u8| {
+    let destination = |id: u8| {
         let mut bytes = VOLUME;
         bytes[2] = id;
         bytes
     };
-    let all = feed(&mut r, packets(0, &to(0x7F)));
+    let all = feed(&mut r, packets(0, &destination(0x7F)));
     assert_eq!(
-        all.iter().map(|h| h.to).collect::<Vec<_>>(),
-        [Addressee::All]
+        all.iter().map(|h| h.destination).collect::<Vec<_>>(),
+        [Addressee::AllCall]
     );
-    let own = feed(&mut r, packets(0, &to(5)));
+    let own = feed(&mut r, packets(0, &destination(5)));
     assert_eq!(
-        own.iter().map(|h| h.to).collect::<Vec<_>>(),
+        own.iter().map(|h| h.destination).collect::<Vec<_>>(),
         [Addressee::Own]
     );
-    assert!(feed(&mut r, packets(0, &to(6))).is_empty());
+    assert!(feed(&mut r, packets(0, &destination(6))).is_empty());
 }
 
 /// A message longer than one packet is reassembled (M2-104 section 7.7): it is
@@ -676,12 +694,9 @@ fn the_all_call_is_no_devices_own_id() {
         Err(OutOfRange::<SysexDeviceId>(0x7F))
     );
     assert_eq!(SysexDeviceId::new(0x7E).map(SysexDeviceId::get), Some(0x7E));
+    assert_eq!(Recipient::from(U7::new(0x7F).unwrap()), Recipient::AllCall);
     assert_eq!(
-        Recipient::of_byte(U7::new(0x7F).unwrap()),
-        Recipient::AllCall
-    );
-    assert_eq!(
-        Recipient::of_byte(U7::new(0x7E).unwrap()),
+        Recipient::from(U7::new(0x7E).unwrap()),
         Recipient::Device(SysexDeviceId::new(0x7E).unwrap())
     );
 }
@@ -691,14 +706,14 @@ fn the_all_call_is_no_devices_own_id() {
 mod machine_control {
     use super::*;
     use tutti_midi_protocol::machine_control::{
-        MMC_MAX_DATA, McpSuccess, McsSuccess, MmcBytesRefused, MmcCodeStatus, MmcCommand,
-        MmcCommandReassembler, MmcCommands, MmcDirection, MmcErrorCode, MmcErrorKind,
-        MmcEventDirection, MmcEventFlags, MmcFields, MmcGroup, MmcInfoField, MmcLocate,
-        MmcMantissa, MmcName, MmcPosition, MmcProcedure, MmcResponseReassembler, MmcSegment,
-        MmcSegmentBytes, MmcSegmentCount, MmcSegmentError, MmcSegmentPlace, MmcSegments,
-        MmcSelection, MmcShift, MmcShortTimeCode, MmcSign, MmcSlot, MmcSpeed, MmcStep,
-        MmcStepCount, MmcSubframes, MmcTimeCode, MmcTimeCodeName, MmcTimeLabel, MmcTimeTail,
-        MmcUpdate, MotionControlState, MotionControlTally, MotionProcess, NotMmcPosition,
+        MMC_MAX_DATA, McpSuccess, McsSuccess, MmcBytesError, MmcCodeStatus, MmcCommand,
+        MmcDirection, MmcErrorCode, MmcErrorKind, MmcEventDirection, MmcEventFlags, MmcGroup,
+        MmcInfoField, MmcLocate, MmcMantissa, MmcName, MmcPosition, MmcPositionError, MmcProcedure,
+        MmcReassembler, MmcSegment, MmcSegmentBytes, MmcSegmentCount, MmcSegmentError,
+        MmcSegmentPlace, MmcSegments, MmcSelection, MmcSequence, MmcShift, MmcShortTimeCode,
+        MmcSign, MmcSlot, MmcSpeed, MmcStep, MmcStepCount, MmcSubframes, MmcTimeCode,
+        MmcTimeCodeName, MmcTimeLabel, MmcTimeTail, MmcUpdate, MotionControlState,
+        MotionControlTally, MotionProcess,
     };
     use tutti_midi_protocol::{MtcRate, MtcTimeCode};
 
@@ -712,9 +727,9 @@ mod machine_control {
     fn to_commands(device: u8, data: &[u8]) -> (Recipient, Vec<MmcCommand>) {
         match heard(&framed(device, 0x06, data)) {
             Addressed {
-                to,
+                destination,
                 message: Universal::MachineControl(commands),
-            } => (to, commands.iter().collect()),
+            } => (destination, commands.iter().collect()),
             other => panic!("{other:?}"),
         }
     }
@@ -784,7 +799,7 @@ mod machine_control {
         ];
         for (code, command) in table {
             assert_eq!(one_command(&[code]), command, "{code:02X}");
-            let mut list = MmcCommands::new();
+            let mut list = MmcSequence::<MmcCommand>::new();
             list.push(&command).unwrap();
             assert_eq!(list.as_bytes(), [code], "{command:?} encodes");
         }
@@ -799,7 +814,7 @@ mod machine_control {
             to_commands(0x01, &[0x02]).0,
             Recipient::Device(SysexDeviceId::new(1).unwrap())
         );
-        let mut list = MmcCommands::new();
+        let mut list = MmcSequence::<MmcCommand>::new();
         list.push(&MmcCommand::Play).unwrap();
         assert_eq!(
             list.payload(Recipient::Device(SysexDeviceId::new(0x21).unwrap())),
@@ -812,8 +827,11 @@ mod machine_control {
     /// sends RECORD EXIT and DEFERRED PLAY together.
     #[test]
     fn a_message_holds_several_commands_in_order() {
-        let (to, commands) = to_commands(0x01, &[0x07, 0x03]);
-        assert_eq!(to, Recipient::Device(SysexDeviceId::new(1).unwrap()));
+        let (destination, commands) = to_commands(0x01, &[0x07, 0x03]);
+        assert_eq!(
+            destination,
+            Recipient::Device(SysexDeviceId::new(1).unwrap())
+        );
         assert_eq!(commands, [MmcCommand::RecordExit, MmcCommand::DeferredPlay]);
     }
 
@@ -834,7 +852,7 @@ mod machine_control {
             panic!()
         };
         assert_eq!(target.label, label(1, 2, 8, 20));
-        let mut list = MmcCommands::new();
+        let mut list = MmcSequence::<MmcCommand>::new();
         list.push(&review).unwrap();
         assert_eq!(
             list.as_bytes(),
@@ -952,7 +970,7 @@ mod machine_control {
             ),
             (7, 7, 0x1FFFF)
         );
-        let mut list = MmcCommands::new();
+        let mut list = MmcSequence::<MmcCommand>::new();
         list.push(&MmcCommand::DeferredVariablePlay(MmcSpeed::PLAY))
             .unwrap();
         list.push(&MmcCommand::RecordStrobeVariable(reverse))
@@ -1142,7 +1160,7 @@ mod machine_control {
             UniversalRead::Malformed,
             "no command"
         );
-        let mut list = MmcCommands::new();
+        let mut list = MmcSequence::<MmcCommand>::new();
         for _ in 0..48 {
             list.push(&MmcCommand::Stop).unwrap();
         }
@@ -1155,7 +1173,7 @@ mod machine_control {
     /// as SysEx7 packets of six bytes.
     #[test]
     fn a_message_goes_out_as_sysex7_packets() {
-        let mut list = MmcCommands::new();
+        let mut list = MmcSequence::<MmcCommand>::new();
         list.push(&MmcCommand::Locate(MmcLocate::Target(MmcPosition {
             label: label(1, 2, 8, 20),
             subframes: MmcSubframes::new(0).unwrap(),
@@ -1285,7 +1303,7 @@ mod machine_control {
         assert!(s.fields.supports(MmcName::of(0x48)), "MOTION CONTROL TALLY");
         assert!(!s.fields.supports(MmcName::of(0x49)));
         // Written back, the same bytes.
-        let mut list = MmcFields::new();
+        let mut list = MmcSequence::<MmcInfoField>::new();
         list.push(&MmcInfoField::Signature(s)).unwrap();
         assert_eq!(list.as_bytes(), &data[..]);
     }
@@ -1453,7 +1471,7 @@ mod machine_control {
         let commands = [
             MmcCommand::Locate(MmcLocate::Field(MmcName::of(0x09))),
             MmcCommand::Update(MmcUpdate::Begin({
-                let mut n = tutti_midi_protocol::machine_control::MmcNames::new();
+                let mut n = tutti_midi_protocol::machine_control::MmcSequence::<MmcName>::new();
                 n.push(&MmcName::of(0x48)).unwrap();
                 n
             })),
@@ -1483,7 +1501,7 @@ mod machine_control {
             )),
         ];
         for command in commands {
-            let mut list = MmcCommands::new();
+            let mut list = MmcSequence::<MmcCommand>::new();
             list.push(&command).unwrap();
             let again = one_command(list.as_bytes());
             assert_eq!(again, command);
@@ -1496,7 +1514,7 @@ mod machine_control {
     fn a_direction_is_bit_six_of_a_speed_and_a_step() {
         assert_eq!(MmcDirection::Forward.wire(), 0);
         assert_eq!(MmcDirection::Reverse.wire(), 1);
-        let mut list = MmcCommands::new();
+        let mut list = MmcSequence::<MmcCommand>::new();
         for direction in [MmcDirection::Forward, MmcDirection::Reverse] {
             let speed = MmcSpeed::new(
                 direction,
@@ -1530,7 +1548,7 @@ mod machine_control {
         assert_eq!(MmcSign::Negative.wire(), 1);
         assert_eq!(label(1, 2, 3, 4).sign(), MmcSign::Positive);
         let negative = label(1, 2, 3, 4).with_sign(MmcSign::Negative);
-        let mut list = MmcCommands::new();
+        let mut list = MmcSequence::<MmcCommand>::new();
         list.push(&MmcCommand::Locate(MmcLocate::Target(MmcPosition {
             label: negative,
             subframes: MmcSubframes::new(0).unwrap(),
@@ -1556,7 +1574,7 @@ mod machine_control {
 
     /// The wire bytes of `segment` as a COMMAND SEGMENT message to all.
     fn segment_message(segment: MmcSegment) -> Vec<u8> {
-        let mut commands = MmcCommands::new();
+        let mut commands = MmcSequence::<MmcCommand>::new();
         commands.push(&MmcCommand::CommandSegment(segment)).unwrap();
         commands.payload(Recipient::AllCall).to_vec()
     }
@@ -1578,7 +1596,7 @@ mod machine_control {
     /// Takes in the segment messages of `bytes` and returns what the last
     /// completed, or the first refusal.
     fn reassemble(
-        reassembler: &mut MmcCommandReassembler,
+        reassembler: &mut MmcReassembler<MmcCommand>,
         segments: &[MmcSegment],
     ) -> Result<Option<Vec<MmcCommand>>, MmcSegmentError> {
         let mut done = None;
@@ -1599,7 +1617,7 @@ mod machine_control {
         string.extend(locate);
         string.push(0x01);
         let [a, b, c] = [&string[..4], &string[4..8], &string[8..]];
-        let mut r = MmcCommandReassembler::new();
+        let mut r = MmcReassembler::<MmcCommand>::new();
         let done = reassemble(
             &mut r,
             &[
@@ -1624,7 +1642,7 @@ mod machine_control {
     #[test]
     fn a_string_of_one_segment_completes_and_the_next_starts_clean() {
         use MmcSegmentPlace::First;
-        let mut r = MmcCommandReassembler::new();
+        let mut r = MmcReassembler::<MmcCommand>::new();
         for _ in 0..2 {
             let done = reassemble(&mut r, &[segment(First, 0, &[0x02, 0x01])]);
             assert_eq!(
@@ -1640,7 +1658,7 @@ mod machine_control {
     #[test]
     fn a_missing_or_out_of_order_segment_is_refused_and_cancels() {
         use MmcSegmentPlace::{First, Later};
-        let mut r = MmcCommandReassembler::new();
+        let mut r = MmcReassembler::<MmcCommand>::new();
         let first = segment(First, 2, &[1, 2]);
         let second = segment(Later, 1, &[3, 4]);
         let third = segment(Later, 0, &[5]);
@@ -1673,7 +1691,7 @@ mod machine_control {
     #[test]
     fn a_later_segment_needs_a_first_and_a_first_restarts_after_its_refusal() {
         use MmcSegmentPlace::{First, Later};
-        let mut r = MmcCommandReassembler::new();
+        let mut r = MmcReassembler::<MmcCommand>::new();
         assert_eq!(
             r.push(segment(Later, 0, &[1])).unwrap_err(),
             MmcSegmentError::MissingFirst
@@ -1713,8 +1731,11 @@ mod machine_control {
     #[test]
     fn a_segment_whose_count_passes_the_message_is_truncated() {
         let truncated = |data: &[u8]| match parse(&framed(0x7F, 0x06, data)) {
-            UniversalRead::MachineControlTruncated { to, before } => {
-                assert_eq!(to, Recipient::AllCall);
+            UniversalRead::MachineControlTruncated {
+                destination,
+                before,
+            } => {
+                assert_eq!(destination, Recipient::AllCall);
                 before.iter().collect::<Vec<_>>()
             }
             other => panic!("{other:?}"),
@@ -1741,7 +1762,7 @@ mod machine_control {
     #[test]
     fn cancel_drops_the_string_in_progress() {
         use MmcSegmentPlace::{First, Later};
-        let mut r = MmcCommandReassembler::new();
+        let mut r = MmcReassembler::<MmcCommand>::new();
         r.push(segment(First, 1, &[0x02])).unwrap();
         r.cancel();
         assert_eq!(
@@ -1755,7 +1776,7 @@ mod machine_control {
     #[test]
     fn a_string_that_ends_inside_a_command_is_malformed() {
         use MmcSegmentPlace::{First, Later};
-        let mut r = MmcCommandReassembler::new();
+        let mut r = MmcReassembler::<MmcCommand>::new();
         assert_eq!(
             reassemble(
                 &mut r,
@@ -1771,7 +1792,7 @@ mod machine_control {
     #[test]
     fn response_segments_reassemble_fields() {
         use MmcSegmentPlace::{First, Later};
-        let mut r = MmcResponseReassembler::new();
+        let mut r = MmcReassembler::<MmcInfoField>::new();
         assert!(
             r.push(segment(First, 1, &[0x48, 0x03, 0x05]))
                 .unwrap()
@@ -1824,16 +1845,16 @@ mod machine_control {
         assert_eq!(segments.len(), 64);
         assert_eq!(segments[0].remaining().get(), 63);
         assert_eq!(segments[63].remaining().get(), 0);
-        let mut r = MmcCommandReassembler::new();
+        let mut r = MmcReassembler::<MmcCommand>::new();
         let done = reassemble(&mut r, &segments).unwrap().unwrap();
         assert_eq!(done.len(), 2880);
         assert_eq!(
             MmcSegments::new(&[0x02; 2881]).unwrap_err(),
-            MmcBytesRefused::TooLong { max: 2880 }
+            MmcBytesError::TooLong { max: 2880 }
         );
         assert_eq!(
             MmcSegments::new(&[0x80]).unwrap_err(),
-            MmcBytesRefused::NotSevenBit
+            MmcBytesError::NotSevenBit
         );
         assert_eq!(MmcSegments::new(&[]).unwrap().count(), 0);
     }
@@ -1845,7 +1866,7 @@ mod machine_control {
     fn the_reassembler_takes_the_longest_string_without_allocating() {
         let longest = vec![0x02; 2880];
         let segments: Vec<MmcSegment> = MmcSegments::new(&longest).unwrap().collect();
-        let mut r = MmcCommandReassembler::new();
+        let mut r = MmcReassembler::<MmcCommand>::new();
         let mut commands = 0;
         assert_no_alloc::assert_no_alloc(|| {
             for &segment in &segments {
@@ -1873,7 +1894,7 @@ mod machine_control {
             label,
             tail: MmcTimeTail::Status(status),
         };
-        assert_eq!(MmcPosition::try_from(code), Err(NotMmcPosition(code)));
+        assert_eq!(MmcPosition::try_from(code), Err(MmcPositionError(code)));
         let subframes = MmcSubframes::new(50).unwrap();
         let code = MmcTimeCode {
             label,
@@ -2040,19 +2061,28 @@ mod write {
     };
     use tutti_ump::U14;
 
-    fn payload(to: Recipient, message: Universal) -> Vec<u8> {
-        Addressed { to, message }
-            .payload()
-            .iter()
-            .map(|b| b.get())
-            .collect()
+    fn payload(destination: Recipient, message: Universal) -> Vec<u8> {
+        Addressed {
+            destination,
+            message,
+        }
+        .payload()
+        .iter()
+        .map(|b| b.get())
+        .collect()
     }
 
-    fn reads_back(to: Recipient, message: Universal) {
+    fn reads_back(destination: Recipient, message: Universal) {
         let mut framed = vec![0xF0];
-        framed.extend(payload(to, message));
+        framed.extend(payload(destination, message));
         framed.push(0xF7);
-        assert_eq!(heard(&framed), Addressed { to, message });
+        assert_eq!(
+            heard(&framed),
+            Addressed {
+                destination,
+                message
+            }
+        );
     }
 
     /// M1 p.57: Master Volume is `04 01` and a 14-bit value, least significant byte
@@ -2242,12 +2272,9 @@ mod write {
     /// device, and read back as one from that device.
     #[test]
     fn a_response_reads_back_from_its_source() {
-        let mut fields = tutti_midi_protocol::machine_control::MmcFields::new();
-        assert!(
-            fields
-                .push(&tutti_midi_protocol::machine_control::MmcInfoField::Wait)
-                .is_ok()
-        );
+        use tutti_midi_protocol::machine_control::{MmcInfoField, MmcSequence};
+        let mut fields = MmcSequence::<MmcInfoField>::new();
+        assert!(fields.push(&MmcInfoField::Wait).is_ok());
         let source = SysexDeviceId::new(5).unwrap();
         let mut framed = vec![0xF0];
         framed.extend(fields.payload(source).as_bytes());
@@ -2267,7 +2294,7 @@ mod properties {
     use super::*;
     use proptest::prelude::*;
     use proptest::test_runner::{Config, RngSeed};
-    use tutti_midi_protocol::{MtcFullMessage, Universal};
+    use tutti_midi_protocol::Universal;
 
     fn config() -> Config {
         Config {
@@ -2323,7 +2350,7 @@ mod properties {
         fn what_the_reader_takes_the_writer_writes_back(bytes in framed_message()) {
             let message = Sysex7Message::try_from(&bytes[..]).unwrap();
             if let UniversalRead::Universal(heard) = read(message) {
-                let payload: Vec<u8> = heard.payload().as_bytes().iter().map(|b| b.get()).collect();
+                let payload: Vec<u8> = heard.payload().iter().map(|b| b.get()).collect();
                 let mut again = vec![0xF0];
                 again.extend(payload);
                 again.push(0xF7);
@@ -2350,9 +2377,9 @@ mod properties {
                 prop_assert!(
                     u64::from(time.timecode().frames()) < SmpteFrameRate::from(time.rate()).labels_per_second()
                 );
-                let full = Addressed { to: Recipient::AllCall, message: Universal::MtcFullMessage(MtcFullMessage::from(time)) };
+                let full = Addressed { destination: Recipient::AllCall, message: Universal::MtcFullMessage(time) };
                 let mut framed = vec![0xF0];
-                framed.extend(full.payload().as_bytes().iter().map(|b| b.get()));
+                framed.extend(full.payload().iter().map(|b| b.get()));
                 framed.push(0xF7);
                 prop_assert_eq!(parse(&framed), UniversalRead::Universal(full));
             }

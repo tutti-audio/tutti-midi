@@ -4,7 +4,7 @@ use tutti_ump::U7;
 
 use super::field::{GeneratorAction, MmcEventFlags, MmcSegment, MtcAction};
 use super::values::{MmcFragment, MmcName, MmcPosition, MmcSelection, MmcSlot, MmcSpeed, MmcStep};
-use super::{MmcCommands, MmcDevices, MmcFields, MmcNames};
+use super::{MmcInfoField, MmcSequence};
 use crate::universal::{Recipient, SysexDeviceId};
 
 /// MASKED WRITE (`41`, RP-013 p.26): changes some bits of one byte of a bitmap
@@ -25,9 +25,9 @@ pub struct MmcMaskedWrite {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum MmcUpdate {
     /// `00`: send the fields now, and again whenever they change.
-    Begin(MmcNames),
+    Begin(MmcSequence<MmcName>),
     /// `01`: stop sending them; a `7F` anywhere in the list stops every update.
-    End(MmcNames),
+    End(MmcSequence<MmcName>),
 }
 
 /// LOCATE (`44`, RP-013 pp.28 and 29).
@@ -77,7 +77,7 @@ pub enum MmcProcedure {
         /// The name.
         procedure: MmcSlot,
         /// The commands.
-        commands: MmcCommands,
+        commands: MmcSequence<MmcCommand>,
     },
     /// `01`: delete one or all.
     Delete(MmcSelection),
@@ -102,7 +102,7 @@ pub enum MmcEvent {
         /// The register holding the trigger time, `08` to `0F`.
         time: MmcName,
         /// The one command it runs.
-        command: MmcCommands,
+        command: MmcSequence<MmcCommand>,
     },
     /// `01`: delete one or all.
     Delete(MmcSelection),
@@ -121,14 +121,14 @@ pub enum MmcGroup {
         /// The group's number.
         group: SysexDeviceId,
         /// The devices; `7F` in the list is the all-call.
-        devices: MmcDevices,
+        devices: MmcSequence<Recipient>,
     },
     /// `01`: the listed devices leave the group, or every group.
     DisAssign {
         /// The group, `7F` for all of them.
         group: Recipient,
         /// The devices; a `7F` in the list is every device.
-        devices: MmcDevices,
+        devices: MmcSequence<Recipient>,
     },
 }
 
@@ -172,11 +172,11 @@ pub enum MmcCommand {
     /// `0D`.
     MmcReset,
     /// `40`: load the fields.
-    Write(MmcFields),
+    Write(MmcSequence<MmcInfoField>),
     /// `41`.
     MaskedWrite(MmcMaskedWrite),
     /// `42`: send these fields.
-    Read(MmcNames),
+    Read(MmcSequence<MmcName>),
     /// `43`.
     Update(MmcUpdate),
     /// `44`.

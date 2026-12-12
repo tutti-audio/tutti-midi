@@ -75,7 +75,7 @@ use super::TimeoutWait;
 use super::handshake::Handshake;
 use super::link::Link;
 
-use tutti_midi_protocol::{MpeChannels, MpeOverlap, MpeZoneSet, MpeZoneSpan};
+use tutti_midi_protocol::{MpeChannels, MpeOverlapError, MpeZoneSet, MpeZoneSpan};
 use tutti_ump::{U7, U14, U28};
 
 use super::{
@@ -298,7 +298,7 @@ pub struct EnabledMpeZones {
     /// The zones held together, or `None` with no zone.
     pub zones: Option<MpeZoneSet>,
     /// Each zone left out, as the overlap with the zone held that refused it.
-    pub refused: Vec<MpeOverlap>,
+    pub refused: Vec<MpeOverlapError>,
 }
 
 /// The Profiles a peer supports, per address.

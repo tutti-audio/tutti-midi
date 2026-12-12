@@ -9,7 +9,7 @@ use tutti_ump::sysex::first_non_seven_bit;
 
 use super::field::{MmcSegment, MmcSegmentCount, MmcSegmentPlace};
 use super::values::{MMC_SEGMENT_BYTES, MmcSegmentBytes};
-use super::{MmcBytesRefused, MmcCommand, MmcInfoField, MmcItem};
+use super::{MmcBytesError, MmcItem};
 
 /// The most segments a string has: the identification byte counts down from 63.
 pub const MMC_MAX_SEGMENTS: usize = 64;
@@ -22,13 +22,13 @@ pub const MMC_MAX_SEGMENTED: usize = MMC_MAX_SEGMENTS * MMC_SEGMENT_BYTES;
 ///
 /// ```
 /// use tutti_midi_protocol::Recipient;
-/// use tutti_midi_protocol::machine_control::{MmcCommand, MmcCommands, MmcSegments};
+/// use tutti_midi_protocol::machine_control::{MmcCommand, MmcSegments, MmcSequence};
 ///
 /// // 100 bytes of PLAY: 45, 45 and 10 of them, counting down from 2.
 /// let string = [0x02; 100];
 /// let mut ids = Vec::new();
 /// for segment in MmcSegments::new(&string).unwrap() {
-///     let mut commands = MmcCommands::new();
+///     let mut commands = MmcSequence::<MmcCommand>::new();
 ///     commands.push(&MmcCommand::CommandSegment(segment)).unwrap();
 ///     ids.push(commands.payload(Recipient::AllCall)[5]);
 /// }
@@ -48,16 +48,16 @@ impl<'a> MmcSegments<'a> {
     ///
     /// # Errors
     ///
-    /// [`MmcBytesRefused`] for a string over [`MMC_MAX_SEGMENTED`] bytes or
+    /// [`MmcBytesError`] for a string over [`MMC_MAX_SEGMENTED`] bytes or
     /// holding a byte above 127.
-    pub fn new(string: &'a [u8]) -> Result<Self, MmcBytesRefused> {
+    pub fn new(string: &'a [u8]) -> Result<Self, MmcBytesError> {
         if string.len() > MMC_MAX_SEGMENTED {
-            return Err(MmcBytesRefused::TooLong {
+            return Err(MmcBytesError::TooLong {
                 max: MMC_MAX_SEGMENTED,
             });
         }
         if first_non_seven_bit(string).is_some() {
-            return Err(MmcBytesRefused::NotSevenBit);
+            return Err(MmcBytesError::NotSevenBit);
         }
         Ok(Self {
             rest: string,
@@ -96,6 +96,8 @@ impl Iterator for MmcSegments<'_> {
 }
 
 impl ExactSizeIterator for MmcSegments<'_> {}
+
+impl core::iter::FusedIterator for MmcSegments<'_> {}
 
 /// Why a segment did not belong to the string in progress (RP-013 p.40 c and
 /// d, the "Segmentation Error" of COMMAND ERROR,
@@ -194,10 +196,10 @@ impl<'a, T: MmcItem> IntoIterator for MmcString<'a, T> {
 /// and allocates nothing.
 ///
 /// ```
-/// use tutti_midi_protocol::machine_control::{MmcCommand, MmcCommandReassembler, MmcSegments};
+/// use tutti_midi_protocol::machine_control::{MmcCommand, MmcReassembler, MmcSegments};
 ///
 /// let string = [0x02; 100]; // a hundred PLAYs
-/// let mut reassembler = MmcCommandReassembler::new();
+/// let mut reassembler = MmcReassembler::<MmcCommand>::new();
 /// let mut done = None;
 /// for segment in MmcSegments::new(&string).unwrap() {
 ///     done = reassembler.push(segment).unwrap().map(|s| s.iter().count());
@@ -215,11 +217,6 @@ pub struct MmcReassembler<T> {
     due: Option<MmcSegmentCount>,
     item: PhantomData<fn() -> T>,
 }
-
-/// A reassembler of COMMAND SEGMENTs.
-pub type MmcCommandReassembler = MmcReassembler<MmcCommand>;
-/// A reassembler of RESPONSE SEGMENTs.
-pub type MmcResponseReassembler = MmcReassembler<MmcInfoField>;
 
 impl<T: MmcItem> Default for MmcReassembler<T> {
     fn default() -> Self {

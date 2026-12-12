@@ -5,4 +5,4 @@ mod controllers;
 mod keys;
 
 pub use controllers::HeldControllers;
-pub use keys::{Held, KeyBitset};
+pub use keys::{Held, KeyBitset, KeyBitsetIter};

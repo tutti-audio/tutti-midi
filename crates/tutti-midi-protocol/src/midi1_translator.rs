@@ -53,7 +53,7 @@ use tutti_ump::{ControllerNumber, Message, U7, U14, Ump, Voice1, Voice2};
 /// });
 /// let mut translator = Midi1Translator::new();
 /// let mut bytes = Vec::new();
-/// translator.feed(bend_range, |b| bytes.push(b.as_slice().to_vec()));
+/// translator.translate(bend_range, |b| bytes.push(b.as_slice().to_vec()));
 /// // CC 101, CC 100, CC 6 (12), CC 38 (0).
 /// assert_eq!(bytes, [[0xB0, 101, 0], [0xB0, 100, 0], [0xB0, 6, 12], [0xB0, 38, 0]]);
 /// ```
@@ -69,11 +69,11 @@ impl Default for Midi1Translator {
 }
 
 impl Midi1Translator {
-    /// The most MIDI 1.0 messages one [`feed`](Self::feed) sends: a controller's
+    /// The most MIDI 1.0 messages one [`translate`](Self::translate) sends: a controller's
     /// sequence (D.2.3).
     pub const MAX_MESSAGES: usize = 4;
 
-    /// The most bytes one [`feed`](Self::feed) sends: four 3-byte messages.
+    /// The most bytes one [`translate`](Self::translate) sends: four 3-byte messages.
     pub const MAX_BYTES: usize = 12;
 
     /// A translator that translates by the Default Translation.
@@ -99,7 +99,7 @@ impl Midi1Translator {
     /// (D.2.8) or that is not a channel or system message. A MIDI 1.0 message
     /// is itself. [`MAX_MESSAGES`](Self::MAX_MESSAGES) and
     /// [`MAX_BYTES`](Self::MAX_BYTES) bound one call.
-    pub fn feed(&self, packet: impl Into<Ump>, mut out: impl FnMut(Midi1Bytes)) {
+    pub fn translate(&self, packet: impl Into<Ump>, mut out: impl FnMut(Midi1Bytes)) {
         // A packet that does not decode has no MIDI 1.0 form.
         let Ok(message) = packet.into().decode() else {
             return;

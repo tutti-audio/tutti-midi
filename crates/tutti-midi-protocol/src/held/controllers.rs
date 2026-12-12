@@ -32,12 +32,12 @@ const HELD: u16 = 0x3f;
 /// messages: 0 to 63 off, 64 to 127 on; MIDI 2.0 the upper half of the 32-bit
 /// range) or a bend off centre is held, and back at its normal position it is
 /// let go. The message that returns each one to normal is what
-/// [`closes`](Self::closes), [`release_while`](Self::release_while) and the other
+/// [`releases`](Self::releases), [`release_while`](Self::release_while) and the other
 /// releases hand out. A per-note controller (MIDI 2.0) ends with its note
 /// (M2-104 section 7.4), so none is tracked.
 ///
 /// A release a caller was refused can be owed: the controller stays held, marked,
-/// until [`pay`](Self::pay) takes it; a new value for it forgets the mark.
+/// until [`release_owed`](Self::release_owed) takes it; a new value for it forgets the mark.
 ///
 /// ```
 /// use tutti_midi_protocol::HeldControllers;
@@ -49,9 +49,9 @@ const HELD: u16 = 0x3f;
 ///     ch,
 ///     Voice1::control_change(ControllerNumber::SUSTAIN, U7::new(127).unwrap()),
 /// )));
-/// assert_eq!(held.closes().count(), 1);
+/// assert_eq!(held.releases().count(), 1);
 /// ```
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub struct HeldControllers {
     /// The held bits in the low byte, and the ones whose release is owed in the
     /// high byte (the same bits).
@@ -59,7 +59,7 @@ pub struct HeldControllers {
     /// How many controllers are held.
     len: u32,
     /// Some controller is owed: a block with no debt pays in one test.
-    owing: bool,
+    owed: bool,
 }
 
 impl Default for HeldControllers {
@@ -72,7 +72,7 @@ impl core::fmt::Debug for HeldControllers {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("HeldControllers")
             .field("held", &self.len)
-            .field("owing", &self.owing)
+            .field("owed", &self.owed)
             .finish_non_exhaustive()
     }
 }
@@ -84,7 +84,7 @@ impl HeldControllers {
         Self {
             lanes: [0; GroupChannelIndex::COUNT],
             len: 0,
-            owing: false,
+            owed: false,
         }
     }
 
@@ -102,15 +102,15 @@ impl HeldControllers {
 
     /// Whether some release is owed ([`release_all`](Self::release_all) was refused).
     #[must_use]
-    pub const fn owing(&self) -> bool {
-        self.owing
+    pub const fn has_owed_releases(&self) -> bool {
+        self.owed
     }
 
     /// Forgets everything held.
     pub fn clear(&mut self) {
         self.lanes.fill(0);
         self.len = 0;
-        self.owing = false;
+        self.owed = false;
     }
 
     /// Adds every controller `other` holds, and what it owes.
@@ -119,7 +119,7 @@ impl HeldControllers {
             *a |= b;
         }
         self.len = self.lanes.iter().map(|l| (l & HELD).count_ones()).sum();
-        self.owing |= other.owing;
+        self.owed |= other.owed;
     }
 
     /// Folds in a message the source sent: a pedal or bend off its normal
@@ -222,7 +222,7 @@ impl HeldControllers {
 
     /// The messages that return each held controller to its normal position,
     /// in lane and bit order.
-    pub fn closes(&self) -> impl Iterator<Item = Ump> + '_ {
+    pub fn releases(&self) -> impl Iterator<Item = Ump> + '_ {
         self.held().map(|(lane, bit)| Self::reset(lane, bit))
     }
 
@@ -273,7 +273,7 @@ impl HeldControllers {
     /// Hands `send` the message that returns each held controller to its normal
     /// position, in lane and bit order, with whether its release was already owed:
     /// `true` forgets it, `false` leaves it held and owed to
-    /// [`pay`](Self::pay). `send` is called for every held controller, so it
+    /// [`release_owed`](Self::release_owed). `send` is called for every held controller, so it
     /// can count the ones it did not try. Allocates nothing.
     pub fn release_all(&mut self, mut send: impl FnMut(Ump, bool) -> bool) {
         if self.len == 0 {
@@ -289,7 +289,7 @@ impl HeldControllers {
                     self.forget(lane, bit);
                 } else {
                     self.lanes[lane.index()] |= 0x100 << bit;
-                    self.owing = true;
+                    self.owed = true;
                 }
             }
         }
@@ -298,8 +298,8 @@ impl HeldControllers {
     /// Hands `send` the message of each owed release, in lane and bit order, and
     /// forgets the ones it takes (`true`). Stops at the first it refuses
     /// (`false`): that one and the rest stay owed. Allocates nothing.
-    pub fn pay(&mut self, mut send: impl FnMut(Ump) -> bool) {
-        if !self.owing {
+    pub fn release_owed(&mut self, mut send: impl FnMut(Ump) -> bool) {
+        if !self.owed {
             return;
         }
         let mut left = false;
@@ -315,7 +315,7 @@ impl HeldControllers {
                 }
             }
         }
-        self.owing = left;
+        self.owed = left;
     }
 }
 

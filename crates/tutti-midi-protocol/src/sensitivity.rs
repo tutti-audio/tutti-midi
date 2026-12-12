@@ -11,38 +11,44 @@ use tutti_units::Semitones;
 /// Modelling the range as the fixed-point value, not a bare `u8`, is what lets it
 /// round-trip through UMP.
 ///
-/// Every `u32` is a sensitivity (§7.4.13.3: just under 128 semitones; the top
-/// words round to 128.0 in `f32`), so the bits have no refused value, and a
-/// whole-semitone count (`PitchBendSensitivity::from(U7)`) is a `U7`.
-/// Serde carries the bits.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+/// Every Q7.25 word is a sensitivity (§7.4.13.3: just under 128 semitones; the top
+/// words round to 128.0 in `f32`), so the bits have no refused value: [`Pitch`] is the
+/// word, and [`from_semitones`](Self::from_semitones) a whole-semitone count. There is no
+/// `Default`: the MIDI 1.0 range is 2 semitones (RPN #00/00) and the MPE member range 48,
+/// so each use names its constant. Serde carries the bits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct PitchBendSensitivity(u32);
-
-impl Default for PitchBendSensitivity {
-    /// The MPE default per-note bend range: ±48 semitones (MPE spec RP-053).
-    #[inline]
-    fn default() -> Self {
-        Self::MPE_MEMBER_DEFAULT
-    }
-}
+pub struct PitchBendSensitivity(Pitch);
 
 impl PitchBendSensitivity {
     /// Fraction bits of the Q7.25 word (M2-104 section 7.4.13).
     const FRAC_BITS: u32 = 25;
 
+    /// `semitones` whole semitones: the count in the Q7.25 integer field.
+    const fn of_semitones(semitones: u8) -> Self {
+        Self(Pitch::from_q7_25((semitones as u32) << Self::FRAC_BITS))
+    }
+
     /// The bend range an MPE 1.1 master channel starts at, and an MPE
     /// Configuration Message resets it to: 2 semitones (M1-100 section 2.2.5).
-    pub const MPE_MASTER_DEFAULT: Self = Self(2 << Self::FRAC_BITS);
+    pub const MPE_MASTER_DEFAULT: Self = Self::of_semitones(2);
 
     /// The bend range an MPE 1.1 member channel starts at, and an MPE
     /// Configuration Message resets it to: the per-note default of 48 semitones
     /// (MPE spec RP-053, M1-100 section 2.2.5).
-    pub const MPE_MEMBER_DEFAULT: Self = Self(48 << Self::FRAC_BITS);
+    pub const MPE_MEMBER_DEFAULT: Self = Self::of_semitones(48);
 
     /// The bend range a MIDI-CI MPE Profile zone starts at, for its Manager
     /// and every Member: 48 semitones (M2-120 section 3.5).
-    pub const MPE_PROFILE_DEFAULT: Self = Self(48 << Self::FRAC_BITS);
+    pub const MPE_PROFILE_DEFAULT: Self = Self::of_semitones(48);
+
+    /// A whole-semitone sensitivity (the common MPE case, e.g. 48). A seven-bit
+    /// count, not `Semitones`: this is an exact integer count, and 7 integer bits is
+    /// every count the word holds.
+    #[must_use]
+    pub const fn from_semitones(semitones: U7) -> Self {
+        Self::of_semitones(semitones.get())
+    }
 
     /// The sensitivity a Channel Pitch Bend Sensitivity message (RPN #00/00)
     /// sets: its MSB is whole semitones and its LSB cents (M2-104 section 7.4.7.1,
@@ -53,11 +59,11 @@ impl PitchBendSensitivity {
         let cents = (data.lsb().get() as u64) << Self::FRAC_BITS;
         let fraction = (cents + 50) / 100;
         let bits = ((data.msb().get() as u64) << Self::FRAC_BITS) + fraction;
-        Self(if bits > u32::MAX as u64 {
+        Self(Pitch::from_q7_25(if bits > u32::MAX as u64 {
             u32::MAX
         } else {
             bits as u32
-        })
+        }))
     }
 
     /// The data of a Channel Pitch Bend Sensitivity message (RPN #00/00) that
@@ -66,7 +72,8 @@ impl PitchBendSensitivity {
     /// semitones 99 cents).
     #[must_use]
     pub const fn to_channel_data(self) -> RegisteredData {
-        let hundredths = (self.0 as u64 * 100 + (1 << (Self::FRAC_BITS - 1))) >> Self::FRAC_BITS;
+        let hundredths =
+            (self.0.q7_25() as u64 * 100 + (1 << (Self::FRAC_BITS - 1))) >> Self::FRAC_BITS;
         let hundredths = if hundredths > 12_799 {
             12_799
         } else {
@@ -83,28 +90,20 @@ impl PitchBendSensitivity {
     #[inline]
     #[must_use]
     pub fn semitones(self) -> Semitones {
-        Semitones::new(Pitch::from_q7_25(self.0).note_number())
+        Semitones::new(self.0.note_number())
     }
 }
 
-impl From<U7> for PitchBendSensitivity {
-    /// Whole-semitone sensitivity (the common MPE case, e.g. 48). A seven-bit
-    /// count, not `Semitones`: this is an exact integer count, and 7 integer
-    /// bits is every count the word holds.
-    fn from(semitones: U7) -> Self {
-        Self(u32::from(semitones.get()) << Self::FRAC_BITS)
+impl From<Pitch> for PitchBendSensitivity {
+    /// The sensitivity of the Q7.25 word of the RPN #00/07 data field. Total: every
+    /// word is in range.
+    fn from(word: Pitch) -> Self {
+        Self(word)
     }
 }
 
-impl From<u32> for PitchBendSensitivity {
-    /// From the raw 32-bit RPN data field. Total: every value is in range.
-    fn from(bits: u32) -> Self {
-        Self(bits)
-    }
-}
-
-impl From<PitchBendSensitivity> for u32 {
-    /// The raw 32-bit RPN data field.
+impl From<PitchBendSensitivity> for Pitch {
+    /// The Q7.25 word of the RPN #00/07 data field.
     fn from(sensitivity: PitchBendSensitivity) -> Self {
         sensitivity.0
     }

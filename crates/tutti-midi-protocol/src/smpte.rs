@@ -60,34 +60,16 @@ impl MtcRate {
     pub const fn code(self) -> u8 {
         self as u8
     }
-
-    /// The rate as a [`SmpteFrameRate`], for a `const fn`: [`From`] is the public
-    /// conversion and calls this.
-    pub(crate) const fn smpte(self) -> SmpteFrameRate {
-        match self {
-            Self::Fps24 => SmpteFrameRate::Fps24,
-            Self::Fps25 => SmpteFrameRate::Fps25,
-            Self::Fps2997Df => SmpteFrameRate::Fps2997Df,
-            Self::Fps30 => SmpteFrameRate::Fps30,
-        }
-    }
-
-    /// The rate `rate` names, or `None` when MTC has no code for it.
-    #[must_use]
-    pub(crate) const fn of(rate: SmpteFrameRate) -> Option<Self> {
-        match rate {
-            SmpteFrameRate::Fps24 => Some(Self::Fps24),
-            SmpteFrameRate::Fps25 => Some(Self::Fps25),
-            SmpteFrameRate::Fps2997Df => Some(Self::Fps2997Df),
-            SmpteFrameRate::Fps30 => Some(Self::Fps30),
-            _ => None,
-        }
-    }
 }
 
 impl From<MtcRate> for SmpteFrameRate {
     fn from(rate: MtcRate) -> Self {
-        rate.smpte()
+        match rate {
+            MtcRate::Fps24 => Self::Fps24,
+            MtcRate::Fps25 => Self::Fps25,
+            MtcRate::Fps2997Df => Self::Fps2997Df,
+            MtcRate::Fps30 => Self::Fps30,
+        }
     }
 }
 
@@ -95,13 +77,19 @@ impl From<MtcRate> for SmpteFrameRate {
 /// 29.97 drop-frame and 30 fps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
 #[error("MTC has no rate code for {0:?}")]
-pub struct NoMtcRate(pub SmpteFrameRate);
+pub struct MtcRateError(pub SmpteFrameRate);
 
 impl TryFrom<SmpteFrameRate> for MtcRate {
-    type Error = NoMtcRate;
+    type Error = MtcRateError;
 
-    fn try_from(rate: SmpteFrameRate) -> Result<Self, NoMtcRate> {
-        Self::of(rate).ok_or(NoMtcRate(rate))
+    fn try_from(rate: SmpteFrameRate) -> Result<Self, MtcRateError> {
+        match rate {
+            SmpteFrameRate::Fps24 => Ok(Self::Fps24),
+            SmpteFrameRate::Fps25 => Ok(Self::Fps25),
+            SmpteFrameRate::Fps2997Df => Ok(Self::Fps2997Df),
+            SmpteFrameRate::Fps30 => Ok(Self::Fps30),
+            _ => Err(MtcRateError(rate)),
+        }
     }
 }
 

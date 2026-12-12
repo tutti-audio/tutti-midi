@@ -2,7 +2,7 @@
 
 use tutti_units::Unit;
 
-use crate::address_index::{address_index, address_of_lane};
+use crate::address_index::{ADDRESSES, address_index, address_of_lane};
 use tutti_ump::{Address, Protocol};
 
 /// A channel of one protocol: the position of a (protocol, Group, Channel) in a
@@ -14,14 +14,14 @@ pub struct GroupChannelIndex(u16);
 
 impl GroupChannelIndex {
     /// How many lanes there are: two protocols, sixteen Groups, sixteen Channels.
-    pub const COUNT: usize = 512;
+    pub const COUNT: usize = 2 * ADDRESSES;
 
     /// The lane of `address` in `protocol`.
     #[must_use]
     pub const fn at(protocol: Protocol, address: Address) -> Self {
         match protocol {
             Protocol::Midi1 => Self(address_index(address) as u16),
-            Protocol::Midi2 => Self(256 + address_index(address) as u16),
+            Protocol::Midi2 => Self(ADDRESSES as u16 + address_index(address) as u16),
         }
     }
 
@@ -47,7 +47,7 @@ impl GroupChannelIndex {
     /// The protocol: [`Protocol::Midi1`] or [`Protocol::Midi2`].
     #[must_use]
     pub const fn protocol(self) -> Protocol {
-        if self.0 >= 256 {
+        if self.0 as usize >= ADDRESSES {
             Protocol::Midi2
         } else {
             Protocol::Midi1

@@ -1,14 +1,11 @@
 //! The stateful MIDI 1.0 to MIDI 2.0 translation of M2-104 Appendix D.3: the
 //! [`Midi2Translator`] an input edge runs once.
 
-use crate::address_index;
+use crate::address_index::{ADDRESSES, address_from_index, address_index, group_range};
 use tutti_ump::{
-    Address, Attribute, Bank, ControlValue, ControllerNumber, Message, MidiChannel, MidiGroup,
-    NoteVelocity, Nrpn, Rpn, U7, U14, Ump, Voice1, Voice2,
+    Address, Attribute, Bank, ControlValue, ControllerNumber, Message, MidiGroup, NoteVelocity,
+    Nrpn, Rpn, U7, U14, Ump, Voice1, Voice2,
 };
-
-/// Every channel of every group.
-const SLOTS: usize = (MidiGroup::MAX.index() + 1) * (MidiChannel::MAX.index() + 1);
 
 /// Which kind of parameter the channel last selected.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -139,7 +136,7 @@ struct Channel {
 /// ```
 #[derive(Clone, Debug)]
 pub struct Midi2Translator {
-    channels: [Channel; SLOTS],
+    channels: [Channel; ADDRESSES],
 }
 
 impl Default for Midi2Translator {
@@ -166,7 +163,7 @@ impl Midi2Translator {
             velocity_low: None,
         };
         Self {
-            channels: [EMPTY; SLOTS],
+            channels: [EMPTY; ADDRESSES],
         }
     }
 
@@ -180,9 +177,8 @@ impl Midi2Translator {
     /// Group is a channel space of its own (M2-104 section 2.1.2), so a
     /// source's reset of one cable leaves the runs of the others as they were.
     pub fn reset_group(&mut self, group: MidiGroup) {
-        let first = group.index() * (MidiChannel::MAX.index() + 1);
         let fresh = Self::new();
-        let range = first..first + (MidiChannel::MAX.index() + 1);
+        let range = group_range(group);
         self.channels[range.clone()].copy_from_slice(&fresh.channels[range]);
     }
 
@@ -191,8 +187,7 @@ impl Midi2Translator {
     /// (a CC 6 with no CC 38 is sent at LSB 0, a CC 38 with no CC 6 at MSB 0).
     /// Nothing else changes: the selections stay.
     pub fn flush(&mut self, mut out: impl FnMut(Address, Ump)) {
-        let addresses = MidiGroup::all()
-            .flat_map(|group| MidiChannel::all().map(move |channel| Address { group, channel }));
+        let addresses = (0..ADDRESSES).filter_map(address_from_index);
         for (address, channel) in addresses.zip(self.channels.iter_mut()) {
             flush(channel, &mut |voice| {
                 out(address, Message::Midi2(address, voice).into());

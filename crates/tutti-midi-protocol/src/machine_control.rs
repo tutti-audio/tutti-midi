@@ -4,9 +4,9 @@
 //!
 //! [`read()`](fn@crate::read) turns a message into
 //! [`Universal::MachineControl`](crate::Universal::MachineControl) (a
-//! [`MmcCommands`] list) or
+//! `MmcSequence<MmcCommand>` list) or
 //! [`UniversalRead::MachineControlResponse`](crate::UniversalRead::MachineControlResponse)
-//! (a [`MmcFields`] list). Each list holds the validated bytes of one message and
+//! (a `MmcSequence<MmcInfoField>` list). Each list holds the validated bytes of one message and
 //! yields typed [`MmcCommand`]s or [`MmcInfoField`]s; it allocates nothing and is
 //! `Copy`.
 //!
@@ -31,14 +31,14 @@
 //!
 //! # Writing
 //!
-//! [`MmcCommands::payload`] and [`MmcFields::payload`] build the payload of a message,
+//! [`MmcSequence::<MmcCommand>::payload`] and [`MmcSequence::<MmcInfoField>::payload`] build the payload of a message,
 //! the bytes between `F0` and `F7`, which tutti-ump's `Sysex7Packets` packs.
 //!
 //! ```
 //! use tutti_midi_protocol::Recipient;
-//! use tutti_midi_protocol::machine_control::{MmcCommand, MmcCommands};
+//! use tutti_midi_protocol::machine_control::{MmcCommand, MmcSequence};
 //!
-//! let mut commands = MmcCommands::new();
+//! let mut commands = MmcSequence::<MmcCommand>::new();
 //! commands.push(&MmcCommand::DeferredPlay).unwrap();
 //! assert_eq!(commands.payload(Recipient::AllCall), [0x7F, 0x7F, 0x06, 0x03]);
 //! ```
@@ -74,15 +74,14 @@ pub use field::{
     MtcSetUp, MtcTally, RunReference, VitcInsert,
 };
 pub use segmentation::{
-    MMC_MAX_SEGMENTED, MMC_MAX_SEGMENTS, MmcCommandReassembler, MmcReassembler,
-    MmcResponseReassembler, MmcSegmentError, MmcSegments, MmcString,
+    MMC_MAX_SEGMENTED, MMC_MAX_SEGMENTS, MmcReassembler, MmcSegmentError, MmcSegments, MmcString,
 };
 pub use values::{
     MMC_MAX_TRACK_BITMAP_BYTES, MMC_SEGMENT_BYTES, MmcAudioTrack, MmcCodeStatus, MmcDirection,
-    MmcExtension, MmcFragment, MmcMantissa, MmcName, MmcPosition, MmcSegmentBytes, MmcSelection,
-    MmcShift, MmcShortTimeCode, MmcSign, MmcSlot, MmcSpeed, MmcStep, MmcStepCount, MmcSubframes,
-    MmcTimeCode, MmcTimeLabel, MmcTimeTail, MmcTrack, MmcTrackBitmap, MmcUserBitFlags, MmcUserBits,
-    NotMmcPosition,
+    MmcExtension, MmcFragment, MmcMantissa, MmcName, MmcPosition, MmcPositionError,
+    MmcSegmentBytes, MmcSelection, MmcShift, MmcShortTimeCode, MmcSign, MmcSlot, MmcSpeed, MmcStep,
+    MmcStepCount, MmcSubframes, MmcTimeCode, MmcTimeLabel, MmcTimeTail, MmcTrack, MmcTrackBitmap,
+    MmcUserBitFlags, MmcUserBits,
 };
 
 pub(crate) use read::{commands, fields, truncated_segment};
@@ -92,7 +91,7 @@ pub const MMC_MAX_DATA: usize = 48;
 
 /// Bytes a Machine Control message, or a string that goes in segments, cannot hold.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, thiserror::Error)]
-pub enum MmcBytesRefused {
+pub enum MmcBytesError {
     /// More bytes than the message or string holds: [`MMC_MAX_DATA`] for a message,
     /// [`MMC_MAX_SEGMENTED`] for a segmented string.
     #[error("a Machine Control message or string holds at most {max} bytes")]
@@ -132,19 +131,19 @@ impl MmcBytes {
         self.len
     }
 
-    pub(crate) fn push(&mut self, byte: u8) -> Result<(), MmcBytesRefused> {
+    pub(crate) fn push(&mut self, byte: u8) -> Result<(), MmcBytesError> {
         self.extend(&[byte])
     }
 
-    pub(crate) fn extend(&mut self, bytes: &[u8]) -> Result<(), MmcBytesRefused> {
+    pub(crate) fn extend(&mut self, bytes: &[u8]) -> Result<(), MmcBytesError> {
         let at = usize::from(self.len);
         let end = at + bytes.len();
         let len = u8::try_from(end)
             .ok()
             .filter(|&len| usize::from(len) <= MMC_MAX_DATA)
-            .ok_or(MmcBytesRefused::TooLong { max: MMC_MAX_DATA })?;
+            .ok_or(MmcBytesError::TooLong { max: MMC_MAX_DATA })?;
         if first_non_seven_bit(bytes).is_some() {
-            return Err(MmcBytesRefused::NotSevenBit);
+            return Err(MmcBytesError::NotSevenBit);
         }
         self.buf[at..end].copy_from_slice(bytes);
         self.len = len;
@@ -153,13 +152,13 @@ impl MmcBytes {
 }
 
 mod sealed {
-    use super::{MmcBytes, MmcBytesRefused, read};
+    use super::{MmcBytes, MmcBytesError, read};
 
     /// What a [`MmcSequence`](super::MmcSequence) can hold: read from and written to
     /// the wire.
     pub trait Sealed: Sized {
         fn parse(input: &mut &[u8]) -> read::Res<Self>;
-        fn write(&self, out: &mut MmcBytes) -> Result<(), MmcBytesRefused>;
+        fn write(&self, out: &mut MmcBytes) -> Result<(), MmcBytesError>;
     }
 }
 
@@ -171,7 +170,7 @@ impl sealed::Sealed for MmcCommand {
     fn parse(input: &mut &[u8]) -> read::Res<Self> {
         read::command(input)
     }
-    fn write(&self, out: &mut MmcBytes) -> Result<(), MmcBytesRefused> {
+    fn write(&self, out: &mut MmcBytes) -> Result<(), MmcBytesError> {
         write::command(self, out)
     }
 }
@@ -181,7 +180,7 @@ impl sealed::Sealed for MmcInfoField {
     fn parse(input: &mut &[u8]) -> read::Res<Self> {
         read::info_field(input)
     }
-    fn write(&self, out: &mut MmcBytes) -> Result<(), MmcBytesRefused> {
+    fn write(&self, out: &mut MmcBytes) -> Result<(), MmcBytesError> {
         write::info_field(self, out)
     }
 }
@@ -191,7 +190,7 @@ impl sealed::Sealed for MmcName {
     fn parse(input: &mut &[u8]) -> read::Res<Self> {
         read::name(input)
     }
-    fn write(&self, out: &mut MmcBytes) -> Result<(), MmcBytesRefused> {
+    fn write(&self, out: &mut MmcBytes) -> Result<(), MmcBytesError> {
         write::name(*self, out)
     }
 }
@@ -201,7 +200,7 @@ impl sealed::Sealed for Recipient {
     fn parse(input: &mut &[u8]) -> read::Res<Self> {
         read::recipient(input)
     }
-    fn write(&self, out: &mut MmcBytes) -> Result<(), MmcBytesRefused> {
+    fn write(&self, out: &mut MmcBytes) -> Result<(), MmcBytesError> {
         write::recipient(*self, out)
     }
 }
@@ -214,16 +213,6 @@ pub struct MmcSequence<T> {
     bytes: MmcBytes,
     item: PhantomData<fn() -> T>,
 }
-
-/// The commands of one Machine Control Command message.
-pub type MmcCommands = MmcSequence<MmcCommand>;
-/// The information fields of one Machine Control Response message, or the
-/// fields a WRITE loads.
-pub type MmcFields = MmcSequence<MmcInfoField>;
-/// A list of field names, as READ, UPDATE and RESPONSE ERROR carry.
-pub type MmcNames = MmcSequence<MmcName>;
-/// A list of device IDs, as GROUP carries.
-pub type MmcDevices = MmcSequence<Recipient>;
 
 impl<T> Clone for MmcSequence<T> {
     fn clone(&self) -> Self {
@@ -275,9 +264,9 @@ impl<T: MmcItem> MmcSequence<T> {
     ///
     /// # Errors
     ///
-    /// [`MmcBytesRefused`] when it does not fit in [`MMC_MAX_DATA`] bytes or holds a
+    /// [`MmcBytesError`] when it does not fit in [`MMC_MAX_DATA`] bytes or holds a
     /// byte above 127; the list is unchanged.
-    pub fn push(&mut self, item: &T) -> Result<(), MmcBytesRefused> {
+    pub fn push(&mut self, item: &T) -> Result<(), MmcBytesError> {
         let mut grown = self.bytes;
         item.write(&mut grown)?;
         self.bytes = grown;
@@ -357,7 +346,9 @@ impl<T: MmcItem> Iterator for MmcItems<'_, T> {
     }
 }
 
-impl MmcCommands {
+impl<T: MmcItem> core::iter::FusedIterator for MmcItems<'_, T> {}
+
+impl MmcSequence<MmcCommand> {
     /// STOP alone.
     #[must_use]
     pub fn stop() -> Self {
@@ -397,12 +388,12 @@ impl MmcCommands {
     /// (`7F device 06 commands`), the bytes between `F0` and `F7`. It goes out
     /// as SysEx7 through [`Sysex7Packets::from_payload`](tutti_ump::sysex::Sysex7Packets::from_payload).
     #[must_use]
-    pub fn payload(&self, to: Recipient) -> MmcPayload {
-        MmcPayload::framed(to.device_byte(), 0x06, &self.bytes)
+    pub fn payload(&self, destination: Recipient) -> MmcPayload {
+        MmcPayload::framed(destination.device_byte().get(), 0x06, &self.bytes)
     }
 }
 
-impl MmcFields {
+impl MmcSequence<MmcInfoField> {
     /// The payload of the Response message from `source` (`7F source 07
     /// fields`), the bytes between `F0` and `F7`.
     #[must_use]

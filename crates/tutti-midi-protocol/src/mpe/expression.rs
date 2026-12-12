@@ -19,7 +19,7 @@ use tutti_ump::{ControlValue, ControllerNumber, Rpn, U7, Voice2};
 ///     .form(ControllerSupport::Bipolar, ControlValue::MAX)
 ///     .unwrap();
 /// assert_eq!(
-///     MpeExpression::to_control_change(full),
+///     MpeExpression::control_change_form(full),
 ///     Voice2::ChannelPressure(ControlValue::new(0xFFFF_FFFE))
 /// );
 /// ```
@@ -121,7 +121,7 @@ impl MpeExpression {
     /// `voice` as the Control Change form of the control it carries bipolar,
     /// or as it is when it carries none.
     #[must_use]
-    pub fn to_control_change(voice: Voice2) -> Voice2 {
+    pub fn control_change_form(voice: Voice2) -> Voice2 {
         match voice {
             Voice2::Registered { .. } => {
                 Self::read(voice).map_or(voice, |(control, value)| control.control_change(value))

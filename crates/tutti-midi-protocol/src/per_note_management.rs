@@ -13,12 +13,10 @@
 //! seen per Group, Channel and Note Number, allocates nothing after
 //! construction, and sends nothing.
 
-use crate::{MidiSet, address_index};
+use crate::MidiSet;
+use crate::address_index::{ADDRESSES, address_index};
 use alloc::boxed::Box;
-use tutti_ump::{Address, MidiChannel, MidiGroup, NoteNumber, PerNoteManagement, Voice2};
-
-/// Every channel of every Group.
-const SLOTS: usize = (MidiGroup::MAX.index() + 1) * (MidiChannel::MAX.index() + 1);
+use tutti_ump::{Address, NoteNumber, PerNoteManagement, Voice2};
 
 /// When a sender sends Per-Note Management, and which (M2-104 Appendix C).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -78,7 +76,7 @@ impl Keys {
 #[derive(Clone, Debug)]
 pub struct PerNoteManager {
     policy: PerNotePolicy,
-    channels: Box<[Keys; SLOTS]>,
+    channels: Box<[Keys; ADDRESSES]>,
 }
 
 impl PerNoteManager {
@@ -87,7 +85,7 @@ impl PerNoteManager {
     pub fn new(policy: PerNotePolicy) -> Self {
         Self {
             policy,
-            channels: Box::new([Keys::default(); SLOTS]),
+            channels: Box::new([Keys::default(); ADDRESSES]),
         }
     }
 

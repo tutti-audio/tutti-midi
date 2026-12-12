@@ -3,8 +3,8 @@
 
 use proptest::prelude::*;
 use tutti_midi_protocol::{
-    NotNoteKeyEvent, NoteKey, NoteKeyEvent, address_from_index, address_index, is_panic_controller,
-    must_arrive, sustain_up,
+    NoteKey, NoteKeyEvent, NoteKeyEventError, address_from_index, address_index,
+    is_panic_controller, must_arrive,
 };
 use tutti_ump::{
     Address, ControlValue, ControllerNumber, Message, MidiChannel, MidiGroup, NoteNumber,
@@ -12,18 +12,27 @@ use tutti_ump::{
 };
 
 proptest! {
-    /// The close of every key is an off of that key, and
-    /// the pedal-up is a pedal event, up.
+    /// The Note Off of every key is an off of that key, and
+    /// a pedal-up is a pedal event, up.
     #[test]
-    fn a_close_decodes_to_the_off_of_its_key(index in any::<u16>(), m2 in any::<bool>(), lane_ in any::<u8>()) {
-        let key = NoteKey::masked(index);
-        let off = key.close();
+    fn a_note_off_decodes_to_the_off_of_its_key(lane in 0..256usize, note in 0..128u8, m2 in any::<bool>()) {
+        let address = address_from_index(lane).unwrap();
+        let key = NoteKey::new(address, NoteNumber::new(note).unwrap());
+        let off = key.note_off();
         prop_assert_eq!(NoteKeyEvent::try_from(&off), Ok(NoteKeyEvent::Off(key)));
         prop_assert!(off.is_note_off());
         prop_assert!(off.decode().is_ok());
         let protocol = if m2 { Protocol::Midi2 } else { Protocol::Midi1 };
-        let address = address_from_index(usize::from(lane_)).unwrap();
-        let up = sustain_up(protocol, address);
+        let up = Ump::from(match protocol {
+            Protocol::Midi2 => Message::midi2(
+                address,
+                Voice2::control_change(ControllerNumber::SUSTAIN, ControlValue::MIN),
+            ),
+            Protocol::Midi1 => Message::midi1(
+                address,
+                Voice1::control_change(ControllerNumber::SUSTAIN, U7::MIN),
+            ),
+        });
         prop_assert_eq!(NoteKeyEvent::try_from(&up), Ok(NoteKeyEvent::Sustain { protocol, address, down: false }));
         prop_assert!(up.decode().is_ok());
     }
@@ -40,7 +49,6 @@ fn a_key_carries_its_fields() {
         (key.address(), key.note()),
         (address, NoteNumber::new(0x45).unwrap())
     );
-    assert_eq!(NoteKey::masked(key.index()), key);
 }
 
 /// A table index is group * 16 + channel, and `from_index` inverts it for
@@ -78,7 +86,7 @@ fn the_midi2_pedal_reads_index_and_value_as_decode_does() {
     assert_eq!(pedal(0x43b3_4000, 0x7fff_ffff), sustain(false));
     assert_eq!(pedal(0x43b3_4000, 0), sustain(false));
     // Controller 65 is not the pedal.
-    assert_eq!(pedal(0x43b3_4100, 0xffff_ffff), Err(NotNoteKeyEvent));
+    assert_eq!(pedal(0x43b3_4100, 0xffff_ffff), Err(NoteKeyEventError));
 }
 
 /// **M2-104 D.3.1 and the MIDI 1.0 pedal**: a MIDI 1.0 Note On at velocity 0 is an
@@ -126,11 +134,11 @@ fn a_note_on_at_velocity_zero_is_an_off_in_midi1_only_and_a_pedal_is_down_from_6
     assert_eq!(pedal(64), sustain(true));
     assert_eq!(
         m1(Voice1::PitchBend(tutti_ump::U14::CENTER)),
-        Err(NotNoteKeyEvent)
+        Err(NoteKeyEventError)
     );
     assert_eq!(
         event(Message::System(address.group, tutti_ump::System::Start)),
-        Err(NotNoteKeyEvent)
+        Err(NoteKeyEventError)
     );
 }
 
@@ -203,7 +211,7 @@ fn only_note_offs_and_panics_must_arrive() {
         address,
         Voice1::note_off(note, velocity)
     ))));
-    assert!(must_arrive(&NoteKey::new(address, note).close()));
+    assert!(must_arrive(&NoteKey::new(address, note).note_off()));
     assert!(!must_arrive(&Ump::from(Message::midi1(
         address,
         Voice1::note_on(note, velocity)

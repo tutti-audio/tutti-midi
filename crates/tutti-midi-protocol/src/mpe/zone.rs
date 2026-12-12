@@ -81,14 +81,14 @@ pub enum Mcm {
 /// The packet is no MPE Configuration Message the crate accepts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, thiserror::Error)]
 #[error("the packet is no MPE Configuration Message on a zone's master channel")]
-pub struct NotMcm;
+pub struct McmError;
 
 impl TryFrom<&Ump> for Mcm {
-    type Error = NotMcm;
+    type Error = McmError;
 
     /// Decodes an MCM into the zone it addresses and what it asks, if `ump` is
     /// an MPE Configuration Message (RPN bank `0x00`, index `0x06`) on a zone's
-    /// master channel; [`NotMcm`] for any other message.
+    /// master channel; [`McmError`] for any other message.
     ///
     /// A count of `0` is the spec's disable-this-zone value, an
     /// [`Mcm::Disable`]. A message is rejected, not clamped, when RP-053 does
@@ -96,24 +96,24 @@ impl TryFrom<&Ump> for Mcm {
     /// 15 members. Clamping would silently reconfigure the zone to something
     /// the sender never asked for; the error lets the caller keep the zone it
     /// had.
-    fn try_from(ump: &Ump) -> Result<Self, NotMcm> {
+    fn try_from(ump: &Ump) -> Result<Self, McmError> {
         let Ok(Message::Midi2(address, Voice2::Registered { controller, value })) = ump.decode()
         else {
-            return Err(NotMcm);
+            return Err(McmError);
         };
         if controller != Rpn::MPE_CONFIGURATION {
-            return Err(NotMcm);
+            return Err(McmError);
         }
         let zone = [MpeZone::Lower, MpeZone::Upper]
             .into_iter()
             .find(|z| z.master_channel() == address.channel)
-            .ok_or(NotMcm)?;
+            .ok_or(McmError)?;
         // The member count is the top 7 bits of the 32-bit data.
         match value.to_u7().get() {
             0 => Ok(Self::Disable { zone }),
             count => MemberCount::new(count)
                 .map(|members| Self::Configure { zone, members })
-                .ok_or(NotMcm),
+                .ok_or(McmError),
         }
     }
 }
@@ -200,7 +200,7 @@ struct MpeLayoutRaw {
 /// A master, first member and member count that are not a layout.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, thiserror::Error)]
 #[error("an MPE layout's master is directly below its members, or channel 16 directly above them")]
-pub struct InvalidMpeLayout;
+pub struct MpeLayoutError;
 
 #[cfg(feature = "serde")]
 impl From<MpeLayout> for MpeLayoutRaw {
@@ -215,7 +215,7 @@ impl From<MpeLayout> for MpeLayoutRaw {
 
 #[cfg(feature = "serde")]
 impl TryFrom<MpeLayoutRaw> for MpeLayout {
-    type Error = InvalidMpeLayout;
+    type Error = MpeLayoutError;
 
     fn try_from(raw: MpeLayoutRaw) -> Result<Self, Self::Error> {
         Self::try_from((raw.master, raw.first_member, raw.member_count))
@@ -223,7 +223,7 @@ impl TryFrom<MpeLayoutRaw> for MpeLayout {
 }
 
 impl TryFrom<(MidiChannel, MidiChannel, MemberCount)> for MpeLayout {
-    type Error = InvalidMpeLayout;
+    type Error = MpeLayoutError;
 
     /// The layout of `member_count` members from `first_member` up with
     /// `master` directly below the first (an MPE 1.1 lower zone, a Profile
@@ -232,14 +232,14 @@ impl TryFrom<(MidiChannel, MidiChannel, MemberCount)> for MpeLayout {
     /// refused.
     fn try_from(
         (master, first_member, member_count): (MidiChannel, MidiChannel, MemberCount),
-    ) -> Result<Self, InvalidMpeLayout> {
+    ) -> Result<Self, MpeLayoutError> {
         let end = first_member.get() + member_count.get();
         let below = master.get() + 1 == first_member.get();
         let above = master.get() == MidiChannel::MAX.get() && master.get() == end;
         if end <= (MidiChannel::MAX.get() + 1) && (below || above) {
             Ok(Self::unchecked(master, first_member, member_count))
         } else {
-            Err(InvalidMpeLayout)
+            Err(MpeLayoutError)
         }
     }
 }
@@ -339,7 +339,7 @@ impl MpeLayout {
 ///
 /// The MIDI-CI MPE Profile's zone is a [`ProfileZone`], which has no
 /// Configuration Message.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Mpe11Zone {
     side: MpeZone,
@@ -539,7 +539,7 @@ struct ProfileZoneRaw {
 /// A manager and member count whose zone runs past channel 16, or has no member.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, thiserror::Error)]
 #[error("a Profile zone has a manager, 1 or more members, and ends by channel 16")]
-pub struct InvalidProfileZone;
+pub struct ProfileZoneError;
 
 #[cfg(feature = "serde")]
 impl From<ProfileZone> for ProfileZoneRaw {
@@ -556,7 +556,7 @@ impl From<ProfileZone> for ProfileZoneRaw {
 
 #[cfg(feature = "serde")]
 impl TryFrom<ProfileZoneRaw> for ProfileZone {
-    type Error = InvalidProfileZone;
+    type Error = ProfileZoneError;
 
     fn try_from(raw: ProfileZoneRaw) -> Result<Self, Self::Error> {
         Ok(Self::try_from((raw.manager, raw.member_count, raw.range))?
@@ -566,7 +566,7 @@ impl TryFrom<ProfileZoneRaw> for ProfileZone {
 }
 
 impl TryFrom<(MidiChannel, MemberCount, PitchBendSensitivity)> for ProfileZone {
-    type Error = InvalidProfileZone;
+    type Error = ProfileZoneError;
 
     /// The Profile zone of `member_count` members above `manager`, with `range` as
     /// its bend range, given as `(manager, member_count, range)`; refused when the
@@ -574,9 +574,9 @@ impl TryFrom<(MidiChannel, MemberCount, PitchBendSensitivity)> for ProfileZone {
     /// [`MpeFeatures`], as [`ProfileZone::new`] gives.
     fn try_from(
         (manager, member_count, range): (MidiChannel, MemberCount, PitchBendSensitivity),
-    ) -> Result<Self, InvalidProfileZone> {
-        let channels = MpeChannels::new(member_count.get() + 1).ok_or(InvalidProfileZone)?;
-        let span = MpeZoneSpan::new(manager, channels).ok_or(InvalidProfileZone)?;
+    ) -> Result<Self, ProfileZoneError> {
+        let channels = MpeChannels::new(member_count.get() + 1).ok_or(ProfileZoneError)?;
+        let span = MpeZoneSpan::new(manager, channels).ok_or(ProfileZoneError)?;
         Ok(Self::new(span, range))
     }
 }
@@ -669,7 +669,7 @@ impl ProfileZone {
 
 /// A list of zones that is not a zone layout.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, thiserror::Error)]
-pub enum InvalidMpeZones {
+pub enum MpeZonesError {
     /// The list holds no zone.
     #[error("no MPE zone")]
     Empty,
@@ -686,7 +686,7 @@ pub enum InvalidMpeZones {
 /// by side, so equal sets compare equal whatever order their zones were added
 /// in. There is no empty set: no zones is no `Mpe11Zones`
 /// ([`without`](Self::without)).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
     feature = "serde",
@@ -704,16 +704,16 @@ impl From<Mpe11Zones> for Vec<Mpe11Zone> {
 }
 
 impl TryFrom<Vec<Mpe11Zone>> for Mpe11Zones {
-    type Error = InvalidMpeZones;
+    type Error = MpeZonesError;
 
     fn try_from(zones: Vec<Mpe11Zone>) -> Result<Self, Self::Error> {
         let mut zones = zones.into_iter();
-        let first = zones.next().ok_or(InvalidMpeZones::Empty)?;
+        let first = zones.next().ok_or(MpeZonesError::Empty)?;
         zones.try_fold(Self::single(first), |set, zone| {
             if set.on(zone.side()).is_some() {
-                return Err(InvalidMpeZones::Overlap);
+                return Err(MpeZonesError::Overlap);
             }
-            set.with(zone).ok_or(InvalidMpeZones::Overlap)
+            set.with(zone).ok_or(MpeZonesError::Overlap)
         })
     }
 }
@@ -933,14 +933,14 @@ impl From<ProfileZones> for Vec<ProfileZone> {
 }
 
 impl TryFrom<Vec<ProfileZone>> for ProfileZones {
-    type Error = InvalidMpeZones;
+    type Error = MpeZonesError;
 
     fn try_from(zones: Vec<ProfileZone>) -> Result<Self, Self::Error> {
         let mut zones = zones.into_iter();
-        let first = zones.next().ok_or(InvalidMpeZones::Empty)?;
+        let first = zones.next().ok_or(MpeZonesError::Empty)?;
         zones
             .try_fold(Self::single(first), |set, zone| set.with(zone))
-            .ok_or(InvalidMpeZones::Overlap)
+            .ok_or(MpeZonesError::Overlap)
     }
 }
 
@@ -993,7 +993,7 @@ impl ProfileZones {
 }
 
 /// How an instrument occupies the sixteen channels as a whole.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum MpeMode {
     /// No MPE. Channels behave as ordinary MIDI 1.0 channels.

@@ -1,7 +1,7 @@
 //! M2-120 §2.1, §3.1 and §3.4: the channels of a Profile zone, and zones that
 //! share none.
 
-use tutti_midi_protocol::{MpeChannels, MpeOverlap, MpeZoneSet, MpeZoneSpan};
+use tutti_midi_protocol::{MpeChannels, MpeOverlapError, MpeZoneSet, MpeZoneSpan};
 use tutti_ump::MidiChannel;
 
 fn ch(n: u8) -> MidiChannel {
@@ -62,7 +62,7 @@ fn a_zone_that_shares_a_channel_is_refused_with_both() {
     let added = span(3, 4);
     assert_eq!(
         MpeZoneSet::single(held).with(added),
-        Err(MpeOverlap { held, added })
+        Err(MpeOverlapError { held, added })
     );
 }
 

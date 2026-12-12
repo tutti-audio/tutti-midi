@@ -81,11 +81,11 @@ fn both_forms_read_as_their_control_and_convert_to_the_control_change_form() {
     for control in [MpeExpression::Pressure, MpeExpression::ThirdDimension] {
         let form = control.control_change(value);
         assert_eq!(MpeExpression::read(form), Some((control, value)));
-        assert_eq!(MpeExpression::to_control_change(form), form);
+        assert_eq!(MpeExpression::control_change_form(form), form);
         let bipolar = control.bipolar(value);
         let (_, read) = MpeExpression::read(bipolar).unwrap();
         assert_eq!(
-            MpeExpression::to_control_change(bipolar),
+            MpeExpression::control_change_form(bipolar),
             control.control_change(read)
         );
     }
@@ -93,7 +93,7 @@ fn both_forms_read_as_their_control_and_convert_to_the_control_change_form() {
         controller: Rpn::PITCH_BEND_SENSITIVITY,
         value,
     };
-    assert_eq!(MpeExpression::to_control_change(other), other);
+    assert_eq!(MpeExpression::control_change_form(other), other);
     assert_eq!(MpeExpression::read(other), None);
 }
 

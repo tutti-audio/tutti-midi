@@ -16,11 +16,11 @@
 //! - Master Volume and Master Balance (M1 p.57, `04 01` and `04 02`).
 //! - Master Fine Tuning and Master Coarse Tuning (CA-025, `04 03` and `04 04`).
 //! - The MTC Full Message (Real Time `01 01`, M1 p.53 and T-9): a whole SMPTE
-//!   position in one message, as [`MtcFullMessage`].
-//! - MIDI Machine Control (RP-013): Real Time `06` commands as [`MmcCommands`]
-//!   and `07` responses as [`MmcFields`] ([`UniversalRead::MachineControlResponse`]),
+//!   position in one message, as [`Universal::MtcFullMessage`] of an [`MtcTimeCode`].
+//! - MIDI Machine Control (RP-013): Real Time `06` commands as `MmcSequence<MmcCommand>`
+//!   and `07` responses as `MmcSequence<MmcInfoField>` ([`UniversalRead::MachineControlResponse`]),
 //!   with every command and information field of the specification typed
-//!   ([`MmcCommand`](crate::machine_control::MmcCommand), [`MmcInfoField`](crate::machine_control::MmcInfoField)).
+//!   ([`MmcCommand`], [`MmcInfoField`]).
 //! - The MIDI Tuning Standard (`08`): [`TuningMessage`], with its
 //!   [frequency data](crate::TuningFrequency). A dump whose checksum does not hold is
 //!   [`UniversalRead::BadChecksum`], not `Malformed`.
@@ -64,19 +64,19 @@ pub const IDENTITY_REQUEST: [u8; 4] = [UNIVERSAL_NON_REAL_TIME, 0x7F, 0x06, 0x01
 mod read;
 mod write;
 
-use crate::machine_control::{MmcCommands, MmcFields};
-use crate::smpte::{MtcRate, NoMtcRate};
+use crate::machine_control::{MmcCommand, MmcInfoField, MmcSequence};
+use crate::smpte::{MtcRate, MtcRateError};
 use crate::tuning::TuningMessage;
 use alloc::boxed::Box;
 use tutti_music::SmpteTimecode;
 
 pub use write::{UNIVERSAL_MAX_PAYLOAD, UniversalPayload};
 
-use tutti_ump::{Form, Message, MidiGroup, Step, U4, U7, U14, Ump};
+use tutti_ump::{MidiGroup, Step, U4, U7, U14, Ump};
 
 use tutti_ump::stream::DeviceIdentity;
 
-use tutti_ump::sysex::{Sysex7Assembler, Sysex7Message, Sysex7Packet};
+use tutti_ump::sysex::{Sysex7Assembler, Sysex7Message};
 use tutti_units::{Losses, Unit};
 
 /// A device's own Universal System Exclusive id: `00` to `7E`. `7F` is the
@@ -196,11 +196,11 @@ impl QuarterFrameCycle {
 pub struct MtcTimeCode(SmpteTimecode);
 
 impl TryFrom<SmpteTimecode> for MtcTimeCode {
-    type Error = NoMtcRate;
+    type Error = MtcRateError;
 
     /// The position of `timecode`, refused when its rate has no MTC code (MTC carries
     /// 24, 25, 29.97 drop and 30 fps only).
-    fn try_from(timecode: SmpteTimecode) -> Result<Self, NoMtcRate> {
+    fn try_from(timecode: SmpteTimecode) -> Result<Self, MtcRateError> {
         MtcRate::try_from(timecode.frame_rate()).map(|_| Self(timecode))
     }
 }
@@ -212,33 +212,18 @@ impl From<MtcTimeCode> for SmpteTimecode {
 }
 
 impl MtcTimeCode {
-    /// `00:00:00:00` at `rate`.
-    #[must_use]
-    pub const fn origin(rate: MtcRate) -> Self {
-        Self(SmpteTimecode::zero(rate.smpte()))
-    }
-
     /// The position `hours:minutes:seconds:frames` at `rate`, or `None` when
     /// `frames` is not below the rate's labels per second.
     #[must_use]
-    pub const fn new(
-        rate: MtcRate,
-        hours: u8,
-        minutes: u8,
-        seconds: u8,
-        frames: u8,
-    ) -> Option<Self> {
-        match SmpteTimecode::new(hours, minutes, seconds, frames, rate.smpte()) {
-            Some(timecode) => Some(Self(timecode)),
-            None => None,
-        }
+    pub fn new(rate: MtcRate, hours: u8, minutes: u8, seconds: u8, frames: u8) -> Option<Self> {
+        SmpteTimecode::new(hours, minutes, seconds, frames, rate.into()).map(Self)
     }
 
     /// The position of frame number `count` since `00:00:00:00` at `rate`
     /// ([`SmpteTimecode::from_frame_count`]); hours wrap at 24.
     #[must_use]
     pub fn from_frame_count(count: u64, rate: MtcRate) -> Self {
-        Self(SmpteTimecode::from_frame_count(count, rate.smpte()))
+        Self(SmpteTimecode::from_frame_count(count, rate.into()))
     }
 
     /// The frame rate.
@@ -247,8 +232,9 @@ impl MtcTimeCode {
     ///
     /// Never: every constructor refuses a rate without an MTC code.
     #[must_use]
-    pub const fn rate(self) -> MtcRate {
-        MtcRate::of(self.0.frame_rate()).expect("an MtcTimeCode holds a rate with an MTC code")
+    pub fn rate(self) -> MtcRate {
+        MtcRate::try_from(self.0.frame_rate())
+            .expect("an MtcTimeCode holds a rate with an MTC code")
     }
 
     /// The time code, for counting frames and reading seconds.
@@ -261,7 +247,7 @@ impl MtcTimeCode {
     /// rate code over the hours ([`MtcRate::hours_byte`]). The last two Quarter
     /// Frame nibbles are its halves.
     #[must_use]
-    pub const fn hours_byte(self) -> u8 {
+    pub fn hours_byte(self) -> u8 {
         self.rate().hours_byte(self.0.hours())
     }
 
@@ -269,42 +255,31 @@ impl MtcTimeCode {
     /// `0rrhhhhh`: the inverse of [`hours_byte`](Self::hours_byte)
     /// ([`MtcRate::from_hours_byte`]).
     #[must_use]
-    pub(crate) const fn from_hours_byte(hr: u8, mn: u8, sc: u8, fr: u8) -> Option<Self> {
+    pub(crate) fn from_hours_byte(hr: u8, mn: u8, sc: u8, fr: u8) -> Option<Self> {
         let (rate, hours) = MtcRate::from_hours_byte(hr);
         Self::new(rate, hours, mn, sc, fr)
-    }
-
-    /// The eight Quarter Frame nibbles that state this position (M1 p.53,
-    /// T-9), in piece order: frames low and high, seconds low and high,
-    /// minutes low and high, and the hours byte low and high.
-    const fn nibbles(self) -> [u8; 8] {
-        let (m, s, f) = (self.0.minutes(), self.0.seconds(), self.0.frames());
-        let hr = self.hours_byte();
-        [
-            f & 0x0F,
-            f >> 4,
-            s & 0x0F,
-            s >> 4,
-            m & 0x0F,
-            m >> 4,
-            hr & 0x0F,
-            hr >> 4,
-        ]
     }
 
     /// The eight Quarter Frames that state this position, as a cycle (M1 p.53, T-9): the
     /// pieces in order are the frames low and high, seconds low and high, minutes low and
     /// high, and the hours byte low and high.
     #[must_use]
-    pub const fn cycle(self) -> QuarterFrameCycle {
-        let nibbles = self.nibbles();
-        let mut cycle = [U4::masked(0); 8];
-        let mut piece = 0;
-        while piece < 8 {
-            cycle[piece] = U4::masked(nibbles[piece]);
-            piece += 1;
-        }
-        QuarterFrameCycle(cycle)
+    pub fn cycle(self) -> QuarterFrameCycle {
+        let (m, s, f) = (self.0.minutes(), self.0.seconds(), self.0.frames());
+        let hr = self.hours_byte();
+        QuarterFrameCycle(
+            [
+                f & 0x0F,
+                f >> 4,
+                s & 0x0F,
+                s >> 4,
+                m & 0x0F,
+                m >> 4,
+                hr & 0x0F,
+                hr >> 4,
+            ]
+            .map(U4::masked),
+        )
     }
 
     /// The position a completed cycle states, the inverse of [`cycle`](Self::cycle). The
@@ -312,130 +287,13 @@ impl MtcTimeCode {
     /// the last piece above its rate code. `None` for a position no clock reads (hour 24,
     /// frame 31).
     #[must_use]
-    pub const fn from_cycle(cycle: QuarterFrameCycle) -> Option<Self> {
+    pub fn from_cycle(cycle: QuarterFrameCycle) -> Option<Self> {
         let n = &cycle.0;
         let frames = n[0].get() | ((n[1].get() & 0x01) << 4);
         let seconds = n[2].get() | ((n[3].get() & 0x03) << 4);
         let minutes = n[4].get() | ((n[5].get() & 0x03) << 4);
         let hours_byte = n[6].get() | ((n[7].get() & 0x07) << 4);
         Self::from_hours_byte(hours_byte, minutes, seconds, frames)
-    }
-}
-
-/// An MTC Full Message (Real Time `01 01`, M1 p.53 and T-9): one SMPTE position
-/// and its rate, sent in place of Quarter Frames when a generator locates.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct MtcFullMessage(MtcTimeCode);
-
-impl MtcFullMessage {
-    /// The message of the position `hours:minutes:seconds:frames` at `rate`, or
-    /// `None` when a field is out of range.
-    #[must_use]
-    pub const fn new(
-        rate: MtcRate,
-        hours: u8,
-        minutes: u8,
-        seconds: u8,
-        frames: u8,
-    ) -> Option<Self> {
-        match MtcTimeCode::new(rate, hours, minutes, seconds, frames) {
-            Some(time) => Some(Self(time)),
-            None => None,
-        }
-    }
-
-    /// The time code the message states.
-    #[must_use]
-    pub const fn time_code(self) -> MtcTimeCode {
-        self.0
-    }
-
-    /// The frame rate.
-    #[must_use]
-    pub const fn rate(self) -> MtcRate {
-        self.0.rate()
-    }
-
-    /// Hours, 0..=23.
-    #[must_use]
-    pub const fn hours(self) -> u8 {
-        self.0.timecode().hours()
-    }
-
-    /// Minutes, 0..=59.
-    #[must_use]
-    pub const fn minutes(self) -> u8 {
-        self.0.timecode().minutes()
-    }
-
-    /// Seconds, 0..=59.
-    #[must_use]
-    pub const fn seconds(self) -> u8 {
-        self.0.timecode().seconds()
-    }
-
-    /// Frames within the second, below the rate's label count.
-    #[must_use]
-    pub const fn frames(self) -> u8 {
-        self.0.timecode().frames()
-    }
-
-    /// The two SysEx7 packets of [`payload`](Self::payload) on `group`: a
-    /// Start of six bytes and an End of two.
-    ///
-    /// # Panics
-    ///
-    /// Never: each byte is masked to seven bits and a packet holds six.
-    #[must_use]
-    pub fn packets(self, group: MidiGroup) -> [Ump; 2] {
-        let [a, b, c, d, e, f, g, h] = self.payload().map(|byte| byte & 0x7F);
-        [
-            Sysex7Packet::new(Form::Start, &[a, b, c, d, e, f]),
-            Sysex7Packet::new(Form::End, &[g, h]),
-        ]
-        .map(|packet| {
-            Ump::from(Message::Sysex7(
-                group,
-                packet.expect("seven-bit bytes, at most six"),
-            ))
-        })
-    }
-
-    /// The bytes between `F0` and `F7`: `7F 7F 01 01 hr mn sc fr` (M1 p.53),
-    /// the Real Time header to all devices, then the position with `hr` as
-    /// `0rrhhhhh`. [`packets`](Self::packets) carries it as SysEx7.
-    #[must_use]
-    pub const fn payload(self) -> [u8; 8] {
-        [
-            UNIVERSAL_REAL_TIME,
-            Recipient::AllCall.device_byte(),
-            0x01,
-            0x01,
-            self.0.hours_byte(),
-            self.minutes(),
-            self.seconds(),
-            self.frames(),
-        ]
-    }
-
-    /// The message of the four data bytes `hr mn sc fr` that follow `01 01`:
-    /// `hr` is `0rrhhhhh`, the rate code over the hours. `None` for a byte
-    /// that is not a data byte or a field out of range.
-    #[must_use]
-    pub(crate) const fn from_wire(hr: u8, mn: u8, sc: u8, fr: u8) -> Option<Self> {
-        if hr >= 0x80 {
-            return None;
-        }
-        match MtcTimeCode::from_hours_byte(hr, mn, sc, fr) {
-            Some(time) => Some(Self(time)),
-            None => None,
-        }
-    }
-}
-
-impl From<MtcTimeCode> for MtcFullMessage {
-    fn from(time: MtcTimeCode) -> Self {
-        Self(time)
     }
 }
 
@@ -452,16 +310,17 @@ impl Recipient {
     /// The Device ID byte a message to this recipient carries: `7F` for the
     /// all-call.
     #[must_use]
-    pub const fn device_byte(self) -> u8 {
+    pub const fn device_byte(self) -> U7 {
         match self {
-            Self::AllCall => 0x7F,
-            Self::Device(device) => device.get(),
+            Self::AllCall => U7::MAX,
+            Self::Device(device) => U7::masked(device.get()),
         }
     }
+}
 
-    /// The recipient a header byte names.
-    #[must_use]
-    pub const fn of_byte(id: U7) -> Self {
+impl From<U7> for Recipient {
+    /// The recipient a header byte names: `7F` is the all-call.
+    fn from(id: U7) -> Self {
         match SysexDeviceId::new(id.get()) {
             Some(device) => Self::Device(device),
             None => Self::AllCall,
@@ -488,7 +347,7 @@ pub enum GeneralMidiMode {
 // Copy, and read on the audio thread: boxing the table or the changes would allocate there.
 #[allow(clippy::large_enum_variant)]
 #[non_exhaustive]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Universal {
     /// Identity Request (`06 01`, M1 p.40).
     IdentityRequest,
@@ -510,10 +369,10 @@ pub enum Universal {
     /// A MIDI Tuning Standard message (`08`, CA-020 and CA-021).
     Tuning(TuningMessage),
     /// An MTC Full Message (Real Time `01 01`, M1 p.53 and T-9).
-    MtcFullMessage(MtcFullMessage),
+    MtcFullMessage(MtcTimeCode),
     /// MIDI Machine Control commands (Real Time `06`, RP-013 p.2). The
     /// header's recipient is the destination: a device, a group or all.
-    MachineControl(crate::machine_control::MmcCommands),
+    MachineControl(crate::machine_control::MmcSequence<MmcCommand>),
 }
 
 /// A Universal message and who its header names.
@@ -522,27 +381,27 @@ pub enum Universal {
 /// has no recipient ([`UniversalRead::MachineControlResponse`]):
 ///
 /// ```compile_fail,E0599
-/// use tutti_midi_protocol::machine_control::MmcFields;
+/// use tutti_midi_protocol::machine_control::{MmcInfoField, MmcSequence};
 /// use tutti_midi_protocol::{Addressed, Recipient, Universal};
 ///
 /// let _ = Addressed {
-///     to: Recipient::AllCall,
-///     message: Universal::MachineControlResponse(MmcFields::new()),
+///     destination: Recipient::AllCall,
+///     message: Universal::MachineControlResponse(MmcSequence::<MmcInfoField>::new()),
 /// };
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Addressed {
     /// The recipient in the header.
-    pub to: Recipient,
+    pub destination: Recipient,
     /// The message.
     pub message: Universal,
 }
 
 /// A dump that failed its checksum.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct BadChecksum {
     /// The recipient in the header.
-    pub to: Recipient,
+    pub destination: Recipient,
     /// The checksum the bytes make.
     pub expected: U7,
     /// The checksum the message said.
@@ -552,28 +411,28 @@ pub struct BadChecksum {
 /// What [`read()`](fn@read) made of one SysEx message.
 // Copy, and read on the audio thread: boxing the table or the changes would allocate there.
 #[allow(clippy::large_enum_variant)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum UniversalRead {
     /// A Universal message an app can send.
     Universal(Addressed),
     /// A Machine Control Response (Real Time `07`, RP-013 p.2): the header's
     /// device ID is the source, and always a device's own. Written with
-    /// [`MmcFields::payload`].
+    /// [`MmcSequence::<MmcInfoField>::payload`].
     MachineControlResponse {
         /// The device that sent it.
         from: SysexDeviceId,
         /// The information fields.
-        fields: MmcFields,
+        fields: MmcSequence<MmcInfoField>,
     },
     /// A Machine Control Command message that ends in a COMMAND SEGMENT whose
     /// count is more than the bytes left in the message (RP-013 p.40 b): the
     /// segment was cut short. No sender names it.
     MachineControlTruncated {
         /// Where the message was going.
-        to: Recipient,
+        destination: Recipient,
         /// The commands before the segment, whole and not yet acted on, and
         /// none when the segment is first.
-        before: MmcCommands,
+        before: MmcSequence<MmcCommand>,
     },
     /// A tuning dump whose checksum field is not the XOR of the bytes before it
     /// (MTS, Checksum Calculation). The spec says nothing of what a receiver
@@ -602,7 +461,7 @@ pub enum UniversalRead {
 /// // Master Volume, all-call, 0x3FFF (lsb first).
 /// let bytes = [0xF0, 0x7F, 0x7F, 0x04, 0x01, 0x7F, 0x7F, 0xF7];
 /// let UniversalRead::Universal(heard) = read(Sysex7Message::try_from(&bytes[..]).unwrap()) else { panic!() };
-/// assert_eq!(heard.to, tutti_midi_protocol::Recipient::AllCall);
+/// assert_eq!(heard.destination, tutti_midi_protocol::Recipient::AllCall);
 /// assert!(matches!(heard.message, Universal::MasterVolume(v) if v.get() == 0x3FFF));
 /// ```
 #[must_use]
@@ -618,16 +477,16 @@ pub fn read(message: Sysex7Message<'_>) -> UniversalRead {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Addressee {
     /// The all-call (`7F`).
-    All,
+    AllCall,
     /// The receiver's own id.
     Own,
 }
 
 /// A Universal message a receiver heard, and who it was addressed to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Heard {
     /// All devices, or this one.
-    pub to: Addressee,
+    pub destination: Addressee,
     /// The message.
     pub message: Universal,
 }
@@ -698,18 +557,21 @@ impl UniversalReader {
             .bytes()
             .get(1)
             .and_then(|&byte| U7::new(byte))
-            .map(Recipient::of_byte);
+            .map(Recipient::from);
         let (recipient, message) = match read(message) {
-            UniversalRead::Universal(Addressed { to, message }) => (to, message),
-            UniversalRead::BadChecksum(BadChecksum { to, .. })
-            | UniversalRead::MachineControlTruncated { to, .. } => {
-                self.lose_if_for_us(to);
+            UniversalRead::Universal(Addressed {
+                destination,
+                message,
+            }) => (destination, message),
+            UniversalRead::BadChecksum(BadChecksum { destination, .. })
+            | UniversalRead::MachineControlTruncated { destination, .. } => {
+                self.lose_if_for_us(destination);
                 return None;
             }
             // A message of a kind it reads that does not parse: a header that names no one
             // is counted, as it may be ours.
             UniversalRead::Malformed => {
-                if header.is_none_or(|to| self.is_for_us(to).is_some()) {
+                if header.is_none_or(|destination| self.is_for_us(destination).is_some()) {
                     self.undelivered += Losses::lost(1);
                 }
                 return None;
@@ -721,8 +583,11 @@ impl UniversalReader {
             | UniversalRead::Unrecognized
             | UniversalRead::Foreign => return None,
         };
-        let to = self.is_for_us(recipient)?;
-        Some(Heard { to, message })
+        let destination = self.is_for_us(recipient)?;
+        Some(Heard {
+            destination,
+            message,
+        })
     }
 
     /// Counts one loss when `recipient` names this reader's device.
@@ -735,7 +600,7 @@ impl UniversalReader {
     /// Who a header names, if it names this reader's device.
     fn is_for_us(&self, recipient: Recipient) -> Option<Addressee> {
         match recipient {
-            Recipient::AllCall => Some(Addressee::All),
+            Recipient::AllCall => Some(Addressee::AllCall),
             Recipient::Device(device) if device == self.device => Some(Addressee::Own),
             Recipient::Device(_) => None,
         }

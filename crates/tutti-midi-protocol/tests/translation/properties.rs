@@ -90,7 +90,7 @@ proptest! {
     fn the_midi_1_translator_sends_at_most_four_messages_of_twelve_bytes(ump in packet()) {
         let translator = Midi1Translator::new();
         let (mut messages, mut bytes) = (0, 0);
-        translator.feed(ump, |sent| {
+        translator.translate(ump, |sent| {
             messages += 1;
             bytes += sent.as_slice().len();
             assert!(parse_exact(MidiGroup::MIN, sent.as_slice()).is_some(), "{:02x?}", sent.as_slice());

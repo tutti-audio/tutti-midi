@@ -17,7 +17,6 @@ mod note_id;
 mod note_key_event;
 mod persisted;
 mod ranges;
-mod software_revision;
 mod spans;
 mod sysex8_stream_ids;
 mod time;

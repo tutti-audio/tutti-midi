@@ -67,7 +67,7 @@ impl MpeZoneSpan {
 /// Two zones of a [`MpeZoneSet`] that share a channel (M2-120 §3.4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("the MPE zones of channels {} and {} overlap", .held.manager().get(), .added.manager().get())]
-pub struct MpeOverlap {
+pub struct MpeOverlapError {
     /// The zone already in the set.
     pub held: MpeZoneSpan,
     /// The zone that was added.
@@ -98,11 +98,11 @@ impl MpeZoneSet {
     ///
     /// # Errors
     ///
-    /// [`MpeOverlap`] when `zone` shares a channel with a zone held, which
+    /// [`MpeOverlapError`] when `zone` shares a channel with a zone held, which
     /// every ninth zone does.
-    pub fn with(self, zone: MpeZoneSpan) -> Result<Self, MpeOverlap> {
+    pub fn with(self, zone: MpeZoneSpan) -> Result<Self, MpeOverlapError> {
         if let Some(held) = self.zones().find(|held| held.overlaps(zone)) {
-            return Err(MpeOverlap { held, added: zone });
+            return Err(MpeOverlapError { held, added: zone });
         }
         let mut zones = [None; Self::MAX];
         let mut count = 0;

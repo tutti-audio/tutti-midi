@@ -21,7 +21,7 @@
 
 use tutti_ump::{Field, MidiChannel, Protocol, Reserved};
 
-use tutti_midi_protocol::{MpeChannels, MpeOverlap, MpeZoneSet, MpeZoneSpan};
+use tutti_midi_protocol::{MpeChannels, MpeOverlapError, MpeZoneSet, MpeZoneSpan};
 use tutti_ump::stream::{BlockDirection, FunctionBlockId, Midi1Port};
 
 use crate::endpoint::Endpoint;
@@ -116,7 +116,7 @@ pub enum NoDialect {
     },
     /// Two enabled MPE Profiles share a channel (M2-120 §3.4).
     #[error(transparent)]
-    MpeOverlap(#[from] MpeOverlap),
+    MpeOverlap(#[from] MpeOverlapError),
 }
 
 impl Dialect {

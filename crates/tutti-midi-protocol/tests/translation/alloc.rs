@@ -132,7 +132,7 @@ fn the_midi_1_translator_allocates_nothing() {
     let mut bytes = 0;
     assert_no_alloc(|| {
         for ump in input {
-            translator.feed(ump, |sent| {
+            translator.translate(ump, |sent| {
                 messages += 1;
                 bytes += sent.as_slice().len();
             });

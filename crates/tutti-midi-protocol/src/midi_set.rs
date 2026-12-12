@@ -19,8 +19,6 @@ mod sealed {
     use core::fmt::Debug;
     use core::hash::Hash;
 
-    pub trait Sealed {}
-
     /// The storage of a set: a fixed number of bits, addressed by slot.
     pub trait Word: Copy + Eq + Hash + Debug {
         /// No bit set.
@@ -96,7 +94,7 @@ macro_rules! word_of_integer {
     )*};
 }
 
-word_of_integer!(u16, u32, u128);
+word_of_integer!(u16, u32, u64, u128);
 
 /// 256 bits: two `u128`, the low one first.
 impl Word for [u128; 2] {
@@ -149,13 +147,16 @@ impl Word for [u128; 2] {
 }
 
 /// A value that names one slot of a small range: a [`MidiChannel`], a [`MidiGroup`], a
-/// [`FunctionBlockId`], a [`NoteNumber`] or a [`Sysex8StreamId`]. Its `Word` is the
-/// storage a [`MidiSet`] of it uses, as wide as the range.
-pub trait MidiSlot: sealed::Sealed + Copy {
-    /// The bits of a set of this member: 16, 32, 128 or 256.
+/// [`FunctionBlockId`], a [`NoteNumber`] or a [`Sysex8StreamId`], or a range of an
+/// implementor's own. Its `Word` is the storage a [`MidiSet`] of it uses, as wide as the
+/// range: `u16`, `u32`, `u64`, `u128` or `[u128; 2]`. [`MidiSet::ALL`] holds every bit of
+/// the word, so a range that fills only part of it makes its own `ALL` from its members.
+pub trait MidiSlot: Copy {
+    /// The bits of a set of this member: 16, 32, 64, 128 or 256.
     type Word: sealed::Word;
 
-    /// The member's slot, from 0.
+    /// The member's slot, from 0, and below the bits of [`Word`](Self::Word): a larger
+    /// slot is a bug of the implementor.
     fn slot(self) -> u8;
 
     /// The member of slot `slot`, or `None` past the range.
@@ -164,8 +165,6 @@ pub trait MidiSlot: sealed::Sealed + Copy {
 
 macro_rules! slot_of {
     ($($ty:ty => $word:ty, $new:expr;)*) => {$(
-        impl sealed::Sealed for $ty {}
-
         impl MidiSlot for $ty {
             type Word = $word;
 
@@ -570,5 +569,32 @@ mod tests {
             Some(Sysex8StreamId::new(128))
         );
         assert_eq!(MidiSet::<Sysex8StreamId>::ALL.len(), 256);
+    }
+
+    /// A range of an implementor's own is a set over a `u64`: 64 slots, the first and
+    /// last of them held across the word, and the slot past the range refused.
+    #[test]
+    fn an_implementors_range_is_a_set_over_its_word() {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        struct Slot64(u8);
+
+        impl MidiSlot for Slot64 {
+            type Word = u64;
+
+            fn slot(self) -> u8 {
+                self.0
+            }
+
+            fn from_slot(slot: u8) -> Option<Self> {
+                (slot < 64).then_some(Self(slot))
+            }
+        }
+
+        let mut set = MidiSet::<Slot64>::EMPTY;
+        assert!(set.insert(Slot64(0)));
+        assert!(set.insert(Slot64(63)));
+        assert_eq!(set.iter().map(|s| s.0).collect::<Vec<_>>(), [0, 63]);
+        assert_eq!(MidiSet::<Slot64>::ALL.len(), 64);
+        assert_eq!(Slot64::from_slot(64), None);
     }
 }

@@ -23,8 +23,8 @@ fn cc1(channel: u8, controller: ControllerNumber, value: u8) -> Ump {
 }
 
 /// The controller numbers and values the held set hands out to bring each back.
-fn closes(held: &HeldControllers) -> Vec<Message> {
-    held.closes().map(|ump| ump.decode().unwrap()).collect()
+fn releases(held: &HeldControllers) -> Vec<Message> {
+    held.releases().map(|ump| ump.decode().unwrap()).collect()
 }
 
 /// RP-015: Reset All Controllers sets the pedals (64, 65, 66, 67) to 0 and the pitch bender
@@ -54,7 +54,7 @@ fn reset_all_controllers_returns_the_pedals_and_the_bend_of_its_channel() {
     held.observe(cc1(0, ControllerNumber::RESET_ALL, 0));
     // Channel 0 holds nothing; channel 1 keeps all five.
     assert_eq!(held.len(), 5);
-    assert!(closes(&held).iter().all(|m| matches!(
+    assert!(releases(&held).iter().all(|m| matches!(
         m,
         Message::Midi1(a, _) if *a == address(1)
     )));
@@ -100,7 +100,7 @@ fn reset_all_controllers_releases_hold_2_in_both_protocols() {
     assert!(held.is_empty());
 }
 
-/// The set that closes the lane brings each pedal of RP-015's list, portamento included, to 0
+/// The set that releases the lane brings each pedal of RP-015's list, portamento included, to 0
 /// and the bend to centre; a pedal of the MIDI 1.0 specification is on from 64.
 /// Spec: rp-015/details#1
 #[test]
@@ -116,7 +116,7 @@ fn every_pedal_of_the_list_is_held_from_64_and_closed_at_0() {
         assert!(held.is_empty(), "{controller:?} at 63 is off");
         held.observe(cc1(0, controller, 64));
         assert_eq!(
-            closes(&held),
+            releases(&held),
             [Message::midi1(
                 address(0),
                 Voice1::control_change(controller, U7::MIN)

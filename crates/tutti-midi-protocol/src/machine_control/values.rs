@@ -2,10 +2,10 @@
 //! of: time code, speeds, track bitmaps, user bits and names (RP-013 pp.8 to 12).
 
 use tutti_midi_derive::WireEnum;
-use tutti_ump::sysex::first_non_seven_bit;
 use tutti_ump::{U4, U7};
 
 use super::MmcBytes;
+use tutti_music::SmpteFrameRate;
 use tutti_units::{Real, TimecodeFrames, Unit};
 
 use crate::smpte::MtcRate;
@@ -67,9 +67,9 @@ impl MmcTimeLabel {
 
     /// The blank label at `rate`: time code never loaded, `00:00:00:00`.
     #[must_use]
-    pub const fn blank(rate: MtcRate) -> Self {
+    pub fn blank(rate: MtcRate) -> Self {
         Self {
-            time_code: MtcTimeCode::origin(rate),
+            time_code: MtcTimeCode::from_frame_count(0, rate),
             color_frame: false,
             blank: true,
             sign: MmcSign::Positive,
@@ -130,7 +130,7 @@ impl MmcTimeLabel {
     /// The label of four data bytes and whether the last said status;
     /// `None` for a byte over 127, a field out of range, or a blank label with
     /// numbers in it.
-    pub(super) const fn from_head(hr: u8, mn: u8, sc: u8, fr: u8) -> Option<(Self, bool)> {
+    pub(super) fn from_head(hr: u8, mn: u8, sc: u8, fr: u8) -> Option<(Self, bool)> {
         if hr >= 0x80 || mn >= 0x80 || sc >= 0x80 || fr >= 0x80 {
             return None;
         }
@@ -142,10 +142,7 @@ impl MmcTimeLabel {
             }
             Self::blank(rate)
         } else {
-            match MtcTimeCode::from_hours_byte(hr, m, s, f) {
-                Some(time_code) => Self::new(time_code),
-                None => return None,
-            }
+            Self::new(MtcTimeCode::from_hours_byte(hr, m, s, f)?)
         };
         let label = label
             .with_color_frame(mn & 0x40 != 0)
@@ -274,7 +271,7 @@ impl MmcPosition {
     pub fn from_frames(whole: i64, fraction: TimecodeFrames, rate: MtcRate) -> Option<Self> {
         let count = u64::try_from(whole)
             .ok()
-            .filter(|count| *count < rate.smpte().frames_per_day())?;
+            .filter(|count| *count < SmpteFrameRate::from(rate).frames_per_day())?;
         let hundredths = Real::floor(fraction.get() * 100.0).clamp(0.0, 99.0);
         Some(Self {
             label: MmcTimeLabel::new(MtcTimeCode::from_frame_count(count, rate)),
@@ -287,7 +284,7 @@ impl MmcPosition {
 /// A time code whose last byte is status, not subframes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("the time code carries status, not subframes")]
-pub struct NotMmcPosition(pub MmcTimeCode);
+pub struct MmcPositionError(pub MmcTimeCode);
 
 impl From<MmcPosition> for MmcTimeCode {
     fn from(position: MmcPosition) -> Self {
@@ -299,15 +296,15 @@ impl From<MmcPosition> for MmcTimeCode {
 }
 
 impl TryFrom<MmcTimeCode> for MmcPosition {
-    type Error = NotMmcPosition;
+    type Error = MmcPositionError;
 
-    fn try_from(code: MmcTimeCode) -> Result<Self, NotMmcPosition> {
+    fn try_from(code: MmcTimeCode) -> Result<Self, MmcPositionError> {
         match code.tail {
             MmcTimeTail::Subframes(subframes) => Ok(Self {
                 label: code.label,
                 subframes,
             }),
-            MmcTimeTail::Status(_) => Err(NotMmcPosition(code)),
+            MmcTimeTail::Status(_) => Err(MmcPositionError(code)),
         }
     }
 }
@@ -510,38 +507,25 @@ pub const MMC_MAX_TRACK_BITMAP_BYTES: usize = 46;
 /// The standard track bitmap (RP-013 p.11): a bit a track, seven to a byte,
 /// trailing zero bytes left off. A track past the bytes is inactive.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct MmcTrackBitmap {
-    bytes: [u8; MMC_MAX_TRACK_BITMAP_BYTES],
-    len: u8,
-}
+pub struct MmcTrackBitmap(MmcFragment);
 
 impl MmcTrackBitmap {
     /// No track active.
-    pub const NONE: Self = Self {
-        bytes: [0; MMC_MAX_TRACK_BITMAP_BYTES],
-        len: 0,
-    };
+    pub const NONE: Self = Self(MmcFragment(MmcBytes::EMPTY));
 
     /// The bitmap of wire bytes, or `None` for a byte over 127, a reserved bit
     /// set, or more than [`MMC_MAX_TRACK_BITMAP_BYTES`].
     #[must_use]
     pub fn from_bytes(wire: &[u8]) -> Option<Self> {
-        let len = u8::try_from(wire.len()).ok()?;
-        if wire.len() > MMC_MAX_TRACK_BITMAP_BYTES
-            || first_non_seven_bit(wire).is_some()
-            || wire.first().is_some_and(|b| b & 0x02 != 0)
-        {
-            return None;
-        }
-        let mut bytes = [0; MMC_MAX_TRACK_BITMAP_BYTES];
-        bytes[..wire.len()].copy_from_slice(wire);
-        Some(Self { bytes, len })
+        MmcFragment::new(wire)
+            .filter(|bitmap| !bitmap.as_bytes().first().is_some_and(|b| b & 0x02 != 0))
+            .map(Self)
     }
 
     /// The wire bytes.
     #[must_use]
     pub fn as_bytes(&self) -> &[u8] {
-        &self.bytes[..usize::from(self.len)]
+        self.0.as_bytes()
     }
 
     /// The byte and bit of `track`.
@@ -574,10 +558,10 @@ impl MmcTrackBitmap {
     #[must_use]
     pub fn with(mut self, track: MmcTrack) -> Self {
         let (byte, bit) = Self::place(track);
-        self.bytes[byte] |= 1 << bit;
         // A byte index is below 46, so the end always fits a `u8`.
         if let Ok(end) = u8::try_from(byte + 1) {
-            self.len = self.len.max(end);
+            self.0.0.buf[byte] |= 1 << bit;
+            self.0.0.len = self.0.len().max(end);
         }
         self
     }
@@ -695,13 +679,13 @@ pub struct MmcFragment(MmcBytes);
 
 impl MmcFragment {
     /// The most bytes a fragment holds.
-    pub const MAX: usize = 46;
+    pub const MAX: usize = MMC_MAX_TRACK_BITMAP_BYTES;
 
     /// The fragment of `bytes`, or `None` for a byte over 127 or more than
     /// [`MAX`](Self::MAX).
     #[must_use]
     pub fn new(bytes: &[u8]) -> Option<Self> {
-        if bytes.len() > Self::MAX || first_non_seven_bit(bytes).is_some() {
+        if bytes.len() > Self::MAX {
             return None;
         }
         MmcBytes::from_slice(bytes).map(Self)

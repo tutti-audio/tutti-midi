@@ -11,7 +11,7 @@ use super::values::{
     MmcFragment, MmcName, MmcPosition, MmcSegmentBytes, MmcShortTimeCode, MmcSlot, MmcSpeed,
     MmcTimeCode, MmcTrackBitmap, MmcUserBits,
 };
-use super::{MmcCommands, MmcNames};
+use super::{MmcCommand, MmcSequence};
 
 /// The time code fields of five bytes (names `01` to `0F`, RP-013 pp.44 to 47);
 /// the short form of each is its name plus `20`.
@@ -587,7 +587,7 @@ pub enum MmcEventResponse {
         /// The trigger time.
         time: MmcPosition,
         /// The command it runs.
-        command: MmcCommands,
+        command: MmcSequence<MmcCommand>,
     },
 }
 
@@ -601,7 +601,7 @@ pub enum MmcProcedureResponse {
         /// Its name.
         procedure: MmcSlot,
         /// Its commands.
-        commands: MmcCommands,
+        commands: MmcSequence<MmcCommand>,
     },
 }
 
@@ -893,7 +893,7 @@ pub enum MmcInfoField {
     /// UPDATE RATE (`41`): the minimum interval between updates in frames.
     UpdateRate(U7),
     /// RESPONSE ERROR (`42`): the fields that were asked for and are not there.
-    ResponseError(MmcNames),
+    ResponseError(MmcSequence<MmcName>),
     /// COMMAND ERROR (`43`).
     CommandError(MmcErrorReport),
     /// COMMAND ERROR LEVEL (`44`): `00` all disabled, `7F` all enabled.

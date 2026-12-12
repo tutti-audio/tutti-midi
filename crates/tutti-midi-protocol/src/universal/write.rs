@@ -1,10 +1,8 @@
 //! The Universal System Exclusive writer: an [`Addressed`] message as the
 //! payload bytes [`read()`](fn@super::read) reads back.
 //!
-//! The Machine Control and MTC Full bytes are their own types' writers
-//! ([`MmcCommands::payload`](super::MmcCommands::payload),
-//! [`MtcFullMessage::payload`](super::MtcFullMessage::payload)); the rest is written here, field for field the
-//! grammar of the reader. The payload is held inline, so writing one allocates
+//! The Machine Control bytes are `MmcSequence<MmcCommand>::payload`;
+//! the rest is written here, field for field the grammar of the reader. The payload is held inline, so writing one allocates
 //! nothing.
 
 use tutti_ump::{U7, U14};
@@ -24,7 +22,7 @@ pub const UNIVERSAL_MAX_PAYLOAD: usize = 7 + 4 * MAX_KEY_CHANGES;
 
 /// The payload of one Universal message: the bytes between `F0` and `F7`, held
 /// inline.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct UniversalPayload {
     buf: [U7; UNIVERSAL_MAX_PAYLOAD],
     len: usize,
@@ -34,7 +32,7 @@ impl UniversalPayload {
     /// The bytes, each seven-bit by type:
     /// [`Sysex7Packets::part`](tutti_ump::sysex::Sysex7Packets::part) packs them as they are.
     #[must_use]
-    pub fn as_bytes(&self) -> &[U7] {
+    pub fn as_slice(&self) -> &[U7] {
         &self.buf[..self.len]
     }
 
@@ -100,7 +98,7 @@ impl UniversalPayload {
     /// The checksum a dump ends with: the XOR of every byte before it, masked
     /// to seven bits (the reader checks the same).
     fn put_checksum(&mut self) {
-        let sum = self.as_bytes().iter().fold(0, |acc, b| acc ^ b.get());
+        let sum = self.as_slice().iter().fold(0, |acc, b| acc ^ b.get());
         self.put_u7(U7::masked(sum));
     }
 
@@ -231,7 +229,7 @@ impl core::ops::Deref for UniversalPayload {
     type Target = [U7];
 
     fn deref(&self) -> &[U7] {
-        self.as_bytes()
+        self.as_slice()
     }
 }
 
@@ -249,9 +247,9 @@ impl Addressed {
     /// [`Sysex7Packets::part`](tutti_ump::sysex::Sysex7Packets::part) (`Sysex7Part::Only`).
     pub fn payload(&self) -> UniversalPayload {
         let mut out = UniversalPayload::new();
-        let device = self.to.device_byte();
+        let device = self.destination.device_byte();
         let header = |out: &mut UniversalPayload, timing: Timing| {
-            out.put_u7s([class(timing), device].map(U7::masked));
+            out.put_u7s([U7::masked(class(timing)), device]);
         };
         match &self.message {
             Universal::IdentityRequest => {
@@ -301,15 +299,24 @@ impl Addressed {
                 header(&mut out, timing);
                 out.put_tuning(message);
             }
-            Universal::MtcFullMessage(full) => {
-                let mut bytes = full.payload();
-                bytes[1] = device;
-                out.put_u7s(bytes.map(U7::masked));
+            Universal::MtcFullMessage(time) => {
+                header(&mut out, Timing::RealTime);
+                out.put_all([0x01, 0x01]);
+                let timecode = time.timecode();
+                out.put_u7s(
+                    [
+                        time.hours_byte(),
+                        timecode.minutes(),
+                        timecode.seconds(),
+                        timecode.frames(),
+                    ]
+                    .map(U7::masked),
+                );
             }
             Universal::MachineControl(commands) => {
                 out.put_u7s(
                     commands
-                        .payload(self.to)
+                        .payload(self.destination)
                         .as_bytes()
                         .iter()
                         .copied()
@@ -325,8 +332,8 @@ impl Addressed {
 mod tests {
     use super::*;
     use crate::UniversalRead;
-    use crate::machine_control::MmcCommands;
-    use crate::{MtcFullMessage, MtcRate, Recipient, SysexDeviceId, read};
+    use crate::machine_control::{MmcCommand, MmcSequence};
+    use crate::{MtcRate, MtcTimeCode, Recipient, SysexDeviceId, read};
     use tutti_ump::ManufacturerId;
     use tutti_ump::stream::SoftwareRevision;
     use tutti_ump::sysex::Sysex7Message;
@@ -376,22 +383,32 @@ mod tests {
                 bank: None,
                 program: U7::new(3).unwrap(),
             }),
-            Universal::MtcFullMessage(MtcFullMessage::new(MtcRate::Fps30, 1, 2, 3, 4).unwrap()),
-            Universal::MachineControl(MmcCommands::stop()),
+            Universal::MtcFullMessage(MtcTimeCode::new(MtcRate::Fps30, 1, 2, 3, 4).unwrap()),
+            Universal::MachineControl(MmcSequence::<MmcCommand>::stop()),
         ];
         let mut seen = [false; 10];
         for message in samples {
             seen[index(&message)] = true;
-            for to in [
+            for destination in [
                 Recipient::AllCall,
                 Recipient::Device(SysexDeviceId::new(5).unwrap()),
             ] {
-                let payload = Addressed { to, message }.payload();
+                let payload = Addressed {
+                    destination,
+                    message,
+                }
+                .payload();
                 let mut framed = alloc::vec![0xF0];
-                framed.extend(payload.as_bytes().iter().map(|b| b.get()));
+                framed.extend(payload.as_slice().iter().map(|b| b.get()));
                 framed.push(0xF7);
                 let read = read(Sysex7Message::try_from(&framed[..]).unwrap());
-                assert_eq!(read, UniversalRead::Universal(Addressed { to, message }));
+                assert_eq!(
+                    read,
+                    UniversalRead::Universal(Addressed {
+                        destination,
+                        message
+                    })
+                );
             }
         }
         assert!(seen.iter().all(|&s| s), "a variant has no sample");

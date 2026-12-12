@@ -1,5 +1,5 @@
 //! The Machine Control grammar, on top of the Universal one: the bytes after
-//! `06` (commands) or `07` (responses) as [`MmcCommands`] and [`MmcFields`].
+//! `06` (commands) or `07` (responses) as `MmcSequence<MmcCommand>` and `MmcSequence<MmcInfoField>`.
 //!
 //! ```text
 //! commands   := 06 command+                          -- to a device, group or all
@@ -32,7 +32,7 @@ use super::values::{
     MmcShortTimeCode, MmcSlot, MmcSpeed, MmcStep, MmcTimeCode, MmcTimeLabel, MmcTimeTail,
     MmcTrackBitmap, MmcUserBitFlags, MmcUserBits, sign_of,
 };
-use super::{MMC_MAX_DATA, MmcBytes, MmcCommands, MmcFields, MmcNames, MmcSequence};
+use super::{MMC_MAX_DATA, MmcBytes, MmcSequence};
 use crate::smpte::MtcRate;
 use crate::universal::{Recipient, SysexDeviceId};
 
@@ -66,7 +66,7 @@ pub(crate) fn name(input: &mut &[u8]) -> Res<MmcName> {
 }
 
 pub(crate) fn recipient(input: &mut &[u8]) -> Res<Recipient> {
-    u7.map(Recipient::of_byte).parse_next(input)
+    u7.map(Recipient::from).parse_next(input)
 }
 
 /// A slice parsed whole: `parser` must use every byte.
@@ -408,7 +408,7 @@ fn procedure_response(d: &[u8]) -> Option<MmcProcedureResponse> {
     })
 }
 
-fn one_command(commands: MmcCommands) -> Option<MmcCommands> {
+fn one_command(commands: MmcSequence<MmcCommand>) -> Option<MmcSequence<MmcCommand>> {
     let mut items = commands.iter();
     items.next()?;
     items.next().is_none().then_some(commands)
@@ -604,7 +604,7 @@ fn group(d: &[u8]) -> Option<MmcGroup> {
             devices: sequence(rest)?,
         }),
         (1, [id, rest @ ..]) => Some(MmcGroup::DisAssign {
-            group: Recipient::of_byte(U7::new(*id)?),
+            group: Recipient::from(U7::new(*id)?),
             devices: sequence(rest)?,
         }),
         _ => None,
@@ -626,7 +626,7 @@ fn counted_command(code: u8, d: &[u8]) -> Option<MmcCommand> {
     Some(match code {
         0x40 => MmcCommand::Write(sequence(d)?),
         0x41 => MmcCommand::MaskedWrite(masked_write(d)?),
-        0x42 => MmcCommand::Read(sequence::<MmcName>(d)? as MmcNames),
+        0x42 => MmcCommand::Read(sequence::<MmcName>(d)? as MmcSequence<MmcName>),
         0x43 => MmcCommand::Update(update(d)?),
         0x44 => MmcCommand::Locate(locate(d)?),
         0x45 => MmcCommand::VariablePlay(speed(d)?),
@@ -720,7 +720,7 @@ pub(crate) fn command(input: &mut &[u8]) -> Res<MmcCommand> {
 }
 
 /// The bytes after `06`: one or more commands, at most [`MMC_MAX_DATA`].
-pub(crate) fn commands(rest: &[u8]) -> Option<MmcCommands> {
+pub(crate) fn commands(rest: &[u8]) -> Option<MmcSequence<MmcCommand>> {
     if rest.is_empty() || rest.len() > MMC_MAX_DATA {
         return None;
     }
@@ -730,7 +730,7 @@ pub(crate) fn commands(rest: &[u8]) -> Option<MmcCommands> {
 /// The commands before a COMMAND SEGMENT whose count is more than the bytes left
 /// in the message (RP-013 p.40 b): the segment is cut short and takes the rest.
 /// `None` when the message is anything else.
-pub(crate) fn truncated_segment(rest: &[u8]) -> Option<MmcCommands> {
+pub(crate) fn truncated_segment(rest: &[u8]) -> Option<MmcSequence<MmcCommand>> {
     let mut input = rest;
     while !input.is_empty() {
         if let [0x53, count, tail @ ..] = input
@@ -739,7 +739,7 @@ pub(crate) fn truncated_segment(rest: &[u8]) -> Option<MmcCommands> {
         {
             let before = &rest[..rest.len() - input.len()];
             return if before.is_empty() {
-                Some(MmcCommands::new())
+                Some(MmcSequence::<MmcCommand>::new())
             } else {
                 sequence(before)
             };
@@ -750,7 +750,7 @@ pub(crate) fn truncated_segment(rest: &[u8]) -> Option<MmcCommands> {
 }
 
 /// The bytes after `07`: one or more information fields, at most [`MMC_MAX_DATA`].
-pub(crate) fn fields(rest: &[u8]) -> Option<MmcFields> {
+pub(crate) fn fields(rest: &[u8]) -> Option<MmcSequence<MmcInfoField>> {
     if rest.is_empty() || rest.len() > MMC_MAX_DATA {
         return None;
     }

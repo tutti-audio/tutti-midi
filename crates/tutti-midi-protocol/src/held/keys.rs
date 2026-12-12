@@ -3,10 +3,13 @@
 
 use alloc::boxed::Box;
 
+use core::iter::FusedIterator;
+
+use crate::address_index::ADDRESSES;
 use crate::{HeldControllers, MidiSet, NoteKey, NoteKeyEvent};
 use tutti_ump::{MidiGroup, NoteNumber, Ump};
 
-const LANES: usize = 1 << 8;
+const LANES: usize = ADDRESSES;
 
 /// A set of [`NoteKey`]s: one bit for each of the 32768 packed keys, 4 KiB, kept in
 /// key order. It holds no allocation: a caller that wants it off the stack boxes
@@ -24,7 +27,7 @@ const LANES: usize = 1 << 8;
 /// assert!(held.remove(key));
 /// assert!(held.is_empty());
 /// ```
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct KeyBitset {
     /// The notes of each Group and Channel, in lane order.
     lanes: [MidiSet<NoteNumber>; LANES],
@@ -49,14 +52,14 @@ impl KeyBitset {
 
     /// Adds `key`; whether it was not there.
     pub fn insert(&mut self, key: NoteKey) -> bool {
-        let added = self.lanes[Self::lane(key)].insert(key.note());
+        let added = self.lanes[key.lane()].insert(key.note());
         self.len += u32::from(added);
         added
     }
 
     /// Removes `key`; whether it was there.
     pub fn remove(&mut self, key: NoteKey) -> bool {
-        let removed = self.lanes[Self::lane(key)].remove(key.note());
+        let removed = self.lanes[key.lane()].remove(key.note());
         self.len -= u32::from(removed);
         removed
     }
@@ -88,37 +91,78 @@ impl KeyBitset {
     }
 
     /// The keys, in key order.
-    pub fn iter(&self) -> impl Iterator<Item = NoteKey> + '_ {
-        (0..LANES).flat_map(move |lane| {
-            self.lanes[lane]
-                .iter()
-                .map(move |note| NoteKey::masked((lane << 7) as u16 | u16::from(note.get())))
-        })
+    #[must_use]
+    pub fn iter(&self) -> KeyBitsetIter<'_> {
+        KeyBitsetIter {
+            set: self,
+            next: self.first(),
+            left: self.len(),
+        }
     }
 
-    /// The first key at packed position `from` or above ([`NoteKey::index`]), or
-    /// `None`: a walk that may remove what it has passed.
+    /// The first key, or `None` when the set is empty.
     #[must_use]
-    pub fn next_from(&self, from: u32) -> Option<NoteKey> {
+    pub fn first(&self) -> Option<NoteKey> {
+        self.at_or_after(0)
+    }
+
+    /// The first key after `key`, which need not be in the set: a walk that may remove what
+    /// it has passed.
+    #[must_use]
+    pub fn next_after(&self, key: NoteKey) -> Option<NoteKey> {
+        self.at_or_after(u32::from(key.index()) + 1)
+    }
+
+    /// The first key at packed position `from` or above.
+    fn at_or_after(&self, from: u32) -> Option<NoteKey> {
         let first = (from >> 7) as usize;
         let lane = self.lanes.get(first)?;
         let note = NoteNumber::masked((from & 0x7f) as u8);
         if let Some(found) = lane.next_from(note) {
-            return Some(NoteKey::masked(
-                (first << 7) as u16 | u16::from(found.get()),
-            ));
+            return Some(NoteKey::in_lane(first, found));
         }
         (first + 1..LANES).find_map(|lane| {
             let note = self.lanes[lane].iter().next()?;
-            Some(NoteKey::masked((lane << 7) as u16 | u16::from(note.get())))
+            Some(NoteKey::in_lane(lane, note))
         })
     }
+}
 
-    /// The lane of `key`: its Group and Channel.
-    const fn lane(key: NoteKey) -> usize {
-        (key.index() >> 7) as usize
+impl<'a> IntoIterator for &'a KeyBitset {
+    type Item = NoteKey;
+    type IntoIter = KeyBitsetIter<'a>;
+
+    fn into_iter(self) -> KeyBitsetIter<'a> {
+        self.iter()
     }
 }
+
+/// The keys of a [`KeyBitset`], in key order ([`KeyBitset::iter`]).
+#[derive(Clone, Debug)]
+pub struct KeyBitsetIter<'a> {
+    set: &'a KeyBitset,
+    next: Option<NoteKey>,
+    left: usize,
+}
+
+impl Iterator for KeyBitsetIter<'_> {
+    type Item = NoteKey;
+
+    fn next(&mut self) -> Option<NoteKey> {
+        let key = self.next?;
+        self.next = self.set.next_after(key);
+        self.left -= 1;
+        Some(key)
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        (self.left, Some(self.left))
+    }
+}
+
+impl ExactSizeIterator for KeyBitsetIter<'_> {}
+
+impl FusedIterator for KeyBitsetIter<'_> {}
 
 /// What a source has started and not ended: the notes down and the controllers
 /// (the hold pedals and the pitch bend) off their normal position. Whoever sits
@@ -160,7 +204,7 @@ impl KeyBitset {
 /// assert_eq!(offs, [Ump([0x4080_3c00, 0, 0, 0])]); // a MIDI 2.0 Note Off
 /// assert!(held.is_empty());
 /// ```
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq, Eq, Hash)]
 pub struct Held {
     keys: Box<KeyBitset>,
     controllers: Box<HeldControllers>,
@@ -253,13 +297,13 @@ impl Held {
         group: Option<MidiGroup>,
         mut accept: impl FnMut(Ump) -> bool,
     ) -> bool {
-        let mut next = 0;
-        while let Some(key) = self.keys.next_from(next) {
-            next = u32::from(key.index()) + 1;
+        let mut next = self.keys.first();
+        while let Some(key) = next {
+            next = self.keys.next_after(key);
             if group.is_some_and(|g| key.address().group != g) {
                 continue;
             }
-            if !accept(key.close()) {
+            if !accept(key.note_off()) {
                 return false;
             }
             self.keys.remove(key);
@@ -307,22 +351,22 @@ mod tests {
     }
 
     #[test]
-    fn next_from_walks_the_keys_while_they_are_removed() {
+    fn next_after_walks_the_keys_while_they_are_removed() {
         let mut set = KeyBitset::new();
         let keys = [key(0, 5), key(9, 127), key(255, 127)];
         for k in keys {
             set.insert(k);
         }
         let mut walked = Vec::new();
-        let mut next = 0;
-        while let Some(k) = set.next_from(next) {
+        let mut next = set.first();
+        while let Some(k) = next {
             walked.push(k);
             set.remove(k);
-            next = u32::from(k.index()) + 1;
+            next = set.next_after(k);
         }
         assert_eq!(walked, keys);
         assert!(set.is_empty());
-        assert_eq!(set.next_from(32_768), None);
+        assert_eq!(set.next_after(key(255, 127)), None);
     }
 
     #[test]
@@ -358,7 +402,7 @@ mod tests {
             group,
             channel: MidiChannel::new(channel).unwrap(),
         };
-        NoteKey::new(address, NoteNumber::new(note).unwrap()).close()
+        NoteKey::new(address, NoteNumber::new(note).unwrap()).note_off()
     }
 
     fn drain(held: &mut Held, group: Option<MidiGroup>) -> Vec<Ump> {
@@ -554,14 +598,14 @@ mod tests {
         held.observe(bend.into());
         assert!(held.is_empty());
         held.observe(Message::midi1(address, Voice1::PitchBend(U14::new(0x2001).unwrap())).into());
-        assert_eq!(held.closes().count(), 1);
+        assert_eq!(held.releases().count(), 1);
         held.observe(bend.into());
         assert!(held.is_empty());
     }
 
     /// **A refused release is owed until it is paid, and a new value forgets it**:
     /// three controllers held, the second refused, so it and the third are owed
-    /// and still held; a pay that takes one and refuses the next leaves the last
+    /// and still held; a `release_owed` that takes one and refuses the next leaves the last
     /// owed; a release the source then supersedes is no longer owed.
     #[test]
     fn a_refused_release_is_owed_until_paid_and_a_new_value_forgets_it() {
@@ -585,15 +629,15 @@ mod tests {
             offered.len() < 2
         });
         assert_eq!(offered, [false, false, false]);
-        assert!(held.owing());
-        assert_eq!(held.closes().count(), 2);
+        assert!(held.has_owed_releases());
+        assert_eq!(held.releases().count(), 2);
         let mut taken = 0;
-        held.pay(|_| {
+        held.release_owed(|_| {
             taken += 1;
             taken < 2
         });
-        assert_eq!(held.closes().count(), 1);
-        assert!(held.owing());
+        assert_eq!(held.releases().count(), 1);
+        assert!(held.has_owed_releases());
         held.observe(
             Message::midi1(
                 address,
@@ -601,9 +645,9 @@ mod tests {
             )
             .into(),
         );
-        held.pay(|_| unreachable!("nothing is owed now"));
+        held.release_owed(|_| unreachable!("nothing is owed now"));
         assert!(held.is_empty());
-        assert!(!held.owing());
+        assert!(!held.has_owed_releases());
     }
 
     /// **Debug prints counts**, not the tables.
@@ -634,10 +678,10 @@ mod tests {
         b.observe(down(66));
         b.observe(down(64));
         a.union_with(&b);
-        assert_eq!(a.closes().count(), 2);
+        assert_eq!(a.releases().count(), 2);
         let first = a.pop().unwrap();
         assert_eq!(first, Ump([0x2000_0000 | 0x00b0_4000, 0, 0, 0]));
-        assert_eq!(a.closes().count(), 1);
+        assert_eq!(a.releases().count(), 1);
         a.clear();
         assert_eq!(a.pop(), None);
     }

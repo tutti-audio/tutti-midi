@@ -122,7 +122,7 @@
 //! section 7.4.7.1): it converts between the two.
 //!
 //! **One input type at the edge:** a packet is a [`Ump`](tutti_ump::Ump), and
-//! [`Midi2Translator::translate`], [`Midi1Translator::feed`] and
+//! [`Midi2Translator::translate`], [`Midi1Translator::translate`] and
 //! [`channel_voice`] take `impl Into<Ump>`, so a decoded
 //! [`Message`](tutti_ump::Message) goes in as it is. The stateless conversions
 //! between the two protocols live in `tutti-ump` with the M2-115 scaling and the
@@ -163,37 +163,32 @@ mod universal;
 pub use address_index::{address_from_index, address_index};
 pub use channel_state::{ChannelEffect, ChannelMode, ChannelState, MonoChannels, StateValue};
 pub use group_channel_index::GroupChannelIndex;
-pub use held::{Held, HeldControllers, KeyBitset};
-pub use identity::{
-    SoftwareRevisionDisplay, SoftwareRevisionError, name_truncated, parse_software_revision,
-    random_instance_id,
-};
+pub use held::{Held, HeldControllers, KeyBitset, KeyBitsetIter};
+pub use identity::{name_truncated, random_instance_id};
 pub use midi_set::{MidiSet, MidiSetIter, MidiSlot};
 pub use midi1_translator::Midi1Translator;
 pub use midi2_translator::{Midi2Translator, channel_voice};
 pub use mpe::{
-    ChannelResponse, ControllerSupport, InvalidMpeLayout, InvalidMpeZones, InvalidProfileZone, Mcm,
-    MemberCount, Mpe11Zone, Mpe11Zones, MpeChannels, MpeExpression, MpeFeatures, MpeLayout,
-    MpeMode, MpeOverlap, MpeZone, MpeZoneSet, MpeZoneSpan, NotMcm, PitchBendSupport, ProfileZone,
-    ProfileZones,
+    ChannelResponse, ControllerSupport, Mcm, McmError, MemberCount, Mpe11Zone, Mpe11Zones,
+    MpeChannels, MpeExpression, MpeFeatures, MpeLayout, MpeLayoutError, MpeMode, MpeOverlapError,
+    MpeZone, MpeZoneSet, MpeZoneSpan, MpeZonesError, PitchBendSupport, ProfileZone,
+    ProfileZoneError, ProfileZones,
 };
 pub use note_id::NoteId;
-pub use note_key::{
-    NotNoteKeyEvent, NoteKey, NoteKeyEvent, is_panic_controller, must_arrive, sustain_up,
-};
+pub use note_key::{NoteKey, NoteKeyEvent, NoteKeyEventError, is_panic_controller, must_arrive};
 pub use per_note_management::{PerNoteManager, PerNotePolicy};
 pub use sensitivity::PitchBendSensitivity;
-pub use smpte::{MtcRate, NoMtcRate};
+pub use smpte::{MtcRate, MtcRateError};
 pub use spans::{Join, spans};
 pub use sysex8_stream_ids::{Sysex8Packets, Sysex8Stream, Sysex8StreamIds};
 pub use time::{flex_metronome, song_position};
 pub use tuning::{
-    InvalidKeyChanges, InvalidKeyTable, KeyChange, KeyChanges, KeyTable, MAX_KEY_CHANGES,
+    KeyChange, KeyChanges, KeyChangesError, KeyTable, KeyTableError, MAX_KEY_CHANGES,
     OctaveOffsets, Timing, TuningFrequency, TuningMessage, TuningName,
 };
 pub use universal::{
-    Addressed, Addressee, BadChecksum, GeneralMidiMode, Heard, IDENTITY_REQUEST, MtcFullMessage,
-    MtcTimeCode, QuarterFrame, QuarterFrameCycle, QuarterFramePiece, Recipient, SYSEX7_MAX_PAYLOAD,
+    Addressed, Addressee, BadChecksum, GeneralMidiMode, Heard, IDENTITY_REQUEST, MtcTimeCode,
+    QuarterFrame, QuarterFrameCycle, QuarterFramePiece, Recipient, SYSEX7_MAX_PAYLOAD,
     SysexDeviceId, UNIVERSAL_MAX_PAYLOAD, UNIVERSAL_NON_REAL_TIME, UNIVERSAL_REAL_TIME, Universal,
     UniversalPayload, UniversalRead, UniversalReader, read,
 };

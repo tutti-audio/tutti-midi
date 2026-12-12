@@ -258,7 +258,7 @@ fn overlapping_mpe_profiles_are_refused() {
     let reports = table(&[(channel(0), Some(4)), (channel(3), Some(4))]);
     assert_eq!(
         of(&speaking(Protocol::Midi2), &reports),
-        Err(NoDialect::MpeOverlap(MpeOverlap {
+        Err(NoDialect::MpeOverlap(MpeOverlapError {
             held: MpeZoneSpan::new(ch(0), MpeChannels::new(4).unwrap()).unwrap(),
             added: MpeZoneSpan::new(ch(3), MpeChannels::new(4).unwrap()).unwrap(),
         }))

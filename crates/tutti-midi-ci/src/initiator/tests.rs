@@ -1,5 +1,5 @@
 use std::time::Duration;
-use tutti_midi_protocol::{MpeChannels, MpeOverlap, MpeZoneSpan};
+use tutti_midi_protocol::{MpeChannels, MpeOverlapError, MpeZoneSpan};
 use tutti_ump::{MidiChannel, U7};
 use web_time::Instant;
 
@@ -1160,7 +1160,7 @@ fn an_mpe_zone_over_a_held_zone_is_refused_with_the_overlap() {
     assert_eq!(zones, [zone(0, 4)]);
     assert_eq!(
         found.refused,
-        [MpeOverlap {
+        [MpeOverlapError {
             held: zone(0, 4),
             added: zone(2, 3)
         }]
