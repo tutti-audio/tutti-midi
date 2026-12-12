@@ -4,8 +4,7 @@ use tutti_ump::{MidiChannel, U7};
 
 use super::{
     AckStatus, CiAction, CiDeviceId, CiHeader, CiMessage, Decoded, Muid, NakStatus, ProcessAction,
-    ProfileAction, ProfileChannels, ProfileFormat, ProfileTarget, StatusMessage, TimeoutWait,
-    Unread,
+    ProfileAction, ProfileChannels, ProfileTarget, StatusMessage, TimeoutWait, Unread,
 };
 
 /// The source of the messages a test decodes.
@@ -165,38 +164,4 @@ impl Action for ProfileAction {
 /// The messages among `actions`, in order.
 pub(super) fn sent<A: Action>(actions: &[A]) -> Vec<&CiMessage> {
     actions.iter().filter_map(Action::message).collect()
-}
-
-/// The table of a fresh Initiator after `profile` is reported enabled or
-/// disabled at `address` by the peer, on one channel.
-pub(super) fn profile_table(
-    address: CiDeviceId,
-    profile: super::ProfileId,
-    enabled: bool,
-) -> super::ProfileTable {
-    use super::{CiMessage, Decoded, Initiator, Muid, ProfileInitiator};
-    let (mut peer, _) = ProfileInitiator::new(
-        Muid::new(OURS).unwrap(),
-        Muid::new(PEER).unwrap(),
-        web_time::Instant::now(),
-    );
-    let header = header_from(PEER, address);
-    let target = target_at(address, 1);
-    peer.on_message(
-        &Decoded::Message(if enabled {
-            CiMessage::ProfileEnabled {
-                source: header.source,
-                format: ProfileFormat::current(target),
-                profile,
-            }
-        } else {
-            CiMessage::ProfileDisabled {
-                source: header.source,
-                format: ProfileFormat::current(target),
-                profile,
-            }
-        }),
-        web_time::Instant::now(),
-    );
-    peer.table().clone()
 }

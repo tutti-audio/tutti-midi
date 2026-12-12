@@ -7,6 +7,7 @@ members = [
     "crates/tutti-midi-mpe",
     "crates/tutti-midi-protocol",
     "crates/tutti-midi-ci",
+    "crates/tutti-midi-profiles",
     "crates/tutti-midi-device",
     "crates/tutti-midi-network",
     "crates/tutti-midi-file",
@@ -49,6 +50,7 @@ tutti-midi-set = { path = "crates/tutti-midi-set", version = "0.1.0" }
 tutti-midi-sysex = { path = "crates/tutti-midi-sysex", version = "0.1.0" }
 tutti-midi-mpe = { path = "crates/tutti-midi-mpe", version = "0.1.0" }
 tutti-midi-protocol = { path = "crates/tutti-midi-protocol", version = "0.1.0" }
+tutti-midi-profiles = { path = "crates/tutti-midi-profiles", version = "0.1.0" }
 tutti-midi-ci = { path = "crates/tutti-midi-ci", version = "0.1.0" }
 tutti-midi-test-support = { path = "testing/tutti-midi-test-support" }
 web-time = "1.1"

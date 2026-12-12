@@ -6,7 +6,7 @@
 
 This crate holds MIDI-CI, the MIDI 2.0 way for devices to discover each other, agree on profiles and exchange properties.
 
-It is the message codec, the state machines for both ends of a conversation (Discovery, Profile Configuration, Process Inquiry and Property Exchange) and the tables of the standard Profiles. It does no input or output and reads no clock: you hand it the bytes you received and the time, and it says what to send. It builds on [`tutti-ump`](https://docs.rs/tutti-ump) and [`tutti-units`](https://docs.rs/tutti-units), so you can use it on its own.
+It is the message codec, the state machines for both ends of a conversation (Discovery, Profile Configuration, Process Inquiry and Property Exchange with its standard Resources). The individual Profiles are [`tutti-midi-profiles`](https://docs.rs/tutti-midi-profiles)'. It does no input or output and reads no clock: you hand it the bytes you received and the time, and it says what to send. It builds on [`tutti-ump`](https://docs.rs/tutti-ump) and [`tutti-units`](https://docs.rs/tutti-units), so you can use it on its own.
 
 ## Features
 

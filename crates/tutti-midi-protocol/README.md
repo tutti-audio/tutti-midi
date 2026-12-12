@@ -4,9 +4,9 @@
 [![docs.rs](https://docs.rs/tutti-midi-protocol/badge.svg)](https://docs.rs/tutti-midi-protocol)
 [![license](https://img.shields.io/crates/l/tutti-midi-protocol.svg)](#license)
 
-This crate holds what an instrument and an edge keep on top of `tutti-ump`: the protocol-neutral reading of a packet, the channel state, the held keys and controllers, note keys, Per-Note Management and SysEx8 stream allocation, and the zones of the MIDI-CI MPE Profile (M2-120). The Universal System Exclusive messages and MIDI Time Code are [`tutti-midi-sysex`](https://docs.rs/tutti-midi-sysex)'s and the MPE 1.1 zone layout [`tutti-midi-mpe`](https://docs.rs/tutti-midi-mpe)'s.
+This crate holds what an instrument and an edge keep on top of `tutti-ump`: the protocol-neutral reading of a packet, the channel state, the held keys and controllers, note keys, Per-Note Management and SysEx8 stream allocation. The Universal System Exclusive messages and MIDI Time Code are [`tutti-midi-sysex`](https://docs.rs/tutti-midi-sysex)'s, the MPE zone layout [`tutti-midi-mpe`](https://docs.rs/tutti-midi-mpe)'s and the MIDI-CI MPE Profile [`tutti-midi-profiles`](https://docs.rs/tutti-midi-profiles)'.
 
-It builds on [`tutti-ump`](https://docs.rs/tutti-ump), [`tutti-midi-set`](https://docs.rs/tutti-midi-set), [`tutti-midi-mpe`](https://docs.rs/tutti-midi-mpe), [`tutti-units`](https://docs.rs/tutti-units) and [`tutti-music`](https://docs.rs/tutti-music).
+It builds on [`tutti-ump`](https://docs.rs/tutti-ump), [`tutti-midi-set`](https://docs.rs/tutti-midi-set), [`tutti-units`](https://docs.rs/tutti-units) and [`tutti-music`](https://docs.rs/tutti-music).
 
 ## Features
 

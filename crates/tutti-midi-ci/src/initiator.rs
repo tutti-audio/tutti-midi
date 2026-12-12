@@ -76,8 +76,6 @@ use super::TimeoutWait;
 use super::handshake::Handshake;
 use super::link::Link;
 
-use tutti_midi_mpe::{MpeChannels, MpeZoneSpan};
-use tutti_midi_protocol::{MpeOverlapError, MpeZoneSet};
 use tutti_ump::{U7, U14, U28};
 
 use super::{
@@ -294,15 +292,6 @@ impl ProfileEntry {
     }
 }
 
-/// The MPE Profile zones a [`ProfileTable`] has enabled, and the ones it left out.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct EnabledMpeZones {
-    /// The zones held together, or `None` with no zone.
-    pub zones: Option<MpeZoneSet>,
-    /// Each zone left out, as the overlap with the zone held that refused it.
-    pub refused: Vec<MpeOverlapError>,
-}
-
 /// The Profiles a peer supports, per address.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ProfileTable {
@@ -337,49 +326,6 @@ impl ProfileTable {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.addresses.is_empty()
-    }
-
-    /// The zones of the MPE Profile (M2-120) enabled, lowest Manager first: one
-    /// per Channel the Profile is enabled on, with the Number of Channels its
-    /// Enabled Report gave. A Profile enabled without a count (a Version 1 peer
-    /// sends none), or with one that makes no zone (fewer than two Channels, or
-    /// past Channel 16), is not a zone, and a zone sharing a Channel with a lower
-    /// one is left out (section 3.4) and listed in
-    /// [`refused`](EnabledMpeZones::refused).
-    ///
-    /// This is the lenient reading, for a caller that follows the zones a peer
-    /// enabled and skips the rest (a live input). A caller that must refuse a
-    /// peer whose Profiles make no zone (choosing what to send to a Function Block)
-    /// wants the strict one.
-    #[must_use]
-    pub fn mpe_zones(&self) -> EnabledMpeZones {
-        let mut found = EnabledMpeZones::default();
-        for address in self.addresses() {
-            let CiDeviceId::Channel(manager) = address else {
-                continue;
-            };
-            let Some(entry) = self.get(address, ProfileId::MPE) else {
-                continue;
-            };
-            let zone = (entry.state() == ProfileState::Enabled)
-                .then(|| entry.channels())
-                .flatten()
-                .and_then(|count| u8::try_from(count.get()).ok())
-                .and_then(MpeChannels::new)
-                .and_then(|count| MpeZoneSpan::new(manager, count));
-            let Some(zone) = zone else { continue };
-            found.zones = match found.zones {
-                None => Some(MpeZoneSet::single(zone)),
-                Some(held) => match held.with(zone) {
-                    Ok(joined) => Some(joined),
-                    Err(overlap) => {
-                        found.refused.push(overlap);
-                        Some(held)
-                    }
-                },
-            };
-        }
-        found
     }
 
     /// Records the maximum a Details reply declared; whether it differs from what

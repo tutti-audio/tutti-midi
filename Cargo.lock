@@ -912,8 +912,6 @@ dependencies = [
  "serde_json",
  "thiserror",
  "tutti-midi-derive",
- "tutti-midi-mpe",
- "tutti-midi-protocol",
  "tutti-midi-set",
  "tutti-midi-sysex",
  "tutti-midi-test-support",
@@ -945,6 +943,7 @@ dependencies = [
  "thiserror",
  "tutti-midi-ci",
  "tutti-midi-mpe",
+ "tutti-midi-profiles",
  "tutti-midi-protocol",
  "tutti-midi-set",
  "tutti-midi-sysex",
@@ -1006,6 +1005,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-midi-profiles"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tutti-midi-ci",
+ "tutti-midi-mpe",
+ "tutti-midi-profiles",
+ "tutti-midi-set",
+ "tutti-test-support",
+ "tutti-ump",
+ "tutti-units",
+ "web-time",
+]
+
+[[package]]
 name = "tutti-midi-protocol"
 version = "0.1.0"
 dependencies = [
@@ -1014,7 +1030,6 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
- "tutti-midi-mpe",
  "tutti-midi-protocol",
  "tutti-midi-set",
  "tutti-midi-test-support",

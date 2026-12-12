@@ -22,7 +22,7 @@
 use tutti_ump::{Field, MidiChannel, Protocol, Reserved};
 
 use tutti_midi_mpe::{MpeChannels, MpeZoneSpan};
-use tutti_midi_protocol::{MpeOverlapError, MpeZoneSet};
+use tutti_midi_profiles::{MpeOverlapError, MpeZoneSet};
 use tutti_ump::stream::{BlockDirection, FunctionBlockId, Midi1Port};
 
 use crate::endpoint::Endpoint;
@@ -204,7 +204,7 @@ impl Dialect {
 /// makes no zone is an error. A caller that must know the peer is
 /// understood (building a [`Dialect`]) wants this reading; a caller that
 /// follows what a peer enabled and skips the rest wants
-/// [`ProfileTable::mpe_zones`](tutti_midi_ci::ProfileTable::mpe_zones).
+/// [`mpe_zones`](tutti_midi_profiles::mpe_zones).
 fn expression(table: &ProfileTable) -> Result<Expression, NoDialect> {
     let mut zones: Option<MpeZoneSet> = None;
     for address in table.addresses() {

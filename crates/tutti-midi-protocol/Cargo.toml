@@ -3,7 +3,7 @@ name = "tutti-midi-protocol"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Held keys and controllers, note keys, channel state, Per-Note Management, SysEx8 stream allocation and the MIDI-CI MPE Profile zones, over UMP"
+description = "Held keys and controllers, note keys, channel state, Per-Note Management and SysEx8 stream allocation over UMP"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
@@ -16,12 +16,10 @@ workspace = true
 
 [features]
 default = []
-# serde for the values a project saves: the MPE Profile values and the
-# per-note policies.
-serde = ["dep:serde", "tutti-ump/serde", "tutti-midi-mpe/serde"]
+# serde for the values a project saves: the per-note policies.
+serde = ["dep:serde", "tutti-ump/serde"]
 
 [dependencies]
-tutti-midi-mpe = { workspace = true }
 tutti-midi-set = { workspace = true }
 tutti-units = { workspace = true }
 tutti-music = { workspace = true }

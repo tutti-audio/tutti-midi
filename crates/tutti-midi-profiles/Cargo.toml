@@ -1,0 +1,36 @@
+[package]
+name = "tutti-midi-profiles"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "The individual MIDI-CI Profile specifications over tutti-midi-ci: Default Control Change Mapping, GM2 Function Block and Single Channel, Drawbar Organ, Rotary Speaker, Default Drum Note Map, Note On Orchestral Articulation, Profile Details and the MPE Profile"
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["midi", "midi-ci", "profiles", "mpe"]
+categories = ["multimedia::audio"]
+exclude = ["tests/", "benches/", "fuzz/"]
+
+[lints]
+workspace = true
+
+[features]
+default = []
+# serde for the MPE Profile's zones and features, which a project saves, each checked as it is
+# read back.
+serde = ["dep:serde", "tutti-ump/serde", "tutti-midi-mpe/serde"]
+
+[dependencies]
+thiserror = { workspace = true, features = ["std"] }
+tutti-midi-ci = { workspace = true }
+tutti-midi-mpe = { workspace = true }
+tutti-midi-set = { workspace = true }
+tutti-units = { workspace = true, default-features = false }
+tutti-ump = { workspace = true, default-features = false }
+serde = { version = "1.0.200", optional = true, features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "1.0.100"
+tutti-midi-profiles = { path = ".", features = ["serde"] }
+tutti-test-support = { workspace = true }
+web-time = { workspace = true }

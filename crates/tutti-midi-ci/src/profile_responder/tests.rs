@@ -375,54 +375,6 @@ fn a_set_on_for_more_channels_than_the_maximum_is_refused_with_the_state_kept() 
     );
 }
 
-fn mpe() -> ProfileOfferEntry {
-    ProfileOfferEntry::new(ProfileChannels::new(15).unwrap())
-}
-
-/// Spec: m2-120/3.4#2
-#[test]
-fn an_mpe_zone_that_shares_a_channel_with_an_enabled_zone_is_refused() {
-    let offer = ProfileOffer::try_from(vec![
-        (channel(0), ProfileId::MPE, mpe()),
-        (channel(7), ProfileId::MPE, mpe()),
-        (channel(8), ProfileId::MPE, mpe()),
-    ])
-    .unwrap();
-    let mut responder = responder(&offer);
-    let first = responder.on_message(own(), &set_on(channel(0), 8, ProfileId::MPE));
-    assert_eq!(reports(&first)[0].0, ProfileState::Enabled);
-    // Channels 8..=15 follow Manager 0's zone of 8 Channels: a zone from Channel 7 is shared.
-    let second = responder.on_message(own(), &set_on(channel(7), 4, ProfileId::MPE));
-    assert_eq!(
-        reports(&second),
-        [(
-            ProfileState::Disabled,
-            channel(7),
-            ProfileId::MPE,
-            ProfileChannels::new(15).unwrap()
-        )]
-    );
-    assert_eq!(second.len(), 1);
-    // A zone clear of the first is accepted, and the two are held together.
-    let clear = responder.on_message(own(), &set_on(channel(8), 8, ProfileId::MPE));
-    assert_eq!(
-        reports(&clear)[0].0,
-        ProfileState::Enabled,
-        "Channels 8 to 15 are free"
-    );
-    let zones = responder.table.mpe_zones();
-    assert!(zones.refused.is_empty());
-    assert_eq!(zones.zones.map(|set| set.zones().count()), Some(2));
-}
-
-#[test]
-fn an_mpe_count_that_is_no_zone_is_refused() {
-    let offer = ProfileOffer::try_from(vec![(channel(0), ProfileId::MPE, mpe())]).unwrap();
-    let mut responder = responder(&offer);
-    let actions = responder.on_message(own(), &set_on(channel(0), 1, ProfileId::MPE));
-    assert_eq!(reports(&actions)[0].0, ProfileState::Disabled);
-}
-
 /// Spec: m2-102/2.4#25
 #[test]
 fn details_name_the_channels_in_use_and_the_maximum() {
@@ -655,42 +607,6 @@ fn an_offer_refuses_an_entry_enabled_with_more_channels_than_its_maximum() {
     );
 }
 
-/// Spec: m2-120/3.4#1
-#[test]
-fn an_offer_refuses_an_mpe_zone_that_is_no_zone_or_overlaps_an_enabled_one() {
-    let mpe = |n| mpe().enabled(ProfileChannels::new(n).unwrap());
-    let mpe_at = |zones: &[(u8, u16)]| {
-        ProfileOffer::try_from(
-            zones
-                .iter()
-                .map(|&(at, n)| (channel(at), ProfileId::MPE, mpe(n)))
-                .collect::<Vec<_>>(),
-        )
-    };
-    // One Channel is a Manager alone; Channel 15 with two runs past Channel 16.
-    assert_eq!(mpe_at(&[(0, 1)]), Err(OfferError::NoMpeZone));
-    assert_eq!(mpe_at(&[(15, 2)]), Err(OfferError::NoMpeZone));
-    assert!(matches!(
-        mpe_at(&[(0, 8), (7, 2)]),
-        Err(OfferError::MpeOverlap(_))
-    ));
-    // A clear zone is accepted, a disabled entry is no zone, and a later entry for the same
-    // Channel replaces the earlier one, not overlapping it.
-    assert!(mpe_at(&[(0, 8), (8, 8)]).is_ok());
-    assert!(mpe_at(&[(0, 8), (0, 4)]).is_ok());
-    assert!(
-        ProfileOffer::try_from(vec![
-            (channel(0), ProfileId::MPE, mpe(8)),
-            (
-                channel(7),
-                ProfileId::MPE,
-                ProfileOfferEntry::new(ProfileChannels::new(15).unwrap())
-            ),
-        ])
-        .is_ok()
-    );
-}
-
 #[test]
 fn a_group_or_function_block_entry_has_no_count_so_counts_never_tell_entries_apart() {
     for address in [CiDeviceId::Group, CiDeviceId::FunctionBlock] {
@@ -772,27 +688,6 @@ fn an_inquiry_target_that_is_not_the_number_of_channels_is_nakked() {
         assert_eq!(nak.status, NakStatus::Nak);
         assert_eq!(nak.details.map(|b| b.get()), piano().to_bytes());
     }
-}
-
-#[test]
-fn a_refusal_the_table_already_holds_never_blocks_a_zone_that_is_clear() {
-    let offer = ProfileOffer::try_from(vec![(channel(12), ProfileId::MPE, mpe())]).unwrap();
-    let mut responder = responder(&offer);
-    // Two enabled zones that share Channels, which an offer cannot make.
-    for (n, count) in [(0, 8), (4, 4)] {
-        responder.table.set(
-            channel(n),
-            ProfileId::MPE,
-            ProfileEntry::new(
-                ProfileState::Enabled,
-                Some(ProfileChannels::new(count).unwrap()),
-                None,
-            ),
-        );
-    }
-    assert!(!responder.table.mpe_zones().refused.is_empty());
-    let actions = responder.on_message(own(), &set_on(channel(12), 2, ProfileId::MPE));
-    assert_eq!(reports(&actions)[0].0, ProfileState::Enabled);
 }
 
 #[test]

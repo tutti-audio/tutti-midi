@@ -24,12 +24,10 @@
 //! The codec holds no state and no transport; the state machine over it is
 //! [`CiDevice`], and nothing reads a clock: time is an argument.
 //!
-//! What a peer declares about itself becomes values the rest of tutti shares:
-//! [`SuggestedCc`] is the table of the Default Control Change Mapping Profile, the
-//! functions it suggests for each Control Change. The Default Drum Note Map
-//! ([`DrumInstrument`]), Drawbar Organ ([`Drawbar`]) and Rotary Speaker
-//! ([`RotaryControl`]) Profiles are the same kind of table, and [`Gm2FunctionBlock`]
-//! and [`Gm2SingleChannel`] say whether a peer has General MIDI 2 enabled.
+//! The Profile Configuration mechanism is here; what each Profile defines (the Default
+//! Control Change Mapping, GM2, Drawbar Organ, Rotary Speaker, Default Drum Note Map, Orchestral
+//! Articulation and MPE Profiles) is `tutti-midi-profiles`'. A device asks a [`ProfileRule`]
+//! before it enables a Profile, which a Profile's crate supplies.
 //!
 #![forbid(unsafe_code)]
 
@@ -44,16 +42,10 @@ use tutti_midi_sysex::UNIVERSAL_NON_REAL_TIME;
 use tutti_ump::sysex::{Sysex7Error, Sysex7Packets, Sysex7Payload};
 
 mod action;
-mod articulation;
-mod curve;
-mod default_cc;
 mod device;
 mod discovery;
-mod drawbar;
-mod drum_map;
 mod endpoint;
 mod escape;
-mod gm2;
 mod handshake;
 mod initiate;
 mod initiator;
@@ -62,48 +54,26 @@ mod pe;
 mod process;
 mod process_initiator;
 mod profile;
-mod profile_details;
 mod profile_responder;
+mod profile_rule;
 mod read;
-mod rotary;
 mod seven_bit;
 mod status;
 mod text;
-mod two_state;
 mod wait;
 
 pub use action::CiAction;
-pub use articulation::{
-    Articulation, ArticulationDetails, ArticulationDetailsError, ArticulationError,
-    ArticulationFeatures, Classification, ColorSound, CoreSound, CustomClassification,
-    CustomSounds, EffectSound, GestureSound, IntervallicTrill, MuteAmount, MuteError, MuteMessage,
-    MuteState, MuteType, MuteTypeError, NoteArticulation, NoteEnding, NoteOffArticulation,
-    ORCHESTRAL_MUTE_AMOUNT, ORCHESTRAL_MUTE_TYPE, PlayingPosition, ReleaseTime, RunSound,
-    SameNoteSound, ShortSound, Sound, SoundSet, StringAssignment, Stroke, SubclassCounts,
-    VariationCount,
-};
-pub use curve::{send_level, volume_gain};
-pub use default_cc::{CcFunction, CcPart, CcReset, CcValue, DefaultCcLevel, SuggestedCc};
 pub use device::{CiDevice, CiPeer, DEFAULT_MAX_PEERS, DISCOVERY_WINDOW};
 pub use discovery::{
     CiCategories, DeviceBody, DiscoveryData, MaxSysexSize, ReplyData, ReplyVersion2, SUB_ID2_ACK,
     SUB_ID2_DISCOVERY, SUB_ID2_DISCOVERY_REPLY, SUB_ID2_ENDPOINT_INQUIRY, SUB_ID2_ENDPOINT_REPLY,
     SUB_ID2_INVALIDATE_MUID, SUB_ID2_NAK,
 };
-pub use drawbar::{
-    Drawbar, DrawbarSetting, ORGAN_HIGHEST_NOTE, ORGAN_LOWEST_NOTE, ORGAN_REFERENCE_NOTE,
-    OrganFeatures, OrganLevel, OrganOption, OrganValue, VibratoChorus,
-};
-pub use drum_map::{
-    BitmapPosition, DrumControl, DrumFeatures, DrumInstrument, DrumNoteMapLevel,
-    MutuallyExclusiveSet,
-};
 pub use endpoint::{EndpointInfo, EndpointStatus};
-pub use gm2::{Gm2FunctionBlock, Gm2Role, Gm2SingleChannel};
 pub use initiate::Initiator;
 pub use initiator::{
-    EnabledMpeZones, ProfileAction, ProfileChange, ProfileEntry, ProfileInitiator, ProfileOutcome,
-    ProfileRequest, ProfileRequestError, ProfileTable,
+    ProfileAction, ProfileChange, ProfileEntry, ProfileInitiator, ProfileOutcome, ProfileRequest,
+    ProfileRequestError, ProfileTable,
 };
 #[cfg(feature = "serde")]
 pub use pe::SavedStateError;
@@ -154,13 +124,11 @@ pub use profile::{
     SUB_ID2_PROFILE_REPLY, SUB_ID2_PROFILE_SPECIFIC_DATA, SUB_ID2_SET_PROFILE_OFF,
     SUB_ID2_SET_PROFILE_ON, SetProfileOnError, StandardProfile,
 };
-pub use profile_details::ProfileDetails;
 pub use profile_responder::{OfferError, ProfileOffer, ProfileOfferEntry};
-pub use rotary::{RotaryControl, RotarySpeaker, RotaryValue};
+pub use profile_rule::{AdmitAll, ProfileRule};
 pub use seven_bit::{LengthField, ProfileDataError, SevenBitData};
 pub use status::{AckStatus, NakStatus, PeTerminator, StatusCode, StatusMessage};
 pub use text::MessageText;
-pub use two_state::{SwitchMeaning, TwoState};
 pub use wait::{PEER_REPLY_TIMEOUT, TimeoutWait};
 pub(crate) use wait::{deadline_passed, sooner};
 

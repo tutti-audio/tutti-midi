@@ -3,7 +3,7 @@ name = "tutti-midi-ci"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "MIDI-CI, MIDI 2.0's way for devices to discover each other, agree on profiles and exchange properties: the message codec, the state machines of both ends and the standard Profile tables, as plain values"
+description = "MIDI-CI, MIDI 2.0's way for devices to discover each other, agree on profiles and exchange properties: the message codec and the state machines of both ends for Discovery and Management (M2-101), Profile Configuration (M2-102), Process Inquiry and Property Exchange (M2-103) with its standard Resources, as plain values"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
@@ -27,8 +27,6 @@ web-time = { workspace = true }
 bitflags = "2.9"
 thiserror = { workspace = true, features = ["std"] }
 tutti-midi-derive = { workspace = true }
-tutti-midi-mpe = { workspace = true }
-tutti-midi-protocol = { workspace = true }
 tutti-midi-sysex = { workspace = true }
 tutti-midi-set = { workspace = true }
 tutti-units = { workspace = true, default-features = false }

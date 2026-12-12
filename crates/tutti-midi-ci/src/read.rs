@@ -40,12 +40,12 @@
 
 use winnow::Parser;
 use winnow::combinator::{alt, cut_err, eof, seq};
-use winnow::error::ContextError;
 use winnow::token::{any, literal, take};
 
 use tutti_ump::{ManufacturerId, U7, U14, U28};
 
 use tutti_midi_sysex::UNIVERSAL_NON_REAL_TIME;
+use tutti_midi_sysex::read::{Res, u7, u14};
 use tutti_ump::stream::{DeviceIdentity, FunctionBlockId, SoftwareRevision};
 
 use super::{
@@ -56,8 +56,6 @@ use super::{
 };
 
 use super::discovery::NO_FUNCTION_BLOCK_WIRE;
-
-type Res<T> = winnow::ModalResult<T, ContextError>;
 
 /// The fixed fields of a message as the wire gives them, before any is checked:
 /// what an [`Unread`](super::Unread) keeps.
@@ -73,11 +71,6 @@ fn wire4(input: &mut &[u8]) -> Res<[u8; 4]> {
     (any, any, any, any)
         .map(|(a, b, c, d)| [a, b, c, d])
         .parse_next(input)
-}
-
-/// A 7-bit data byte as a [`U7`].
-fn u7(input: &mut &[u8]) -> Res<U7> {
-    any.verify_map(U7::new).parse_next(input)
 }
 
 /// A [`U7`], or `None` when the message ended before it.
@@ -194,13 +187,6 @@ pub(super) fn discovery_body(mut body: &[u8]) -> Option<DiscoveryData> {
 /// The body of a Reply to Discovery, or `None` when it is malformed.
 pub(super) fn reply_body(mut body: &[u8]) -> Option<ReplyData> {
     reply(&mut body).ok()
-}
-
-/// A 14-bit value, least significant byte first.
-fn u14(input: &mut &[u8]) -> Res<U14> {
-    (u7, u7)
-        .map(|(lsb, msb)| U14::from_halves(msb, lsb))
-        .parse_next(input)
 }
 
 /// A Message Length and that many bytes of text; the length is 14 bits.

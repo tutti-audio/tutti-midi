@@ -11,7 +11,6 @@ mod channel_state;
 mod flex;
 mod held_controllers;
 mod mono_mode;
-mod mpe_zone_span;
 mod name;
 mod note_id;
 mod note_key_event;

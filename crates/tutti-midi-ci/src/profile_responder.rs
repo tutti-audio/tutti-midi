@@ -17,8 +17,8 @@
 //!   Enabled or Disabled Report goes to the Broadcast MUID. A Profile that is not offered at the
 //!   address is a NAK, Status `0x04`. A Profile that cannot be switched is answered with the
 //!   Report of the state it keeps: an entry that is [`fixed`](ProfileOfferEntry::fixed), a Set On
-//!   for more Channels than the entry's maximum (§2.5.1), and an MPE Profile whose zone
-//!   shares a Channel with another enabled zone, or is no zone (M2-120 §3.4).
+//!   for more Channels than the entry's maximum (§2.5.1), and a Profile its [`ProfileRule`] does
+//!   not admit (the MPE Profile's zones share no Channel, M2-120 §3.4).
 //!   A switch that changed the Profile is a [`CiAction::ProfileSwitched`].
 //! - Profile Details Inquiry (§2.5.1): the Registered Target Data `Number of MIDI
 //!   Channels` is the Channels in use and the entry's maximum. M2-102 defines no other
@@ -32,20 +32,20 @@
 //!   A change of an entry that changes its state or Channels is Reported as
 //!   Enabled or Disabled. An entry disabled by the app keeps the Channels it last used (at
 //!   most its maximum), as a peer's Set Profile Off does.
-//! - An offer cannot hold an invalid entry ([`ProfileOffer::try_from`]): a count above the maximum,
-//!   an MPE zone that is no zone or overlaps another enabled one.
+//! - An offer cannot hold an invalid entry ([`ProfileOffer::try_from`]): a count above the maximum;
+//!   [`ProfileOffer::admitted`] holds it to a [`ProfileRule`] too.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::vec::Vec;
 
-use tutti_midi_mpe::{MpeChannels, MpeZoneSpan};
-use tutti_midi_protocol::{MpeOverlapError, MpeZoneSet};
-use tutti_ump::{MidiChannel, U7};
+use tutti_ump::U7;
 
+use super::profile_rule::AdmitAll;
 use super::{
     CI_VERSION, ChannelsDetail, CiAction, CiDeviceId, CiHeader, CiMessage, InquiryTarget, Muid,
     NakStatus, ProfileChannels, ProfileEntry, ProfileFormat, ProfileId, ProfileList, ProfileLists,
-    ProfileState, ProfileTable, ProfileTarget, nak_message,
+    ProfileRule, ProfileState, ProfileTable, ProfileTarget, nak_message,
 };
 
 /// Whether a peer's Set Profile On or Off may switch an offered Profile.
@@ -123,14 +123,6 @@ impl ProfileOfferEntry {
     }
 }
 
-/// The zone of the MPE Profile enabled on `manager` for `count` Channels, if it is one.
-fn mpe_zone(manager: MidiChannel, count: ProfileChannels) -> Option<MpeZoneSpan> {
-    u8::try_from(count.get())
-        .ok()
-        .and_then(MpeChannels::new)
-        .and_then(|channels| MpeZoneSpan::new(manager, channels))
-}
-
 /// `count` as the Number of Channels of `address`: 0 for a Group or Function Block.
 const fn counted(address: CiDeviceId, count: ProfileChannels) -> ProfileChannels {
     match address {
@@ -157,14 +149,15 @@ pub enum OfferError {
     /// width of a Group or Function Block (§7.8, §7.10).
     #[error("a Profile on a Channel uses at least 1 Channel")]
     NoChannels,
-    /// The entry enables the MPE Profile with a count that makes no zone: fewer
-    /// than two Channels, or running past Channel 16 (M2-120 §3.1).
-    #[error("the MPE Profile enabled with that many Channels from that Channel is no zone")]
-    NoMpeZone,
-    /// The entry enables an MPE zone that shares a Channel with one the offer
-    /// already enables (M2-120 §3.4).
-    #[error(transparent)]
-    MpeOverlap(#[from] MpeOverlapError),
+    /// The rule given to [`ProfileOffer::admitted`] refuses the entry: it enables a Profile the
+    /// rule does not admit alongside the entries of the offer before it.
+    #[error("the Profile rule refuses to enable the Profile at that address")]
+    NotAdmitted {
+        /// The address of the entry.
+        address: CiDeviceId,
+        /// Its Profile.
+        profile: ProfileId,
+    },
 }
 
 /// The Profiles a device offers, each at a Channel, the Group or the Function
@@ -189,32 +182,13 @@ impl ProfileOffer {
         {
             return Err(OfferError::NoChannels);
         }
-        if let Some(enabled) = entry.enabled {
-            if enabled > entry.max {
-                return Err(OfferError::OverMaximum {
-                    enabled,
-                    max: entry.max,
-                });
-            }
-            if let (ProfileId::MPE, CiDeviceId::Channel(manager)) = (profile, address) {
-                let zone = mpe_zone(manager, enabled).ok_or(OfferError::NoMpeZone)?;
-                let held = self
-                    .entries
-                    .iter()
-                    .filter(|(key, _)| **key != (address, profile))
-                    .filter_map(|(&(at, id), other)| match (id, at, other.enabled) {
-                        (ProfileId::MPE, CiDeviceId::Channel(m), Some(count)) => mpe_zone(m, count),
-                        _ => None,
-                    })
-                    .fold(None::<MpeZoneSet>, |set, held| {
-                        Some(set.map_or(MpeZoneSet::single(held), |set| {
-                            set.with(held).unwrap_or(set)
-                        }))
-                    });
-                if let Some(held) = held {
-                    held.with(zone)?;
-                }
-            }
+        if let Some(enabled) = entry.enabled
+            && enabled > entry.max
+        {
+            return Err(OfferError::OverMaximum {
+                enabled,
+                max: entry.max,
+            });
         }
         self.entries.insert((address, profile), entry);
         Ok(())
@@ -247,6 +221,30 @@ impl ProfileOffer {
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
+
+    /// The offer, if `rule` admits each of its enabled entries alongside the enabled entries
+    /// before it, in order of address and Profile.
+    ///
+    /// # Errors
+    ///
+    /// [`OfferError::NotAdmitted`] for the first enabled entry the rule refuses.
+    pub fn admitted(self, rule: &dyn ProfileRule) -> Result<Self, OfferError> {
+        let mut enabled = ProfileTable::default();
+        for (&(address, profile), entry) in &self.entries {
+            let Some(count) = entry.enabled else {
+                continue;
+            };
+            if !rule.admit(&enabled, address, profile, count) {
+                return Err(OfferError::NotAdmitted { address, profile });
+            }
+            enabled.set(
+                address,
+                profile,
+                ProfileEntry::new(ProfileState::Enabled, Some(count), Some(entry.max)),
+            );
+        }
+        Ok(self)
+    }
 }
 
 impl TryFrom<Vec<(CiDeviceId, ProfileId, ProfileOfferEntry)>> for ProfileOffer {
@@ -262,10 +260,7 @@ impl TryFrom<Vec<(CiDeviceId, ProfileId, ProfileOfferEntry)>> for ProfileOffer {
     ///
     /// [`OfferError::NoChannels`] for a Channel entry with no Channels as its maximum
     /// or enabled count; [`OfferError::OverMaximum`] for an entry enabled with more Channels than its
-    /// maximum (M2-102 §2.5.1: m2-102/2.5.1#4); [`OfferError::NoMpeZone`] for an
-    /// enabled MPE entry that makes no zone, and [`OfferError::MpeOverlap`] for one
-    /// whose zone shares a Channel with an MPE entry the offer already enables
-    /// (M2-120 §3.4: m2-120/3.4#1).
+    /// maximum (M2-102 §2.5.1: m2-102/2.5.1#4).
     fn try_from(
         entries: Vec<(CiDeviceId, ProfileId, ProfileOfferEntry)>,
     ) -> Result<Self, OfferError> {
@@ -279,10 +274,21 @@ impl TryFrom<Vec<(CiDeviceId, ProfileId, ProfileOfferEntry)>> for ProfileOffer {
 
 /// The Responder of Profile Configuration: what is offered, and the state it is
 /// in with the peers' switches.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub(crate) struct ProfileResponder {
     offer: ProfileOffer,
     table: ProfileTable,
+    rule: Arc<dyn ProfileRule>,
+}
+
+impl Default for ProfileResponder {
+    fn default() -> Self {
+        Self {
+            offer: ProfileOffer::default(),
+            table: ProfileTable::default(),
+            rule: Arc::new(AdmitAll),
+        }
+    }
 }
 
 fn header(own: Muid, address: CiDeviceId) -> CiHeader {
@@ -315,9 +321,14 @@ fn report(own: Muid, address: CiDeviceId, profile: ProfileId, entry: &ProfileEnt
 }
 
 impl ProfileResponder {
-    /// The zones of the MPE Profile enabled now, lowest Manager first.
-    pub(crate) fn mpe_zones(&self) -> Option<MpeZoneSet> {
-        self.table.mpe_zones().zones
+    /// The Profiles enabled and offered now.
+    pub(crate) const fn table(&self) -> &ProfileTable {
+        &self.table
+    }
+
+    /// Takes `rule` as what a Set Profile On is asked against.
+    pub(crate) fn set_rule(&mut self, rule: Arc<dyn ProfileRule>) {
+        self.rule = rule;
     }
 
     /// Takes `offer` as what the device offers, Reporting what changed.
@@ -484,7 +495,7 @@ impl ProfileResponder {
         );
         if offered.switching == PeerSwitching::Fixed
             || !kept.allows(count)
-            || self.overlaps(address, profile, count)
+            || !self.rule.admit(&self.table, address, profile, count)
         {
             return vec![report(own, address, profile, &kept)];
         }
@@ -536,30 +547,6 @@ impl ProfileResponder {
             });
         }
         actions
-    }
-
-    /// Whether enabling the MPE Profile at `address` for `count` Channels makes no
-    /// zone, or a zone that shares a Channel with another enabled one (M2-120
-    /// §3.4): any other Profile never does.
-    fn overlaps(&self, address: CiDeviceId, profile: ProfileId, count: ProfileChannels) -> bool {
-        let (ProfileId::MPE, CiDeviceId::Channel(manager)) = (profile, address) else {
-            return false;
-        };
-        if mpe_zone(manager, count).is_none() {
-            return true;
-        }
-        let mut tentative = self.table.clone();
-        tentative.set(
-            address,
-            profile,
-            ProfileEntry::new(ProfileState::Enabled, Some(count), None),
-        );
-        // Only a refusal of this manager's zone blocks it.
-        tentative
-            .mpe_zones()
-            .refused
-            .iter()
-            .any(|o| o.held.manager() == manager || o.added.manager() == manager)
     }
 
     fn details(

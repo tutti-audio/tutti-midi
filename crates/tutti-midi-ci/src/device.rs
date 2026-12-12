@@ -87,11 +87,11 @@
 //! value for ever, or the redraw does not end.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 use std::time::Duration;
 use std::vec::Vec;
 use web_time::Instant;
 
-use tutti_midi_protocol::MpeZoneSet;
 use tutti_ump::U7;
 use tutti_ump::stream::DeviceIdentity;
 use tutti_units::Losses;
@@ -99,8 +99,8 @@ use tutti_units::Losses;
 use super::{
     CI_VERSION, CiCategories, CiDeviceId, CiHeader, CiMessage, Decoded, Destination, DeviceBody,
     DiscoveryData, EndpointInfo, EndpointStatus, MaxSysexSize, Muid, NakStatus, PeCiMessage,
-    PeMessageKind, ProcessFeatures, ProfileOffer, ReplyData, ReportScope, SUB_ID2_ENDPOINT_INQUIRY,
-    SUB_ID2_MESSAGE_REPORT_INQUIRY, nak_message,
+    PeMessageKind, ProcessFeatures, ProfileOffer, ProfileRule, ProfileTable, ReplyData,
+    ReportScope, SUB_ID2_ENDPOINT_INQUIRY, SUB_ID2_MESSAGE_REPORT_INQUIRY, nak_message,
 };
 use crate::action::CiAction;
 use crate::deadline_passed;
@@ -262,11 +262,19 @@ impl<R: FnMut() -> u32> CiDevice<R> {
         self.profiles.offer(self.muid, offer)
     }
 
-    /// The zones of the MPE Profile (M2-120) enabled on the device, whether the app or a
-    /// peer's Set Profile On enabled them, lowest Manager first; `None` with none.
+    /// The Profiles enabled and offered on the device, whether the app or a peer's Set Profile On
+    /// enabled them.
     #[must_use]
-    pub fn mpe_zones(&self) -> Option<MpeZoneSet> {
-        self.profiles.mpe_zones()
+    pub const fn profiles(&self) -> &ProfileTable {
+        self.profiles.table()
+    }
+
+    /// The device with `rule` as what it asks before it enables a Profile a peer's Set Profile On
+    /// names (the default admits every Profile).
+    #[must_use]
+    pub fn profile_rule(mut self, rule: Arc<dyn ProfileRule>) -> Self {
+        self.profiles.set_rule(rule);
+        self
     }
 
     /// The peers found, in MUID order.

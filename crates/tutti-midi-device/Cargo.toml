@@ -28,6 +28,7 @@ thiserror = { workspace = true, features = ["std"] }
 tutti-units = { workspace = true, default-features = false }
 tutti-midi-ci = { workspace = true }
 tutti-midi-mpe = { workspace = true }
+tutti-midi-profiles = { workspace = true }
 tutti-midi-protocol = { workspace = true }
 tutti-midi-sysex = { workspace = true }
 tutti-midi-set = { workspace = true }
