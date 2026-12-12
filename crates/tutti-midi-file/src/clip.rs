@@ -443,13 +443,7 @@ impl ClipFile {
     ///
     /// [`WriteError`], as [`StandardMidiFile::write`](crate::StandardMidiFile::write).
     pub fn write(&self, dst: impl std::io::Write) -> Result<(), WriteError> {
-        let bytes = clip_file::write(
-            self.ticks_per_quarter,
-            self.header.messages(),
-            self.header.end(),
-            self.sequence.events(),
-            self.sequence.end(),
-        );
+        let bytes = clip_file::write(self.ticks_per_quarter, &self.header.run, &self.sequence.run);
         write_bytes(&bytes, dst)
     }
 

@@ -1,12 +1,14 @@
 //! The writer: the reader's inverse, a fold of pure functions.
 //!
-//! [`measure`] is the arithmetic of what an SMF's length fields hold, run when
-//! a file is built; [`write()`] is then infallible. An event is a pure function
-//! to its bytes ([`encode`]); a track body is a fold of events over the
-//! running status ([`body`]), which elides a channel status byte equal to the
-//! one before it (SMF 1.0 section 3: running status; sysex and meta cancel
-//! it); a chunk's length is computed from the body it frames ([`chunk`]),
-//! never patched in afterwards.
+//! [`measure`] is the length of the file [`write()`] produces and what its
+//! length fields hold, run when a file is built; [`write()`] is then
+//! infallible. An event is a pure function to its bytes ([`encode`]); a track
+//! body is a fold of events over the running status ([`Running`]), which
+//! elides a channel status byte equal to the one before it (SMF 1.0 section 3:
+//! running status; sysex and meta cancel it); a chunk's length is computed from
+//! the body it frames ([`chunk`]), never patched in afterwards. [`measure`]
+//! runs the same encoding and the same fold as [`write()`] and keeps only the
+//! lengths.
 
 use tutti_ump::midi1::Midi1Bytes;
 
@@ -17,11 +19,6 @@ use crate::file::{Lead, Meta, SmfEvent, SmfFormat, SysEx, Tick, Track};
 
 /// The widest value a variable-length quantity holds: 28 bits.
 const VLQ_MAX: u64 = 0x0FFF_FFFF;
-
-/// The bytes of the variable-length quantity of `n` (SMF 1.0 section 1.1).
-fn vlq_len(n: u64) -> usize {
-    1 + usize::from(n >= 1 << 7) + usize::from(n >= 1 << 14) + usize::from(n >= 1 << 21)
-}
 
 /// The variable-length quantity of `n`: seven bits a byte, most significant
 /// first, the top bit set on all but the last. Only the low 28 bits are
@@ -40,26 +37,63 @@ fn vlq(n: u64) -> impl Iterator<Item = u8> {
 enum Encoded {
     /// A channel message: the only kind running status applies to.
     Channel(Midi1Bytes),
-    /// Sysex, escape or meta.
-    Other(Vec<u8>),
+    /// Sysex, escape or meta: its bytes, and how many of them are the data its
+    /// length counts.
+    Other { bytes: Vec<u8>, data_len: usize },
 }
 
 impl Encoded {
     fn bytes(&self) -> &[u8] {
         match self {
             Self::Channel(b) => b.as_slice(),
-            Self::Other(v) => v,
+            Self::Other { bytes, .. } => bytes,
+        }
+    }
+
+    /// `TooLarge` if the length of the data does not fit the vlq that counts
+    /// it.
+    fn check(&self) -> Result<(), TracksError> {
+        match self {
+            Self::Other { data_len, .. } if *data_len as u64 > VLQ_MAX => {
+                Err(TracksError::TooLarge)
+            }
+            _ => Ok(()),
         }
     }
 }
 
 /// `lead`, the length of `data` as a vlq, then `data`.
-fn counted(lead: &[u8], data: &[u8]) -> Vec<u8> {
-    lead.iter()
-        .copied()
-        .chain(vlq(data.len() as u64))
-        .chain(data.iter().copied())
-        .collect()
+fn counted(lead: &[u8], data: &[u8]) -> Encoded {
+    Encoded::Other {
+        bytes: lead
+            .iter()
+            .copied()
+            .chain(vlq(data.len() as u64))
+            .chain(data.iter().copied())
+            .collect(),
+        data_len: data.len(),
+    }
+}
+
+/// The running status (SMF 1.0 section 3): the status byte of the channel
+/// message just written, which another channel message of the same status
+/// leaves out. Any other event cancels it.
+#[derive(Clone, Copy, Default)]
+struct Running(Option<u8>);
+
+impl Running {
+    /// The bytes of `encoded` the file holds after this status, and the status
+    /// after them.
+    fn emit<'a>(&mut self, encoded: &'a Encoded) -> &'a [u8] {
+        let bytes = encoded.bytes();
+        let status = bytes
+            .first()
+            .copied()
+            .filter(|_| matches!(encoded, Encoded::Channel(_)));
+        let elided = usize::from(status.is_some() && status == self.0);
+        self.0 = status;
+        &bytes[elided..]
+    }
 }
 
 /// A meta event's type byte and data.
@@ -107,77 +141,76 @@ fn meta_parts(meta: &Meta) -> (u8, Vec<u8>) {
     }
 }
 
-/// The bytes of an event of `lead` bytes and `len` bytes of data under their
-/// vlq length, `TooLarge` past the vlq.
-fn counted_len(lead: usize, len: usize) -> Result<usize, TracksError> {
-    if len as u64 > VLQ_MAX {
-        return Err(TracksError::TooLarge);
-    }
-    Ok(lead + vlq_len(len as u64) + len)
-}
-
 /// One event as bytes.
 fn encode(event: &SmfEvent) -> Encoded {
     match event {
         SmfEvent::Channel { channel, message } => Encoded::Channel(message.bytes(*channel)),
-        SmfEvent::SysEx(SysEx::Complete(data)) => Encoded::Other(counted(
+        SmfEvent::SysEx(SysEx::Complete(data)) => counted(
             &[0xF0],
             &data
                 .iter()
                 .map(|b| b.get())
                 .chain([0xF7])
                 .collect::<Vec<u8>>(),
-        )),
-        SmfEvent::SysEx(SysEx::Start(data)) => Encoded::Other(counted(
-            &[0xF0],
-            &data.iter().map(|b| b.get()).collect::<Vec<u8>>(),
-        )),
-        SmfEvent::Escape(data) => Encoded::Other(counted(&[0xF7], data)),
+        ),
+        SmfEvent::SysEx(SysEx::Start(data)) => {
+            counted(&[0xF0], &data.iter().map(|b| b.get()).collect::<Vec<u8>>())
+        }
+        SmfEvent::Escape(data) => counted(&[0xF7], data),
         SmfEvent::Meta(meta) => {
             let (kind, data) = meta_parts(meta);
-            Encoded::Other(counted(&[0xFF, kind], &data))
+            counted(&[0xFF, kind], &data)
         }
     }
 }
 
 /// A track body's fold state: the bytes so far, the running status, and the
 /// tick of the last event.
-type Fold = (Vec<u8>, Option<u8>, Tick);
+type Fold = (Vec<u8>, Running, Tick);
 
 /// The delta from `from` to `to` as vlq bytes.
 fn delta(from: Tick, to: Tick) -> impl Iterator<Item = u8> {
     vlq(to.0.saturating_sub(from.0))
 }
 
+/// A lead as the meta event at delta 0 that it is.
+fn lead_event(lead: &Lead) -> Encoded {
+    let (kind, data) = lead.wire();
+    counted(&[0xFF, kind], &data)
+}
+
 /// Folds one event onto the body: its delta, then its bytes without a status
 /// byte the running status already holds.
-fn append((mut out, running, at): Fold, (tick, event): &(Tick, SmfEvent)) -> Fold {
+fn append((mut out, mut running, at): Fold, (tick, event): &(Tick, SmfEvent)) -> Fold {
     let encoded = encode(event);
-    let bytes = encoded.bytes();
-    let status = bytes.first().copied();
-    let is_channel = matches!(encoded, Encoded::Channel(_));
-    let elided = usize::from(is_channel && status == running);
     out.extend(delta(at, *tick));
-    out.extend(&bytes[elided..]);
-    (out, status.filter(|_| is_channel), *tick)
+    out.extend(running.emit(&encoded));
+    (out, running, *tick)
+}
+
+/// A track body's opening: each lead after a delta of 0. Each is a meta event,
+/// so no running status survives it.
+fn opening(leads: &[Lead]) -> Vec<u8> {
+    leads
+        .iter()
+        .flat_map(|lead| std::iter::once(0).chain(lead_event(lead).bytes().to_vec()))
+        .collect()
 }
 
 /// A track's body: its events, then End of Track at its `end`.
 fn body(track: &Track, leads: &[Lead]) -> Vec<u8> {
-    // Each lead is a meta event at tick 0, so no running status survives it.
-    let opening = leads
+    let (out, _, at) = track
+        .events()
         .iter()
-        .flat_map(|lead| {
-            let (kind, data) = lead.wire();
-            std::iter::once(0).chain(counted(&[0xFF, kind], &data))
-        })
-        .collect();
-    let (out, _, at) = track.events().iter().fold((opening, None, Tick(0)), append);
+        .fold((opening(leads), Running::default(), Tick(0)), append);
     out.into_iter()
         .chain(delta(at, track.end()))
-        .chain([0xFF, 0x2F, 0x00])
+        .chain(END_OF_TRACK)
         .collect()
 }
+
+/// `FF 2F 00`, after its delta.
+const END_OF_TRACK: [u8; 3] = [0xFF, 0x2F, 0x00];
 
 /// A chunk: its type, the length of `body`, the body. [`measure`] has checked
 /// that the length fits.
@@ -190,9 +223,14 @@ fn chunk(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
         .collect()
 }
 
-/// Whether `tracks` fit an SMF's length fields, by arithmetic over their
-/// events and no allocation: every event's data is at most 28 bits long, and
+/// The length of the SMF [`write()`] makes of `tracks`, checked against the
+/// format's length fields: every event's data is at most 28 bits long, and
 /// every track chunk is at most 32 bits long.
+///
+/// It runs [`write()`]'s encoding and running-status fold event by event and
+/// keeps only the lengths, so a size rule is written once. It allocates the
+/// bytes of one event at a time (a sysex, escape or meta event's, and a
+/// lead's), none for a channel message, and never a track body.
 ///
 /// # Errors
 ///
@@ -200,53 +238,37 @@ fn chunk(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
 /// caller has checked the rest ([`StandardMidiFile`](crate::StandardMidiFile)'s constructor):
 /// events in order, a delta that fits the wire's 28 bits, only group-0 MIDI
 /// 1.0 messages, at most 65535 tracks.
-pub(crate) fn measure(tracks: &[Track], leads: &[Vec<Lead>]) -> Result<(), TracksError> {
+pub(crate) fn measure(tracks: &[Track], leads: &[Vec<Lead>]) -> Result<u64, TracksError> {
+    let mut file = (HEADER_CHUNK_LEN + CHUNK_FRAME_LEN) as u64;
     for (track, track_leads) in tracks.iter().zip(leads) {
-        let (mut at, mut running) = (Tick(0), None);
+        let (mut at, mut running) = (Tick(0), Running::default());
         let mut total = 0u64;
         for lead in track_leads {
-            // The delta of 0, `FF`, the type, the length, the data.
-            total += 1 + counted_len(2, lead.wire().1.len())? as u64;
+            let encoded = lead_event(lead);
+            encoded.check()?;
+            // The delta of 0, then the event.
+            total += 1 + encoded.bytes().len() as u64;
         }
         for (tick, event) in track.events() {
-            total += vlq_len(tick.0.saturating_sub(at.0)) as u64;
+            let encoded = encode(event);
+            encoded.check()?;
+            total += (delta(at, *tick).count() + running.emit(&encoded).len()) as u64;
             at = *tick;
-            let bytes = match event {
-                SmfEvent::Channel { channel, message } => {
-                    let bytes = message.bytes(*channel);
-                    let status = bytes.as_slice().first().copied();
-                    let elided = usize::from(status.is_some() && status == running);
-                    running = status;
-                    bytes.as_slice().len() - elided
-                }
-                SmfEvent::SysEx(SysEx::Complete(data)) => {
-                    running = None;
-                    // The `F7` the writer adds.
-                    counted_len(1, data.len() + 1)?
-                }
-                SmfEvent::SysEx(SysEx::Start(data)) => {
-                    running = None;
-                    counted_len(1, data.len())?
-                }
-                SmfEvent::Escape(data) => {
-                    running = None;
-                    counted_len(1, data.len())?
-                }
-                SmfEvent::Meta(meta) => {
-                    running = None;
-                    counted_len(2, meta_parts(meta).1.len())?
-                }
-            };
-            total += bytes as u64;
         }
-        // The End of Track: its delta, `FF 2F 00`.
-        total += (vlq_len(track.end().0.saturating_sub(at.0)) + 3) as u64;
+        total += (delta(at, track.end()).count() + END_OF_TRACK.len()) as u64;
         if total > u64::from(u32::MAX) {
             return Err(TracksError::TooLarge);
         }
+        file += CHUNK_FRAME_LEN as u64 + total;
     }
-    Ok(())
+    Ok(file)
 }
+
+/// The bytes of a chunk's type and length.
+const CHUNK_FRAME_LEN: usize = 8;
+
+/// The bytes of the header chunk's body: format, track count and division.
+const HEADER_CHUNK_LEN: usize = 6;
 
 /// Writes `tracks` as an SMF of `format` and `division`.
 ///
@@ -273,3 +295,6 @@ pub(crate) fn write(
         .collect::<Vec<_>>()
         .concat()
 }
+
+#[cfg(test)]
+mod tests;

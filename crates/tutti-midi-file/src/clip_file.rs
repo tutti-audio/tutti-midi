@@ -46,6 +46,7 @@
 use std::vec::Vec;
 
 use crate::Tick;
+use crate::ordered::Ordered;
 
 use tutti_midi_ci::{SetProfileOnError, is_property_exchange};
 use tutti_ump::flex::{Flex, FlexTextKind};
@@ -54,6 +55,8 @@ use tutti_ump::{DeltaClockstamp, Form, Message, TicksPerQuarterNote, Ump, Utilit
 
 mod profile;
 mod read;
+#[cfg(test)]
+mod tests;
 
 pub(crate) use profile::{profile_packets, profiles};
 pub(crate) use read::{check_header, leading_profile_len, parse};
@@ -200,11 +203,11 @@ pub(crate) fn property_exchange(message: &Message) -> bool {
 
 /// Serializes a clip: the leading Set Profile On packets (no DCS), the DCTPQ,
 /// the rest of the header, Start of Clip, each event behind its Delta
-/// Clockstamp, and End of Clip behind the DCS that makes the clip `end` ticks
-/// long. `header` and `events` are absolute ticks in order (the header's on
-/// its own clock), `events` none past `end`, and the header ends at `header_end`,
-/// not before its last message: the Delta Clockstamp before Start of Clip is
-/// the gap that makes it so.
+/// Clockstamp, and End of Clip behind the DCS that makes the clip as long as
+/// the sequence's end. `header` is on its own clock; its end is where Start of
+/// Clip lands, and the Delta Clockstamp before Start of Clip is the gap from
+/// its last message. Both runs are in tick order, so every Delta Clockstamp is
+/// a count.
 ///
 /// **One Delta Clockstamp for the parts of a Lyric or Ruby message.**
 /// M2-116 section 3 has a Delta Clockstamp precede every UMP, and
@@ -220,35 +223,29 @@ pub(crate) fn property_exchange(message: &Message) -> bool {
 /// [`ClipFile`]: crate::ClipFile
 pub(crate) fn write(
     ticks_per_quarter: TicksPerQuarterNote,
-    header: &[(Tick, Ump)],
-    header_end: Tick,
-    events: &[(Tick, Ump)],
-    end: Tick,
+    header: &Ordered<Ump>,
+    sequence: &Ordered<Ump>,
 ) -> Vec<u8> {
-    let mut out = Vec::with_capacity(8 + (header.len() + events.len() + 4) * 8);
-    out.extend_from_slice(&CLIP_FILE_MAGIC);
+    let mut out = ClipOut::new(8 + (header.events().len() + sequence.events().len() + 4) * 8);
+    out.bytes.extend_from_slice(&CLIP_FILE_MAGIC);
 
     // Set Profile On messages come first and carry no DCS (section 6).
-    let pre = leading_profile_len(header);
-    for (_, ump) in &header[..pre] {
-        push_words(&mut out, ump.words());
+    let pre = leading_profile_len(header.events());
+    for (_, ump) in &header.events()[..pre] {
+        push_words(&mut out.bytes, ump.words());
     }
 
     // DCTPQ declares the tick unit (preceded by a zero DCS per section 3.2.1).
-    push_words(&mut out, delta_clockstamp(0).words());
-    push_words(&mut out, dctpq(ticks_per_quarter).words());
+    push_words(&mut out.bytes, delta_clockstamp(0).words());
+    push_words(&mut out.bytes, dctpq(ticks_per_quarter).words());
 
     // The rest of the header, each message behind its DCS.
-    let mut at = Tick(0);
-    for &(tick, ump) in &header[pre..] {
-        push_delta(&mut out, tick.ticks_since(at).unwrap_or(0));
-        push_words(&mut out, ump.words());
-        at = tick;
+    for (delta, _, &ump) in header.deltas().skip(pre) {
+        out.put(delta, ump);
     }
 
     // Start of Clip, behind the DCS that ends the header's allotted time.
-    push_delta(&mut out, header_end.ticks_since(at).unwrap_or(0));
-    push_words(&mut out, start_of_clip().words());
+    out.put(header.end_delta(), start_of_clip());
 
     // The timed event stream: each UMP preceded by its delta clockstamp(s),
     // except the first Set Tempo and the first Set Time Signature at the start
@@ -256,24 +253,42 @@ pub(crate) fn write(
     // and 7.1.2).
     // A DCS field is only 20 bits, so a delta beyond `DCS_MAX` is expressed as
     // DCS*NOOP restarts (M2-116 section 3.2.2): see `push_delta`.
-    let mut at = Tick(0);
     let mut previous: Option<Ump> = None;
     let mut lead = Lead::Tempo;
-    for &(tick, ump) in events {
+    for (delta, tick, &ump) in sequence.deltas() {
         let rides = lead.rides_start(tick, ump);
-        let shares = tick == at && (rides || previous.is_some_and(|p| continues_text(p, ump)));
-        if !shares {
-            push_delta(&mut out, tick.ticks_since(at).unwrap_or(0));
+        let shares = delta == 0 && (rides || previous.is_some_and(|p| continues_text(p, ump)));
+        if shares {
+            push_words(&mut out.bytes, ump.words());
+        } else {
+            out.put(delta, ump);
         }
-        push_words(&mut out, ump.words());
-        at = tick;
         previous = Some(ump);
     }
 
     // End of Clip, behind the DCS that is the clip's length.
-    push_delta(&mut out, end.ticks_since(at).unwrap_or(0));
-    push_words(&mut out, end_of_clip().words());
-    out
+    out.put(sequence.end_delta(), end_of_clip());
+    out.bytes
+}
+
+/// The bytes of a clip so far.
+struct ClipOut {
+    bytes: Vec<u8>,
+}
+
+impl ClipOut {
+    fn new(capacity: usize) -> Self {
+        Self {
+            bytes: Vec::with_capacity(capacity),
+        }
+    }
+
+    /// `ump` behind the Delta Clockstamps that cover `delta` ticks since the
+    /// last message.
+    fn put(&mut self, delta: u64, ump: Ump) {
+        push_delta(&mut self.bytes, delta);
+        push_words(&mut self.bytes, ump.words());
+    }
 }
 
 /// Which of the two messages that ride the Delta Clockstamp of Start of Clip
@@ -366,20 +381,27 @@ fn delta_clockstamp(ticks: u64) -> Ump {
 /// So consecutive DCSs do **not** accumulate: each one is the count since the
 /// last event, and a NOOP is what makes a long gap expressible as a sequence of
 /// restarts. `0` still emits exactly one (zero) DCS.
-fn push_delta(out: &mut Vec<u8>, mut ticks: u64) {
-    while ticks > DCS_MAX {
+fn push_delta(out: &mut Vec<u8>, ticks: u64) {
+    let restarts = restarts(ticks);
+    for _ in 0..restarts {
         push_words(out, delta_clockstamp(DCS_MAX).words());
         push_words(out, Ump::from(Message::Utility(Utility::Noop)).words());
-        ticks -= DCS_MAX;
     }
-    push_words(out, delta_clockstamp(ticks).words());
+    push_words(out, delta_clockstamp(ticks - restarts * DCS_MAX).words());
+}
+
+/// How many Delta Clockstamp and Null pairs restart the count over a gap of
+/// `ticks`: the Delta Clockstamps before the last carry `DCS_MAX` each, so a
+/// gap of exactly `DCS_MAX` or `n * DCS_MAX` needs `n - 1`.
+fn restarts(ticks: u64) -> u64 {
+    ticks.saturating_sub(1) / DCS_MAX
 }
 
 /// The bytes of the Delta Clockstamp and Null pairs that restart the count
 /// over `ticks` of gap (8 bytes a restart): what a gap of that length costs to
 /// write beyond its own Delta Clockstamp.
 pub(crate) fn restart_bytes(ticks: Tick) -> u64 {
-    ticks.0 / DCS_MAX * 8
+    restarts(ticks.0) * 8
 }
 
 fn dctpq(ticks_per_quarter: TicksPerQuarterNote) -> Ump {

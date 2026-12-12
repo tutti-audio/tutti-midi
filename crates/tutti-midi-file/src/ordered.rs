@@ -43,6 +43,23 @@ impl<E> Ordered<E> {
         self.end
     }
 
+    /// Each event with the ticks since the one before it (the first's are
+    /// since tick 0) and its own tick. The order of a run makes every delta
+    /// a count.
+    pub(crate) fn deltas(&self) -> impl Iterator<Item = (u64, Tick, &E)> {
+        self.events.iter().scan(Tick(0), |at, (tick, event)| {
+            let delta = tick.0.saturating_sub(at.0);
+            *at = *tick;
+            Some((delta, *tick, event))
+        })
+    }
+
+    /// The ticks from the last event (tick 0 for none) to the end.
+    pub(crate) fn end_delta(&self) -> u64 {
+        let last = self.events.last().map_or(0, |&(tick, _)| tick.0);
+        self.end.0.saturating_sub(last)
+    }
+
     /// Places `event` at `tick`, after the events already at that tick, and
     /// moves the end to `tick` if it is past it.
     pub(crate) fn place(&mut self, tick: Tick, event: E) {
