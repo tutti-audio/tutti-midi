@@ -31,9 +31,12 @@
 //! bytes of one MIDI 1.0 message, which `to_midi2` then translates.
 //!
 //! [`read()`](fn@read) parses one whole System Exclusive message as a Universal one
-//! ([`Universal`]: Identity Request and Reply, General MIDI On and Off, Master
-//! Volume, Balance, Fine and Coarse Tuning, and MIDI Machine Control commands,
-//! [`MmcCommand`](machine_control::MmcCommand)). A Machine Control response, which only a device sends,
+//! ([`Universal`]: Identity Request and Reply, General MIDI 1 On and Off and General MIDI 2 On, Master
+//! Volume, Balance, Fine and Coarse Tuning, MIDI Machine Control commands
+//! ([`MmcCommand`](machine_control::MmcCommand)), MIDI Show Control
+//! ([`show_control`]), the Sample Dump Standard with its loop point and extended messages
+//! ([`sample_dump`]), Notation Information ([`notation`]) and MIDI Time Code cueing
+//! ([`mtc_cueing`])). A Machine Control response, which only a device sends,
 //! is read as [`UniversalRead::MachineControlResponse`]: its
 //! [`MmcInfoField`](machine_control::MmcInfoField)s and the device they are from. [`UniversalReader`] is an
 //! instrument's edge for it: a Group's UMPs in, the messages addressed to the
@@ -144,15 +147,20 @@ mod channel_state;
 mod group_channel_index;
 mod held;
 mod identity;
+mod inline_list;
 pub mod machine_control;
 mod midi1_translator;
 mod midi2_translator;
 mod midi_set;
 mod mpe;
+pub mod mtc_cueing;
+pub mod notation;
 mod note_id;
 mod note_key;
 mod per_note_management;
+pub mod sample_dump;
 mod sensitivity;
+pub mod show_control;
 mod smpte;
 mod spans;
 mod sysex8_stream_ids;

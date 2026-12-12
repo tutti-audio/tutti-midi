@@ -248,6 +248,28 @@ pub struct MmcTimeCode {
     pub tail: MmcTimeTail,
 }
 
+impl MmcTimeCode {
+    /// The five data bytes `hr mn sc fr` and the tail, the final-byte flag set in `fr` for
+    /// status.
+    pub(crate) fn to_wire(self) -> [u8; 5] {
+        let (status, last) = self.tail.wire();
+        let mut head = self.label.head();
+        head[3] |= u8::from(status) << 5;
+        [head[0], head[1], head[2], head[3], last]
+    }
+
+    /// The time code of five data bytes; `None` for a byte over 127, a field out of range or
+    /// a reserved bit set.
+    pub(crate) fn from_wire(bytes: [u8; 5]) -> Option<Self> {
+        let [hr, mn, sc, fr, last] = bytes;
+        let (label, status) = MmcTimeLabel::from_head(hr, mn, sc, fr)?;
+        Some(Self {
+            label,
+            tail: MmcTimeTail::from_wire(status, last)?,
+        })
+    }
+}
+
 /// A time code that carries subframes (type `{ff}`): what a locate target and
 /// a general purpose register hold.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

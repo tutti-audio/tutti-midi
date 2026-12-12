@@ -83,6 +83,11 @@ fn general_midi_on_and_off() {
         heard(&[0xF0, 0x7E, 0x7F, 0x09, 0x02, 0xF7]).message,
         Universal::GeneralMidi(GeneralMidiMode::Off)
     );
+    // GM2 section 4.9.1: `F0 7E <device ID> 09 03 F7` is General MIDI 2 System On.
+    assert_eq!(
+        heard(&[0xF0, 0x7E, 0x7F, 0x09, 0x03, 0xF7]).message,
+        Universal::GeneralMidi(GeneralMidiMode::Level2On)
+    );
 }
 
 fn value(message: Universal) -> u16 {
@@ -367,7 +372,7 @@ fn an_mtc_full_message_out_of_range_is_unread() {
 
 /// A message that is not one this crate reads is a typed outcome, never a
 /// refusal that drops a stream: a manufacturer's SysEx is `Foreign`, a Universal
-/// message with a sub-ID not read (GM2 On, MIDI-CI) is `Unrecognized`, and a cut or
+/// message with a sub-ID not read (an undefined GM sub-ID, MIDI-CI) is `Unrecognized`, and a cut or
 /// overlong one of a read sub-ID is `Malformed`.
 #[test]
 fn what_is_not_read_is_foreign_unrecognized_or_malformed() {
@@ -382,7 +387,7 @@ fn what_is_not_read_is_foreign_unrecognized_or_malformed() {
         "an empty message"
     );
     for unrecognized in [
-        &[0xF0, 0x7E, 0x7F, 0x09, 0x03, 0xF7][..],
+        &[0xF0, 0x7E, 0x7F, 0x09, 0x04, 0xF7][..],
         &[0xF0, 0x7E, 0x7F, 0x0D, 0x70, 0x01, 0xF7],
         &[0xF0, 0x7F, 0x7F, 0x04, 0x09, 0x00, 0x00, 0xF7],
     ] {

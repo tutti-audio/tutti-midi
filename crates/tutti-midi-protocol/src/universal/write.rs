@@ -36,7 +36,7 @@ impl UniversalPayload {
         &self.buf[..self.len]
     }
 
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             buf: [U7::new(0).unwrap(); UNIVERSAL_MAX_PAYLOAD],
             len: 0,
@@ -44,27 +44,27 @@ impl UniversalPayload {
     }
 
     // The callers write at most `UNIVERSAL_MAX_PAYLOAD` bytes, the longest message.
-    fn put_u7(&mut self, value: U7) {
+    pub(crate) fn put_u7(&mut self, value: U7) {
         self.buf[self.len] = value;
         self.len += 1;
     }
 
     /// Data bytes of the grammar, written as literals: `U7::new` refuses an
     /// eight-bit one.
-    fn put_all<const N: usize>(&mut self, bytes: [u8; N]) {
+    pub(crate) fn put_all<const N: usize>(&mut self, bytes: [u8; N]) {
         for byte in bytes {
             self.put_u7(U7::new(byte).unwrap());
         }
     }
 
-    fn put_u7s(&mut self, values: impl IntoIterator<Item = U7>) {
+    pub(crate) fn put_u7s(&mut self, values: impl IntoIterator<Item = U7>) {
         for value in values {
             self.put_u7(value);
         }
     }
 
     /// A 14-bit value, least significant byte first (M1 p.40, p.57).
-    fn put_u14_lsb_first(&mut self, value: U14) {
+    pub(crate) fn put_u14_lsb_first(&mut self, value: U14) {
         self.put_u7(value.lsb());
         self.put_u7(value.msb());
     }
@@ -97,7 +97,7 @@ impl UniversalPayload {
 
     /// The checksum a dump ends with: the XOR of every byte before it, masked
     /// to seven bits (the reader checks the same).
-    fn put_checksum(&mut self) {
+    pub(crate) fn put_checksum(&mut self) {
         let sum = self.as_slice().iter().fold(0, |acc, b| acc ^ b.get());
         self.put_u7(U7::masked(sum));
     }
@@ -268,6 +268,7 @@ impl Addressed {
                     match mode {
                         GeneralMidiMode::On => 0x01,
                         GeneralMidiMode::Off => 0x02,
+                        GeneralMidiMode::Level2On => 0x03,
                     },
                 ]);
             }
@@ -313,6 +314,26 @@ impl Addressed {
                     .map(U7::masked),
                 );
             }
+            Universal::ShowControl(message) => {
+                header(&mut out, Timing::RealTime);
+                out.put_show_control(message);
+            }
+            Universal::SampleDump(message) => {
+                header(&mut out, Timing::NonRealTime);
+                out.put_sample_dump(message);
+            }
+            Universal::Notation(message) => {
+                header(&mut out, Timing::RealTime);
+                out.put_notation(message);
+            }
+            Universal::MtcSetUp(message) => {
+                header(&mut out, Timing::NonRealTime);
+                out.put_mtc_set_up(message);
+            }
+            Universal::MtcCueing(message) => {
+                header(&mut out, Timing::RealTime);
+                out.put_mtc_cueing(message);
+            }
             Universal::MachineControl(commands) => {
                 out.put_u7s(
                     commands
@@ -332,7 +353,11 @@ impl Addressed {
 mod tests {
     use super::*;
     use crate::UniversalRead;
-    use crate::machine_control::{MmcCommand, MmcSequence};
+    use crate::machine_control::{MmcCommand, MmcSequence, MmcSubframes};
+    use crate::mtc_cueing::{MtcCueTime, MtcCueing, MtcSetUp, MtcSetUpAction};
+    use crate::notation::{BarNumber, Notation};
+    use crate::sample_dump::SampleDump;
+    use crate::show_control::{ShowCommand, ShowCommandFormat, ShowControl, ShowCue};
     use crate::{MtcRate, MtcTimeCode, Recipient, SysexDeviceId, read};
     use tutti_ump::ManufacturerId;
     use tutti_ump::stream::SoftwareRevision;
@@ -352,6 +377,11 @@ mod tests {
             Universal::Tuning(_) => 7,
             Universal::MtcFullMessage(_) => 8,
             Universal::MachineControl(_) => 9,
+            Universal::ShowControl(_) => 10,
+            Universal::SampleDump(_) => 11,
+            Universal::Notation(_) => 12,
+            Universal::MtcSetUp(_) => 13,
+            Universal::MtcCueing(_) => 14,
         }
     }
 
@@ -375,6 +405,7 @@ mod tests {
                 ]),
             }),
             Universal::GeneralMidi(GeneralMidiMode::On),
+            Universal::GeneralMidi(GeneralMidiMode::Level2On),
             Universal::MasterVolume(U14::new(0x1234).unwrap()),
             Universal::MasterBalance(U14::new(0x0102).unwrap()),
             Universal::MasterFineTuning(U14::new(0x2000).unwrap()),
@@ -385,8 +416,22 @@ mod tests {
             }),
             Universal::MtcFullMessage(MtcTimeCode::new(MtcRate::Fps30, 1, 2, 3, 4).unwrap()),
             Universal::MachineControl(MmcSequence::<MmcCommand>::stop()),
+            Universal::ShowControl(ShowControl {
+                format: ShowCommandFormat::Lighting,
+                command: ShowCommand::Go(Some(ShowCue::new("5").unwrap())),
+            }),
+            Universal::SampleDump(SampleDump::Request(U14::new(300).unwrap())),
+            Universal::Notation(Notation::BarNumber(BarNumber::Unknown)),
+            Universal::MtcSetUp(MtcSetUp {
+                time: MtcCueTime {
+                    time_code: MtcTimeCode::new(MtcRate::Fps25, 1, 2, 3, 4).unwrap(),
+                    subframes: MmcSubframes::new(50).unwrap(),
+                },
+                action: MtcSetUpAction::DeleteCuePoint(U14::new(9).unwrap()),
+            }),
+            Universal::MtcCueing(MtcCueing::SystemStop),
         ];
-        let mut seen = [false; 10];
+        let mut seen = [false; 15];
         for message in samples {
             seen[index(&message)] = true;
             for destination in [

@@ -12,7 +12,19 @@
 //!
 //! - Identity Request and Identity Reply (the Device Inquiry, M1 p.40; the
 //!   reply is a [`DeviceIdentity`]).
-//! - General MIDI System On and Off (M1 p.52, `09 01` and `09 02`).
+//! - General MIDI System On and Off (M1 p.52, `09 01` and `09 02`) and GM2 System On
+//!   (GM2 section 4.9.1, `09 03`): [`GeneralMidiMode`].
+//! - MIDI Show Control (MSC 1.1.1, Real Time `02`): every command format and command of
+//!   its index lists, the two-phase commit messages included, as [`ShowControl`].
+//! - The Sample Dump Standard (M1 pp.35 to 39, Non-Real Time `01`, `02`, `03`, `7B` to
+//!   `7F`) and the Sample Dump Extensions (`05`: the loop points of M1 p.37 and CA-019's
+//!   extended header, extended loop points and sample names), as [`SampleDump`]. A data
+//!   packet whose checksum does not hold is [`UniversalRead::BadChecksum`].
+//! - Notation Information (M1 pp.54 to 56, Real Time `03`): the Bar Number and the
+//!   Time Signature, immediate and delayed, as [`Notation`].
+//! - MTC Cueing (the MIDI Time Code specification, MIDI Cueing): the Set-Up messages
+//!   (Non-Real Time `04`) as [`MtcSetUp`] and the Real Time cueing messages (Real Time `05`)
+//!   as [`MtcCueing`].
 //! - Master Volume and Master Balance (M1 p.57, `04 01` and `04 02`).
 //! - Master Fine Tuning and Master Coarse Tuning (CA-025, `04 03` and `04 04`).
 //! - The MTC Full Message (Real Time `01 01`, M1 p.53 and T-9): a whole SMPTE
@@ -61,10 +73,14 @@ pub const SYSEX7_MAX_PAYLOAD: usize = 64 * 1024;
 /// Request `01`.
 pub const IDENTITY_REQUEST: [u8; 4] = [UNIVERSAL_NON_REAL_TIME, 0x7F, 0x06, 0x01];
 
-mod read;
-mod write;
+pub(crate) mod read;
+pub(crate) mod write;
 
 use crate::machine_control::{MmcCommand, MmcInfoField, MmcSequence};
+use crate::mtc_cueing::{MtcCueing, MtcSetUp};
+use crate::notation::Notation;
+use crate::sample_dump::SampleDump;
+use crate::show_control::ShowControl;
 use crate::smpte::{MtcRate, MtcRateError};
 use crate::tuning::TuningMessage;
 use alloc::boxed::Box;
@@ -328,13 +344,19 @@ impl From<U7> for Recipient {
     }
 }
 
-/// General MIDI System On or Off (M1 p.52).
+/// General MIDI System On or Off: the Universal Non-Real Time General MIDI messages
+/// (sub-ID#1 `09`; M1 p.52 for Level 1, GM2 section 4.9 for Level 2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum GeneralMidiMode {
-    /// `09 01`: the device goes to General MIDI System Level 1's initial status.
+    /// `09 01`, GM1 System On (M1 p.52; GM2 section 4.9.2): the device goes to General
+    /// MIDI System Level 1's initial status.
     On,
-    /// `09 02`: a device with another initialized mode returns to it.
+    /// `09 02`, GM System Off (M1 p.52; GM2 section 4.9.3): a device with another
+    /// initialized mode returns to it; a device that is exclusively GM ignores it.
     Off,
+    /// `09 03`, GM2 System On (GM2 section 4.9.1): the device goes to General MIDI System
+    /// Level 2's initial status.
+    Level2On,
 }
 
 /// A Universal message an app sends and a receiver reads: every variant has a
@@ -373,6 +395,17 @@ pub enum Universal {
     /// MIDI Machine Control commands (Real Time `06`, RP-013 p.2). The
     /// header's recipient is the destination: a device, a group or all.
     MachineControl(crate::machine_control::MmcSequence<MmcCommand>),
+    /// A MIDI Show Control command (Real Time `02`, MSC 1.1.1 section 2.1).
+    ShowControl(ShowControl),
+    /// A Sample Dump Standard message, a handshake or a Sample Dump Extension (Non-Real
+    /// Time `01`, `02`, `03`, `05` and `7B` to `7F`, M1 pp.35 to 39; CA-019).
+    SampleDump(SampleDump),
+    /// A Notation Information message (Real Time `03`, M1 pp.54 to 56).
+    Notation(Notation),
+    /// An MTC Cueing Set-Up message (Non-Real Time `04`, MTC section MIDI Cueing).
+    MtcSetUp(MtcSetUp),
+    /// A Real Time MTC Cueing message (Real Time `05`, MTC section MIDI Cueing).
+    MtcCueing(MtcCueing),
 }
 
 /// A Universal message and who its header names.
@@ -434,15 +467,16 @@ pub enum UniversalRead {
         /// none when the segment is first.
         before: MmcSequence<MmcCommand>,
     },
-    /// A tuning dump whose checksum field is not the XOR of the bytes before it
-    /// (MTS, Checksum Calculation). The spec says nothing of what a receiver
-    /// does with one; an instrument does not apply it ([`UniversalReader`]
-    /// counts it, [`losses`](UniversalReader::losses)).
+    /// A dump whose checksum field is not the XOR of the bytes before it: a tuning dump
+    /// (MTS, Checksum Calculation) or a Sample Dump data packet (M1 p.37). A tuning dump's
+    /// spec says nothing of what a receiver does with one; a Sample Dump receiver sends a
+    /// NAK (M1 p.39). An instrument does not apply it ([`UniversalReader`] counts it,
+    /// [`losses`](UniversalReader::losses)).
     BadChecksum(BadChecksum),
-    /// Universal (`7E` or `7F`) with a sub-ID this crate does not read: MIDI-CI (`0D`),
-    /// General MIDI 2 (`09 03`), Sample Dump, Show Control and the rest. A receiver that
-    /// does not recognise the ID ignores the message (M1, Universal System Exclusive), so
-    /// it is no loss.
+    /// Universal (`7E` or `7F`) with a sub-ID this crate does not read: MIDI-CI (`0D`), File
+    /// Dump (`07`), the MTC User Bits (`7F 01 02`), an MSC command format or command the
+    /// specification leaves undefined and the rest. A receiver that does not recognise the
+    /// ID ignores the message (M1, Universal System Exclusive), so it is no loss.
     Unrecognized,
     /// Universal (`7E` or `7F`) with a sub-ID this crate reads, whose body does not parse:
     /// cut short, with bytes after its end, or a field out of range. A message that ends
@@ -617,7 +651,7 @@ impl UniversalReader {
     ///   ([`UniversalRead::Malformed`]; one whose header is cut before its Device ID counts too).
     ///
     /// Not losses: a message addressed to another device, a Universal message whose sub-ID the
-    /// reader does not read ([`UniversalRead::Unrecognized`]: MIDI-CI, General MIDI 2 On, ...;
+    /// reader does not read ([`UniversalRead::Unrecognized`]: MIDI-CI, File Dump, ...;
     /// a receiver ignores an ID it does not recognise), a manufacturer's System Exclusive
     /// ([`UniversalRead::Foreign`]), and a Machine Control Response
     /// ([`UniversalRead::MachineControlResponse`]). A response is a valid message a device

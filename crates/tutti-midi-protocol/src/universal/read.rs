@@ -7,7 +7,7 @@
 //!            | 7F device device_control eof                           -- Real Time
 //! general_information := 06 ( 01                                      -- Identity Request
 //!                           | 02 manufacturer family model revision ) -- Identity Reply
-//! general_midi        := 09 ( 01 | 02 )                               -- GM System On, Off
+//! general_midi        := 09 ( 01 | 02 | 03 )                          -- GM1 On, GM Off, GM2 On
 //! tuning_nrt          := 08 ( 00 u7                                   -- dump request
 //!                           | 01 u7 name key_table chk                -- bulk dump
 //!                           | 03 u7 u7 | 04 u7 u7 name key_table chk  -- bank request, key dump
@@ -42,6 +42,8 @@ use tutti_ump::{ManufacturerId, MidiChannel, NoteNumber, U7, U14};
 use super::{UNIVERSAL_NON_REAL_TIME, UNIVERSAL_REAL_TIME};
 use tutti_ump::stream::{DeviceIdentity, SoftwareRevision};
 
+use crate::{mtc_cueing, notation, sample_dump, show_control};
+
 use super::{
     Addressed, BadChecksum, GeneralMidiMode, MtcTimeCode, Recipient, Universal, UniversalRead,
 };
@@ -50,15 +52,15 @@ use crate::tuning::{
     TuningMessage, TuningName,
 };
 
-type Res<T> = winnow::ModalResult<T, ContextError>;
+pub(crate) type Res<T> = winnow::ModalResult<T, ContextError>;
 
 /// A 7-bit data byte as a [`U7`].
-fn u7(input: &mut &[u8]) -> Res<U7> {
+pub(crate) fn u7(input: &mut &[u8]) -> Res<U7> {
     any.verify_map(U7::new).parse_next(input)
 }
 
 /// A 14-bit value sent least significant byte first (M1 p.40, p.57).
-fn u14(input: &mut &[u8]) -> Res<U14> {
+pub(crate) fn u14(input: &mut &[u8]) -> Res<U14> {
     (u7, u7)
         .map(|(lsb, msb)| U14::from_halves(msb, lsb))
         .parse_next(input)
@@ -109,6 +111,7 @@ fn general_midi(input: &mut &[u8]) -> Res<Universal> {
         alt((
             literal(0x01_u8).value(GeneralMidiMode::On),
             literal(0x02_u8).value(GeneralMidiMode::Off),
+            literal(0x03_u8).value(GeneralMidiMode::Level2On),
         )),
     )
     .map(Universal::GeneralMidi)
@@ -395,6 +398,9 @@ fn addressed(input: &mut &[u8]) -> Res<(UniversalRead, Option<U7>)> {
         UNIVERSAL_NON_REAL_TIME => alt((
             alt((general_information, general_midi)).map(plain),
             tuning(Timing::NonRealTime).map(tuned),
+            sample_dump::parse
+                .map(|(message, checksum)| (sent(Universal::SampleDump(message)), checksum)),
+            mtc_cueing::parse_set_up.map(|message| plain(Universal::MtcSetUp(message))),
         ))
         .parse_next(input)?,
         UNIVERSAL_REAL_TIME => alt((
@@ -402,6 +408,9 @@ fn addressed(input: &mut &[u8]) -> Res<(UniversalRead, Option<U7>)> {
             machine_control(destination).map(|read| (read, None)),
             device_control.map(plain),
             tuning(Timing::RealTime).map(tuned),
+            show_control::parse.map(|message| plain(Universal::ShowControl(message))),
+            notation::parse.map(|message| plain(Universal::Notation(message))),
+            mtc_cueing::parse_cueing.map(|message| plain(Universal::MtcCueing(message))),
         ))
         .parse_next(input)?,
         _ => return fail.parse_next(input),
@@ -421,15 +430,27 @@ fn reads_sub_id(payload: &[u8]) -> bool {
     let second = payload.get(3).copied();
     let pair = |reads: &[u8]| second.is_none_or(|second| reads.contains(&second));
     match (class, first) {
-        // General Information: Identity Request, Reply; General MIDI: On, Off.
-        (UNIVERSAL_NON_REAL_TIME, 0x06 | 0x09) => pair(&[0x01, 0x02]),
+        // General Information: Identity Request, Reply; General MIDI: GM1 On, Off, GM2 On.
+        (UNIVERSAL_NON_REAL_TIME, 0x06) => pair(&[0x01, 0x02]),
+        (UNIVERSAL_NON_REAL_TIME, 0x09) => pair(&[0x01, 0x02, 0x03]),
         // MTS, non-real-time: every form but `02`.
         (UNIVERSAL_NON_REAL_TIME, 0x08) => {
             pair(&[0x00, 0x01, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09])
         }
+        // Sample Dump: header, packet, request, the extensions and the handshaking flags.
+        (UNIVERSAL_NON_REAL_TIME, 0x01..=0x03 | 0x05 | 0x7B..=0x7F) => {
+            sample_dump::reads(first, second)
+        }
+        (UNIVERSAL_NON_REAL_TIME, 0x04) => mtc_cueing::reads_set_up(payload),
         (UNIVERSAL_REAL_TIME, 0x01) => pair(&[0x01]),
+        // Show Control: a command_format and a command of the index lists.
+        (UNIVERSAL_REAL_TIME, 0x02) => {
+            second.is_none_or(|format| show_control::reads(format, payload.get(4).copied()))
+        }
+        (UNIVERSAL_REAL_TIME, 0x03) => notation::reads(second),
         // Device Control: volume, balance, fine and coarse tuning.
         (UNIVERSAL_REAL_TIME, 0x04) => pair(&[0x01, 0x02, 0x03, 0x04]),
+        (UNIVERSAL_REAL_TIME, 0x05) => mtc_cueing::reads_cueing(payload),
         // MIDI Machine Control commands and responses: the command bytes follow.
         (UNIVERSAL_REAL_TIME, 0x06 | 0x07) => true,
         // MTS, real-time: note changes and octave tuning.
