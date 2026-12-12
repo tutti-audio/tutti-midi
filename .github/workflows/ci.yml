@@ -1,0 +1,142 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup show
+      - run: cargo fmt --all --check
+      - run: cargo clippy --all-targets --all-features --locked
+      - run: cargo clippy --all-targets --no-default-features --locked
+      - run: cargo test --all-features --locked
+      - run: cargo test --locked
+      - run: cargo test --all-features --doc --locked
+      - run: cargo doc --no-deps --all-features --locked
+        env:
+          RUSTDOCFLAGS: -D warnings
+      # The private items' docs link to each other too: a broken or redundant link there fails the build.
+      - run: cargo doc --no-deps --all-features --document-private-items --locked
+        env:
+          RUSTDOCFLAGS: -D warnings
+      - run: cargo check --target wasm32-unknown-unknown --locked
+      # The crate is no_std: build it for a target with no std (alloc comes with it).
+      - run: cargo build --no-default-features --target x86_64-unknown-none --locked
+      - run: cargo build --all-features --target x86_64-unknown-none --locked
+
+  # `cfg(docsrs)` is how docs.rs builds the docs: it needs nightly (`feature(doc_cfg)`).
+  docsrs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - run: cargo +nightly doc --all-features --no-deps --locked
+        env:
+          RUSTDOCFLAGS: --cfg docsrs -D warnings
+
+  # The declared `rust-version` is the lowest toolchain the crate builds with; `rust-toolchain.toml`
+  # pins a newer one, so this job installs the declared one and overrides the file.
+  msrv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          msrv=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
+          rustup toolchain install "$msrv" --profile minimal
+          echo "RUSTUP_TOOLCHAIN=$msrv" >> "$GITHUB_ENV"
+      - run: cargo build --all-features --locked
+      - run: cargo build --no-default-features --locked
+      - run: cargo test --all-features --locked --no-run
+
+  # Each dependency's declared lower bound is a version that builds: resolve every direct
+  # dependency to its minimum and check all targets.
+  min-versions:
+    runs-on: ubuntu-latest
+    env:
+      RUSTUP_TOOLCHAIN: nightly
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install nightly --profile minimal
+      - run: cargo update -Zdirect-minimal-versions
+      - run: cargo check --all-features --all-targets
+
+  # The fuzz crate is outside the workspace and nothing else builds it.
+  fuzz:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup show
+      - run: cargo check --manifest-path fuzz/Cargo.toml
+
+  # `Ump` is `Pod` and crosses a process boundary as one native-endian copy, and the MIDI 1.0
+  # byte forms are big-endian: run the unit tests on a big-endian target under miri (for its
+  # target, not as a check for undefined behaviour: the crate forbids `unsafe`).
+  big-endian:
+    runs-on: ubuntu-latest
+    env:
+      RUSTUP_TOOLCHAIN: nightly
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install nightly --profile minimal --component miri
+      # criterion's `alloca` compiles a C file for the target in its build script.
+      - run: sudo apt-get install -y gcc-s390x-linux-gnu libc6-dev-s390x-cross
+      # The exhaustive round trip over every MIDI 1.0 message is too slow to interpret, and holds no byte order.
+      - run: cargo miri test --target s390x-unknown-linux-gnu --lib --all-features --locked -- --skip bytes_round_trip_through_the_parser_for_every_value
+        env:
+          CC_s390x_unknown_linux_gnu: s390x-linux-gnu-gcc
+
+  # What the published crate holds: the files it names exist, and nothing of the development
+  # tree (tests, benches, fuzz, workflows, the CI configuration) goes with it.
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup show
+      - run: |
+          files=$(cargo package --list --locked)
+          for required in Cargo.toml README.md LICENSE-MIT LICENSE-APACHE src/lib.rs; do
+            echo "$files" | grep -qx "$required" || { echo "missing from the package: $required"; exit 1; }
+          done
+          if echo "$files" | grep -E '^(fuzz|tests|benches|\.github)/|^(deny\.toml|release-plz\.toml|rust-toolchain\.toml)$'; then
+            echo "development files in the package"; exit 1
+          fi
+      # Builds the packaged crate the way crates.io would. tutti-units and tutti-music are git
+      # dependencies until they are on crates.io, and `cargo package` resolves them there, so this
+      # step fails until they are: it is reported and does not fail the job.
+      - run: cargo package --locked
+        continue-on-error: true
+
+  # Licences, advisories, bans and sources of the dependency tree, from deny.toml.
+  deny:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check
+
+  # The one job a branch rule requires: it fails when any job above did not succeed.
+  result:
+    name: CI result
+    if: always()
+    needs: [check, docsrs, msrv, min-versions, fuzz, big-endian, package, deny]
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          test "${{ needs.check.result }}" = success
+          test "${{ needs.docsrs.result }}" = success
+          test "${{ needs.msrv.result }}" = success
+          test "${{ needs.min-versions.result }}" = success
+          test "${{ needs.fuzz.result }}" = success
+          test "${{ needs.big-endian.result }}" = success
+          test "${{ needs.package.result }}" = success
+          test "${{ needs.deny.result }}" = success

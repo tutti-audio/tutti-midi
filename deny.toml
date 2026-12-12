@@ -1,0 +1,38 @@
+# cargo-deny: what the crate's dependency tree may hold. CI runs `cargo deny check`.
+
+[graph]
+# The crate's own features, and the dev-dependencies (criterion, proptest) a build of its tests pulls in.
+all-features = true
+
+[advisories]
+# A yanked or unmaintained crate in the tree is an advisory like a vulnerability.
+yanked = "deny"
+unmaintained = "workspace"
+
+[licenses]
+# The crate is MIT OR Apache-2.0; its dependencies' licences are permissive ones that
+# combine with it.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Unicode-3.0",
+    "Zlib",
+]
+confidence-threshold = 0.9
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+# A path dependency of the same repository has no version to pin.
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+# The units and the lock-free cell come from the tutti-audio organisation's repositories,
+# pinned by revision in Cargo.toml.
+allow-git = [
+    "https://github.com/tutti-audio/tutti-units",
+    "https://github.com/tutti-audio/tutti-rt",
+]
