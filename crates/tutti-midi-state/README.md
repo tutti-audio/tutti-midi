@@ -1,8 +1,8 @@
-# tutti-midi-protocol
+# tutti-midi-state
 
-[![crates.io](https://img.shields.io/crates/v/tutti-midi-protocol.svg)](https://crates.io/crates/tutti-midi-protocol)
-[![docs.rs](https://docs.rs/tutti-midi-protocol/badge.svg)](https://docs.rs/tutti-midi-protocol)
-[![license](https://img.shields.io/crates/l/tutti-midi-protocol.svg)](#license)
+[![crates.io](https://img.shields.io/crates/v/tutti-midi-state.svg)](https://crates.io/crates/tutti-midi-state)
+[![docs.rs](https://docs.rs/tutti-midi-state/badge.svg)](https://docs.rs/tutti-midi-state)
+[![license](https://img.shields.io/crates/l/tutti-midi-state.svg)](#license)
 
 This crate holds what an instrument and an edge keep on top of `tutti-ump`: the protocol-neutral reading of a packet, the channel state, the held keys and controllers, note keys, Per-Note Management and SysEx8 stream allocation. The Universal System Exclusive messages and MIDI Time Code are [`tutti-midi-sysex`](https://docs.rs/tutti-midi-sysex)'s, the MPE zone layout [`tutti-midi-mpe`](https://docs.rs/tutti-midi-mpe)'s and the MIDI-CI MPE Profile [`tutti-midi-profiles`](https://docs.rs/tutti-midi-profiles)'.
 

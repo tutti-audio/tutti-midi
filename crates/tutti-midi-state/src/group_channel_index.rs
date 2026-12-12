@@ -28,7 +28,7 @@ impl GroupChannelIndex {
     /// Every lane, in table order.
     ///
     /// ```
-    /// use tutti_midi_protocol::GroupChannelIndex;
+    /// use tutti_midi_state::GroupChannelIndex;
     ///
     /// assert_eq!(GroupChannelIndex::all().len(), GroupChannelIndex::COUNT);
     /// assert_eq!(GroupChannelIndex::all().next_back().map(GroupChannelIndex::index), Some(511));

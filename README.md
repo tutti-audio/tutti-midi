@@ -13,7 +13,7 @@ MIDI 2.0 for Rust: translating between MIDI 1.0 and MIDI 2.0, MIDI-CI, device an
 | [`tutti-midi-set`](crates/tutti-midi-set) | `MidiSet`, a bit set over the members of one small numbered MIDI range (channels, groups, notes, Function Blocks, Stream IDs), and the `MidiSlot` trait. No MIDI specification defines it. |
 | [`tutti-midi-sysex`](crates/tutti-midi-sysex) | MIDI 1.0 Universal System Exclusive: Identity, General MIDI System On, MIDI Time Code, Machine Control, Tuning, Show Control, Sample Dump, File Dump, Notation. |
 | [`tutti-midi-mpe`](crates/tutti-midi-mpe) | MIDI Polyphonic Expression (RP-053 / M1-100): the zone layout, the Configuration Message and the pitch bend sensitivity. |
-| [`tutti-midi-protocol`](crates/tutti-midi-protocol) | Held keys and controllers, note keys, channel state, Per-Note Management and SysEx8 stream allocation. |
+| [`tutti-midi-state`](crates/tutti-midi-state) | Held keys and controllers, note keys, channel state, Per-Note Management and SysEx8 stream allocation. |
 | [`tutti-midi-ci`](crates/tutti-midi-ci) | MIDI-CI: the message codec, the Discovery, Profile Configuration, Process Inquiry and Property Exchange state machines. |
 | [`tutti-midi-pe-resources`](crates/tutti-midi-pe-resources) | The standard Property Exchange Resources, typed, with a checked initiator and a responder. |
 | [`tutti-midi-profiles`](crates/tutti-midi-profiles) | The individual MIDI-CI Profiles: Default Control Change Mapping, GM2, Drawbar Organ, Rotary Speaker, Default Drum Note Map, Orchestral Articulation and MPE. |

@@ -16,8 +16,8 @@
 
 use std::sync::Arc;
 
-use tutti_midi_protocol::NoteKeyEvent;
-use tutti_midi_protocol::channel_voice;
+use tutti_midi_state::NoteKeyEvent;
+use tutti_midi_state::channel_voice;
 use tutti_midi_sysex::MtcRate;
 use tutti_music::{MeterChange, MeterMap, SmpteFrameRate, TimeSignature};
 use tutti_tempo::{TempoMap, TempoPoint, Transition};

@@ -2,7 +2,7 @@
 
 use core::num::NonZeroU16;
 
-use tutti_midi_protocol::{Join, spans};
+use tutti_midi_state::{Join, spans};
 use tutti_ump::flex::{Flex, FlexAddress, FlexTextKind};
 use tutti_ump::mds::{MixedDataChunkSize, MixedDataHeader, MixedDataIdentity};
 use tutti_ump::stream::Stream;

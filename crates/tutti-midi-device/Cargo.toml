@@ -19,7 +19,7 @@ default = []
 # `Serialize`/`Deserialize` on the values an app stores: `MidiDeviceId`, `DeviceInfo`, `OsEndpointIdentity`,
 # `SavedDevice`, `Learned`, `Endpoint`, `FunctionBlock`, `MidiIdentity`, `Capabilities` and
 # `Supports`; a checked type reads back through its check.
-serde = ["dep:serde", "tutti-ump/serde", "tutti-midi-ci/serde", "tutti-midi-protocol/serde"]
+serde = ["dep:serde", "tutti-ump/serde", "tutti-midi-ci/serde", "tutti-midi-state/serde"]
 
 [dependencies]
 web-time = { workspace = true }
@@ -29,7 +29,7 @@ tutti-units = { workspace = true, default-features = false }
 tutti-midi-ci = { workspace = true }
 tutti-midi-mpe = { workspace = true }
 tutti-midi-profiles = { workspace = true }
-tutti-midi-protocol = { workspace = true }
+tutti-midi-state = { workspace = true }
 tutti-midi-sysex = { workspace = true }
 tutti-midi-set = { workspace = true }
 tutti-ump = { workspace = true, default-features = false }

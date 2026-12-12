@@ -1,6 +1,6 @@
 //! An address's table index.
 
-use tutti_midi_protocol::{address_from_index, address_index};
+use tutti_midi_state::{address_from_index, address_index};
 use tutti_ump::{Address, MidiChannel, MidiGroup};
 
 /// Every one of the 256 addresses, sorted by Group then Channel, sits at its own position, and

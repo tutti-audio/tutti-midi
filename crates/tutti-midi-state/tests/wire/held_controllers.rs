@@ -1,7 +1,7 @@
 //! The controllers a source leaves off their normal position against RP-015's Response to
 //! Reset All Controllers.
 
-use tutti_midi_protocol::HeldControllers;
+use tutti_midi_state::HeldControllers;
 use tutti_ump::{
     Address, BendValue, ControlValue, ControllerNumber, Message, MidiChannel, MidiGroup, U7, U14,
     Ump, Voice1, Voice2,

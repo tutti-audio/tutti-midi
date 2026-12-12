@@ -944,8 +944,8 @@ dependencies = [
  "tutti-midi-ci",
  "tutti-midi-mpe",
  "tutti-midi-profiles",
- "tutti-midi-protocol",
  "tutti-midi-set",
+ "tutti-midi-state",
  "tutti-midi-sysex",
  "tutti-midi-test-support",
  "tutti-test-support",
@@ -961,7 +961,7 @@ dependencies = [
  "tempfile",
  "thiserror",
  "tutti-midi-ci",
- "tutti-midi-protocol",
+ "tutti-midi-state",
  "tutti-midi-sysex",
  "tutti-midi-test-support",
  "tutti-music",
@@ -1039,7 +1039,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "tutti-midi-protocol"
+name = "tutti-midi-set"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "tutti-ump",
+]
+
+[[package]]
+name = "tutti-midi-state"
 version = "0.1.0"
 dependencies = [
  "assert_no_alloc",
@@ -1047,22 +1055,14 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
- "tutti-midi-protocol",
  "tutti-midi-set",
+ "tutti-midi-state",
  "tutti-midi-test-support",
  "tutti-music",
  "tutti-test-support",
  "tutti-ump",
  "tutti-units",
  "unicode-normalization",
-]
-
-[[package]]
-name = "tutti-midi-set"
-version = "0.1.0"
-dependencies = [
- "serde",
- "tutti-ump",
 ]
 
 [[package]]

@@ -1,7 +1,7 @@
 //! Which channel state a message sets: MIDI 1.0 Detailed Specification (Control
 //! Change, Channel Mode messages), M2-104 section 7.4.
 
-use tutti_midi_protocol::{ChannelEffect, ChannelMode, ChannelState};
+use tutti_midi_state::{ChannelEffect, ChannelMode, ChannelState};
 use tutti_ump::{
     BendValue, ControlValue, ControllerNumber, NoteNumber, Nrpn, Rpn, U7, U14, Voice1, Voice2,
 };

@@ -1,7 +1,7 @@
 //! The range-checked values this crate owns: `MonoChannels` and
 //! `GroupChannelIndex` keep the range contract.
 
-use tutti_midi_protocol::{GroupChannelIndex, MonoChannels};
+use tutti_midi_state::{GroupChannelIndex, MonoChannels};
 use tutti_test_support::range_contract::{RangeContract, check_range_contract, check_range_serde};
 
 /// Mono Mode On carries a channel count of 0 to 16 (M2-104 §7.4.6.1).

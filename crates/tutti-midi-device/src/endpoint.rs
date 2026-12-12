@@ -14,7 +14,7 @@ use tutti_ump::stream::{
     UmpVersion, text_packets,
 };
 
-use tutti_midi_protocol::{Sysex8StreamIds, name_truncated};
+use tutti_midi_state::{Sysex8StreamIds, name_truncated};
 use tutti_ump::sysex::Sysex8StreamCount;
 
 use tutti_ump::stream::{BlockName, EndpointName, NameError, ProductInstanceId};

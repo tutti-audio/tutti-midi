@@ -17,7 +17,7 @@ use tutti_units::{Beat, Real};
 /// does not (`WholeNoteDenominatorError`).
 ///
 /// ```
-/// use tutti_midi_protocol::flex_metronome;
+/// use tutti_midi_state::flex_metronome;
 /// use tutti_music::TimeSignature;
 ///
 /// let six_eight = flex_metronome(TimeSignature::from_numbers(6, 8).unwrap()).unwrap();
@@ -52,7 +52,7 @@ const MIDI_BEATS_PER_BEAT: f64 = 4.0;
 /// 16383 sixteenths, a beat short of 4096).
 ///
 /// ```
-/// use tutti_midi_protocol::song_position;
+/// use tutti_midi_state::song_position;
 /// use tutti_units::Beat;
 ///
 /// assert_eq!(song_position(Beat::new(2.0)).map(|p| p.get()), Some(8));

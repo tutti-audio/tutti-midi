@@ -1,6 +1,6 @@
 //! The display cut of a name and the random Product Instance Id (M2-104 §7.1.4, §7.1.5, §1.8).
 
-use tutti_midi_protocol::{name_truncated, random_instance_id};
+use tutti_midi_state::{name_truncated, random_instance_id};
 use tutti_ump::stream::BlockName;
 
 // §7.1.5: the Id is ASCII 32-126 and at most 42 bytes; the 128 random bits are

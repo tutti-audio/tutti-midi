@@ -2,7 +2,7 @@
 //! guarantee), run under `assert_no_alloc`, which aborts the test on an allocation.
 
 use assert_no_alloc::assert_no_alloc;
-use tutti_midi_protocol::{Held, PerNoteManager, PerNotePolicy};
+use tutti_midi_state::{Held, PerNoteManager, PerNotePolicy};
 use tutti_ump::{
     Address, BendValue, ControlValue, ControllerNumber, Message, MidiChannel, MidiGroup,
     NoteNumber, NoteVelocity, PerNoteManagement, U7, U14, Ump, Voice1, Voice2,

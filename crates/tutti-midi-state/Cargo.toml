@@ -1,5 +1,5 @@
 [package]
-name = "tutti-midi-protocol"
+name = "tutti-midi-state"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -31,7 +31,7 @@ unicode-normalization = { workspace = true }
 [dev-dependencies]
 serde_json = "1.0.100"
 proptest = "1.9.0"
-tutti-midi-protocol = { path = ".", features = ["serde"] }
+tutti-midi-state = { path = ".", features = ["serde"] }
 tutti-test-support = { workspace = true }
 tutti-midi-test-support = { workspace = true }
 assert_no_alloc = { workspace = true }

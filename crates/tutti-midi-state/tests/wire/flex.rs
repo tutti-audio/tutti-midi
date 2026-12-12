@@ -1,6 +1,6 @@
 //! Flex Set Metronome of a meter (M2-104 section 7.5.5).
 
-use tutti_midi_protocol::flex_metronome;
+use tutti_midi_state::flex_metronome;
 use tutti_music::TimeSignature;
 use tutti_ump::flex::BarAccents;
 

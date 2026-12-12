@@ -14,7 +14,7 @@ use unicode_normalization::{UnicodeNormalization, is_nfc};
 /// `None` for a leading Byte Order Mark or a NUL, which no name holds; never for length.
 ///
 /// ```
-/// use tutti_midi_protocol::name_truncated;
+/// use tutti_midi_state::name_truncated;
 /// use tutti_ump::stream::BlockName;
 ///
 /// let name: BlockName = name_truncated(&"a".repeat(200)).unwrap();
@@ -52,7 +52,7 @@ pub fn name_truncated<const N: usize>(text: &str) -> Option<Name<N>> {
 /// Never: 32 hex digits are printable ASCII within the Id's bound.
 ///
 /// ```
-/// use tutti_midi_protocol::random_instance_id;
+/// use tutti_midi_state::random_instance_id;
 ///
 /// assert_eq!(random_instance_id([0xAB; 16]).as_str(), "ab".repeat(16));
 /// ```

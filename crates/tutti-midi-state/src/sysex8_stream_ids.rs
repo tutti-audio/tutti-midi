@@ -35,7 +35,7 @@ use tutti_ump::{Data128, Message, MidiGroup, Ump};
 /// merger over several threads needs its own lock.
 ///
 /// ```
-/// use tutti_midi_protocol::Sysex8StreamIds;
+/// use tutti_midi_state::Sysex8StreamIds;
 /// use tutti_ump::{Data128, Message};
 /// use tutti_ump::sysex::Sysex8StreamCount;
 ///
@@ -43,7 +43,7 @@ use tutti_ump::{Data128, Message, MidiGroup, Ump};
 /// let first = ids.open().unwrap();
 /// let second = ids.open().unwrap();
 /// assert!(ids.open().is_none());
-/// let wire = |s: tutti_midi_protocol::Sysex8Stream<'_>| {
+/// let wire = |s: tutti_midi_state::Sysex8Stream<'_>| {
 ///     let ump = s.packets(tutti_ump::MidiGroup::new(0).unwrap(), &[1]).next().unwrap();
 ///     let Ok(Message::Data128(_, Data128::Sysex8(p))) = ump.decode() else { unreachable!() };
 ///     p.stream_id()
@@ -57,7 +57,7 @@ use tutti_ump::{Data128, Message, MidiGroup, Ump};
 /// use and hand the same one out twice.
 ///
 /// ```compile_fail,E0599
-/// use tutti_midi_protocol::Sysex8StreamIds;
+/// use tutti_midi_state::Sysex8StreamIds;
 ///
 /// let ids = Sysex8StreamIds::undiscovered();
 /// let copy = ids.clone();
@@ -153,7 +153,7 @@ impl Sysex8StreamIds {
 ///
 /// ```compile_fail,E0382
 /// use tutti_ump::{MidiGroup};
-/// use tutti_midi_protocol::Sysex8StreamIds;
+/// use tutti_midi_state::Sysex8StreamIds;
 ///
 /// let ids = Sysex8StreamIds::undiscovered();
 /// let stream = ids.open().unwrap();
@@ -162,7 +162,7 @@ impl Sysex8StreamIds {
 /// ```
 ///
 /// ```compile_fail,E0599
-/// use tutti_midi_protocol::Sysex8StreamIds;
+/// use tutti_midi_state::Sysex8StreamIds;
 ///
 /// let ids = Sysex8StreamIds::undiscovered();
 /// let stream = ids.open().unwrap();
@@ -170,7 +170,7 @@ impl Sysex8StreamIds {
 /// ```
 ///
 /// ```compile_fail,E0597
-/// use tutti_midi_protocol::Sysex8StreamIds;
+/// use tutti_midi_state::Sysex8StreamIds;
 ///
 /// let stream = {
 ///     let ids = Sysex8StreamIds::undiscovered();
@@ -226,7 +226,7 @@ impl<'a> Sysex8Stream<'a> {
 /// [`Sysex8StreamIds::take_abort`] gives (section 7.8.1).
 ///
 /// ```
-/// use tutti_midi_protocol::Sysex8StreamIds;
+/// use tutti_midi_state::Sysex8StreamIds;
 /// use tutti_ump::{Data128, Message, MidiGroup, Form};
 ///
 /// let ids = Sysex8StreamIds::undiscovered();

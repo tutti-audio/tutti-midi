@@ -1,6 +1,6 @@
 //! Song Position Pointer as a value of time (M1 p.30).
 
-use tutti_midi_protocol::song_position;
+use tutti_midi_state::song_position;
 use tutti_ump::U14;
 use tutti_units::Beat;
 

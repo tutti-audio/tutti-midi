@@ -251,7 +251,7 @@ impl Run {
 /// Groups); a ninth simultaneous opener ends the message before it.
 ///
 /// ```
-/// use tutti_midi_protocol::{Join, spans};
+/// use tutti_midi_state::{Join, spans};
 /// use tutti_ump::{Form, Message, Ump};
 /// use tutti_ump::sysex::{Sysex7Packet};
 ///

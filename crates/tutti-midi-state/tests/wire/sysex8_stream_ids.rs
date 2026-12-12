@@ -2,7 +2,7 @@
 //! 7.8.1's abort): which IDs are free, which are owed an abort, and what the packets of a message
 //! write.
 
-use tutti_midi_protocol::{Sysex8Packets, Sysex8StreamIds};
+use tutti_midi_state::{Sysex8Packets, Sysex8StreamIds};
 use tutti_ump::sysex::Sysex8StreamCount;
 use tutti_ump::{MidiGroup, Ump};
 

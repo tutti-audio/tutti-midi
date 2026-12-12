@@ -13,7 +13,7 @@ const CHANNELS: usize = MidiChannel::MAX.index() + 1;
 /// sixteen, plus the channel's.
 ///
 /// ```
-/// use tutti_midi_protocol::address_index;
+/// use tutti_midi_state::address_index;
 /// use tutti_ump::{Address, MidiChannel, MidiGroup};
 ///
 /// let address = Address { group: MidiGroup::new(2).unwrap(), channel: MidiChannel::new(5).unwrap() };
@@ -28,7 +28,7 @@ pub const fn address_index(address: Address) -> usize {
 /// The address at table position `index` ([`address_index`]'s inverse), or `None` from 256 up.
 ///
 /// ```
-/// use tutti_midi_protocol::address_from_index;
+/// use tutti_midi_state::address_from_index;
 ///
 /// assert!(address_from_index(255).is_some());
 /// assert_eq!(address_from_index(256), None);

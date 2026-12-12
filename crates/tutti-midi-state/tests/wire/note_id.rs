@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use tutti_midi_protocol::NoteId;
+use tutti_midi_state::NoteId;
 use tutti_ump::{MidiChannel, NoteNumber};
 
 fn pair(channel: u8, note: u8) -> (MidiChannel, NoteNumber) {

@@ -13,7 +13,7 @@ use tutti_midi_file::{
     MidiFile, MidiFileKind, ReadError, SmfDivision, SmfEvent, SmfParseError, SmfReadError,
     StandardMidiFile, Tick,
 };
-use tutti_midi_protocol::NoteKeyEvent;
+use tutti_midi_state::NoteKeyEvent;
 use tutti_midi_test_support::{note_off, note_on};
 use tutti_music::{BarNumber, TimeSignature};
 use tutti_ump::ControlValue;

@@ -2,7 +2,7 @@
 //! events they close.
 
 use proptest::prelude::*;
-use tutti_midi_protocol::{
+use tutti_midi_state::{
     NoteKey, NoteKeyEvent, NoteKeyEventError, address_from_index, address_index,
     is_panic_controller, must_arrive,
 };

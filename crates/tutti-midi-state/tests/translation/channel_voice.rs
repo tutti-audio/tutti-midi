@@ -3,7 +3,7 @@
 //! converts to (M2-115), a MIDI 2.0 one as it came (its Note On at velocity 0 a Note
 //! On, M2-104 §7.4.2), and nothing else reads as channel voice.
 
-use tutti_midi_protocol::channel_voice;
+use tutti_midi_state::channel_voice;
 use tutti_ump::{
     Address, Attribute, ControllerNumber, Message, MidiChannel, MidiGroup, NoteNumber,
     NoteVelocity, System, U7, Ump, Voice1, Voice2,

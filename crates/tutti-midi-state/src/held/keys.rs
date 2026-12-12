@@ -17,7 +17,7 @@ const LANES: usize = ADDRESSES;
 /// it.
 ///
 /// ```
-/// use tutti_midi_protocol::{KeyBitset, NoteKey};
+/// use tutti_midi_state::{KeyBitset, NoteKey};
 /// use tutti_ump::{Address, MidiChannel, NoteNumber, Protocol};
 ///
 /// let mut held = KeyBitset::new();
@@ -195,7 +195,7 @@ impl FusedIterator for KeyBitsetIter<'_> {}
 /// [`new`](Self::new). Nothing else allocates.
 ///
 /// ```
-/// use tutti_midi_protocol::Held;
+/// use tutti_midi_state::Held;
 /// use tutti_ump::Ump;
 ///
 /// let mut held = Held::new();

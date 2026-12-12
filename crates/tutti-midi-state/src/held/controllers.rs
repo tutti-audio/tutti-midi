@@ -40,7 +40,7 @@ const HELD: u16 = 0x3f;
 /// until [`release_owed`](Self::release_owed) takes it; a new value for it forgets the mark.
 ///
 /// ```
-/// use tutti_midi_protocol::HeldControllers;
+/// use tutti_midi_state::HeldControllers;
 /// use tutti_ump::{ControllerNumber, Message, MidiChannel, U7, Ump, Voice1};
 ///
 /// let ch = MidiChannel::new(2).unwrap();
