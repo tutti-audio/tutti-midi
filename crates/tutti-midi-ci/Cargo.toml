@@ -22,19 +22,20 @@ default = []
 serde = ["dep:serde", "tutti-ump/serde"]
 
 [dependencies]
+web-time = { workspace = true }
 bitflags = "2"
 thiserror = { workspace = true, features = ["std"] }
-tutti-derive = { version = "0.0.1", path = "../tutti-derive" }
-tutti-units = { version = "0.0.1", path = "../tutti-units", default-features = false }
-tutti-ump = { version = "0.0.1", path = "../tutti-ump", default-features = false }
+tutti-midi-derive = { workspace = true }
+tutti-units = { workspace = true, default-features = false }
+tutti-ump = { workspace = true, default-features = false }
 winnow = { workspace = true }
 miniz_oxide = { version = "0.9.1", default-features = false, features = ["with-alloc"] }
 serde = { version = "1", optional = true, features = ["derive"] }
 # `Instant`, the one clock type.
-tutti-platform = { version = "0.0.1", path = "../tutti-platform" }
 
 [dev-dependencies]
 proptest = "1.9.0"
 serde_json = "1"
-tutti-fixtures = { path = "../../testing/tutti-fixtures" }
-tutti-rt = { version = "0.0.1", path = "../tutti-rt" }
+tutti-test-support = { workspace = true }
+tutti-midi-test-support = { workspace = true }
+assert_no_alloc = { workspace = true }
