@@ -4,7 +4,10 @@
 //! 16,384 fourteen-bit values).
 
 use tutti_ump::midi1::IgnoredInMidi2Error;
-use tutti_ump::{Address, Attribute, BendValue, ControllerNumber, ControlValue, Message, NoteNumber, NoteVelocity, U7, U14, Ump, Voice1, Voice2};
+use tutti_ump::{
+    Address, Attribute, BendValue, ControlValue, ControllerNumber, Message, NoteNumber,
+    NoteVelocity, U7, U14, Ump, Voice1, Voice2,
+};
 
 /// M2-115 section 3.3 stated bit by bit: up to the centre a left shift; above
 /// it, the low `src - 1` bits repeated, most significant first, into the
@@ -30,7 +33,9 @@ fn velocity(v: u8) -> u16 {
     match Voice2::try_from(Voice1::NoteOff {
         note: NoteNumber::new(60).unwrap(),
         velocity: U7::new(v).unwrap(),
-    }).unwrap() {
+    })
+    .unwrap()
+    {
         Voice2::NoteOff { velocity, .. } => velocity.get(),
         other => panic!("{other:?}"),
     }
@@ -39,7 +44,9 @@ fn value(v: u8) -> u32 {
     match Voice2::try_from(Voice1::ControlChange {
         controller: ControllerNumber::new(74).unwrap(),
         value: U7::new(v).unwrap(),
-    }).unwrap() {
+    })
+    .unwrap()
+    {
         Voice2::ControlChange { value, .. } => value.get(),
         other => panic!("{other:?}"),
     }
@@ -83,10 +90,20 @@ fn velocity_from_u7_keeps_the_anchors_and_to_u7_inverts_it() {
             "{v}"
         );
     }
-    assert_eq!(NoteVelocity::from(U7::new(64).unwrap()), NoteVelocity::CENTER);
+    assert_eq!(
+        NoteVelocity::from(U7::new(64).unwrap()),
+        NoteVelocity::CENTER
+    );
     for v in 0..=127 {
-        assert_eq!(NoteVelocity::from(U7::new(v).unwrap()).to_u7(), U7::new(v).unwrap());
-        assert_eq!(NoteVelocity::from(U7::new(v).unwrap()).get(), velocity(v), "{v}");
+        assert_eq!(
+            NoteVelocity::from(U7::new(v).unwrap()).to_u7(),
+            U7::new(v).unwrap()
+        );
+        assert_eq!(
+            NoteVelocity::from(U7::new(v).unwrap()).get(),
+            velocity(v),
+            "{v}"
+        );
     }
 }
 
@@ -165,7 +182,8 @@ fn a_note_on_at_velocity_0_is_a_note_off_at_the_centre() {
         Voice2::try_from(Voice1::NoteOn {
             note: NoteNumber::new(60).unwrap(),
             velocity: U7::new(0).unwrap()
-        }).unwrap(),
+        })
+        .unwrap(),
         Voice2::NoteOff {
             note: NoteNumber::new(60).unwrap(),
             velocity: NoteVelocity::new(0x8000),
@@ -176,7 +194,8 @@ fn a_note_on_at_velocity_0_is_a_note_off_at_the_centre() {
         Voice2::try_from(Voice1::NoteOn {
             note: NoteNumber::new(60).unwrap(),
             velocity: U7::new(1).unwrap()
-        }).unwrap(),
+        })
+        .unwrap(),
         Voice2::NoteOn {
             note: NoteNumber::new(60).unwrap(),
             velocity: NoteVelocity::new(0x0200),
@@ -188,7 +207,8 @@ fn a_note_on_at_velocity_0_is_a_note_off_at_the_centre() {
             Voice2::try_from(Voice1::NoteOn {
                 note: NoteNumber::new(61).unwrap(),
                 velocity: U7::new(v).unwrap()
-            }).unwrap(),
+            })
+            .unwrap(),
             Voice2::NoteOn {
                 note: NoteNumber::new(61).unwrap(),
                 velocity: NoteVelocity::new(velocity(v)),
@@ -215,7 +235,8 @@ fn every_variant_translates_and_keeps_its_fields() {
         Voice2::try_from(Voice1::PolyPressure {
             note: n,
             pressure: U7::new(96).unwrap()
-        }).unwrap(),
+        })
+        .unwrap(),
         Voice2::PolyPressure {
             note: n,
             value: ControlValue::new(0xC104_1041)
@@ -272,7 +293,8 @@ fn the_translated_message_is_a_message() {
     let voice = Voice2::try_from(Voice1::NoteOn {
         note: NoteNumber::new(60).unwrap(),
         velocity: U7::new(64).unwrap(),
-    }).unwrap();
+    })
+    .unwrap();
     let ump = Ump::from(Message::Midi2(address, voice));
     // Group 5, channel 9, Note On, note 60, velocity 0x8000, no attribute.
     assert_eq!(ump, Ump([0x4599_3C00, 0x8000_0000, 0, 0]));
@@ -286,10 +308,16 @@ fn the_translated_message_is_a_message() {
 #[test]
 fn from_u7_and_u14_land_on_the_32_bit_corners() {
     assert_eq!(ControlValue::from(U7::new(0).unwrap()), ControlValue::MIN);
-    assert_eq!(ControlValue::from(U7::new(64).unwrap()), ControlValue::CENTER);
+    assert_eq!(
+        ControlValue::from(U7::new(64).unwrap()),
+        ControlValue::CENTER
+    );
     assert_eq!(ControlValue::from(U7::new(127).unwrap()), ControlValue::MAX);
     assert_eq!(BendValue::from(U14::new(0).unwrap()), BendValue::MIN);
-    assert_eq!(BendValue::from(U14::new(0x2000).unwrap()), BendValue::CENTER);
+    assert_eq!(
+        BendValue::from(U14::new(0x2000).unwrap()),
+        BendValue::CENTER
+    );
     assert_eq!(BendValue::from(U14::MAX), BendValue::MAX);
     for v in 0..=127u8 {
         assert_eq!(

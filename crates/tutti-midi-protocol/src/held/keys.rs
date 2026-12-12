@@ -353,7 +353,10 @@ mod tests {
     const G1: MidiGroup = MidiGroup::new(1).unwrap();
 
     fn on(group: MidiGroup, channel: u8, note: u8) -> Ump {
-        let address = Address { group, channel: MidiChannel::new(channel).unwrap() };
+        let address = Address {
+            group,
+            channel: MidiChannel::new(channel).unwrap(),
+        };
         Message::midi2(
             address,
             Voice2::note_on(NoteNumber::new(note).unwrap(), NoteVelocity::MAX),
@@ -362,7 +365,10 @@ mod tests {
     }
 
     fn off(group: MidiGroup, channel: u8, note: u8) -> Ump {
-        let address = Address { group, channel: MidiChannel::new(channel).unwrap() };
+        let address = Address {
+            group,
+            channel: MidiChannel::new(channel).unwrap(),
+        };
         note_off(NoteKey::new(address, NoteNumber::new(note).unwrap()))
     }
 
@@ -395,7 +401,10 @@ mod tests {
         held.observe(on(G0, 0, 60));
         held.observe(on(G0, 0, 64));
         held.observe(Message::midi2(
-            Address { group: G0, channel: MidiChannel::new(0).unwrap() },
+            Address {
+                group: G0,
+                channel: MidiChannel::new(0).unwrap(),
+            },
             Voice2::note_off(NoteNumber::new(60).unwrap(), NoteVelocity::MIN),
         ));
         assert_eq!(drain(&mut held, None), [off(G0, 0, 64)]);
@@ -431,7 +440,10 @@ mod tests {
         held.observe(on(G0, 0, 60));
         held.observe(on(G1, 0, 61));
         held.observe(Message::midi1(
-            Address { group: G1, channel: MidiChannel::new(0).unwrap() },
+            Address {
+                group: G1,
+                channel: MidiChannel::new(0).unwrap(),
+            },
             Voice1::control_change(ControllerNumber::SUSTAIN, U7::new(127).unwrap()),
         ));
         let sent = drain(&mut held, Some(G1));
@@ -470,7 +482,10 @@ mod tests {
     /// centre (0x2000 in MIDI 1.0, 0x80000000 in MIDI 2.0), as these words.
     #[test]
     fn a_release_frees_every_pedal_and_centres_the_bend_message_by_message() {
-        let address = Address { group: MidiGroup::new(3).unwrap(), channel: MidiChannel::new(6).unwrap() };
+        let address = Address {
+            group: MidiGroup::new(3).unwrap(),
+            channel: MidiChannel::new(6).unwrap(),
+        };
         let mut held = Held::new();
         for cc in [64, 66, 67, 69] {
             let cc = ControllerNumber::new(cc).unwrap();

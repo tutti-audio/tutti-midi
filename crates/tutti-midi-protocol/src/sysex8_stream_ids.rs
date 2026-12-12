@@ -6,7 +6,7 @@ use core::iter::FusedIterator;
 
 use tutti_ump::sysex as ump;
 use tutti_ump::sysex::{Sysex8StreamCount, Sysex8StreamId};
-use tutti_ump::{Message, Data128, MidiGroup, Ump};
+use tutti_ump::{Data128, Message, MidiGroup, Ump};
 
 /// The Stream IDs of a SysEx 8 receiver (section 7.8, "Stream id") and which
 /// of them are in use: the only source of a [`Sysex8Stream`], so the only

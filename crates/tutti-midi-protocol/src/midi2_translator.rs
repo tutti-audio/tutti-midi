@@ -4,7 +4,7 @@
 use crate::address_index;
 use tutti_ump::{
     Address, Attribute, Bank, ControlValue, ControllerNumber, Message, MidiChannel, MidiGroup,
-    Nrpn, NoteVelocity, Rpn, U7, U14, Ump, Voice1, Voice2,
+    NoteVelocity, Nrpn, Rpn, U7, U14, Ump, Voice1, Voice2,
 };
 
 /// The byte that, in both halves of a parameter number, is the Null Function.
@@ -306,15 +306,24 @@ fn controller_change(
     send: &mut impl FnMut(Voice2),
 ) {
     match controller {
-        ControllerNumber::RPN_MSB | ControllerNumber::RPN_LSB | ControllerNumber::NRPN_MSB | ControllerNumber::NRPN_LSB => {
+        ControllerNumber::RPN_MSB
+        | ControllerNumber::RPN_LSB
+        | ControllerNumber::NRPN_MSB
+        | ControllerNumber::NRPN_LSB => {
             flush(channel, send);
-            let registered = matches!(controller, ControllerNumber::RPN_MSB | ControllerNumber::RPN_LSB);
+            let registered = matches!(
+                controller,
+                ControllerNumber::RPN_MSB | ControllerNumber::RPN_LSB
+            );
             let number = if registered {
                 &mut channel.rpn
             } else {
                 &mut channel.nrpn
             };
-            if matches!(controller, ControllerNumber::RPN_MSB | ControllerNumber::NRPN_MSB) {
+            if matches!(
+                controller,
+                ControllerNumber::RPN_MSB | ControllerNumber::NRPN_MSB
+            ) {
                 number.bank = value;
             } else {
                 number.index = value;

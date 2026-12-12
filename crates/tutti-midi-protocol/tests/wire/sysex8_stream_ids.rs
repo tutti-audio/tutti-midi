@@ -15,10 +15,7 @@ fn wire_id(ump: Ump) -> u8 {
 
 /// The first packet of `payload` on a freshly opened stream of `ids`, the
 /// message left open.
-fn start<'a>(
-    ids: &'a Sysex8StreamIds,
-    payload: &'a [u8],
-) -> Option<(Ump, Sysex8Packets<'a>)> {
+fn start<'a>(ids: &'a Sysex8StreamIds, payload: &'a [u8]) -> Option<(Ump, Sysex8Packets<'a>)> {
     let mut packets = ids.open()?.packets(G0, payload);
     Some((packets.next().unwrap(), packets))
 }

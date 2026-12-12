@@ -1,8 +1,14 @@
-use tutti_ump::{Address, Attribute, BendValue, ControlValue, Field, MidiChannel, MidiGroup, NoteNumber, NoteVelocity, PerNoteManagement, RegisteredPerNoteController, Voice2};
+use tutti_ump::{
+    Address, Attribute, BendValue, ControlValue, Field, MidiChannel, MidiGroup, NoteNumber,
+    NoteVelocity, PerNoteManagement, RegisteredPerNoteController, Voice2,
+};
 
 use super::*;
 
-const A: Address = Address { group: MidiGroup::new(0).unwrap(), channel: MidiChannel::new(0).unwrap() };
+const A: Address = Address {
+    group: MidiGroup::new(0).unwrap(),
+    channel: MidiChannel::new(0).unwrap(),
+};
 
 fn n(note: u8) -> NoteNumber {
     NoteNumber::new(note).unwrap()
@@ -141,8 +147,14 @@ fn keys_do_not_share_state() {
 fn channels_and_groups_do_not_share_state() {
     let mut m = manager(PerNoteManagement::DetachAndReset);
     let other = [
-        Address { group: MidiGroup::new(0).unwrap(), channel: MidiChannel::new(1).unwrap() },
-        Address { group: MidiGroup::new(1).unwrap(), channel: MidiChannel::new(0).unwrap() },
+        Address {
+            group: MidiGroup::new(0).unwrap(),
+            channel: MidiChannel::new(1).unwrap(),
+        },
+        Address {
+            group: MidiGroup::new(1).unwrap(),
+            channel: MidiChannel::new(0).unwrap(),
+        },
     ];
     assert!(m.before(A, &on(60)).is_none());
     assert!(m.before(A, &pan(60)).is_none());

@@ -33,7 +33,11 @@ fn a_revision_is_set_from_the_products_version() {
         ("1.2.3.4", [1, 2, 3, 4]),
     ] {
         let revision = parse_software_revision(version).unwrap();
-        assert_eq!(revision.get(), bytes.map(|byte| U7::new(byte).unwrap()), "{version}");
+        assert_eq!(
+            revision.get(),
+            bytes.map(|byte| U7::new(byte).unwrap()),
+            "{version}"
+        );
     }
     for refused in ["", "1", "1.128", "a.b", "1.2.3.4.5", "1..2", "-1.0"] {
         assert!(parse_software_revision(refused).is_err(), "{refused:?}");

@@ -172,50 +172,49 @@ pub use flex::flex_metronome;
 pub use function_block_set::{FunctionBlockSet, FunctionBlockSetIter};
 pub use group_channel_index::GroupChannelIndex;
 pub use held::{Held, HeldControllers, KeyBitset};
+pub use midi_set::{MidiSet, MidiSetIter, MidiSlot};
 pub use midi1_translator::Midi1Translator;
 pub use midi2_translator::Midi2Translator;
-pub use midi_set::{MidiSet, MidiSetIter, MidiSlot};
 pub use mpe::InvalidMpeZones;
 pub use mpe::{
     ChannelResponse, ControllerSupport, Mcm, MemberCount, Mpe11Zone, Mpe11Zones, MpeChannels,
     MpeExpression, MpeFeatures, MpeLayout, MpeMode, MpeOverlap, MpeZone, MpeZoneSet, MpeZoneSpan,
     PitchBendSupport, ProfileZone, ProfileZones,
 };
-pub use name::{
-    name_truncated, random_instance_id,
-};
+#[cfg(feature = "serde")]
+pub use mpe::{InvalidMpeLayout, InvalidProfileZone};
+pub use name::{name_truncated, random_instance_id};
 pub use note_id::NoteId;
 pub use note_key::{
     NoteKey, NoteKeyEvent, is_panic_controller, must_arrive, note_key_event, note_off, sustain_up,
 };
-#[cfg(feature = "serde")]
-pub use mpe::{InvalidMpeLayout, InvalidProfileZone};
 pub use per_note_management::{PerNoteManager, PerNotePolicy};
 pub use sensitivity::PitchBendSensitivity;
 pub use smpte::{MtcRate, NoMtcRate};
-pub use software_revision::{SoftwareRevisionDisplay, SoftwareRevisionError, parse_software_revision};
+pub use software_revision::{
+    SoftwareRevisionDisplay, SoftwareRevisionError, parse_software_revision,
+};
 pub use song_position::song_position;
 pub use spans::{Join, spans};
 pub use sysex7_max_payload::SYSEX7_MAX_PAYLOAD;
 pub use sysex8_stream_ids::{Sysex8Packets, Sysex8Stream, Sysex8StreamIds};
 pub use tuning::{
     ChannelMask, InvalidKeyChanges, InvalidKeyTable, KeyChange, KeyChanges, KeyTable,
-    MAX_KEY_CHANGES, OctaveOffsets, Timing, TuningFrequency, TuningMessage,
-    TuningName,
+    MAX_KEY_CHANGES, OctaveOffsets, Timing, TuningFrequency, TuningMessage, TuningName,
 };
 #[cfg(feature = "serde")]
 pub use universal::InvalidMtcTimeCode;
 pub use universal::{
-    Addressed, Addressee, BadChecksum, GeneralMidiMode, IDENTITY_REQUEST, UNIVERSAL_NON_REAL_TIME, UNIVERSAL_REAL_TIME, GeneratorAction, GeneratorSetUp,
-    GeneratorTally, Heard, JamMode, JamReference, MMC_MAX_DATA, MMC_MAX_SEGMENTED,
-    MMC_MAX_SEGMENTS, MMC_MAX_TRACK_BITMAP_BYTES, MMC_SEGMENT_BYTES, McpSuccess, McsSuccess,
-    MmcArithmetic, MmcAudioTrack, MmcBytes, MmcBytesRefused, MmcChaseMode, MmcCodeStatus,
-    MmcCommand, MmcCommandReassembler, MmcCommandSuccess, MmcCommands, MmcControlDisable,
-    MmcDevices, MmcDirection, MmcErrorCode, MmcErrorCommand, MmcErrorFlags, MmcErrorKind,
-    MmcErrorReport, MmcEvent, MmcEventDirection, MmcEventFlags, MmcEventResponse, MmcExtension,
-    MmcFastMode, MmcFields, MmcFragment, MmcGlobalMonitor, MmcGroup, MmcInfoField, MmcItem,
-    MmcItems, MmcLifterDefeat, MmcLocate, MmcMantissa, MmcMaskedWrite, MmcMove, MmcName, MmcNames,
-    MmcOtherField, MmcPayload, MmcPlaySpeedReference, MmcPosition, MmcProcedure,
+    Addressed, Addressee, BadChecksum, GeneralMidiMode, GeneratorAction, GeneratorSetUp,
+    GeneratorTally, Heard, IDENTITY_REQUEST, JamMode, JamReference, MMC_MAX_DATA,
+    MMC_MAX_SEGMENTED, MMC_MAX_SEGMENTS, MMC_MAX_TRACK_BITMAP_BYTES, MMC_SEGMENT_BYTES, McpSuccess,
+    McsSuccess, MmcArithmetic, MmcAudioTrack, MmcBytes, MmcBytesRefused, MmcChaseMode,
+    MmcCodeStatus, MmcCommand, MmcCommandReassembler, MmcCommandSuccess, MmcCommands,
+    MmcControlDisable, MmcDevices, MmcDirection, MmcErrorCode, MmcErrorCommand, MmcErrorFlags,
+    MmcErrorKind, MmcErrorReport, MmcEvent, MmcEventDirection, MmcEventFlags, MmcEventResponse,
+    MmcExtension, MmcFastMode, MmcFields, MmcFragment, MmcGlobalMonitor, MmcGroup, MmcInfoField,
+    MmcItem, MmcItems, MmcLifterDefeat, MmcLocate, MmcMantissa, MmcMaskedWrite, MmcMove, MmcName,
+    MmcNames, MmcOtherField, MmcPayload, MmcPlaySpeedReference, MmcPosition, MmcProcedure,
     MmcProcedureResponse, MmcReassembler, MmcRecordActivity, MmcRecordMode, MmcRecordMonitor,
     MmcRecordStatus, MmcReservedCommand, MmcResolvedPlayMode, MmcResponseReassembler, MmcSegment,
     MmcSegmentBytes, MmcSegmentCount, MmcSegmentError, MmcSegmentPlace, MmcSegments,
@@ -224,8 +223,9 @@ pub use universal::{
     MmcSupportBitmap, MmcSystemMaster, MmcTimeCode, MmcTimeCodeName, MmcTimeCodeSource,
     MmcTimeLabel, MmcTimeTail, MmcTrack, MmcTrackBitmap, MmcUpdate, MmcUserBitFlags, MmcUserBits,
     MotionControlState, MotionControlTally, MotionProcess, MtcAction, MtcFlags, MtcFullMessage,
-    MtcSetUp, MtcTally, MtcTimeCode, NotMmcPosition, QuarterFrame, QuarterFrameCycle, QuarterFramePiece,
-    Recipient, RunReference, SysexDeviceId, UNIVERSAL_MAX_PAYLOAD, Universal, UniversalPayload,
-    UniversalRead, UniversalReader, VitcInsert, read,
+    MtcSetUp, MtcTally, MtcTimeCode, NotMmcPosition, QuarterFrame, QuarterFrameCycle,
+    QuarterFramePiece, Recipient, RunReference, SysexDeviceId, UNIVERSAL_MAX_PAYLOAD,
+    UNIVERSAL_NON_REAL_TIME, UNIVERSAL_REAL_TIME, Universal, UniversalPayload, UniversalRead,
+    UniversalReader, VitcInsert, read,
 };
 pub use voice::channel_voice;

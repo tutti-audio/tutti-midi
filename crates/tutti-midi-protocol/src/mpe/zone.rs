@@ -12,7 +12,9 @@ use alloc::vec::Vec;
 use tutti_ump::{Address, ControlValue, Message, MidiChannel, MidiGroup, Rpn, Ump, Voice2};
 use tutti_units::Unit;
 
-use crate::{ChannelResponse, MpeChannels, MpeFeatures, MpeZoneSet, MpeZoneSpan, PitchBendSensitivity};
+use crate::{
+    ChannelResponse, MpeChannels, MpeFeatures, MpeZoneSet, MpeZoneSpan, PitchBendSensitivity,
+};
 
 /// Which of the two RP-053 zones an MPE 1.1 configuration describes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -420,11 +422,9 @@ impl Mpe11Zone {
     pub const fn layout(&self) -> MpeLayout {
         match self.side {
             // `MemberCount` holds at most 15, so the channels end by 16.
-            MpeZone::Lower => MpeLayout::unchecked(
-                MidiChannel::MIN,
-                MidiChannel::masked(1),
-                self.member_count,
-            ),
+            MpeZone::Lower => {
+                MpeLayout::unchecked(MidiChannel::MIN, MidiChannel::masked(1), self.member_count)
+            }
             MpeZone::Upper => MpeLayout::unchecked(
                 MidiChannel::MAX,
                 MidiChannel::masked(15 - self.member_count.get()),
@@ -444,8 +444,7 @@ impl Mpe11Zone {
     /// the sender never asked for; `None` lets the caller keep the zone it had.
     #[must_use]
     pub fn from_mcm(ump: &Ump) -> Option<Mcm> {
-        let Ok(Message::Midi2(address, Voice2::Registered { controller, value })) =
-            (*ump).decode()
+        let Ok(Message::Midi2(address, Voice2::Registered { controller, value })) = (*ump).decode()
         else {
             return None;
         };

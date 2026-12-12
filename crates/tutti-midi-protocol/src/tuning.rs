@@ -19,7 +19,7 @@
 use alloc::vec::Vec;
 use tutti_music::PitchClass;
 use tutti_ump::{MidiChannel, NoteNumber, U7, U14};
-use tutti_units::{Cents, Unit, Semitones};
+use tutti_units::{Cents, Semitones, Unit};
 
 /// Steps of a [`TuningFrequency`] in a semitone: the 14-bit fraction.
 const FRACTION_STEPS: u32 = 1 << 14;
@@ -495,7 +495,10 @@ mod tests {
     fn no_change_has_no_pitch() {
         assert!(TuningFrequency::NO_CHANGE.pitch().is_none());
         assert!(TuningFrequency::TOP.pitch().is_some());
-        assert_eq!(TuningFrequency::NO_CHANGE.semitone(), U7::new(0x7F).unwrap());
+        assert_eq!(
+            TuningFrequency::NO_CHANGE.semitone(),
+            U7::new(0x7F).unwrap()
+        );
         assert_eq!(TuningFrequency::NO_CHANGE.fraction(), U14::MAX);
     }
 
@@ -541,11 +544,15 @@ mod tests {
     /// is -100, `40 00` is 0, `7F 7F` is about +100 (8191 steps of 0.012207).
     #[test]
     fn octave_offsets_follow_the_stated_scales() {
-        let one = OctaveOffsets::Cents([0, 0x40, 0x7F, 0, 0, 0, 0, 0, 0, 0, 0, 0].map(|byte| U7::new(byte).unwrap()));
+        let one = OctaveOffsets::Cents(
+            [0, 0x40, 0x7F, 0, 0, 0, 0, 0, 0, 0, 0, 0].map(|byte| U7::new(byte).unwrap()),
+        );
         assert_eq!(one.offset(PitchClass::C), Cents::new(-64.0));
         assert_eq!(one.offset(PitchClass::CSharp), Cents::ZERO);
         assert_eq!(one.offset(PitchClass::D), Cents::new(63.0));
-        let two = OctaveOffsets::Fine([0, 0x2000, 0x3FFF, 0, 0, 0, 0, 0, 0, 0, 0, 0].map(|word| U14::new(word).unwrap()));
+        let two = OctaveOffsets::Fine(
+            [0, 0x2000, 0x3FFF, 0, 0, 0, 0, 0, 0, 0, 0, 0].map(|word| U14::new(word).unwrap()),
+        );
         assert_eq!(two.offset(PitchClass::C), Cents::new(-100.0));
         assert_eq!(two.offset(PitchClass::CSharp), Cents::ZERO);
         assert!((two.offset(PitchClass::D).get() - 8191.0 * 0.012207).abs() < 1e-2);

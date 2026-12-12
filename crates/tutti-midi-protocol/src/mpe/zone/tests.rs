@@ -369,7 +369,8 @@ fn zones_answer_which_one_owns_a_channel() {
 
 fn pzone(manager: u8, channels: u8) -> ProfileZone {
     ProfileZone::new(
-        MpeZoneSpan::new(ch(manager), MpeChannels::new(channels).unwrap()).expect("a layout that fits"),
+        MpeZoneSpan::new(ch(manager), MpeChannels::new(channels).unwrap())
+            .expect("a layout that fits"),
         PitchBendSensitivity::MPE_PROFILE_DEFAULT,
     )
 }

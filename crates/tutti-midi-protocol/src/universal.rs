@@ -61,16 +61,16 @@ mod write;
 use crate::smpte::MtcRate;
 use crate::tuning::TuningMessage;
 use alloc::boxed::Box;
-use tutti_music::{SmpteTimecode};
+use tutti_music::SmpteTimecode;
 
 pub use machine_control::*;
 pub use write::{UNIVERSAL_MAX_PAYLOAD, UniversalPayload};
 
 use tutti_ump::{Form, Message, MidiGroup, Step, U4, U7, U14, Ump};
 
-use tutti_ump::stream::{DeviceIdentity};
+use tutti_ump::stream::DeviceIdentity;
 
-use tutti_ump::sysex::{Sysex7Packet, Sysex7Assembler, Sysex7Message};
+use tutti_ump::sysex::{Sysex7Assembler, Sysex7Message, Sysex7Packet};
 use tutti_units::{Losses, Unit};
 
 /// A device's own Universal System Exclusive id: `00` to `7E`. `7F` is the
@@ -421,7 +421,12 @@ impl MtcFullMessage {
             Sysex7Packet::new(Form::Start, &[a, b, c, d, e, f]),
             Sysex7Packet::new(Form::End, &[g, h]),
         ]
-        .map(|packet| Ump::from(Message::Sysex7(group, packet.expect("seven-bit bytes, at most six"))))
+        .map(|packet| {
+            Ump::from(Message::Sysex7(
+                group,
+                packet.expect("seven-bit bytes, at most six"),
+            ))
+        })
     }
 
     /// The bytes between `F0` and `F7`: `7F 7F 01 01 hr mn sc fr` (M1 p.53),

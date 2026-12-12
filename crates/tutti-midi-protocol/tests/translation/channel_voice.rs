@@ -4,12 +4,17 @@
 //! On, M2-104 §7.4.2), and nothing else reads as channel voice.
 
 use tutti_midi_protocol::channel_voice;
-use tutti_ump::{Address, Attribute, ControllerNumber, Message, MessageType, MidiChannel, MidiGroup, NoteNumber, NoteVelocity, System, U7, Ump, Voice1, Voice2};
-use tutti_ump::midi1::{parse_exact};
+use tutti_ump::midi1::parse_exact;
+use tutti_ump::{
+    Address, Attribute, ControllerNumber, Message, MessageType, MidiChannel, MidiGroup, NoteNumber,
+    NoteVelocity, System, U7, Ump, Voice1, Voice2,
+};
 
 /// The MIDI 2.0 packet of the one MIDI 1.0 message at the start of `bytes`.
 fn packet_of(group: MidiGroup, bytes: &[u8]) -> Option<Ump> {
-    parse_exact(group, bytes).and_then(|message| message.to_midi2().ok()).map(Ump::from)
+    parse_exact(group, bytes)
+        .and_then(|message| message.to_midi2().ok())
+        .map(Ump::from)
 }
 
 fn address() -> Address {
@@ -35,7 +40,10 @@ fn a_midi_1_message_reads_as_midi_2() {
     ];
     for voice in voices {
         let ump = Ump::from(Message::Midi1(address(), voice));
-        assert_eq!(channel_voice(ump), Some((address(), Voice2::try_from(voice).unwrap())));
+        assert_eq!(
+            channel_voice(ump),
+            Some((address(), Voice2::try_from(voice).unwrap()))
+        );
     }
 }
 
@@ -88,7 +96,10 @@ fn other_messages_are_not_channel_voice() {
 
 #[test]
 fn other_messages_pass_through_to_midi2() {
-    let message = Message::System(MidiGroup::new(2).unwrap(), System::SongSelect(U7::new(7).unwrap()));
+    let message = Message::System(
+        MidiGroup::new(2).unwrap(),
+        System::SongSelect(U7::new(7).unwrap()),
+    );
     assert_eq!(message.to_midi2(), Ok(message));
 }
 

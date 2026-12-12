@@ -142,7 +142,10 @@ proptest! {
 
 #[test]
 fn a_key_carries_its_fields() {
-    let address = Address { group: MidiGroup::new(1).unwrap(), channel: MidiChannel::new(0xf).unwrap() };
+    let address = Address {
+        group: MidiGroup::new(1).unwrap(),
+        channel: MidiChannel::new(0xf).unwrap(),
+    };
     let key = NoteKey::new(address, NoteNumber::new(0x45).unwrap());
     assert_eq!(
         (key.address(), key.note()),
@@ -175,7 +178,10 @@ fn the_midi2_pedal_reads_index_and_value_as_decode_does() {
     let sustain = |down| {
         Some(NoteKeyEvent::Sustain {
             protocol: Protocol::Midi2,
-            address: Address { group: MidiGroup::new(3).unwrap(), channel: MidiChannel::new(3).unwrap() },
+            address: Address {
+                group: MidiGroup::new(3).unwrap(),
+                channel: MidiChannel::new(3).unwrap(),
+            },
             down,
         })
     };

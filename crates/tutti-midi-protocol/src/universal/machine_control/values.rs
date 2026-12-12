@@ -2,11 +2,11 @@
 //! of: time code, speeds, track bitmaps, user bits and names (RP-013 pp.8 to 12).
 
 use tutti_midi_derive::WireEnum;
+use tutti_ump::sysex::first_non_seven_bit;
 use tutti_ump::{U4, U7};
-use tutti_ump::sysex::{first_non_seven_bit};
 
 use super::MmcBytes;
-use tutti_units::{Unit, TimecodeFrames};
+use tutti_units::{TimecodeFrames, Unit};
 
 use crate::smpte::MtcRate;
 use crate::universal::MtcTimeCode;

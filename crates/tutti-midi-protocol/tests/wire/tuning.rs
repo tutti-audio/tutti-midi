@@ -6,8 +6,8 @@ use tutti_midi_protocol::{
     Universal, UniversalRead, read,
 };
 use tutti_music::PitchClass;
+use tutti_ump::sysex::Sysex7Message;
 use tutti_ump::{MidiChannel, NoteNumber, U7, U14};
-use tutti_ump::sysex::{Sysex7Message};
 
 fn parse(payload: &[u8]) -> UniversalRead {
     let mut framed = vec![0xF0];
@@ -160,7 +160,10 @@ fn a_key_based_dump_names_a_bank_and_is_checked() {
     else {
         panic!()
     };
-    assert_eq!((bank, program), (Some(U7::new(1).unwrap()), U7::new(2).unwrap()));
+    assert_eq!(
+        (bank, program),
+        (Some(U7::new(1).unwrap()), U7::new(2).unwrap())
+    );
     assert_eq!(read_table, table);
 }
 
@@ -205,7 +208,10 @@ fn the_scale_octave_dumps_are_twelve_offsets_and_a_checksum() {
         panic!()
     };
     assert_eq!((bank.get(), program.get()), (0, 9));
-    assert_eq!(offsets, OctaveOffsets::Cents(bytes.map(|byte| U7::new(byte).unwrap())));
+    assert_eq!(
+        offsets,
+        OctaveOffsets::Cents(bytes.map(|byte| U7::new(byte).unwrap()))
+    );
 
     let mut two = vec![0x7E, 0x7F, 0x08, 0x06, 0x01, 0x00];
     two.extend_from_slice(NAME);
@@ -286,7 +292,14 @@ fn the_bank_form_of_the_note_change_is_real_or_non_real_time_by_its_header() {
     else {
         panic!()
     };
-    assert_eq!((ba, bb, program), (Some(U7::new(2).unwrap()), U7::new(2).unwrap(), U7::new(3).unwrap()));
+    assert_eq!(
+        (ba, bb, program),
+        (
+            Some(U7::new(2).unwrap()),
+            U7::new(2).unwrap(),
+            U7::new(3).unwrap()
+        )
+    );
     // 08 02 is defined in real time only.
     assert_eq!(
         parse(&[0x7E, 0x7F, 0x08, 0x02, 0x00, 0x00]),
@@ -406,10 +419,12 @@ fn a_message_of_127_changes_is_read() {
 /// agree on `0..=0x1F_FFFF` and refuse the first raw with a 22nd bit.
 #[test]
 fn frequency_data_keeps_the_range_contract() {
-    tutti_test_support::range_contract::check_range_contract(&tutti_test_support::range_contract::RangeContract {
-        new: TuningFrequency::new,
-        get: TuningFrequency::get,
-        valid: &[0, 1, 0x1F_FFFE, 0x1F_FFFF],
-        invalid: &[0x20_0000, u32::MAX],
-    });
+    tutti_test_support::range_contract::check_range_contract(
+        &tutti_test_support::range_contract::RangeContract {
+            new: TuningFrequency::new,
+            get: TuningFrequency::get,
+            valid: &[0, 1, 0x1F_FFFE, 0x1F_FFFF],
+            invalid: &[0x20_0000, u32::MAX],
+        },
+    );
 }

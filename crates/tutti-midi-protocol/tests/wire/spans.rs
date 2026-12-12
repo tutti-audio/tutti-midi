@@ -2,11 +2,11 @@
 
 use core::num::NonZeroU16;
 
+use tutti_midi_protocol::{Join, spans};
 use tutti_ump::flex::{Flex, FlexAddress, FlexTextKind};
 use tutti_ump::mds::{MixedDataChunkSize, MixedDataHeader, MixedDataIdentity};
 use tutti_ump::stream::Stream;
 use tutti_ump::sysex::Sysex7Packet;
-use tutti_midi_protocol::{Join, spans};
 use tutti_ump::{Data128, Form, ManufacturerId, Message, MidiGroup, U4, Ump};
 
 const G: MidiGroup = MidiGroup::MIN;

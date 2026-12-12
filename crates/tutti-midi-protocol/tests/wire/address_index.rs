@@ -12,7 +12,10 @@ fn an_address_is_its_position_in_group_then_channel_order() {
         .collect();
     assert_eq!(all.len(), 256);
     assert!(all.iter().enumerate().all(|(i, a)| address_index(*a) == i));
-    assert!(all.iter().all(|a| address_from_index(address_index(*a)) == Some(*a)));
+    assert!(
+        all.iter()
+            .all(|a| address_from_index(address_index(*a)) == Some(*a))
+    );
     assert_eq!(address_from_index(256), None);
     assert_eq!(address_from_index(usize::MAX), None);
 }

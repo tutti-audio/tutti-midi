@@ -2,7 +2,7 @@
 
 use tutti_units::Unit;
 
-use tutti_ump::{BendValue, ControllerNumber, ControlValue, U7, Voice1, Voice2};
+use tutti_ump::{BendValue, ControlValue, ControllerNumber, U7, Voice1, Voice2};
 
 /// Which kind of parameter number a [`ChannelState::Parameter`] is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -175,12 +175,16 @@ impl ChannelEffect {
             Voice2::ProgramChange { .. } => Some(Self::Sets(ChannelState::Program)),
             Voice2::ChannelPressure(_) => Some(Self::Sets(ChannelState::Pressure)),
             Voice2::PitchBend(_) => Some(Self::Sets(ChannelState::Bend)),
-            Voice2::Registered { controller, .. } => {
-                parameter(ParameterKind::Registered, controller.bank(), controller.index())
-            }
-            Voice2::Assignable { controller, .. } => {
-                parameter(ParameterKind::Assignable, controller.bank(), controller.index())
-            }
+            Voice2::Registered { controller, .. } => parameter(
+                ParameterKind::Registered,
+                controller.bank(),
+                controller.index(),
+            ),
+            Voice2::Assignable { controller, .. } => parameter(
+                ParameterKind::Assignable,
+                controller.bank(),
+                controller.index(),
+            ),
             _ => None,
         }
     }
@@ -190,8 +194,12 @@ impl ChannelEffect {
             ControllerNumber::ALL_SOUND_OFF | ControllerNumber::ALL_NOTES_OFF => Self::EndsNotes,
             ControllerNumber::RESET_ALL => Self::ResetsControllers,
             ControllerNumber::LOCAL_CONTROL => Self::Mode(ChannelMode::LocalControl),
-            ControllerNumber::OMNI_MODE_OFF | ControllerNumber::OMNI_MODE_ON => Self::Mode(ChannelMode::Omni),
-            ControllerNumber::MONO_MODE_ON | ControllerNumber::POLY_MODE_ON => Self::Mode(ChannelMode::MonoPoly),
+            ControllerNumber::OMNI_MODE_OFF | ControllerNumber::OMNI_MODE_ON => {
+                Self::Mode(ChannelMode::Omni)
+            }
+            ControllerNumber::MONO_MODE_ON | ControllerNumber::POLY_MODE_ON => {
+                Self::Mode(ChannelMode::MonoPoly)
+            }
             // Events, not values.
             ControllerNumber::PORTAMENTO_CONTROL
             | ControllerNumber::VELOCITY_PREFIX

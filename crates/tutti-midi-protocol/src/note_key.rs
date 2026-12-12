@@ -1,7 +1,7 @@
 //! What a packet says about the notes it starts and ends: the keys a note names, the packets
 //! a queue must not lose, and the packets that close a held note or a sustain pedal.
 
-use crate::{address_index::address_of_lane, address_index};
+use crate::{address_index, address_index::address_of_lane};
 use tutti_ump::{Address, ControllerNumber, NoteNumber, Protocol, Ump};
 
 /// Whether this is a channel-mode panic: a Control Change (a MIDI 1.0 or
@@ -33,7 +33,6 @@ pub const fn is_panic_controller(ump: &Ump) -> bool {
     }
 }
 
-
 /// Whether losing this packet can leave a sound hanging: a note-off
 /// ([`Ump::is_note_off`]) or a channel-mode panic
 /// ([`is_panic_controller`]).
@@ -42,7 +41,6 @@ pub const fn is_panic_controller(ump: &Ump) -> bool {
 pub const fn must_arrive(ump: &Ump) -> bool {
     ump.is_note_off() || is_panic_controller(ump)
 }
-
 
 /// The held-key fact of this packet, for an observer that must close what
 /// a stream opened: a note on or off by its `(group, channel, note)` key,
@@ -86,7 +84,6 @@ pub const fn note_key_event(ump: &Ump) -> Option<NoteKeyEvent> {
     }
 }
 
-
 /// The note-off that closes `key`: a MIDI 2.0 Note Off at velocity 0, whatever
 /// protocol the note was started in (the key names none).
 #[must_use]
@@ -98,7 +95,6 @@ pub const fn note_off(key: NoteKey) -> Ump {
         | ((key.note().get() as u32) << 8);
     Ump([0x4000_0000 | head, 0, 0, 0])
 }
-
 
 /// Sustain pedal up (CC 64 = 0) on `address`, in `protocol`'s channel
 /// voice packet.
@@ -171,7 +167,6 @@ pub enum NoteKeyEvent {
     },
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -190,9 +185,19 @@ mod tests {
         assert!(is_panic_controller(&m1(0xbf, 123)));
         for cc in 124..=127 {
             assert!(is_panic_controller(&m1(0xb0, cc)), "CC {cc}");
-            assert!(is_panic_controller(&Ump([0x40b2_0000 | (cc << 8), 0, 0, 0])));
+            assert!(is_panic_controller(&Ump([
+                0x40b2_0000 | (cc << 8),
+                0,
+                0,
+                0
+            ])));
         }
-        assert!(is_panic_controller(&Ump([0x2000_0000 | (0xb3 << 16) | (120 << 8) | 5, 0, 0, 0])));
+        assert!(is_panic_controller(&Ump([
+            0x2000_0000 | (0xb3 << 16) | (120 << 8) | 5,
+            0,
+            0,
+            0
+        ])));
         assert!(is_panic_controller(&Ump([0x40b5_7800, 0, 0, 0])));
         assert!(is_panic_controller(&Ump([0x40bf_7b00, 0, 0, 0])));
         for cc in [0u32, 64, 119, 121, 122] {

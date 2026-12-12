@@ -23,7 +23,10 @@ fn the_bipolar_controllers_are_registered_controllers_0x20_0x20_and_0x20_0x21() 
         MpeExpression::of_rpn(Rpn::new(U7::new(0x20).unwrap(), U7::new(0x21).unwrap())),
         Some(MpeExpression::ThirdDimension)
     );
-    assert_eq!(MpeExpression::of_rpn(Rpn::new(U7::new(0x20).unwrap(), U7::new(0x22).unwrap())), None);
+    assert_eq!(
+        MpeExpression::of_rpn(Rpn::new(U7::new(0x20).unwrap(), U7::new(0x22).unwrap())),
+        None
+    );
     assert_eq!(MpeExpression::of_rpn(Rpn::PITCH_BEND_SENSITIVITY), None);
 }
 

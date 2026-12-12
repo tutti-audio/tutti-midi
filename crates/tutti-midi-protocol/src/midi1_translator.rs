@@ -1,8 +1,8 @@
 //! The MIDI 2.0 to MIDI 1.0 translation of M2-104 Appendix D.2: the
 //! [`Midi1Translator`] an output edge runs.
 
-use tutti_ump::{ControllerNumber, Message, U7, U14, Ump, Voice1, Voice2};
 use tutti_ump::midi1::{ExtremeValues, Midi1Bytes};
+use tutti_ump::{ControllerNumber, Message, U7, U14, Ump, Voice1, Voice2};
 
 /// MIDI 2.0 in, MIDI 1.0 out: the translation an output edge runs, per group
 /// and channel (M2-104 Appendix D.2). The inverse of [`Midi2Translator`](crate::Midi2Translator).

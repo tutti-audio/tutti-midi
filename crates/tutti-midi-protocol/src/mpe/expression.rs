@@ -2,7 +2,7 @@
 //! Controller: [`MpeExpression`] (M2-120 sections 4.8 and 4.9, Table 9).
 
 use crate::ControllerSupport;
-use tutti_ump::{ControllerNumber, ControlValue, Rpn, U7, Voice2};
+use tutti_ump::{ControlValue, ControllerNumber, Rpn, U7, Voice2};
 
 /// One of the two controls an MPE Profile receiver may take as a bipolar
 /// Registered Controller in place of its Control Change form (M2-120 Table 9):

@@ -9,8 +9,8 @@
 
 use tutti_ump::{U7, U14};
 
-use tutti_ump::stream::{DeviceIdentity};
 use super::{UNIVERSAL_NON_REAL_TIME, UNIVERSAL_REAL_TIME};
+use tutti_ump::stream::DeviceIdentity;
 
 use super::{Addressed, GeneralMidiMode, Universal};
 use crate::tuning::{
@@ -326,9 +326,9 @@ mod tests {
     use super::*;
     use crate::UniversalRead;
     use crate::{MmcCommands, MtcFullMessage, MtcRate, Recipient, SysexDeviceId, read};
-    use tutti_ump::{ManufacturerId};
-    use tutti_ump::stream::{SoftwareRevision};
-    use tutti_ump::sysex::{Sysex7Message};
+    use tutti_ump::ManufacturerId;
+    use tutti_ump::stream::SoftwareRevision;
+    use tutti_ump::sysex::Sysex7Message;
 
     /// A distinct index for each variant: the match is exhaustive here, so a
     /// variant added to `Universal` fails to compile until it has a sample.
@@ -359,7 +359,12 @@ mod tests {
                 manufacturer: ManufacturerId::new(0x41).unwrap(),
                 family: [U7::new(1).unwrap(), U7::new(2).unwrap()],
                 model: [U7::new(3).unwrap(), U7::new(4).unwrap()],
-                revision: SoftwareRevision::from([U7::new(5).unwrap(), U7::new(6).unwrap(), U7::new(7).unwrap(), U7::new(8).unwrap()]),
+                revision: SoftwareRevision::from([
+                    U7::new(5).unwrap(),
+                    U7::new(6).unwrap(),
+                    U7::new(7).unwrap(),
+                    U7::new(8).unwrap(),
+                ]),
             }),
             Universal::GeneralMidi(GeneralMidiMode::On),
             Universal::MasterVolume(U14::new(0x1234).unwrap()),
@@ -370,22 +375,16 @@ mod tests {
                 bank: None,
                 program: U7::new(3).unwrap(),
             }),
-            Universal::MtcFullMessage(
-                MtcFullMessage::new(
-                    MtcRate::Fps30,
-                    1,
-                    2,
-                    3,
-                    4,
-                )
-                .unwrap(),
-            ),
+            Universal::MtcFullMessage(MtcFullMessage::new(MtcRate::Fps30, 1, 2, 3, 4).unwrap()),
             Universal::MachineControl(MmcCommands::stop()),
         ];
         let mut seen = [false; 10];
         for message in samples {
             seen[index(&message)] = true;
-            for to in [Recipient::AllCall, Recipient::Device(SysexDeviceId::new(5).unwrap())] {
+            for to in [
+                Recipient::AllCall,
+                Recipient::Device(SysexDeviceId::new(5).unwrap()),
+            ] {
                 let payload = Addressed { to, message }.payload();
                 let mut framed = alloc::vec![0xF0];
                 framed.extend(payload.as_bytes().iter().map(|b| b.get()));

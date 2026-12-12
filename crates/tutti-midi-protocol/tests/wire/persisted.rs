@@ -20,14 +20,7 @@ where
 #[test]
 fn an_mtc_time_code_reads_back_only_when_its_labels_are_in_range_for_its_rate() {
     for rate in MtcRate::ALL {
-        let at = MtcTimeCode::new(
-            rate,
-            1,
-            2,
-            3,
-            rate.labels_per_second() - 1,
-        )
-        .unwrap();
+        let at = MtcTimeCode::new(rate, 1, 2, 3, rate.labels_per_second() - 1).unwrap();
         assert_eq!(round_trip(&at), at);
         let mut json = serde_json::to_value(at).unwrap();
         json["frames"] = rate.labels_per_second().into();
@@ -110,8 +103,10 @@ fn the_tuning_values_read_back_and_a_frequency_above_21_bits_is_refused() {
 /// that range, and a persisted zone with another count is refused.
 #[test]
 fn a_member_count_keeps_the_range_contract() {
-    use tutti_test_support::range_contract::{RangeContract, check_range_contract, check_range_serde};
     use tutti_midi_protocol::MemberCount;
+    use tutti_test_support::range_contract::{
+        RangeContract, check_range_contract, check_range_serde,
+    };
     let counts = RangeContract {
         new: MemberCount::new,
         get: MemberCount::get,

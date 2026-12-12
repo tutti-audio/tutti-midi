@@ -38,8 +38,8 @@ use winnow::token::{any, literal};
 
 use tutti_ump::{ManufacturerId, NoteNumber, U7, U14};
 
-use tutti_ump::stream::{DeviceIdentity, SoftwareRevision};
 use super::{UNIVERSAL_NON_REAL_TIME, UNIVERSAL_REAL_TIME};
+use tutti_ump::stream::{DeviceIdentity, SoftwareRevision};
 
 use super::{
     Addressed, BadChecksum, GeneralMidiMode, MtcFullMessage, Recipient, Universal, UniversalRead,

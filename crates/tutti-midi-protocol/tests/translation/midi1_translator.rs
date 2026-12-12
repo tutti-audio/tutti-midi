@@ -2,8 +2,11 @@
 //! here from the spec, never read from the code under test.
 
 use tutti_midi_protocol::{Midi1Translator, Midi2Translator};
-use tutti_ump::{Address, Bank, ControllerNumber, Message, MidiChannel, MidiGroup, NoteNumber, NoteVelocity, Nrpn, Rpn, U7, Ump, Voice1, Voice2};
 use tutti_ump::midi1::{ExtremeValues, Midi1Bytes};
+use tutti_ump::{
+    Address, Bank, ControllerNumber, Message, MidiChannel, MidiGroup, NoteNumber, NoteVelocity,
+    Nrpn, Rpn, U7, Ump, Voice1, Voice2,
+};
 use tutti_ump::{BendValue, ControlValue};
 
 const A: Address = Address {
@@ -63,7 +66,10 @@ fn an_assignable_controller_selects_with_nrpn_controllers() {
     let out = feed(
         &n,
         nrpn(
-            Address { group: MidiGroup::new(0).unwrap(), channel: MidiChannel::new(3).unwrap() },
+            Address {
+                group: MidiGroup::new(0).unwrap(),
+                channel: MidiChannel::new(3).unwrap(),
+            },
             5,
             9,
             0x8000_0000,
@@ -110,7 +116,15 @@ fn every_controller_is_the_full_sequence_of_four() {
     assert_eq!(
         feed(
             &n,
-            rpn(Address { group: MidiGroup::new(0).unwrap(), channel: MidiChannel::new(1).unwrap() }, 0, 1, 0)
+            rpn(
+                Address {
+                    group: MidiGroup::new(0).unwrap(),
+                    channel: MidiChannel::new(1).unwrap()
+                },
+                0,
+                1,
+                0
+            )
         )
         .len(),
         4,
@@ -119,7 +133,15 @@ fn every_controller_is_the_full_sequence_of_four() {
     assert_eq!(
         feed(
             &n,
-            rpn(Address { group: MidiGroup::new(1).unwrap(), channel: MidiChannel::new(0).unwrap() }, 0, 1, 0)
+            rpn(
+                Address {
+                    group: MidiGroup::new(1).unwrap(),
+                    channel: MidiChannel::new(0).unwrap()
+                },
+                0,
+                1,
+                0
+            )
         )
         .len(),
         4,
@@ -273,7 +295,10 @@ fn relative_controllers_send_nothing() {
 fn the_round_trip_returns_the_controller_sequence() {
     let cc = |n: u8, c: ControllerNumber, v: u8| -> Ump {
         Message::Midi1(
-            Address { group: MidiGroup::new(0).unwrap(), channel: MidiChannel::new(n).unwrap() },
+            Address {
+                group: MidiGroup::new(0).unwrap(),
+                channel: MidiChannel::new(n).unwrap(),
+            },
             Voice1::ControlChange {
                 controller: c,
                 value: U7::new(v).unwrap(),
