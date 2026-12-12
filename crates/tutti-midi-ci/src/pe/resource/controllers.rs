@@ -77,10 +77,7 @@ impl PeController {
             Self::ControlChange(CcIndex::Pair { msb, lsb }) => Some(ints(&[msb.get(), lsb.get()])),
             Self::Rpn(rpn) => Some(ints(&[rpn.bank().get(), rpn.index().get()])),
             Self::Nrpn(nrpn) => Some(ints(&[nrpn.bank().get(), nrpn.index().get()])),
-            Self::PerNoteRegistered(number) => Some(ints(&[match number {
-                Field::Value(number) => number as u8,
-                Field::Reserved(raw) => raw.get(),
-            }])),
+            Self::PerNoteRegistered(number) => Some(ints(&[number.to_raw()])),
             Self::PerNoteAssignable(n) => Some(ints(&[n])),
             Self::ChannelPressure
             | Self::PolyPressure

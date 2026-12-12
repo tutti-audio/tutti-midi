@@ -62,7 +62,7 @@ fn a_midi_2_note_on_at_velocity_0_stays_a_note_on() {
 }
 
 /// M2-104 §7.4.6: Bank Select, Data Entry and the RPN and NRPN selects are ignored by a MIDI 2.0
-/// Protocol receiver, so a stateless read of one is no channel voice message; a `Midi2Translator`
+/// Protocol receiver, so a stateless read of one is no channel voice message; a `tutti_ump::midi1::Midi2Translator`
 /// makes the message the run stands for.
 /// Spec: m2-104/7.4.6#1
 #[test]

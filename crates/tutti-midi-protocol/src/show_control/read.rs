@@ -2,12 +2,13 @@
 //! [`ShowControl`], built from `winnow` combinators.
 //!
 //! ```text
-//! show_control := 02 command_format command                      -- at most 121 bytes after 02 cf cmd
+//! show_control := 02 command_format command [cc cc]              -- at most 121 bytes after 02 cf cmd;
+//!                                                                -- cc cc, the checksum, for 20..26
 //! cue          := number [ 00 list [ 00 path ] ] 00*             -- digits and `.`, as ASCII
 //! opt_cue      := cue | 00*                                      -- none sent
 //! field        := digits 00* | 00*                               -- a list or a path, optionally
 //! time         := hr mn sc fr ff|st                              -- five bytes
-//! sync         := cc cc nn nn                                    -- checksum, sequence, LSB first
+//! seq          := nn nn                                          -- sequence number, LSB first
 //! command      := 01 opt_cue | 02 opt_cue | 03 opt_cue           -- GO, STOP, RESUME
 //!               | 04 time opt_cue | 05 cue                        -- TIMED_GO, LOAD
 //!               | 06 u14 u14 [time] | 07 u7                       -- SET, FIRE
@@ -15,9 +16,9 @@
 //!               | 10 opt_cue | 11..17 field | 18 time field       -- clock commands
 //!               | 19 field | 1A field                             -- MTC_CHASE_ON, MTC_CHASE_OFF
 //!               | 1B..1E field                                    -- open and close list and path
-//!               | 20 sync u7{4} cue | 21 sync time opt_cue        -- STANDBY, STANDING_BY
-//!               | 22 sync u7{4} cue | 23 sync opt_cue             -- GO_2PC, COMPLETE
-//!               | 24 sync cue | 25 cc status nn | 26 cc status nn -- CANCEL, CANCELLED, ABORT
+//!               | 20 seq u7{4} cue | 21 seq time opt_cue        -- STANDBY, STANDING_BY
+//!               | 22 seq u7{4} cue | 23 seq opt_cue             -- GO_2PC, COMPLETE
+//!               | 24 seq cue | 25 status nn | 26 status nn      -- CANCEL, CANCELLED, ABORT
 //! ```
 //!
 //! A receiver accepts more than one delimiter, also directly before `F7` (section 3.1), so
@@ -28,11 +29,11 @@ use winnow::Parser;
 use winnow::combinator::{fail, opt, preceded, repeat};
 use winnow::token::{any, literal, take, take_while};
 
-use tutti_ump::{U7, U14};
+use tutti_ump::U7;
 
 use super::{
-    SHOW_CONTROL_MAX_PAYLOAD, ShowCommand, ShowCommandFormat, ShowControl, ShowCue, ShowCueField,
-    ShowStatus, ShowTime,
+    SHOW_CONTROL_MAX_PAYLOAD, ShowChecksum, ShowCommand, ShowCommandFormat, ShowControl, ShowCue,
+    ShowCueField, ShowStatus, ShowTime,
 };
 use crate::universal::read::{Res, u7, u14};
 
@@ -93,9 +94,11 @@ fn time(input: &mut &[u8]) -> Res<ShowTime> {
         .parse_next(input)
 }
 
-/// `cc cc nn nn`: the checksum and the sequence number.
-fn sync(input: &mut &[u8]) -> Res<(U14, U14)> {
-    (u14, u14).parse_next(input)
+/// `cc cc`: the checksum, the low byte first.
+fn checksum(input: &mut &[u8]) -> Res<ShowChecksum> {
+    (u7, u7)
+        .map(|(first, second)| ShowChecksum::from_bytes(first, second))
+        .parse_next(input)
 }
 
 /// `d1 d2 d3 d4`.
@@ -166,70 +169,63 @@ fn command(input: &mut &[u8], code: u8) -> Res<ShowCommand> {
         0x1D => ShowCommand::OpenCuePath(field.parse_next(input)?),
         0x1E => ShowCommand::CloseCuePath(field.parse_next(input)?),
         0x20 => {
-            let ((checksum, sequence), data) = (sync, cue_data).parse_next(input)?;
+            let (sequence, data) = (u14, cue_data).parse_next(input)?;
             ShowCommand::Standby {
-                checksum,
                 sequence,
                 data,
                 cue: cue.parse_next(input)?,
             }
         }
         0x21 => {
-            let ((checksum, sequence), max_time) = (sync, time).parse_next(input)?;
+            let (sequence, max_time) = (u14, time).parse_next(input)?;
             ShowCommand::StandingBy {
-                checksum,
                 sequence,
                 max_time,
                 cue: optional_cue.parse_next(input)?,
             }
         }
         0x22 => {
-            let ((checksum, sequence), data) = (sync, cue_data).parse_next(input)?;
+            let (sequence, data) = (u14, cue_data).parse_next(input)?;
             ShowCommand::Go2pc {
-                checksum,
                 sequence,
                 data,
                 cue: cue.parse_next(input)?,
             }
         }
         0x23 => {
-            let (checksum, sequence) = sync.parse_next(input)?;
+            let sequence = u14.parse_next(input)?;
             ShowCommand::Complete {
-                checksum,
                 sequence,
                 cue: optional_cue.parse_next(input)?,
             }
         }
         0x24 => {
-            let (checksum, sequence) = sync.parse_next(input)?;
+            let sequence = u14.parse_next(input)?;
             ShowCommand::Cancel {
-                checksum,
                 sequence,
                 cue: cue.parse_next(input)?,
             }
         }
         0x25 => {
-            let (checksum, status, sequence) = (u14, status, u14).parse_next(input)?;
-            ShowCommand::Cancelled {
-                checksum,
-                status,
-                sequence,
-            }
+            let (status, sequence) = (status, u14).parse_next(input)?;
+            ShowCommand::Cancelled { status, sequence }
         }
         0x26 => {
-            let (checksum, status, sequence) = (u14, status, u14).parse_next(input)?;
-            ShowCommand::Abort {
-                checksum,
-                status,
-                sequence,
-            }
+            let (status, sequence) = (status, u14).parse_next(input)?;
+            ShowCommand::Abort { status, sequence }
         }
         _ => return fail.parse_next(input),
     })
 }
 
-/// `02 <command_format> <command> <data>`, to the end of the message.
-pub(crate) fn parse(input: &mut &[u8]) -> Res<ShowControl> {
+/// Whether a command code carries a checksum: the two-phase commit messages.
+const fn has_checksum(code: u8) -> bool {
+    matches!(code, 0x20..=0x26)
+}
+
+/// `02 <command_format> <command> <data>`, to the end of the message, and the checksum a
+/// two-phase commit message carried, for the caller to verify.
+pub(crate) fn parse(input: &mut &[u8]) -> Res<(ShowControl, Option<ShowChecksum>)> {
     literal(0x02_u8).parse_next(input)?;
     let format = any
         .verify_map(ShowCommandFormat::from_wire)
@@ -238,13 +234,20 @@ pub(crate) fn parse(input: &mut &[u8]) -> Res<ShowControl> {
     if input.len() > MAX_DATA {
         return fail.parse_next(input);
     }
+    let found = if has_checksum(code) {
+        Some(checksum.parse_next(input)?)
+    } else {
+        None
+    };
     let command = command(input, code)?;
-    Ok(ShowControl { format, command })
+    // The data fits 121 bytes, so the message does too.
+    Ok((ShowControl { format, command }, found))
 }
 
 /// Whether `format` and `command` (the bytes after `02`) are ones the grammar reads: a
 /// command_format of the index list and a command of its three tables.
 pub(crate) fn reads(format: u8, command: Option<u8>) -> bool {
     ShowCommandFormat::from_wire(format).is_some()
-        && command.is_none_or(|code| matches!(code, 0x01..=0x0B | 0x10..=0x1E | 0x20..=0x26))
+        && command
+            .is_none_or(|code| matches!(code, 0x01..=0x0B | 0x10..=0x1E) || has_checksum(code))
 }

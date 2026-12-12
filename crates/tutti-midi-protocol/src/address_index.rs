@@ -1,7 +1,5 @@
 //! An address as a table position.
 
-use core::ops::Range;
-
 use tutti_ump::{Address, MidiChannel, MidiGroup};
 
 /// How many addresses there are: sixteen Groups of sixteen Channels, the length of a table
@@ -53,10 +51,4 @@ pub(crate) const fn address_of_lane(lane: u8) -> Address {
         group: MidiGroup::masked(lane >> 4),
         channel: MidiChannel::masked(lane),
     }
-}
-
-/// The positions of `group`'s Channels in a table indexed by [`address_index`].
-pub(crate) const fn group_range(group: MidiGroup) -> Range<usize> {
-    let first = group.index() * CHANNELS;
-    first..first + CHANNELS
 }

@@ -3,12 +3,14 @@
 
 use tutti_ump::U7;
 
-use super::{ShowCommand, ShowControl, ShowCue, ShowCueField};
+use super::{ShowChecksum, ShowCommand, ShowControl, ShowCue, ShowCueField};
 use crate::universal::write::UniversalPayload;
 
 impl UniversalPayload {
-    /// `02 <command_format> <command> <data>`.
+    /// `02 <command_format> <command> <data>`, after the header `7F <device_ID>`. A two-phase
+    /// commit message's checksum is computed once the rest is written.
     pub(crate) fn put_show_control(&mut self, message: &ShowControl) {
+        let start = self.as_slice().len();
         self.put_all([0x02]);
         self.put_u7(U7::masked(message.format.wire()));
         match &message.command {
@@ -64,82 +66,74 @@ impl UniversalPayload {
             ShowCommand::OpenCuePath(path) => self.put_list_command(0x1D, Some(path)),
             ShowCommand::CloseCuePath(path) => self.put_list_command(0x1E, Some(path)),
             ShowCommand::Standby {
-                checksum,
                 sequence,
                 data,
                 cue,
             } => {
                 self.put_all([0x20]);
-                self.put_u14_lsb_first(*checksum);
+                self.put_u7s([U7::MIN; 2]);
                 self.put_u14_lsb_first(*sequence);
                 self.put_u7s(*data);
                 self.put_cue(cue);
             }
             ShowCommand::StandingBy {
-                checksum,
                 sequence,
                 max_time,
                 cue,
             } => {
                 self.put_all([0x21]);
-                self.put_u14_lsb_first(*checksum);
+                self.put_u7s([U7::MIN; 2]);
                 self.put_u14_lsb_first(*sequence);
                 self.put_time(max_time.to_wire());
                 self.put_optional_cue(cue.as_ref());
             }
             ShowCommand::Go2pc {
-                checksum,
                 sequence,
                 data,
                 cue,
             } => {
                 self.put_all([0x22]);
-                self.put_u14_lsb_first(*checksum);
+                self.put_u7s([U7::MIN; 2]);
                 self.put_u14_lsb_first(*sequence);
                 self.put_u7s(*data);
                 self.put_cue(cue);
             }
-            ShowCommand::Complete {
-                checksum,
-                sequence,
-                cue,
-            } => {
+            ShowCommand::Complete { sequence, cue } => {
                 self.put_all([0x23]);
-                self.put_u14_lsb_first(*checksum);
+                self.put_u7s([U7::MIN; 2]);
                 self.put_u14_lsb_first(*sequence);
                 self.put_optional_cue(cue.as_ref());
             }
-            ShowCommand::Cancel {
-                checksum,
-                sequence,
-                cue,
-            } => {
+            ShowCommand::Cancel { sequence, cue } => {
                 self.put_all([0x24]);
-                self.put_u14_lsb_first(*checksum);
+                self.put_u7s([U7::MIN; 2]);
                 self.put_u14_lsb_first(*sequence);
                 self.put_cue(cue);
             }
-            ShowCommand::Cancelled {
-                checksum,
-                status,
-                sequence,
-            } => {
+            ShowCommand::Cancelled { status, sequence } => {
                 self.put_all([0x25]);
-                self.put_u14_lsb_first(*checksum);
+                self.put_u7s([U7::MIN; 2]);
                 self.put_u7s(status.to_bytes());
                 self.put_u14_lsb_first(*sequence);
             }
-            ShowCommand::Abort {
-                checksum,
-                status,
-                sequence,
-            } => {
+            ShowCommand::Abort { status, sequence } => {
                 self.put_all([0x26]);
-                self.put_u14_lsb_first(*checksum);
+                self.put_u7s([U7::MIN; 2]);
                 self.put_u7s(status.to_bytes());
                 self.put_u14_lsb_first(*sequence);
             }
         }
+        if message.command.has_checksum() {
+            self.put_two_phase_checksum(start + 1);
+        }
+    }
+
+    /// Fills in the checksum of a two-phase commit message whose `<command_format>` is at
+    /// `body`, over `<command_format> <command> <data>` and the device id of the header.
+    fn put_two_phase_checksum(&mut self, body: usize) {
+        let sent = self.as_slice();
+        let checksum = ShowChecksum::of(sent[1], sent[body..].iter().map(|byte| byte.get()));
+        self.overwrite(body + ShowChecksum::AT.start, &checksum.to_bytes());
     }
 
     fn put_command(&mut self, code: u8, cue: Option<&ShowCue>) {

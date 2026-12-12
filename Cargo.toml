@@ -40,7 +40,7 @@ tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "1f5d6
 tutti-music = { git = "https://github.com/tutti-audio/tutti-units", rev = "1f5d682cfe13cae4962b73d5739c7e87c8972106", version = "0.1.0", default-features = false }
 tutti-tempo = { git = "https://github.com/tutti-audio/tutti-units", rev = "1f5d682cfe13cae4962b73d5739c7e87c8972106", version = "0.1.0", default-features = false }
 tutti-test-support = { git = "https://github.com/tutti-audio/tutti-units", rev = "1f5d682cfe13cae4962b73d5739c7e87c8972106" }
-tutti-ump = { git = "https://github.com/tutti-audio/tutti-ump", rev = "8bcd5851753b657bd8332c8ea1542c3e756303e6", version = "0.1.0", default-features = false }
+tutti-ump = { git = "https://github.com/tutti-audio/tutti-ump", rev = "67d9bdd21f686f83fb56beff6445c8cb2445290e", version = "0.1.0", default-features = false }
 tutti-midi-derive = { path = "crates/tutti-midi-derive", version = "0.1.0" }
 tutti-midi-protocol = { path = "crates/tutti-midi-protocol", version = "0.1.0" }
 tutti-midi-ci = { path = "crates/tutti-midi-ci", version = "0.1.0" }

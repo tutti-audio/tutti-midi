@@ -5,11 +5,12 @@ use tutti_midi_protocol::machine_control::{
     MmcCodeStatus, MmcSign, MmcSubframes, MmcTimeCode, MmcTimeLabel, MmcTimeTail,
 };
 use tutti_midi_protocol::show_control::{
-    SHOW_CUE_MAX_BYTES, ShowCommand, ShowCommandFormat, ShowControl, ShowCue, ShowCueError,
-    ShowCueField, ShowStatus, ShowTime,
+    SHOW_CUE_MAX_BYTES, ShowChecksum, ShowCommand, ShowCommandFormat, ShowControl,
+    ShowControlError, ShowCue, ShowCueError, ShowCueField, ShowStatus, ShowTime,
 };
 use tutti_midi_protocol::{
-    Addressed, MtcRate, MtcTimeCode, Recipient, SysexDeviceId, Universal, UniversalRead, read,
+    Addressed, BadChecksum, Checksum, MtcRate, MtcTimeCode, Recipient, SysexDeviceId, Universal,
+    UniversalRead, read,
 };
 use tutti_ump::sysex::Sysex7Message;
 use tutti_ump::{U7, U14};
@@ -75,20 +76,20 @@ fn a_cue_is_number_list_and_path_as_ascii_with_null_delimiters() {
     ];
     let (destination, heard) = message(&bytes);
     assert_eq!(destination, Recipient::AllCall);
-    assert_eq!(heard.format, ShowCommandFormat::Lighting);
+    assert_eq!(heard.format(), ShowCommandFormat::Lighting);
     let expected = cue("235.6")
         .with_list("36.6")
         .unwrap()
         .with_path("59")
         .unwrap();
-    assert_eq!(heard.command, ShowCommand::Go(Some(expected)));
+    assert_eq!(heard.command(), ShowCommand::Go(Some(expected)));
     assert_eq!(framed(destination, heard), bytes);
     // `<Q_number> F7` and `<Q_number> 00 <Q_list> F7` are the two short forms.
     let (_, number_only) = message(&[0xF0, 0x7F, 0x01, 0x02, 0x01, 0x01, 0x31, 0x32, 0xF7]);
-    assert_eq!(number_only.command, ShowCommand::Go(Some(cue("12"))));
+    assert_eq!(number_only.command(), ShowCommand::Go(Some(cue("12"))));
     let (_, with_list) = message(&[0xF0, 0x7F, 0x01, 0x02, 0x01, 0x01, 0x31, 0x00, 0x32, 0xF7]);
     assert_eq!(
-        with_list.command,
+        with_list.command(),
         ShowCommand::Go(Some(cue("1").with_list("2").unwrap()))
     );
 }
@@ -102,18 +103,18 @@ fn extra_delimiters_and_no_cue_are_accepted() {
         bytes.extend_from_slice(tail);
         bytes.push(0xF7);
         assert_eq!(
-            message(&bytes).1.command,
+            message(&bytes).1.command(),
             ShowCommand::Stop(None),
             "{tail:?}"
         );
     }
     let (_, trailing) = message(&[0xF0, 0x7F, 0x7F, 0x02, 0x01, 0x03, 0x37, 0x00, 0x00, 0xF7]);
-    assert_eq!(trailing.command, ShowCommand::Resume(Some(cue("7"))));
+    assert_eq!(trailing.command(), ShowCommand::Resume(Some(cue("7"))));
     // Two decimal points together are accepted (section 3.1).
     let (_, dots) = message(&[
         0xF0, 0x7F, 0x7F, 0x02, 0x01, 0x01, 0x31, 0x2E, 0x2E, 0x32, 0xF7,
     ]);
-    assert_eq!(dots.command, ShowCommand::Go(Some(cue("1..2"))));
+    assert_eq!(dots.command(), ShowCommand::Go(Some(cue("1..2"))));
 }
 
 /// MSC section 3.1: the number is required when the list is sent, and the list when the path is;
@@ -212,7 +213,7 @@ fn the_command_formats_are_the_index_list() {
     for (code, format) in list {
         let (_, heard) = message(&[0xF0, 0x7F, 0x7F, 0x02, code, 0x08, 0xF7]);
         assert_eq!(
-            (heard.format, heard.command),
+            (heard.format(), heard.command()),
             (format, ShowCommand::AllOff),
             "{code:02X}"
         );
@@ -256,10 +257,7 @@ fn the_all_types_reset_to_all_call_is_one_message() {
     assert_eq!(destination, Recipient::AllCall);
     assert_eq!(
         heard,
-        ShowControl {
-            format: ShowCommandFormat::AllTypes,
-            command: ShowCommand::Reset
-        }
+        ShowControl::new(ShowCommandFormat::AllTypes, ShowCommand::Reset).unwrap()
     );
     assert_eq!(framed(destination, heard), bytes);
     let (group, _) = message(&[0xF0, 0x7F, 0x70, 0x02, 0x01, 0x01, 0xF7]);
@@ -365,7 +363,7 @@ fn the_general_and_sound_commands_carry_their_data() {
     for (code, data, command) in cases {
         let bytes = framed_message(code, &data);
         let (destination, heard) = message(&bytes);
-        assert_eq!(heard.command, command, "{code:02X}");
+        assert_eq!(heard.command(), command, "{code:02X}");
         assert_eq!(framed(destination, heard), bytes, "{code:02X}");
     }
     // OPEN_CUE_LIST requires its list (section 5).
@@ -400,7 +398,7 @@ fn the_standard_time_has_flags_subframes_and_status() {
         ]
     };
     let (_, subframes) = message(&data(0x14, 99, 0x40 | 59, 58));
-    let ShowCommand::SetClock { time, .. } = subframes.command else {
+    let ShowCommand::SetClock { time, .. } = subframes.command() else {
         panic!()
     };
     let code = time.time_code();
@@ -415,7 +413,7 @@ fn the_standard_time_has_flags_subframes_and_status() {
     );
     // Bit 5 of `fr` is `i`: the last byte is status. `evd` set: 0b0111_0000.
     let (_, status) = message(&data(0x20 | 0x40 | 1, 0x70, 0, 0));
-    let ShowCommand::SetClock { time, .. } = status.command else {
+    let ShowCommand::SetClock { time, .. } = status.command() else {
         panic!()
     };
     assert_eq!(time.time_code().label.sign(), MmcSign::Negative);
@@ -474,160 +472,416 @@ fn a_status_code_is_s1_times_four_plus_s2_times_512() {
     assert!(ShowStatus::new(0xFFFC).is_some());
 }
 
-/// MSC section 5, 20 to 26: the two-phase commit messages carry `cc cc` (the checksum) and `nn nn`
-/// (the sequence number), 14 bits LSB first, and STANDBY and GO_2PC four cue data values; the
+/// MSC section 5, 20 to 26: the two-phase commit messages carry `cc cc` (the checksum, which the writer
+/// computes and the reader verifies) and `nn nn` (the sequence number), 14 bits LSB first, and STANDBY and GO_2PC four cue data values; the
 /// example of section 6.9.1 sends ABORT for sequence 7 with `80 40`.
 #[test]
 fn the_two_phase_commit_messages_carry_checksum_sequence_and_status() {
+    // The first two data bytes are the checksum, set by `msc_checksum` below.
     let framed_message = |code: u8, data: &[u8]| {
         let mut bytes = vec![0xF0, 0x7F, 0x7F, 0x02, 0x24, code];
         bytes.extend_from_slice(data);
         bytes.push(0xF7);
+        let sum = msc_checksum(0x7F, &bytes[4..bytes.len() - 1]);
+        bytes[6..8].copy_from_slice(&sum);
         bytes
     };
-    let sync = (u14(0x1234), u14(7));
+    let sequence = u14(7);
     let cases: Vec<(u8, Vec<u8>, ShowCommand)> = vec![
         (
             0x20,
-            vec![0x34, 0x24, 0x07, 0x00, 1, 2, 3, 4, 0x33, 0x34],
+            vec![0x00, 0x00, 0x07, 0x00, 1, 2, 3, 4, 0x33, 0x34],
             ShowCommand::Standby {
-                checksum: sync.0,
-                sequence: sync.1,
+                sequence,
                 data: u7s([1, 2, 3, 4]),
                 cue: cue("34"),
             },
         ),
         (
             0x21,
-            [&[0x34, 0x24, 0x07, 0x00][..], &TIME_BYTES, &[0x33, 0x34]].concat(),
+            [&[0x00, 0x00, 0x07, 0x00][..], &TIME_BYTES, &[0x33, 0x34]].concat(),
             ShowCommand::StandingBy {
-                checksum: sync.0,
-                sequence: sync.1,
+                sequence,
                 max_time: time(),
                 cue: Some(cue("34")),
             },
         ),
         (
             0x21,
-            [&[0x34, 0x24, 0x07, 0x00][..], &TIME_BYTES].concat(),
+            [&[0x00, 0x00, 0x07, 0x00][..], &TIME_BYTES].concat(),
             ShowCommand::StandingBy {
-                checksum: sync.0,
-                sequence: sync.1,
+                sequence,
                 max_time: time(),
                 cue: None,
             },
         ),
         (
             0x22,
-            vec![0x34, 0x24, 0x07, 0x00, 0, 0, 0, 0, 0x33, 0x34, 0x2E, 0x31],
+            vec![0x00, 0x00, 0x07, 0x00, 0, 0, 0, 0, 0x33, 0x34, 0x2E, 0x31],
             ShowCommand::Go2pc {
-                checksum: sync.0,
-                sequence: sync.1,
+                sequence,
                 data: u7s([0; 4]),
                 cue: cue("34.1"),
             },
         ),
         (
             0x23,
-            vec![0x34, 0x24, 0x07, 0x00],
+            vec![0x00, 0x00, 0x07, 0x00],
             ShowCommand::Complete {
-                checksum: sync.0,
-                sequence: sync.1,
+                sequence,
                 cue: None,
             },
         ),
         (
             0x24,
-            vec![0x34, 0x24, 0x07, 0x00, 0x31],
+            vec![0x00, 0x00, 0x07, 0x00, 0x31],
             ShowCommand::Cancel {
-                checksum: sync.0,
-                sequence: sync.1,
+                sequence,
                 cue: cue("1"),
             },
         ),
         (
             0x25,
-            vec![0x34, 0x24, 0x01, 0x40, 0x07, 0x00],
+            vec![0x00, 0x00, 0x01, 0x40, 0x07, 0x00],
             ShowCommand::Cancelled {
-                checksum: sync.0,
                 status: ShowStatus::COMPLETING,
-                sequence: sync.1,
+                sequence,
             },
         ),
         (
             0x26,
-            vec![0x34, 0x24, 0x10, 0x40, 0x07, 0x00],
+            vec![0x00, 0x00, 0x10, 0x40, 0x07, 0x00],
             ShowCommand::Abort {
-                checksum: sync.0,
                 status: ShowStatus::DEADMAN_INTERLOCK_NOT_ESTABLISHED,
-                sequence: sync.1,
+                sequence,
             },
         ),
     ];
     for (code, data, command) in cases {
         let bytes = framed_message(code, &data);
         let (destination, heard) = message(&bytes);
-        assert_eq!(heard.format, ShowCommandFormat::Turntables);
-        assert_eq!(heard.command, command, "{code:02X}");
+        assert_eq!(heard.format(), ShowCommandFormat::Turntables);
+        assert_eq!(heard.command(), command, "{code:02X}");
         assert_eq!(framed(destination, heard), bytes, "{code:02X}");
     }
     // STANDBY requires a cue number; ABORT has nothing after its sequence number.
     assert_eq!(
-        parse(&framed_message(0x20, &[0x34, 0x24, 7, 0, 0, 0, 0, 0])),
+        parse(&framed_message(0x20, &[0x00, 0x00, 7, 0, 0, 0, 0, 0])),
         UniversalRead::Malformed
     );
     assert_eq!(
-        parse(&framed_message(0x26, &[0x34, 0x24, 0x10, 0x40, 7, 0, 0])),
+        parse(&framed_message(0x26, &[0x00, 0x00, 0x10, 0x40, 7, 0, 0])),
         UniversalRead::Malformed
     );
 }
 
-/// MSC section 2.1 note 2: the total number of bytes should not exceed 128, `F0` and `F7`
-/// included; a cue is at most [`SHOW_CUE_MAX_BYTES`] bytes so that every command fits.
+/// MSC section 2.1 note 2 and section 3.1: the total length of a Show Control message,
+/// `F0` and `F7` included, is at most 128 bytes, whatever the command carries before a cue. The
+/// bytes of fixed data before the variable text are the specification's: `7F <device_ID> 02
+/// <command_format> <command>` and the data the section 5 table gives the command.
 #[test]
-fn a_message_is_at_most_128_bytes() {
-    let digits = |count: usize| "7".repeat(count);
-    let longest = ShowCue::new(&digits(SHOW_CUE_MAX_BYTES)).unwrap();
+fn a_message_is_at_most_128_bytes_for_every_command() {
+    fn digits(count: usize) -> String {
+        "7".repeat(count)
+    }
+    fn cue_of(count: usize) -> ShowCue {
+        ShowCue::new(&digits(count)).unwrap()
+    }
+    fn field_of(count: usize) -> ShowCueField {
+        ShowCueField::new(&digits(count)).unwrap()
+    }
+    // 7 bytes frame the data (`F0 7F dd 02 cf cmd` and `F7`).
+    let framing = 7;
+    type Build = Box<dyn Fn(usize) -> ShowCommand>;
+    let commands: Vec<(&str, usize, Build)> = vec![
+        ("GO", 0, Box::new(move |n| ShowCommand::Go(Some(cue_of(n))))),
+        (
+            "STOP",
+            0,
+            Box::new(move |n| ShowCommand::Stop(Some(cue_of(n)))),
+        ),
+        (
+            "RESUME",
+            0,
+            Box::new(move |n| ShowCommand::Resume(Some(cue_of(n)))),
+        ),
+        ("LOAD", 0, Box::new(move |n| ShowCommand::Load(cue_of(n)))),
+        (
+            "GO_OFF",
+            0,
+            Box::new(move |n| ShowCommand::GoOff(Some(cue_of(n)))),
+        ),
+        (
+            "GO/JAM_CLOCK",
+            0,
+            Box::new(move |n| ShowCommand::GoJamClock(Some(cue_of(n)))),
+        ),
+        // The time is five bytes.
+        (
+            "TIMED_GO",
+            5,
+            Box::new(move |n| ShowCommand::TimedGo {
+                time: time(),
+                cue: Some(cue_of(n)),
+            }),
+        ),
+        (
+            "STANDBY_+",
+            0,
+            Box::new(move |n| ShowCommand::StandbyPlus(Some(field_of(n)))),
+        ),
+        (
+            "MTC_CHASE_OFF",
+            0,
+            Box::new(move |n| ShowCommand::MtcChaseOff(Some(field_of(n)))),
+        ),
+        (
+            "SET_CLOCK",
+            5,
+            Box::new(move |n| ShowCommand::SetClock {
+                time: time(),
+                list: Some(field_of(n)),
+            }),
+        ),
+        (
+            "OPEN_CUE_LIST",
+            0,
+            Box::new(move |n| ShowCommand::OpenCueList(field_of(n))),
+        ),
+        (
+            "CLOSE_CUE_PATH",
+            0,
+            Box::new(move |n| ShowCommand::CloseCuePath(field_of(n))),
+        ),
+        // Checksum and sequence number (4 bytes), then the cue data `d1` to `d4`.
+        (
+            "STANDBY",
+            8,
+            Box::new(move |n| ShowCommand::Standby {
+                sequence: u14(1),
+                data: u7s([0; 4]),
+                cue: cue_of(n),
+            }),
+        ),
+        // Checksum, sequence number and the five-byte time.
+        (
+            "STANDING_BY",
+            9,
+            Box::new(move |n| ShowCommand::StandingBy {
+                sequence: u14(1),
+                max_time: time(),
+                cue: Some(cue_of(n)),
+            }),
+        ),
+        (
+            "GO_2PC",
+            8,
+            Box::new(move |n| ShowCommand::Go2pc {
+                sequence: u14(1),
+                data: u7s([0; 4]),
+                cue: cue_of(n),
+            }),
+        ),
+        (
+            "COMPLETE",
+            4,
+            Box::new(move |n| ShowCommand::Complete {
+                sequence: u14(1),
+                cue: Some(cue_of(n)),
+            }),
+        ),
+        (
+            "CANCEL",
+            4,
+            Box::new(move |n| ShowCommand::Cancel {
+                sequence: u14(1),
+                cue: cue_of(n),
+            }),
+        ),
+    ];
+    for (name, fixed, build) in &commands {
+        let room = 128 - framing - fixed;
+        // A cue of `room` bytes makes exactly 128 bytes and is written and read back.
+        let at_limit = ShowControl::new(ShowCommandFormat::Sound, build(room))
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        let bytes = framed(Recipient::AllCall, at_limit);
+        assert_eq!(bytes.len(), 128, "{name}");
+        assert_eq!(message_of(&bytes), at_limit, "{name}");
+        // One more byte is 129. A command with data before its cue refuses the message,
+        // naming its length; a GO's cue is already the longest a cue holds, so the cue itself
+        // is refused.
+        if room < SHOW_CUE_MAX_BYTES {
+            assert_eq!(
+                ShowControl::new(ShowCommandFormat::Sound, build(room + 1)),
+                Err(ShowControlError::TooLong { length: 129 }),
+                "{name}"
+            );
+        } else {
+            assert_eq!(room, SHOW_CUE_MAX_BYTES, "{name}");
+            assert_eq!(ShowCue::new(&digits(room + 1)), Err(ShowCueError::TooLong));
+        }
+    }
+    // A cue or a field alone holds up to what the longest command can: a GO's.
+    assert_eq!(SHOW_CUE_MAX_BYTES, 121);
+    assert!(ShowCue::new(&digits(SHOW_CUE_MAX_BYTES)).is_ok());
     assert_eq!(
         ShowCue::new(&digits(SHOW_CUE_MAX_BYTES + 1)),
         Err(ShowCueError::TooLong)
     );
-    // Delimiters count: 60 + `00` + 51 is 112, and one more digit does not fit.
-    let split = ShowCue::new(&digits(60))
-        .unwrap()
-        .with_list(&digits(51))
-        .unwrap();
-    assert!(split.with_path("1").is_err());
-    // The longest cue in the command with the longest fixed data: STANDING_BY is 9 bytes of
-    // checksum, sequence and time before it, 6 bytes of header and the `F7`: 128.
-    let message = ShowControl {
-        format: ShowCommandFormat::AllTypes,
-        command: ShowCommand::StandingBy {
-            checksum: u14(1),
-            sequence: u14(1),
-            max_time: time(),
-            cue: Some(longest),
+    // Delimiters count: 60 + `00` + 61 is 122 bytes with them, and one digit less fits.
+    assert!(cue_of(60).with_list(&digits(60)).is_ok());
+    assert_eq!(
+        cue_of(60).with_list(&digits(61)),
+        Err(ShowCueError::TooLong)
+    );
+    // A message read is held to the same limit: 121 bytes of cue in a GO is read, 122 is not.
+    let mut go = vec![0xF0, 0x7F, 0x7F, 0x02, 0x01, 0x01];
+    go.extend(std::iter::repeat_n(0x37, SHOW_CUE_MAX_BYTES));
+    go.push(0xF7);
+    assert_eq!(go.len(), 128);
+    assert!(matches!(parse(&go), UniversalRead::Universal(_)));
+    go.insert(6, 0x37);
+    assert_eq!(go.len(), 129);
+    assert_eq!(parse(&go), UniversalRead::Malformed);
+    // A STANDBY of 114 bytes of cue is 129 bytes, malformed as read.
+    let mut standby = vec![0xF0, 0x7F, 0x7F, 0x02, 0x01, 0x20, 0, 0, 1, 0, 0, 0, 0, 0];
+    standby.extend(std::iter::repeat_n(0x37, 113));
+    standby.push(0xF7);
+    assert_eq!(standby.len(), 128);
+    let sum = msc_checksum(0x7F, &standby[4..standby.len() - 1]);
+    standby[6..8].copy_from_slice(&sum);
+    assert!(matches!(parse(&standby), UniversalRead::Universal(_)));
+    standby.insert(14, 0x37);
+    assert_eq!(parse(&standby), UniversalRead::Malformed);
+}
+
+/// MSC section 6.5, as the text states it: `<command_format> <command> <data>` is an array of
+/// two-byte values (the low byte first), padded with a zero to an even count, the checksum's own
+/// two bytes zeroed; the values are summed, `<device_ID>` added, and the sum ANDed with `7F7F`.
+/// The bytes of the result are sent low first.
+fn msc_checksum(device: u8, body: &[u8]) -> [u8; 2] {
+    let mut bytes = body.to_vec();
+    bytes[2] = 0;
+    bytes[3] = 0;
+    if bytes.len() % 2 == 1 {
+        bytes.push(0);
+    }
+    let sum: u32 = u32::from(device)
+        + bytes
+            .chunks(2)
+            .map(|pair| u32::from(pair[0]) | u32::from(pair[1]) << 8)
+            .sum::<u32>();
+    let word = (sum & 0x7F7F) as u16;
+    word.to_le_bytes()
+}
+
+/// MSC section 6.5, worked by hand for one STANDBY to device 05, command format `7F`
+/// (all types), sequence number `1234h`, cue data `d1..d4` all 0 and the cue `1`.
+///
+/// ```text
+/// bytes after `02`:  7F 20 [cc cc] 34 24 00 00 00 00 31      (11 bytes, a zero is appended)
+/// two-byte values:   207F, 0000, 2434, 0000, 0000, 0031      (low byte first)
+/// sum:               207F + 2434 = 44B3; + 0031 = 44E4
+/// plus <device_ID>:  44E4 + 05 = 44E9
+/// and 7F7F:          4469
+/// ```
+///
+/// The checksum bytes, low first, are `69 44`. The sequence number `1234h` is `34 24`: its
+/// low seven bits and then its high seven.
+#[test]
+fn a_standby_checksum_is_the_spec_sum_of_two_byte_values() {
+    let message = ShowControl::new(
+        ShowCommandFormat::AllTypes,
+        ShowCommand::Standby {
+            sequence: u14(0x1234),
+            data: u7s([0; 4]),
+            cue: cue("1"),
         },
-    };
-    let bytes = framed(Recipient::AllCall, message);
-    assert_eq!(bytes.len(), 128);
-    assert_eq!(message_of(&bytes), message);
-    // A GO could hold 121 bytes of cue within 128; the crate's cue holds 112, so one byte more
-    // is malformed.
-    let mut over = vec![0xF0, 0x7F, 0x7F, 0x02, 0x01, 0x01];
-    over.extend(std::iter::repeat_n(0x37, SHOW_CUE_MAX_BYTES + 1));
-    over.push(0xF7);
-    assert_eq!(parse(&over), UniversalRead::Malformed);
-    // 129 bytes: one more data byte than a command holds.
-    let mut long = vec![0xF0, 0x7F, 0x7F, 0x02, 0x7F, 0x01];
-    long.extend(std::iter::repeat_n(0x00, 122));
-    long.push(0xF7);
-    assert_eq!(long.len(), 129);
-    assert_eq!(parse(&long), UniversalRead::Malformed);
+    )
+    .unwrap();
+    let destination = Recipient::Device(SysexDeviceId::new(5).unwrap());
+    let expected = [
+        0xF0, 0x7F, 0x05, 0x02, 0x7F, 0x20, 0x69, 0x44, 0x34, 0x24, 0, 0, 0, 0, 0x31, 0xF7,
+    ];
+    assert_eq!(framed(destination, message), expected);
+    assert_eq!(message_of_to(&expected), (destination, message));
+    // The test's own arithmetic is the same.
+    assert_eq!(
+        msc_checksum(5, &expected[4..expected.len() - 1]),
+        [0x69, 0x44]
+    );
+}
+
+/// MSC section 6.5: a receiver recomputes the checksum and compares it; a message whose
+/// checksum does not hold is a `BadChecksum` naming the sum it should be and the one it carried.
+#[test]
+fn a_corrupted_two_phase_message_reads_as_a_bad_checksum() {
+    let good = [
+        0xF0, 0x7F, 0x05, 0x02, 0x7F, 0x20, 0x69, 0x44, 0x34, 0x24, 0, 0, 0, 0, 0x31, 0xF7,
+    ];
+    let destination = Recipient::Device(SysexDeviceId::new(5).unwrap());
+    // Every other byte of the message, changed to another value that still parses, is a mismatch:
+    // a data byte, the cue, the sequence number, the command format, and the device.
+    for (at, changed) in [(8, 0x35), (10, 0x01), (14, 0x32), (4, 0x01), (2, 0x06)] {
+        let mut bytes = good;
+        bytes[at] = changed;
+        let UniversalRead::BadChecksum(BadChecksum {
+            destination: heard,
+            expected,
+            found,
+        }) = parse(&bytes)
+        else {
+            panic!("byte {at}: {:?}", parse(&bytes));
+        };
+        // The checksum the bytes make is the spec's, whatever the checksum field says.
+        let device = bytes[2];
+        let sum = msc_checksum(device, &bytes[4..bytes.len() - 1]);
+        let make = |sum: [u8; 2]| {
+            Checksum::TwoPhase(ShowChecksum::from_bytes(
+                U7::new(sum[0]).unwrap(),
+                U7::new(sum[1]).unwrap(),
+            ))
+        };
+        assert_eq!(expected, make(sum), "byte {at}");
+        assert_eq!(found, make([0x69, 0x44]), "byte {at}");
+        assert_eq!(heard, Recipient::from(U7::new(device).unwrap()));
+    }
+    // A corrupted checksum byte is the same.
+    let mut bytes = good;
+    bytes[6] = 0x6A;
+    assert!(matches!(parse(&bytes), UniversalRead::BadChecksum(_)));
+    assert_eq!(
+        destination,
+        Recipient::Device(SysexDeviceId::new(5).unwrap())
+    );
+    // A message that is not a two-phase one has no checksum to fail: GO with any bytes.
+    assert!(matches!(
+        parse(&[0xF0, 0x7F, 0x05, 0x02, 0x7F, 0x01, 0x31, 0xF7]),
+        UniversalRead::Universal(_)
+    ));
+}
+
+/// MSC section 6.5: the checksum is two bytes, each 7-bit, the sum masked with `7F7F`: it is no
+/// 14-bit number, and one with a bit above the seventh of either byte is no checksum.
+#[test]
+fn a_checksum_is_two_seven_bit_bytes() {
+    let checksum = ShowChecksum::new(0x7F7F).unwrap();
+    assert_eq!(checksum.to_bytes().map(|b| b.get()), [0x7F, 0x7F]);
+    assert_eq!(
+        ShowChecksum::from_bytes(U7::new(0x01).unwrap(), U7::new(0x02).unwrap()).get(),
+        0x0201
+    );
+    for raw in [0x0080, 0x8000, 0x7F80, 0xFFFF] {
+        assert!(ShowChecksum::new(raw).is_none(), "{raw:#06X}");
+    }
 }
 
 fn message_of(bytes: &[u8]) -> ShowControl {
     message(bytes).1
+}
+
+fn message_of_to(bytes: &[u8]) -> (Recipient, ShowControl) {
+    message(bytes)
 }
 
 mod properties {
@@ -728,28 +982,23 @@ mod properties {
             (time_strategy(), opt_field())
                 .prop_map(|(time, list)| ShowCommand::SetClock { time, list }),
             field_strategy().prop_map(ShowCommand::OpenCuePath),
-            (u14s(), u14s(), data(), cue_strategy()).prop_map(|(checksum, sequence, data, cue)| {
+            (u14s(), data(), cue_strategy()).prop_map(|(sequence, data, cue)| {
                 ShowCommand::Standby {
-                    checksum,
                     sequence,
                     data,
                     cue,
                 }
             }),
-            (u14s(), u14s(), time_strategy(), opt_cue()).prop_map(
-                |(checksum, sequence, max_time, cue)| {
-                    ShowCommand::StandingBy {
-                        checksum,
-                        sequence,
-                        max_time,
-                        cue,
-                    }
+            (u14s(), time_strategy(), opt_cue()).prop_map(|(sequence, max_time, cue)| {
+                ShowCommand::StandingBy {
+                    sequence,
+                    max_time,
+                    cue,
                 }
-            ),
-            (u14s(), (0u8..128, 0u8..128), u14s()).prop_map(|(checksum, (s1, s2), sequence)| {
+            }),
+            ((0u8..128, 0u8..128), u14s()).prop_map(|((s1, s2), sequence)| {
                 let [s1, s2] = u7s([s1, s2]);
                 ShowCommand::Abort {
-                    checksum,
                     status: ShowStatus::from_bytes(s1, s2),
                     sequence,
                 }
@@ -773,7 +1022,7 @@ mod properties {
         #[test]
         fn a_written_message_reads_back(format in format(), command in command(), device in 0u8..128) {
             let destination = Recipient::from(U7::new(device).unwrap());
-            let message = ShowControl { format, command };
+            let message = ShowControl::new(format, command).unwrap();
             let bytes = framed(destination, message);
             prop_assert!(bytes.len() <= 128);
             prop_assert_eq!(parse(&bytes), UniversalRead::Universal(Addressed {

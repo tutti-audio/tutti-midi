@@ -8,7 +8,7 @@ use tutti_midi_protocol::sample_dump::{
     SampleName, SamplePeriod, SampleRate, SampleText,
 };
 use tutti_midi_protocol::{
-    Addressed, BadChecksum, Recipient, SysexDeviceId, Universal, UniversalRead, read,
+    Addressed, BadChecksum, Checksum, Recipient, SysexDeviceId, Universal, UniversalRead, read,
 };
 use tutti_ump::sysex::Sysex7Message;
 use tutti_ump::{U7, U14, U28};
@@ -170,8 +170,8 @@ fn a_data_packet_is_127_bytes_with_an_xor_checksum() {
         parse(&packet_bytes(5, &data, 0x07)),
         UniversalRead::BadChecksum(BadChecksum {
             destination: Recipient::AllCall,
-            expected: u7(0x06),
-            found: u7(0x07),
+            expected: Checksum::Xor(u7(0x06)),
+            found: Checksum::Xor(u7(0x07)),
         })
     );
     // 119 or 121 data bytes are not a packet.
@@ -414,14 +414,14 @@ fn the_extended_loop_messages_take_the_ca19_loop_types() {
     assert_eq!(parse(&extended_loop(0x04)), UniversalRead::Malformed);
 }
 
-/// What the Sample Dump family does not read: the sub-ID#2 of `05` past `07`, File Dump (`07`),
+/// What the Sample Dump family does not read: the sub-ID#2 of `05` past `07`, MIDI-CI (`0D`),
 /// the reserved `7A`; a message cut inside a read sub-ID is malformed.
 #[test]
 fn what_the_family_does_not_read_is_unrecognized() {
     for bytes in [
         &[0xF0, 0x7E, 0x7F, 0x05, 0x08, 0x00, 0x00, 0xF7][..],
         &[0xF0, 0x7E, 0x7F, 0x05, 0x00, 0xF7],
-        &[0xF0, 0x7E, 0x7F, 0x07, 0x01, 0x00, 0xF7],
+        &[0xF0, 0x7E, 0x7F, 0x0D, 0x70, 0xF7],
         &[0xF0, 0x7E, 0x7F, 0x7A, 0x00, 0xF7],
     ] {
         assert_eq!(parse(bytes), UniversalRead::Unrecognized, "{bytes:02X?}");

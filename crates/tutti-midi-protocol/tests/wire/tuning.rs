@@ -2,8 +2,8 @@
 //! the original messages, CA-020 and CA-021), from the byte layouts it gives.
 
 use tutti_midi_protocol::{
-    BadChecksum, KeyTable, MidiSet, OctaveOffsets, Timing, TuningFrequency, TuningMessage,
-    Universal, UniversalRead, read,
+    BadChecksum, Checksum, KeyTable, MidiSet, OctaveOffsets, Timing, TuningFrequency,
+    TuningMessage, Universal, UniversalRead, read,
 };
 use tutti_music::PitchClass;
 use tutti_ump::sysex::Sysex7Message;
@@ -184,7 +184,13 @@ fn a_dump_with_a_bad_checksum_is_a_typed_outcome() {
     else {
         panic!("{:?}", parse(&payload));
     };
-    assert_eq!((expected.get(), found.get()), (good, good ^ 1));
+    assert_eq!(
+        (expected, found),
+        (
+            Checksum::Xor(U7::new(good).unwrap()),
+            Checksum::Xor(U7::new(good ^ 1).unwrap())
+        )
+    );
 }
 
 /// `08 05 bb tt <name> [xx] x12 chksum` (1 byte) and `08 06` (2 byte, most

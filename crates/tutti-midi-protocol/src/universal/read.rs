@@ -42,10 +42,12 @@ use tutti_ump::{ManufacturerId, MidiChannel, NoteNumber, U7, U14};
 use super::{UNIVERSAL_NON_REAL_TIME, UNIVERSAL_REAL_TIME};
 use tutti_ump::stream::{DeviceIdentity, SoftwareRevision};
 
-use crate::{mtc_cueing, notation, sample_dump, show_control};
+use crate::show_control::ShowChecksum;
+use crate::{file_dump, mtc_cueing, mtc_user_bits, notation, sample_dump, show_control};
 
 use super::{
-    Addressed, BadChecksum, GeneralMidiMode, MtcTimeCode, Recipient, Universal, UniversalRead,
+    Addressed, BadChecksum, Checksum, GeneralMidiMode, MtcTimeCode, Recipient, Universal,
+    UniversalRead,
 };
 use crate::tuning::{
     KeyChange, KeyChanges, KeyTable, MAX_KEY_CHANGES, OctaveOffsets, Timing, TuningFrequency,
@@ -239,7 +241,7 @@ fn octave_offsets(form: u8) -> impl FnMut(&mut &[u8]) -> Res<OctaveOffsets> {
 /// gives the message one to check.
 pub(super) struct Tuned {
     pub(super) message: TuningMessage,
-    pub(super) checksum: Option<U7>,
+    pub(super) checksum: Option<Checksum>,
 }
 
 /// `08`, the MIDI Tuning Standard, as `timing` carries it.
@@ -324,7 +326,7 @@ fn tuning(timing: Timing) -> impl FnMut(&mut &[u8]) -> Res<Tuned> {
                         name,
                         table,
                     },
-                    checksum: Some(checksum),
+                    checksum: Some(Checksum::Xor(checksum)),
                 })
             }
             (Timing::NonRealTime, 0x05 | 0x06) => {
@@ -339,7 +341,7 @@ fn tuning(timing: Timing) -> impl FnMut(&mut &[u8]) -> Res<Tuned> {
                         name,
                         offsets,
                     },
-                    checksum: Some(checksum),
+                    checksum: Some(Checksum::Xor(checksum)),
                 })
             }
             _ => fail.parse_next(input),
@@ -383,7 +385,7 @@ fn take_rest<'a>(input: &mut &'a [u8]) -> &'a [u8] {
 
 /// The addressed form: what it is, and the checksum byte of a dump that has one
 /// to check.
-fn addressed(input: &mut &[u8]) -> Res<(UniversalRead, Option<U7>)> {
+fn addressed(input: &mut &[u8]) -> Res<(UniversalRead, Option<Checksum>)> {
     let class = any.parse_next(input)?;
     let destination = device.parse_next(input)?;
     let sent = |message| {
@@ -398,17 +400,33 @@ fn addressed(input: &mut &[u8]) -> Res<(UniversalRead, Option<U7>)> {
         UNIVERSAL_NON_REAL_TIME => alt((
             alt((general_information, general_midi)).map(plain),
             tuning(Timing::NonRealTime).map(tuned),
-            sample_dump::parse
-                .map(|(message, checksum)| (sent(Universal::SampleDump(message)), checksum)),
+            sample_dump::parse.map(|(message, checksum)| {
+                (
+                    sent(Universal::SampleDump(message)),
+                    checksum.map(Checksum::Xor),
+                )
+            }),
+            file_dump::parse.map(|(message, checksum)| {
+                (
+                    sent(Universal::FileDump(message)),
+                    checksum.map(Checksum::Xor),
+                )
+            }),
             mtc_cueing::parse_set_up.map(|message| plain(Universal::MtcSetUp(message))),
         ))
         .parse_next(input)?,
         UNIVERSAL_REAL_TIME => alt((
             mtc_full.map(plain),
+            mtc_user_bits::parse.map(|message| plain(Universal::MtcUserBits(message))),
             machine_control(destination).map(|read| (read, None)),
             device_control.map(plain),
             tuning(Timing::RealTime).map(tuned),
-            show_control::parse.map(|message| plain(Universal::ShowControl(message))),
+            show_control::parse.map(|(message, checksum)| {
+                (
+                    sent(Universal::ShowControl(message)),
+                    checksum.map(Checksum::TwoPhase),
+                )
+            }),
             notation::parse.map(|message| plain(Universal::Notation(message))),
             mtc_cueing::parse_cueing.map(|message| plain(Universal::MtcCueing(message))),
         ))
@@ -442,7 +460,10 @@ fn reads_sub_id(payload: &[u8]) -> bool {
             sample_dump::reads(first, second)
         }
         (UNIVERSAL_NON_REAL_TIME, 0x04) => mtc_cueing::reads_set_up(payload),
-        (UNIVERSAL_REAL_TIME, 0x01) => pair(&[0x01]),
+        // File Dump: header, data packet and request.
+        (UNIVERSAL_NON_REAL_TIME, 0x07) => file_dump::reads(second),
+        // MTC: the Full Message and the User Bits.
+        (UNIVERSAL_REAL_TIME, 0x01) => pair(&[0x01, 0x02]),
         // Show Control: a command_format and a command of the index lists.
         (UNIVERSAL_REAL_TIME, 0x02) => {
             second.is_none_or(|format| show_control::reads(format, payload.get(4).copied()))
@@ -475,12 +496,23 @@ pub(super) fn parse(payload: &[u8]) -> UniversalRead {
             UniversalRead::Unrecognized
         };
     };
-    // Only a tuning dump has a checksum, and it is an `Addressed` message.
-    if let (Some(found), UniversalRead::Universal(Addressed { destination, .. }), Some((_, body))) =
-        (checksum, read, payload.split_last())
+    // A message with a checksum is an `Addressed` one.
+    if let (Some(found), UniversalRead::Universal(Addressed { destination, .. })) = (checksum, read)
     {
-        let expected = U7::masked(body.iter().fold(0, |acc, b| acc ^ b));
-        if expected != found {
+        let expected = match found {
+            Checksum::Xor(_) => payload
+                .split_last()
+                .map(|(_, body)| Checksum::Xor(U7::masked(body.iter().fold(0, |acc, b| acc ^ b)))),
+            // `7F <device_ID> 02` precede the bytes the sum is over.
+            Checksum::TwoPhase(_) => match payload {
+                [_, device, _, body @ ..] => Some(Checksum::TwoPhase(ShowChecksum::of(
+                    U7::masked(*device),
+                    body.iter().copied(),
+                ))),
+                _ => None,
+            },
+        };
+        if let Some(expected) = expected.filter(|expected| *expected != found) {
             return UniversalRead::BadChecksum(BadChecksum {
                 destination,
                 expected,

@@ -49,6 +49,11 @@ impl UniversalPayload {
         self.len += 1;
     }
 
+    /// Replaces the bytes from `at` on with `values`, which lie within what is written.
+    pub(crate) fn overwrite(&mut self, at: usize, values: &[U7]) {
+        self.buf[at..at + values.len()].copy_from_slice(values);
+    }
+
     /// Data bytes of the grammar, written as literals: `U7::new` refuses an
     /// eight-bit one.
     pub(crate) fn put_all<const N: usize>(&mut self, bytes: [u8; N]) {
@@ -334,6 +339,14 @@ impl Addressed {
                 header(&mut out, Timing::RealTime);
                 out.put_mtc_cueing(message);
             }
+            Universal::FileDump(message) => {
+                header(&mut out, Timing::NonRealTime);
+                out.put_file_dump(message);
+            }
+            Universal::MtcUserBits(message) => {
+                header(&mut out, Timing::RealTime);
+                out.put_mtc_user_bits(message);
+            }
             Universal::MachineControl(commands) => {
                 out.put_u7s(
                     commands
@@ -353,8 +366,10 @@ impl Addressed {
 mod tests {
     use super::*;
     use crate::UniversalRead;
+    use crate::file_dump::{FileDump, FileName, FileRequest, FileType};
     use crate::machine_control::{MmcCommand, MmcSequence, MmcSubframes};
     use crate::mtc_cueing::{MtcCueTime, MtcCueing, MtcSetUp, MtcSetUpAction};
+    use crate::mtc_user_bits::MtcUserBits;
     use crate::notation::{BarNumber, Notation};
     use crate::sample_dump::SampleDump;
     use crate::show_control::{ShowCommand, ShowCommandFormat, ShowControl, ShowCue};
@@ -382,6 +397,8 @@ mod tests {
             Universal::Notation(_) => 12,
             Universal::MtcSetUp(_) => 13,
             Universal::MtcCueing(_) => 14,
+            Universal::FileDump(_) => 15,
+            Universal::MtcUserBits(_) => 16,
         }
     }
 
@@ -416,10 +433,13 @@ mod tests {
             }),
             Universal::MtcFullMessage(MtcTimeCode::new(MtcRate::Fps30, 1, 2, 3, 4).unwrap()),
             Universal::MachineControl(MmcSequence::<MmcCommand>::stop()),
-            Universal::ShowControl(ShowControl {
-                format: ShowCommandFormat::Lighting,
-                command: ShowCommand::Go(Some(ShowCue::new("5").unwrap())),
-            }),
+            Universal::ShowControl(
+                ShowControl::new(
+                    ShowCommandFormat::Lighting,
+                    ShowCommand::Go(Some(ShowCue::new("5").unwrap())),
+                )
+                .unwrap(),
+            ),
             Universal::SampleDump(SampleDump::Request(U14::new(300).unwrap())),
             Universal::Notation(Notation::BarNumber(BarNumber::Unknown)),
             Universal::MtcSetUp(MtcSetUp {
@@ -430,8 +450,14 @@ mod tests {
                 action: MtcSetUpAction::DeleteCuePoint(U14::new(9).unwrap()),
             }),
             Universal::MtcCueing(MtcCueing::SystemStop),
+            Universal::FileDump(FileDump::Request(FileRequest {
+                source: SysexDeviceId::new(2).unwrap(),
+                file_type: FileType::MIDI,
+                name: FileName::new("a.mid").unwrap(),
+            })),
+            Universal::MtcUserBits(MtcUserBits::from_characters(*b"TAKE")),
         ];
-        let mut seen = [false; 15];
+        let mut seen = [false; 17];
         for message in samples {
             seen[index(&message)] = true;
             for destination in [

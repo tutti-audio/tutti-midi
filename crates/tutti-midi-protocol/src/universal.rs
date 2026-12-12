@@ -15,7 +15,12 @@
 //! - General MIDI System On and Off (M1 p.52, `09 01` and `09 02`) and GM2 System On
 //!   (GM2 section 4.9.1, `09 03`): [`GeneralMidiMode`].
 //! - MIDI Show Control (MSC 1.1.1, Real Time `02`): every command format and command of
-//!   its index lists, the two-phase commit messages included, as [`ShowControl`].
+//!   its index lists, the two-phase commit messages included, as [`ShowControl`]. A two-phase
+//!   commit message whose checksum does not hold is [`UniversalRead::BadChecksum`].
+//! - File Dump (M1 pp.40 to 43, Non-Real Time `07`): the header, the data packet and the
+//!   request, as [`FileDump`]. Its handshake is the Sample Dump Standard's. A data packet
+//!   whose checksum does not hold is [`UniversalRead::BadChecksum`].
+//! - The MTC User Bits (Real Time `01 02`): [`MtcUserBits`].
 //! - The Sample Dump Standard (M1 pp.35 to 39, Non-Real Time `01`, `02`, `03`, `7B` to
 //!   `7F`) and the Sample Dump Extensions (`05`: the loop points of M1 p.37 and CA-019's
 //!   extended header, extended loop points and sample names), as [`SampleDump`]. A data
@@ -76,11 +81,13 @@ pub const IDENTITY_REQUEST: [u8; 4] = [UNIVERSAL_NON_REAL_TIME, 0x7F, 0x06, 0x01
 pub(crate) mod read;
 pub(crate) mod write;
 
+use crate::file_dump::FileDump;
 use crate::machine_control::{MmcCommand, MmcInfoField, MmcSequence};
 use crate::mtc_cueing::{MtcCueing, MtcSetUp};
+use crate::mtc_user_bits::MtcUserBits;
 use crate::notation::Notation;
 use crate::sample_dump::SampleDump;
-use crate::show_control::ShowControl;
+use crate::show_control::{ShowChecksum, ShowControl};
 use crate::smpte::{MtcRate, MtcRateError};
 use crate::tuning::TuningMessage;
 use alloc::boxed::Box;
@@ -406,6 +413,10 @@ pub enum Universal {
     MtcSetUp(MtcSetUp),
     /// A Real Time MTC Cueing message (Real Time `05`, MTC section MIDI Cueing).
     MtcCueing(MtcCueing),
+    /// A File Dump message: header, data packet or request (Non-Real Time `07`, M1 pp.40 to 43).
+    FileDump(FileDump),
+    /// The MTC User Bits message (Real Time `01 02`, MTC section User Bits).
+    MtcUserBits(MtcUserBits),
 }
 
 /// A Universal message and who its header names.
@@ -430,15 +441,26 @@ pub struct Addressed {
     pub message: Universal,
 }
 
-/// A dump that failed its checksum.
+/// A checksum a message carries, by the rule its kind has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Checksum {
+    /// The XOR of the bytes after `F0` up to the checksum, masked to seven bits: a tuning
+    /// dump's (MTS), a Sample Dump or File Dump data packet's (M1 pp.37 and 42).
+    Xor(U7),
+    /// A Show Control two-phase commit message's: a sum of two-byte values ANDed with `7F7F`
+    /// (MSC section 6.5).
+    TwoPhase(ShowChecksum),
+}
+
+/// A message that failed its checksum.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct BadChecksum {
     /// The recipient in the header.
     pub destination: Recipient,
     /// The checksum the bytes make.
-    pub expected: U7,
-    /// The checksum the message said.
-    pub found: U7,
+    pub expected: Checksum,
+    /// The checksum the message said, of the same kind.
+    pub found: Checksum,
 }
 
 /// What [`read()`](fn@read) made of one SysEx message.
@@ -467,15 +489,15 @@ pub enum UniversalRead {
         /// none when the segment is first.
         before: MmcSequence<MmcCommand>,
     },
-    /// A dump whose checksum field is not the XOR of the bytes before it: a tuning dump
-    /// (MTS, Checksum Calculation) or a Sample Dump data packet (M1 p.37). A tuning dump's
-    /// spec says nothing of what a receiver does with one; a Sample Dump receiver sends a
-    /// NAK (M1 p.39). An instrument does not apply it ([`UniversalReader`] counts it,
-    /// [`losses`](UniversalReader::losses)).
+    /// A message whose checksum field does not hold: a tuning dump (MTS, Checksum
+    /// Calculation), a Sample Dump or File Dump data packet (M1 pp.37 and 42), or a Show
+    /// Control two-phase commit message (MSC section 6.5). A tuning dump's spec says nothing of
+    /// what a receiver does with one; a Sample Dump or File Dump receiver sends a NAK (M1 p.39),
+    /// and a Show Control device an ABORT with [`ShowStatus::CHECKSUM_ERROR`](crate::show_control::ShowStatus::CHECKSUM_ERROR). An instrument does
+    /// not apply it ([`UniversalReader`] counts it, [`losses`](UniversalReader::losses)).
     BadChecksum(BadChecksum),
-    /// Universal (`7E` or `7F`) with a sub-ID this crate does not read: MIDI-CI (`0D`), File
-    /// Dump (`07`), the MTC User Bits (`7F 01 02`), an MSC command format or command the
-    /// specification leaves undefined and the rest. A receiver that does not recognise the
+    /// Universal (`7E` or `7F`) with a sub-ID this crate does not read: MIDI-CI (`0D`), an MSC
+    /// command format or command the specification leaves undefined and the rest. A receiver that does not recognise the
     /// ID ignores the message (M1, Universal System Exclusive), so it is no loss.
     Unrecognized,
     /// Universal (`7E` or `7F`) with a sub-ID this crate reads, whose body does not parse:

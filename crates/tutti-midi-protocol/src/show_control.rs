@@ -12,20 +12,35 @@
 //!
 //! # Bounds
 //!
-//! A Show Control message is at most 128 bytes (section 2.1 note 2, section 2.6), the `F0`
-//! and `F7` included: [`SHOW_CONTROL_MAX_PAYLOAD`] bytes between them. A message longer than
-//! that is [`UniversalRead::Malformed`](crate::UniversalRead::Malformed). A cue is at most
-//! [`SHOW_CUE_MAX_BYTES`] bytes with its delimiters, so that every command fits the limit
-//! whatever it carries before the cue.
+//! A Show Control message is at most 128 bytes, `F0` and `F7` included (section 2.1 note 2:
+//! "The total number of bytes in a Show Control message should not exceed 128"; section 3.1:
+//! the cue data "must not cause the total length of the MIDI Show Control message to exceed
+//! 128 bytes"). The limit is the message's, not a field's, so what a cue may hold depends on
+//! the command that carries it: a GO holds a cue of [`SHOW_CUE_MAX_BYTES`] bytes, a STANDING_BY
+//! 112. [`ShowControl::new`] refuses a message past the limit with
+//! [`ShowControlError::TooLong`], so every [`ShowControl`] is writable; a message read is
+//! within it, or is [`UniversalRead::Malformed`](crate::UniversalRead::Malformed). A cue or a
+//! field alone is held in room for the longest a command can take, [`SHOW_CUE_MAX_BYTES`].
+//!
+//! # The two-phase commit checksum
+//!
+//! The seven two-phase commit commands (`20` to `26`) carry a checksum (section 6.5) that
+//! the writer computes and the reader verifies; no [`ShowCommand`] holds it. `<command_format>
+//! <command> <data>` is read as an array of two-byte values, the first byte of a pair the
+//! low one (the order the checksum itself is sent in, "LSB first"), with a zero appended
+//! when the count is odd and the checksum's own two bytes zeroed. The values are summed,
+//! overflow ignored, the `<device_ID>` is added and the sum is ANDed with `7F7F`. The text
+//! does not say which byte of a pair is the high one for the sum; this crate takes the
+//! checksum's own order. A message whose checksum does not hold is
+//! [`UniversalRead::BadChecksum`](crate::UniversalRead::BadChecksum) with a
+//! [`Checksum::TwoPhase`](crate::Checksum::TwoPhase) of each, and a receiver answers it with an
+//! ABORT of status [`ShowStatus::CHECKSUM_ERROR`].
 //!
 //! # What is not read
 //!
 //! `command_format 00` and `command 00` are the reserved extension sets (sections 2.3 to
 //! 2.5; none is defined), and a code the index lists leave undefined has no meaning here:
-//! each is [`UniversalRead::Unrecognized`](crate::UniversalRead::Unrecognized). The
-//! two-phase commit checksum (section 6.5) is carried as the 14-bit field the message holds
-//! and is not recomputed: the text gives the sum over "an array of two byte values" and
-//! does not say which byte of a pair is the high one, and no example message gives a value.
+//! each is [`UniversalRead::Unrecognized`](crate::UniversalRead::Unrecognized).
 
 mod read;
 mod write;
@@ -43,11 +58,17 @@ pub(crate) use read::{parse, reads};
 /// delimiters (MSC section 2.1 note 2).
 pub const SHOW_CONTROL_MAX_PAYLOAD: usize = 126;
 
-/// The most bytes of a [`ShowCue`] on the wire, delimiters included: the 121 data bytes a
-/// command may hold ([`SHOW_CONTROL_MAX_PAYLOAD`] less `7F <device_ID> 02 <command_format>
-/// <command>`), less the nine that STANDING_BY carries before its cue (checksum, sequence
-/// number and the five-byte time). A cue of this size fits every command.
-pub const SHOW_CUE_MAX_BYTES: usize = 112;
+/// The most bytes of a [`ShowCue`] or [`ShowCueField`] on the wire, delimiters included: the
+/// 121 data bytes a command may hold ([`SHOW_CONTROL_MAX_PAYLOAD`] less `7F <device_ID> 02
+/// <command_format> <command>`), which a GO with no other data takes whole. A command with
+/// data of its own before the cue holds a shorter one ([`ShowControl::new`]).
+pub const SHOW_CUE_MAX_BYTES: usize = SHOW_CONTROL_MAX_PAYLOAD - 5;
+
+/// The bytes of a Standard Time Specification.
+const TIME_BYTES: usize = 5;
+
+/// The bytes of a two-phase commit's checksum, and of its sequence number.
+const SYNC_BYTES: usize = 2;
 
 /// The command_format byte of a Show Control message: the kind of equipment a command is
 /// for (MSC section 4.1). `00` is reserved for extensions and is no format here. A general
@@ -288,7 +309,8 @@ impl ShowCueField {
 
 /// A cue as the data of a command: `<Q_number> 00 <Q_list> 00 <Q_path>` (MSC section 3.1).
 /// The number is required; the list is optional, and the path is optional and only with a
-/// list. A cue is at most [`SHOW_CUE_MAX_BYTES`] bytes with its delimiters.
+/// list. A cue is at most [`SHOW_CUE_MAX_BYTES`] bytes with its delimiters, and fewer in a
+/// command with data before it ([`ShowControl::new`]).
 ///
 /// ```
 /// use tutti_midi_protocol::show_control::ShowCue;
@@ -373,7 +395,7 @@ impl ShowCue {
     }
 
     /// The bytes the cue is on the wire, delimiters included.
-    fn wire_len(&self) -> usize {
+    pub(crate) fn wire_len(&self) -> usize {
         let field = |field: &Option<ShowCueField>| field.map_or(0, |f| 1 + f.as_bytes().len());
         self.number.as_bytes().len() + field(&self.list) + field(&self.path)
     }
@@ -521,12 +543,61 @@ impl ShowStatus {
     }
 }
 
+/// A two-phase commit checksum (MSC section 6.5): the sum `7F7F` masks, so a 16-bit value
+/// whose two bytes are 7-bit, sent as them, the low one first. It is no [`U14`]: the bytes are
+/// the sum's own, not a 14-bit number split in halves.
+///
+/// ```
+/// use tutti_midi_protocol::show_control::ShowChecksum;
+///
+/// let checksum = ShowChecksum::new(0x4469).unwrap();
+/// assert_eq!(checksum.to_bytes().map(|b| b.get()), [0x69, 0x44]);
+/// assert!(ShowChecksum::new(0x4480).is_none());
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Unit)]
+#[unit(range(what = "a two-phase commit checksum (two 7-bit bytes, at most 7F7F)", valid = |raw| raw & 0x8080 == 0))]
+pub struct ShowChecksum(u16);
+
+impl ShowChecksum {
+    /// Where the checksum's two bytes sit in `<command_format> <command> <data>`: after the
+    /// two bytes that precede the data.
+    pub(crate) const AT: core::ops::Range<usize> = 2..4;
+
+    /// The checksum of the bytes `first` (the low one) and `second`.
+    #[must_use]
+    pub const fn from_bytes(first: U7, second: U7) -> Self {
+        Self(first.get() as u16 | (second.get() as u16) << 8)
+    }
+
+    /// The two bytes as sent: the low one first.
+    #[must_use]
+    pub const fn to_bytes(self) -> [U7; 2] {
+        [U7::masked(self.0 as u8), U7::masked((self.0 >> 8) as u8)]
+    }
+
+    /// The checksum of `body`, the bytes `<command_format> <command> <data>` of a message to
+    /// `device` (its own two checksum bytes counted as zero, whatever they hold).
+    pub(crate) fn of(device: U7, body: impl IntoIterator<Item = u8>) -> Self {
+        let mut bytes = body
+            .into_iter()
+            .enumerate()
+            .map(|(at, byte)| if Self::AT.contains(&at) { 0 } else { byte });
+        let mut sum = u16::from(device.get());
+        while let Some(low) = bytes.next() {
+            let high = bytes.next().unwrap_or(0);
+            sum = sum.wrapping_add(u16::from_le_bytes([low, high]));
+        }
+        Self(sum & 0x7F7F)
+    }
+}
+
 /// A Show Control command and its data (MSC sections 4.3 to 4.5 and 5).
 ///
 /// A cue that the specification calls optional is an `Option<ShowCue>`: none sent is `None`,
 /// and the receiver's rule for it (the next cue goes, all running transitions stop) is the
-/// command's. `checksum` and `sequence` are the two 14-bit fields of a two-phase commit
-/// message (sections 6.5 and 6.6; the sequence number `0` is reserved).
+/// command's. `sequence` is the 14-bit sequence number of a two-phase commit message (section
+/// 6.6; the sequence number `0` is reserved); its checksum (section 6.5) is the writer's and
+/// the reader's, not a field.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ShowCommand {
@@ -601,8 +672,6 @@ pub enum ShowCommand {
     CloseCuePath(ShowCueField),
     /// `20` STANDBY (two-phase commit, controller to device): places the cue in a ready state.
     Standby {
-        /// The checksum.
-        checksum: U14,
         /// The sequence number.
         sequence: U14,
         /// The four cue data values `d1` to `d4` (zeros when unknown).
@@ -612,8 +681,6 @@ pub enum ShowCommand {
     },
     /// `21` STANDING_BY (device to controller): the cue is ready.
     StandingBy {
-        /// The checksum.
-        checksum: U14,
         /// The sequence number of the STANDBY it answers.
         sequence: U14,
         /// The most time the cue takes to execute.
@@ -623,8 +690,6 @@ pub enum ShowCommand {
     },
     /// `22` GO_2PC (controller to device): starts the cue.
     Go2pc {
-        /// The checksum.
-        checksum: U14,
         /// The sequence number.
         sequence: U14,
         /// The four cue data values `d1` to `d4`, the STANDBY's.
@@ -634,8 +699,6 @@ pub enum ShowCommand {
     },
     /// `23` COMPLETE (device to controller): the cue has completed.
     Complete {
-        /// The checksum.
-        checksum: U14,
         /// The sequence number of the GO_2PC it answers.
         sequence: U14,
         /// The cue, optionally.
@@ -643,8 +706,6 @@ pub enum ShowCommand {
     },
     /// `24` CANCEL (controller to device): the cue operation is to end.
     Cancel {
-        /// The checksum.
-        checksum: U14,
         /// The sequence number.
         sequence: U14,
         /// The cue.
@@ -652,8 +713,6 @@ pub enum ShowCommand {
     },
     /// `25` CANCELLED (device to controller): the CANCEL was honored.
     Cancelled {
-        /// The checksum.
-        checksum: U14,
         /// What became of the cue.
         status: ShowStatus,
         /// The sequence number of the CANCEL it answers.
@@ -661,8 +720,6 @@ pub enum ShowCommand {
     },
     /// `26` ABORT (device to controller): a STANDBY, GO_2PC or CANCEL failed.
     Abort {
-        /// The checksum.
-        checksum: U14,
         /// Why.
         status: ShowStatus,
         /// The sequence number of the message that failed.
@@ -671,13 +728,113 @@ pub enum ShowCommand {
 }
 
 /// A Show Control message: the equipment it is for and the command (MSC section 2.1,
-/// `<command_format> <command> <data>`). The header's recipient is the destination
+/// `<command_format> <command> <data>`), at most 128 bytes with `F0` and `F7`
+/// ([`new`](Self::new)). The header's recipient is the destination
 /// ([`Addressed`](crate::Addressed)): `00` to `6F` individual ids, `70` to `7E` group ids and
 /// `7F` the all-call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ShowControl {
+    format: ShowCommandFormat,
+    command: ShowCommand,
+}
+
+/// Why a [`ShowControl`] is refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, thiserror::Error)]
+pub enum ShowControlError {
+    /// The message is more than 128 bytes with `F0` and `F7` (section 2.1 note 2).
+    #[error("a Show Control message is at most 128 bytes with F0 and F7, this one is {length}")]
+    TooLong {
+        /// The bytes the message takes, `F0` and `F7` included.
+        length: usize,
+    },
+}
+
+impl ShowControl {
+    /// The bytes before a command's data: `F0 7F <device_ID> 02 <command_format> <command>` and
+    /// the closing `F7`.
+    const FRAMING_BYTES: usize = 7;
+
+    /// The message of `command` for the equipment `format`.
+    ///
+    /// # Errors
+    ///
+    /// [`ShowControlError::TooLong`] when the message takes more than 128 bytes with `F0` and
+    /// `F7`: a cue that fits a GO may not fit a STANDBY, which holds eight bytes before it.
+    pub fn new(format: ShowCommandFormat, command: ShowCommand) -> Result<Self, ShowControlError> {
+        let length = Self::FRAMING_BYTES + command.data_len();
+        if length > SHOW_CONTROL_MAX_PAYLOAD + 2 {
+            return Err(ShowControlError::TooLong { length });
+        }
+        Ok(Self { format, command })
+    }
+
     /// The kind of equipment.
-    pub format: ShowCommandFormat,
+    #[must_use]
+    pub const fn format(&self) -> ShowCommandFormat {
+        self.format
+    }
+
     /// The command.
-    pub command: ShowCommand,
+    #[must_use]
+    pub const fn command(&self) -> ShowCommand {
+        self.command
+    }
+}
+
+impl ShowCommand {
+    /// Whether the command is one of the two-phase commit messages (`20` to `26`), which carry
+    /// a checksum.
+    const fn has_checksum(&self) -> bool {
+        matches!(
+            self,
+            Self::Standby { .. }
+                | Self::StandingBy { .. }
+                | Self::Go2pc { .. }
+                | Self::Complete { .. }
+                | Self::Cancel { .. }
+                | Self::Cancelled { .. }
+                | Self::Abort { .. }
+        )
+    }
+
+    /// The bytes of the command's data, after the command byte: the checksum and the
+    /// sequence number of a two-phase commit message included.
+    fn data_len(&self) -> usize {
+        let cue = |cue: &Option<ShowCue>| cue.as_ref().map_or(0, ShowCue::wire_len);
+        let list = |field: &Option<ShowCueField>| field.as_ref().map_or(0, |f| f.as_bytes().len());
+        let time = |time: &Option<ShowTime>| time.map_or(0, |_| TIME_BYTES);
+        match self {
+            Self::Go(c)
+            | Self::Stop(c)
+            | Self::Resume(c)
+            | Self::GoOff(c)
+            | Self::GoJamClock(c) => cue(c),
+            Self::TimedGo { cue: c, .. } => TIME_BYTES + cue(c),
+            Self::Load(c) => c.wire_len(),
+            Self::Set { time: t, .. } => 2 * SYNC_BYTES + time(t),
+            Self::Fire(_) => 1,
+            Self::AllOff | Self::Restore | Self::Reset => 0,
+            Self::StandbyPlus(f)
+            | Self::StandbyMinus(f)
+            | Self::SequencePlus(f)
+            | Self::SequenceMinus(f)
+            | Self::StartClock(f)
+            | Self::StopClock(f)
+            | Self::ZeroClock(f)
+            | Self::MtcChaseOn(f)
+            | Self::MtcChaseOff(f) => list(f),
+            Self::SetClock { list: f, .. } => TIME_BYTES + list(f),
+            Self::OpenCueList(f)
+            | Self::CloseCueList(f)
+            | Self::OpenCuePath(f)
+            | Self::CloseCuePath(f) => f.as_bytes().len(),
+            Self::Standby { cue: c, .. } | Self::Go2pc { cue: c, .. } => {
+                2 * SYNC_BYTES + 4 + c.wire_len()
+            }
+            Self::StandingBy { cue: c, .. } => 2 * SYNC_BYTES + TIME_BYTES + cue(c),
+            Self::Complete { cue: c, .. } => 2 * SYNC_BYTES + cue(c),
+            Self::Cancel { cue: c, .. } => 2 * SYNC_BYTES + c.wire_len(),
+            Self::Cancelled { .. } | Self::Abort { .. } => 3 * SYNC_BYTES,
+        }
+    }
 }
