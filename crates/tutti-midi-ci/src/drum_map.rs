@@ -10,7 +10,7 @@
 //! nothing; an application binds it. [`DrumNoteMapLevel::enabled_on`] says
 //! whether a peer has the Profile enabled on a channel.
 
-use tutti_midi_protocol::{MidiSet, MidiSlot};
+use tutti_midi_set::{MidiSet, MidiSlot};
 use tutti_ump::sysex::first_non_seven_bit;
 use tutti_ump::{
     ControlValue, ControllerNumber, MidiChannel, NoteNumber, RegisteredPerNoteController, U7,

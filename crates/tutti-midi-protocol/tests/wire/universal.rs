@@ -2061,9 +2061,9 @@ fn the_machine_control_fields_keep_the_range_contract() {
 mod write {
     use super::*;
     use tutti_midi_protocol::{
-        KeyChange, KeyChanges, KeyTable, MidiSet, OctaveOffsets, TuningFrequency, TuningMessage,
-        TuningName,
+        KeyChange, KeyChanges, KeyTable, OctaveOffsets, TuningFrequency, TuningMessage, TuningName,
     };
+    use tutti_midi_set::MidiSet;
     use tutti_ump::U14;
 
     fn payload(destination: Recipient, message: Universal) -> Vec<u8> {

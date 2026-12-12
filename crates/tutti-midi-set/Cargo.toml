@@ -1,0 +1,28 @@
+[package]
+name = "tutti-midi-set"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "MidiSet, a copy bit set of the members of one small numbered MIDI range (channels, groups, notes, Function Blocks, SysEx8 Stream IDs), and the MidiSlot trait that names a member's slot"
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["midi", "ump", "bitset", "audio"]
+categories = ["multimedia::audio", "data-structures", "no-std"]
+exclude = ["tests/", "benches/", "fuzz/"]
+
+[lints]
+workspace = true
+
+[features]
+default = []
+# `Serialize` and `Deserialize` on `MidiSet`: a set is its bits.
+serde = ["dep:serde"]
+
+[dependencies]
+tutti-ump = { workspace = true }
+serde = { version = "1.0.200", optional = true, default-features = false }
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]

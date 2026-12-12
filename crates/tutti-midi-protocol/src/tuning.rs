@@ -16,8 +16,8 @@
 //! reserved to mean no change rather than a frequency: it is
 //! [`TuningFrequency::NO_CHANGE`], a value of the same type, and has no pitch.
 
-use crate::MidiSet;
 use alloc::vec::Vec;
+use tutti_midi_set::MidiSet;
 use tutti_music::PitchClass;
 use tutti_ump::{MidiChannel, NoteNumber, U7, U14};
 use tutti_units::{Cents, Real, Semitones, Unit};

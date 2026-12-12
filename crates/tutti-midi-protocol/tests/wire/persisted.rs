@@ -2,9 +2,10 @@
 //! reads back equal, and a document that names no value is refused with its text.
 
 use tutti_midi_protocol::{
-    KeyChange, KeyChanges, KeyTable, MidiSet, MtcRate, MtcTimeCode, OctaveOffsets, PerNotePolicy,
-    Timing, TuningFrequency, TuningName,
+    KeyChange, KeyChanges, KeyTable, MtcRate, MtcTimeCode, OctaveOffsets, PerNotePolicy, Timing,
+    TuningFrequency, TuningName,
 };
+use tutti_midi_set::MidiSet;
 use tutti_music::SmpteFrameRate;
 use tutti_ump::{MidiChannel, NoteNumber, PerNoteManagement, U7, U14};
 

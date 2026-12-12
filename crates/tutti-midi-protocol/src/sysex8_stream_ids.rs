@@ -4,7 +4,7 @@
 use core::cell::Cell;
 use core::iter::FusedIterator;
 
-use crate::MidiSet;
+use tutti_midi_set::MidiSet;
 use tutti_ump::sysex as ump;
 use tutti_ump::sysex::{Sysex8StreamCount, Sysex8StreamId};
 use tutti_ump::{Data128, Message, MidiGroup, Ump};

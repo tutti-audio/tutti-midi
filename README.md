@@ -10,6 +10,7 @@ MIDI 2.0 for Rust: translating between MIDI 1.0 and MIDI 2.0, MIDI-CI, device an
 
 | Crate | What it is |
 |---|---|
+| [`tutti-midi-set`](crates/tutti-midi-set) | `MidiSet`, a bit set over the members of one small numbered MIDI range (channels, groups, notes, Function Blocks, Stream IDs), and the `MidiSlot` trait. No MIDI specification defines it. |
 | [`tutti-midi-protocol`](crates/tutti-midi-protocol) | Translates between MIDI 1.0 and MIDI 2.0 messages: value scaling, bank select, RPN and NRPN, MPE, tuning, timecode. |
 | [`tutti-midi-ci`](crates/tutti-midi-ci) | MIDI-CI: the message codec, the Discovery, Profile Configuration, Process Inquiry and Property Exchange state machines, and the standard Profiles. |
 | [`tutti-midi-device`](crates/tutti-midi-device) | Keeps track of MIDI devices and the UMP Endpoints they declare, and says what changed. |

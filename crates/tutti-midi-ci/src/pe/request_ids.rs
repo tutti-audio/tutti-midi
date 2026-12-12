@@ -1,6 +1,6 @@
 //! The Request IDs one device has in use toward one peer (M2-103 §5.3).
 
-use tutti_midi_protocol::{MidiSet, MidiSlot};
+use tutti_midi_set::{MidiSet, MidiSlot};
 
 use super::capabilities::SimultaneousRequests;
 use super::chunk::PeRequestId;

@@ -20,10 +20,11 @@ default = []
 # time codes and frame rates, the per-note policies, and the tuning
 # values. `Universal` and `MmcCommand` are wire data (a SysEx message is read from
 # and written to bytes, never stored as a value), so they have no serde.
-serde = ["dep:serde", "tutti-ump/serde"]
+serde = ["dep:serde", "tutti-ump/serde", "tutti-midi-set/serde"]
 
 [dependencies]
 tutti-midi-derive = { workspace = true }
+tutti-midi-set = { workspace = true }
 tutti-units = { workspace = true }
 tutti-music = { workspace = true }
 tutti-ump = { workspace = true }

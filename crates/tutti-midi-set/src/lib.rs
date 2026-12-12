@@ -1,6 +1,14 @@
-//! [`MidiSet`]: a set of the members of one small, numbered range (the sixteen channels or
+#![doc = include_str!("../README.md")]
+//! This crate holds [`MidiSet`] and [`MidiSlot`] and nothing else: a generic bit set that no MIDI
+//! specification defines. `tutti-ump`'s slot types implement [`MidiSlot`] here; a type of another
+//! crate (a Request ID, a drum instrument) implements it in its own.
+//!
+//! A [`MidiSet`] is a set of the members of one small, numbered range (the sixteen channels or
 //! groups, the thirty-two Function Blocks, the 128 notes, the 256 Stream IDs), one bit each,
 //! over the [`MidiSlot`] its members implement.
+
+#![forbid(unsafe_code)]
+#![cfg_attr(not(test), no_std)]
 
 use core::{
     fmt,

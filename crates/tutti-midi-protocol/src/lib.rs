@@ -66,7 +66,6 @@ mod held;
 mod identity;
 mod inline_list;
 pub mod machine_control;
-mod midi_set;
 mod mpe;
 pub mod mtc_cueing;
 pub mod mtc_user_bits;
@@ -90,7 +89,6 @@ pub use channel_voice::channel_voice;
 pub use group_channel_index::GroupChannelIndex;
 pub use held::{Held, HeldControllers, KeyBitset, KeyBitsetIter};
 pub use identity::{name_truncated, random_instance_id};
-pub use midi_set::{MidiSet, MidiSetIter, MidiSlot};
 pub use mpe::{
     ChannelResponse, ControllerSupport, Mcm, McmError, MemberCount, Mpe11Zone, Mpe11Zones,
     MpeChannels, MpeExpression, MpeFeatures, MpeLayout, MpeLayoutError, MpeMode, MpeOverlapError,

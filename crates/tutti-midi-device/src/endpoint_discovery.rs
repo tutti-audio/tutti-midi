@@ -27,7 +27,7 @@ use std::time::Duration;
 use web_time::Instant;
 
 use bitflags::bitflags;
-use tutti_midi_protocol::MidiSet;
+use tutti_midi_set::MidiSet;
 use tutti_ump::stream::FunctionBlockId;
 use tutti_ump::stream::{
     BlockFilter, BlockSelect, DiscoveryFilter, Stream, StreamConfig, StreamText,

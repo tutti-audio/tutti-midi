@@ -913,6 +913,7 @@ dependencies = [
  "thiserror",
  "tutti-midi-derive",
  "tutti-midi-protocol",
+ "tutti-midi-set",
  "tutti-midi-test-support",
  "tutti-test-support",
  "tutti-ump",
@@ -942,6 +943,7 @@ dependencies = [
  "thiserror",
  "tutti-midi-ci",
  "tutti-midi-protocol",
+ "tutti-midi-set",
  "tutti-midi-test-support",
  "tutti-test-support",
  "tutti-ump",
@@ -996,6 +998,7 @@ dependencies = [
  "thiserror",
  "tutti-midi-derive",
  "tutti-midi-protocol",
+ "tutti-midi-set",
  "tutti-midi-test-support",
  "tutti-music",
  "tutti-test-support",
@@ -1003,6 +1006,14 @@ dependencies = [
  "tutti-units",
  "unicode-normalization",
  "winnow",
+]
+
+[[package]]
+name = "tutti-midi-set"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "tutti-ump",
 ]
 
 [[package]]

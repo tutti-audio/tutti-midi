@@ -36,7 +36,8 @@ use winnow::combinator::{alt, eof, fail, preceded, seq};
 use winnow::error::ContextError;
 use winnow::token::{any, literal};
 
-use crate::{MidiSet, machine_control};
+use crate::machine_control;
+use tutti_midi_set::MidiSet;
 use tutti_ump::{ManufacturerId, MidiChannel, NoteNumber, U7, U14};
 
 use super::{UNIVERSAL_NON_REAL_TIME, UNIVERSAL_REAL_TIME};

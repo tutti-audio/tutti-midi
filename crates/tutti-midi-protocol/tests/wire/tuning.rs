@@ -2,9 +2,10 @@
 //! the original messages, CA-020 and CA-021), from the byte layouts it gives.
 
 use tutti_midi_protocol::{
-    BadChecksum, Checksum, KeyTable, MidiSet, OctaveOffsets, Timing, TuningFrequency,
-    TuningMessage, Universal, UniversalRead, read,
+    BadChecksum, Checksum, KeyTable, OctaveOffsets, Timing, TuningFrequency, TuningMessage,
+    Universal, UniversalRead, read,
 };
+use tutti_midi_set::MidiSet;
 use tutti_music::PitchClass;
 use tutti_ump::sysex::Sysex7Message;
 use tutti_ump::{MidiChannel, NoteNumber, U7, U14};

@@ -6,7 +6,8 @@ use alloc::boxed::Box;
 use core::iter::FusedIterator;
 
 use crate::address_index::ADDRESSES;
-use crate::{HeldControllers, MidiSet, NoteKey, NoteKeyEvent};
+use crate::{HeldControllers, NoteKey, NoteKeyEvent};
+use tutti_midi_set::MidiSet;
 use tutti_ump::{MidiGroup, NoteNumber, Ump};
 
 const LANES: usize = ADDRESSES;
