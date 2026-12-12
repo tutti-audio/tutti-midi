@@ -2,9 +2,10 @@
 # crates that changed, checks each bump with cargo-semver-checks, and publishes
 # the crates in dependency order once that PR merges.
 #
-# Order: every crate here depends on `tutti-units` and `tutti-ump`, git dependencies until those
-# crates are published, and crates.io refuses a crate with a git dependency. tutti-units (and
-# tutti-rt, which it needs) and tutti-ump are published first; only then can these be.
+# Order: every crate here depends on `tutti-units` and the specification crates of tutti-midi-spec,
+# git dependencies until those crates are published, and crates.io refuses a crate with a git
+# dependency. tutti-units (and tutti-rt, which it needs) and the specification crates are published
+# first; only then can these be.
 [workspace]
 changelog_update = true
 semver_check = true

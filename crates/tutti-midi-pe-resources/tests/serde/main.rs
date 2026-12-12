@@ -1,6 +1,0 @@
-//! A saved Property Exchange state reads back as the state it was, and the document's shape
-//! is the one apps persist: renaming a variant or a field breaks saved files, so the text is
-//! pinned. Run with `--features serde`.
-#![cfg(feature = "serde")]
-
-mod saved_state;
