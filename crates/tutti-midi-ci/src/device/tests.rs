@@ -11,6 +11,7 @@ use super::super::{
 use super::super::{ProfileState, StatusMessage};
 use super::super::{Unread, UnreadReason};
 use super::*;
+use crate::StatusCode;
 use crate::{PeStatus, ReplyVersion2};
 use tutti_ump::ManufacturerId;
 use tutti_ump::U7;
@@ -69,11 +70,11 @@ fn body() -> DeviceBody {
     )
 }
 
-fn reply(from: u32, to: u32, block: Option<u8>) -> Decoded {
+fn reply(from: u32, destination: u32, block: Option<u8>) -> Decoded {
     Decoded::Message(CiMessage::DiscoveryReply {
         device_id: CiDeviceId::FunctionBlock,
         source: Muid::new(from).unwrap(),
-        to: Muid::new(to).unwrap(),
+        destination: Muid::new(destination).unwrap(),
         data: ReplyData {
             body: body(),
             version_2: Some(ReplyVersion2 {
@@ -197,14 +198,17 @@ fn a_discovery_is_answered_to_its_sender_echoing_the_output_path_with_no_functio
     let actions = device.on_message(&discovery(PEER, 9), now);
     let [
         CiMessage::DiscoveryReply {
-            source, to, data, ..
+            source,
+            destination,
+            data,
+            ..
         },
     ] = sent(&actions)[..]
     else {
         panic!("a reply, got {actions:?}");
     };
     assert_eq!(*source, Muid::new(OURS).unwrap());
-    assert_eq!(*to, Muid::new(PEER).unwrap());
+    assert_eq!(*destination, Muid::new(PEER).unwrap());
     assert_eq!(
         data.version_2,
         Some(ReplyVersion2 {
@@ -300,7 +304,7 @@ fn an_invalidate_of_a_peer_discards_it_and_sends_nothing() {
 
 fn bytes_of(sub_id2: u8, source: u32, destination: [u8; 4]) -> Vec<u8> {
     let mut bytes = vec![0x7E, 0x7F, 0x0D, sub_id2, 0x02];
-    bytes.extend(Muid::new(source).unwrap().to_bytes());
+    bytes.extend(Muid::new(source).unwrap().to_le7());
     bytes.extend(destination);
     bytes.extend([0, 0, 0, 0, 0]);
     bytes
@@ -310,13 +314,20 @@ fn bytes_of(sub_id2: u8, source: u32, destination: [u8; 4]) -> Vec<u8> {
 fn a_message_to_us_we_do_not_support_is_nakked_with_0x01_naming_it() {
     // §5.3, Appendix E: a sub-ID#2 no message uses (0x3E) is not supported.
     let (mut device, _, now) = device([OURS]);
-    let decoded = CiMessage::decode(&bytes_of(0x3E, PEER, Muid::new(OURS).unwrap().to_bytes()));
+    let decoded = CiMessage::decode(&bytes_of(0x3E, PEER, Muid::new(OURS).unwrap().to_le7()));
     let actions = device.on_message(&decoded, now);
-    let [CiMessage::Nak { header, to, nak }] = sent(&actions)[..] else {
+    let [
+        CiMessage::Nak {
+            header,
+            destination,
+            nak,
+        },
+    ] = sent(&actions)[..]
+    else {
         panic!("a NAK, got {actions:?}");
     };
     assert_eq!(header.source, Muid::new(OURS).unwrap());
-    assert_eq!(*to, Muid::new(PEER).unwrap());
+    assert_eq!(*destination, Muid::new(PEER).unwrap());
     assert_eq!(nak.original_sub_id2, U7::new(0x3E).unwrap());
     assert_eq!(nak.status, NakStatus::MessageNotSupported);
 }
@@ -328,7 +339,7 @@ fn a_notify_to_us_is_not_nakked() {
     let (mut device, _, now) = device([OURS]);
     let notify = CiMessage::PropertyExchange {
         header: CiHeader::new(Muid::new(PEER).unwrap()),
-        to: Muid::new(OURS).unwrap(),
+        destination: Muid::new(OURS).unwrap(),
         message: PeCiMessage::Notify(PeChunk::notify(
             PeRequestId::new(3).unwrap(),
             PeStatus::Terminate,
@@ -343,7 +354,7 @@ fn a_notify_to_us_is_not_nakked() {
 fn a_malformed_message_to_us_is_nakked_with_0x41() {
     let (mut device, _, now) = device([OURS]);
     // A Discovery reply cut short.
-    let mut bytes = bytes_of(0x71, PEER, Muid::new(OURS).unwrap().to_bytes());
+    let mut bytes = bytes_of(0x71, PEER, Muid::new(OURS).unwrap().to_le7());
     bytes.truncate(13 + 3);
     let actions = device.on_message(&CiMessage::decode(&bytes), now);
     let [CiMessage::Nak { nak, .. }] = sent(&actions)[..] else {
@@ -355,7 +366,7 @@ fn a_malformed_message_to_us_is_nakked_with_0x41() {
 #[test]
 fn a_message_for_another_muid_or_for_everyone_is_never_nakked() {
     let (mut device, _, now) = device([OURS]);
-    let to_other = CiMessage::decode(&bytes_of(0x30, PEER, Muid::new(OTHER).unwrap().to_bytes()));
+    let to_other = CiMessage::decode(&bytes_of(0x30, PEER, Muid::new(OTHER).unwrap().to_le7()));
     assert!(device.on_message(&to_other, now).is_empty());
     let to_all = CiMessage::decode(&bytes_of(0x30, PEER, [0x7F; 4]));
     assert!(device.on_message(&to_all, now).is_empty());
@@ -368,7 +379,7 @@ fn an_ack_or_a_nak_is_never_nakked() {
     for sub in [0x7D, 0x7F] {
         // Too short to read as a body, so each decodes however it does: unread
         // or read, neither is answered.
-        let decoded = CiMessage::decode(&bytes_of(sub, PEER, Muid::new(OURS).unwrap().to_bytes()));
+        let decoded = CiMessage::decode(&bytes_of(sub, PEER, Muid::new(OURS).unwrap().to_le7()));
         assert!(device.on_message(&decoded, now).is_empty(), "{sub:#x}");
     }
     let unread = Decoded::Unread(Unread {
@@ -389,11 +400,18 @@ fn a_peer_with_a_function_block_is_asked_once_for_its_product_instance_id() {
     let (mut device, _, now) = device([OURS]);
     let actions = device.on_message(&reply(PEER, OURS, Some(3)), now);
     assert_eq!(actions[0], CiAction::Found(Muid::new(PEER).unwrap()));
-    let [CiMessage::EndpointInquiry { header, to, status }] = sent(&actions)[..] else {
+    let [
+        CiMessage::EndpointInquiry {
+            header,
+            destination,
+            status,
+        },
+    ] = sent(&actions)[..]
+    else {
         panic!("an inquiry, got {actions:?}");
     };
     assert_eq!(
-        (header.source, *to, *status),
+        (header.source, *destination, *status),
         (
             Muid::new(OURS).unwrap(),
             Muid::new(PEER).unwrap(),
@@ -405,10 +423,10 @@ fn a_peer_with_a_function_block_is_asked_once_for_its_product_instance_id() {
     assert!(sent(&none).is_empty());
 }
 
-fn id_reply(from: u32, to: u32, text: &str) -> Decoded {
+fn id_reply(from: u32, destination: u32, text: &str) -> Decoded {
     Decoded::Message(CiMessage::EndpointReply {
         header: CiHeader::new(Muid::new(from).unwrap()),
-        to: Muid::new(to).unwrap(),
+        destination: Muid::new(destination).unwrap(),
         info: EndpointInfo::ProductInstanceId(ProductInstanceId::new(text).unwrap()),
     })
 }
@@ -460,7 +478,7 @@ fn a_nak_of_the_endpoint_inquiry_leaves_the_id_unknown() {
     device.on_message(&reply(PEER, OURS, Some(0)), now);
     let nak = Decoded::Message(CiMessage::Nak {
         header: CiHeader::new(Muid::new(PEER).unwrap()),
-        to: Muid::new(OURS).unwrap(),
+        destination: Muid::new(OURS).unwrap(),
         nak: StatusMessage::new(SUB_ID2_ENDPOINT_INQUIRY, NakStatus::Nak),
     });
     assert!(device.on_message(&nak, now).is_empty(), "never answered");
@@ -497,18 +515,23 @@ fn a_second_endpoint_reply_replaces_the_id_and_updates() {
 fn an_endpoint_inquiry_to_us_is_nakked_for_we_have_no_id_to_give() {
     // §5.8: a device that cannot provide the requested information replies with a NAK.
     let (mut device, _, now) = device([OURS]);
-    let inquiry = |to| {
+    let inquiry = |destination| {
         Decoded::Message(CiMessage::EndpointInquiry {
             header: CiHeader::new(Muid::new(PEER).unwrap()),
-            to: Muid::new(to).unwrap(),
+            destination: Muid::new(destination).unwrap(),
             status: EndpointStatus::ProductInstanceId,
         })
     };
     let actions = device.on_message(&inquiry(OURS), now);
-    let [CiMessage::Nak { to, nak, .. }] = sent(&actions)[..] else {
+    let [
+        CiMessage::Nak {
+            destination, nak, ..
+        },
+    ] = sent(&actions)[..]
+    else {
         panic!("a NAK, got {actions:?}");
     };
-    assert_eq!(*to, Muid::new(PEER).unwrap());
+    assert_eq!(*destination, Muid::new(PEER).unwrap());
     assert_eq!(nak.original_sub_id2, U7::new(0x72).unwrap());
     assert_eq!(nak.status, NakStatus::Nak);
     assert!(device.on_message(&inquiry(OTHER), now).is_empty());
@@ -519,20 +542,27 @@ fn an_endpoint_inquiry_to_us_is_nakked_for_we_have_no_id_to_give() {
 fn an_endpoint_inquiry_to_us_is_answered_with_the_id_the_device_was_given() {
     let (device, _, now) = device([OURS]);
     let mut device = device.product_instance_id(ProductInstanceId::new("rack-7").unwrap());
-    let inquiry = |to| {
+    let inquiry = |destination| {
         Decoded::Message(CiMessage::EndpointInquiry {
             header: CiHeader::new(Muid::new(PEER).unwrap()),
-            to: Muid::new(to).unwrap(),
+            destination: Muid::new(destination).unwrap(),
             status: EndpointStatus::ProductInstanceId,
         })
     };
     let actions = device.on_message(&inquiry(OURS), now);
-    let [CiMessage::EndpointReply { header, to, info }] = sent(&actions)[..] else {
+    let [
+        CiMessage::EndpointReply {
+            header,
+            destination,
+            info,
+        },
+    ] = sent(&actions)[..]
+    else {
         panic!("a Reply to Endpoint, got {actions:?}");
     };
     assert_eq!(header.source, Muid::new(OURS).unwrap());
     assert_eq!(header.device_id, CiDeviceId::FunctionBlock);
-    assert_eq!(*to, Muid::new(PEER).unwrap());
+    assert_eq!(*destination, Muid::new(PEER).unwrap());
     assert_eq!(
         *info,
         EndpointInfo::ProductInstanceId(ProductInstanceId::new("rack-7").unwrap())
@@ -553,12 +583,17 @@ fn a_report_for_a_channel_not_in_use_is_refused_with_status_3_on_that_channel() 
     let (device, _, _) = device([OURS]);
     let peer = Muid::new(PEER).unwrap();
     let scope = ReportScope::none(crate::testing::channel(4));
-    let CiMessage::Nak { header, to, nak } = device.refuse_report(peer, scope) else {
+    let CiMessage::Nak {
+        header,
+        destination,
+        nak,
+    } = device.refuse_report(peer, scope)
+    else {
         panic!("a NAK");
     };
     assert_eq!(header.device_id, crate::testing::channel(4));
     assert_eq!(header.source, Muid::new(OURS).unwrap());
-    assert_eq!(to, peer);
+    assert_eq!(destination, peer);
     assert_eq!(nak.original_sub_id2.get(), 0x42);
     assert_eq!(nak.status.code().get(), 0x03);
 }
@@ -637,12 +672,12 @@ fn piano() -> ProfileId {
 fn on(
     device_id: CiDeviceId,
     source: u32,
-    to: u32,
+    destination: u32,
     message: impl FnOnce(CiHeader, Muid) -> CiMessage,
 ) -> Decoded {
     let mut header = CiHeader::new(Muid::new(source).unwrap());
     header.device_id = device_id;
-    Decoded::Message(message(header, Muid::new(to).unwrap()))
+    Decoded::Message(message(header, Muid::new(destination).unwrap()))
 }
 
 /// Spec: m2-101/7.3#1, m2-101/7.13#3, m2-102/2.4#9, m2-102/2.4#10, m2-102/2.4#13
@@ -656,14 +691,17 @@ fn a_profile_inquiry_to_us_is_answered_on_its_address_with_both_lists_empty() {
         CiDeviceId::Channel(tutti_ump::MidiChannel::new(5).unwrap()),
     ] {
         let (mut device, _, now) = device([OURS]);
-        let inquiry = on(address, PEER, OURS, |header, to| {
-            CiMessage::ProfileInquiry { header, to }
+        let inquiry = on(address, PEER, OURS, |header, destination| {
+            CiMessage::ProfileInquiry {
+                header,
+                destination,
+            }
         });
         let actions = device.on_message(&inquiry, now);
         let [
             CiMessage::ProfileReply {
                 header,
-                to,
+                destination,
                 profiles,
             },
         ] = sent(&actions)[..]
@@ -672,7 +710,7 @@ fn a_profile_inquiry_to_us_is_answered_on_its_address_with_both_lists_empty() {
         };
         assert_eq!(header.device_id, address);
         assert_eq!(header.source, Muid::new(OURS).unwrap());
-        assert_eq!(*to, Muid::new(PEER).unwrap());
+        assert_eq!(*destination, Muid::new(PEER).unwrap());
         assert_eq!(*profiles, ProfileLists::none());
     }
 }
@@ -680,9 +718,15 @@ fn a_profile_inquiry_to_us_is_answered_on_its_address_with_both_lists_empty() {
 #[test]
 fn a_profile_inquiry_for_another_muid_is_not_answered() {
     let (mut device, _, now) = device([OURS]);
-    let inquiry = on(CiDeviceId::FunctionBlock, PEER, OTHER, |header, to| {
-        CiMessage::ProfileInquiry { header, to }
-    });
+    let inquiry = on(
+        CiDeviceId::FunctionBlock,
+        PEER,
+        OTHER,
+        |header, destination| CiMessage::ProfileInquiry {
+            header,
+            destination,
+        },
+    );
     assert!(device.on_message(&inquiry, now).is_empty());
 }
 
@@ -694,27 +738,31 @@ fn a_set_on_set_off_or_details_inquiry_to_us_is_nakked_0x04_with_the_profile_id(
     let messages = [
         (
             0x22u8,
-            on(channel, PEER, OURS, |header, to| CiMessage::SetProfileOn {
-                source: header.source,
-                to,
-                format: ProfileFormat::current(target_at(channel, 1)),
-                profile: piano(),
+            on(channel, PEER, OURS, |header, destination| {
+                CiMessage::SetProfileOn {
+                    source: header.source,
+                    destination,
+                    format: ProfileFormat::current(target_at(channel, 1)),
+                    profile: piano(),
+                }
             }),
         ),
         (
             0x23,
-            on(channel, PEER, OURS, |header, to| CiMessage::SetProfileOff {
-                header,
-                to,
-                profile: piano(),
+            on(channel, PEER, OURS, |header, destination| {
+                CiMessage::SetProfileOff {
+                    header,
+                    destination,
+                    profile: piano(),
+                }
             }),
         ),
         (
             0x28,
-            on(channel, PEER, OURS, |header, to| {
+            on(channel, PEER, OURS, |header, destination| {
                 CiMessage::ProfileDetailsInquiry {
                     header,
-                    to,
+                    destination,
                     profile: piano(),
                     target: InquiryTarget::NUMBER_OF_CHANNELS,
                 }
@@ -724,11 +772,18 @@ fn a_set_on_set_off_or_details_inquiry_to_us_is_nakked_0x04_with_the_profile_id(
     for (sub, message) in messages {
         let (mut device, _, now) = device([OURS]);
         let actions = device.on_message(&message, now);
-        let [CiMessage::Nak { header, to, nak }] = sent(&actions)[..] else {
+        let [
+            CiMessage::Nak {
+                header,
+                destination,
+                nak,
+            },
+        ] = sent(&actions)[..]
+        else {
             panic!("a NAK, got {actions:?}");
         };
         assert_eq!(header.device_id, channel, "{sub:#x}");
-        assert_eq!(*to, Muid::new(PEER).unwrap());
+        assert_eq!(*destination, Muid::new(PEER).unwrap());
         assert_eq!(nak.original_sub_id2, U7::new(sub).unwrap());
         assert_eq!(nak.status, NakStatus::ProfileNotSupported);
         assert_eq!(nak.details.map(U7::get), [0x7E, 1, 2, 3, 4]);
@@ -738,10 +793,10 @@ fn a_set_on_set_off_or_details_inquiry_to_us_is_nakked_0x04_with_the_profile_id(
 #[test]
 fn a_set_on_for_another_muid_is_not_nakked() {
     let (mut device, _, now) = device([OURS]);
-    let set = on(CiDeviceId::Group, PEER, OTHER, |header, to| {
+    let set = on(CiDeviceId::Group, PEER, OTHER, |header, destination| {
         CiMessage::SetProfileOn {
             source: header.source,
-            to,
+            destination,
             format: ProfileFormat::current(ProfileTarget::Group),
             profile: piano(),
         }
@@ -755,13 +810,16 @@ fn what_an_initiator_reads_is_not_answered_by_the_management_core() {
     // Initiator's; answering a reply would trade messages for ever.
     let (mut device, _, now) = device([OURS]);
     let messages = [
-        on(CiDeviceId::FunctionBlock, PEER, OURS, |header, to| {
-            CiMessage::ProfileReply {
+        on(
+            CiDeviceId::FunctionBlock,
+            PEER,
+            OURS,
+            |header, destination| CiMessage::ProfileReply {
                 header,
-                to,
+                destination,
                 profiles: ProfileLists::none(),
-            }
-        }),
+            },
+        ),
         Decoded::Message(CiMessage::ProfileEnabled {
             source: Muid::new(PEER).unwrap(),
             format: ProfileFormat::current(ProfileTarget::FunctionBlock),
@@ -771,10 +829,10 @@ fn what_an_initiator_reads_is_not_answered_by_the_management_core() {
             header: CiHeader::new(Muid::new(PEER).unwrap()),
             profile: piano(),
         }),
-        on(CiDeviceId::Group, PEER, OURS, |header, to| {
+        on(CiDeviceId::Group, PEER, OURS, |header, destination| {
             CiMessage::ProfileDetailsReply {
                 header,
-                to,
+                destination,
                 profile: piano(),
                 target: InquiryTarget::NUMBER_OF_CHANNELS,
                 data: SevenBitData::<U14>::default(),
@@ -808,12 +866,12 @@ fn process_device() -> (CiDevice<impl FnMut() -> u32>, Instant) {
     (device, now)
 }
 
-fn report_inquiry(scope: ReportScope, control: DataControl, to: u32) -> Decoded {
-    on(scope.address(), PEER, to, |header, to| {
+fn report_inquiry(scope: ReportScope, control: DataControl, destination: u32) -> Decoded {
+    on(scope.address(), PEER, destination, |header, destination| {
         CiMessage::MessageReportInquiry {
             source: header.source,
             ci_version: header.ci_version,
-            to,
+            destination,
             control,
             scope,
         }
@@ -825,22 +883,31 @@ fn report_inquiry(scope: ReportScope, control: DataControl, to: u32) -> Decoded 
 fn a_device_declaring_process_inquiry_reports_midi_message_report_supported() {
     // §9.3, Table 42: D0, MIDI Message Report, which the empty report below is.
     let (mut device, now) = process_device();
-    let inquiry = on(CiDeviceId::FunctionBlock, PEER, OURS, |header, to| {
-        CiMessage::ProcessCapabilitiesInquiry {
+    let inquiry = on(
+        CiDeviceId::FunctionBlock,
+        PEER,
+        OURS,
+        |header, destination| CiMessage::ProcessCapabilitiesInquiry {
             source: header.source,
             ci_version: header.ci_version,
-            to,
-        }
-    });
+            destination,
+        },
+    );
     let actions = device.on_message(&inquiry, now);
-    let [reply @ CiMessage::ProcessCapabilitiesReply { to, features, .. }] = sent(&actions)[..]
+    let [
+        reply @ CiMessage::ProcessCapabilitiesReply {
+            destination,
+            features,
+            ..
+        },
+    ] = sent(&actions)[..]
     else {
         panic!("one Reply, got {actions:?}");
     };
     let header = reply.header();
     assert_eq!(header.device_id, CiDeviceId::FunctionBlock);
     assert_eq!(header.source, Muid::new(OURS).unwrap());
-    assert_eq!(*to, Muid::new(PEER).unwrap());
+    assert_eq!(*destination, Muid::new(PEER).unwrap());
     assert_eq!(*features, ProcessFeatures::MIDI_MESSAGE_REPORT);
 }
 
@@ -888,13 +955,16 @@ fn a_process_inquiry_for_another_muid_is_not_answered() {
 #[test]
 fn a_device_not_declaring_process_inquiry_nakks_both_inquiries_0x01() {
     let (mut device, _, now) = device([OURS]);
-    let capabilities = on(CiDeviceId::FunctionBlock, PEER, OURS, |header, to| {
-        CiMessage::ProcessCapabilitiesInquiry {
+    let capabilities = on(
+        CiDeviceId::FunctionBlock,
+        PEER,
+        OURS,
+        |header, destination| CiMessage::ProcessCapabilitiesInquiry {
             source: header.source,
             ci_version: header.ci_version,
-            to,
-        }
-    });
+            destination,
+        },
+    );
     let report = report_inquiry(
         ReportScope::none(CiDeviceId::Group),
         DataControl::Full,
@@ -905,10 +975,15 @@ fn a_device_not_declaring_process_inquiry_nakks_both_inquiries_0x01() {
         (report, SUB_ID2_MESSAGE_REPORT_INQUIRY),
     ] {
         let actions = device.on_message(&inquiry, now);
-        let [CiMessage::Nak { to, nak, .. }] = sent(&actions)[..] else {
+        let [
+            CiMessage::Nak {
+                destination, nak, ..
+            },
+        ] = sent(&actions)[..]
+        else {
             panic!("one NAK, got {actions:?}");
         };
-        assert_eq!(*to, Muid::new(PEER).unwrap());
+        assert_eq!(*destination, Muid::new(PEER).unwrap());
         assert_eq!(nak.original_sub_id2, original);
         assert_eq!(nak.status, NakStatus::MessageNotSupported);
     }
@@ -917,16 +992,22 @@ fn a_device_not_declaring_process_inquiry_nakks_both_inquiries_0x01() {
 #[test]
 fn a_process_reply_or_end_is_the_initiators_and_is_not_answered() {
     let (mut device, now) = process_device();
-    let reply = on(CiDeviceId::FunctionBlock, PEER, OURS, |header, to| {
-        CiMessage::ProcessCapabilitiesReply {
+    let reply = on(
+        CiDeviceId::FunctionBlock,
+        PEER,
+        OURS,
+        |header, destination| CiMessage::ProcessCapabilitiesReply {
             source: header.source,
             ci_version: header.ci_version,
-            to,
+            destination,
             features: ProcessFeatures::MIDI_MESSAGE_REPORT,
+        },
+    );
+    let end = on(CiDeviceId::Group, PEER, OURS, |header, destination| {
+        CiMessage::MessageReportEnd {
+            header,
+            destination,
         }
-    });
-    let end = on(CiDeviceId::Group, PEER, OURS, |header, to| {
-        CiMessage::MessageReportEnd { header, to }
     });
     assert!(device.on_message(&reply, now).is_empty());
     assert!(device.on_message(&end, now).is_empty());
@@ -943,7 +1024,7 @@ fn pe_message(kind: PeMessageKind) -> Decoded {
     .unwrap();
     Decoded::Message(CiMessage::PropertyExchange {
         header: header_from(PEER, CiDeviceId::FunctionBlock),
-        to: Muid::new(OURS).unwrap(),
+        destination: Muid::new(OURS).unwrap(),
         message: PeCiMessage::Chunk { kind, chunk },
     })
 }
@@ -956,7 +1037,7 @@ fn a_property_exchange_inquiry_is_nakked_and_the_rest_is_left_to_the_initiator()
     let (mut device, _, now) = device([OURS]);
     let inquiry = Decoded::Message(CiMessage::PropertyExchange {
         header: header_from(PEER, CiDeviceId::FunctionBlock),
-        to: Muid::new(OURS).unwrap(),
+        destination: Muid::new(OURS).unwrap(),
         message: PeCiMessage::CapabilitiesInquiry(PeCapabilities::new(SimultaneousRequests::ONE)),
     });
     for (message, sub_id2) in [
@@ -965,10 +1046,15 @@ fn a_property_exchange_inquiry_is_nakked_and_the_rest_is_left_to_the_initiator()
         (pe_message(PeMessageKind::SET_INQUIRY), 0x36),
     ] {
         let actions = device.on_message(&message, now);
-        let [CiMessage::Nak { to, nak, .. }] = sent(&actions)[..] else {
+        let [
+            CiMessage::Nak {
+                destination, nak, ..
+            },
+        ] = sent(&actions)[..]
+        else {
             panic!("one NAK, got {actions:?}");
         };
-        assert_eq!(*to, Muid::new(PEER).unwrap());
+        assert_eq!(*destination, Muid::new(PEER).unwrap());
         assert_eq!(nak.original_sub_id2.get(), sub_id2);
         assert_eq!(nak.status, NakStatus::MessageNotSupported);
     }
@@ -1019,12 +1105,13 @@ fn an_inquiry_a_responder_did_not_accept_is_refused_with_a_nak() {
         (PeMessageKind::SET_INQUIRY, 0x36),
         (PeMessageKind::SUBSCRIPTION_INQUIRY, 0x38),
     ] {
-        let Some(CiMessage::Nak { to, nak, .. }) =
-            device.refuse_property_exchange(&pe_message(kind))
+        let Some(CiMessage::Nak {
+            destination, nak, ..
+        }) = device.refuse_property_exchange(&pe_message(kind))
         else {
             panic!("{kind:?} is NAKed");
         };
-        assert_eq!(to, Muid::new(PEER).unwrap());
+        assert_eq!(destination, Muid::new(PEER).unwrap());
         assert_eq!(nak.original_sub_id2.get(), sub_id2);
         assert_eq!(nak.status, NakStatus::MessageNotSupported);
     }
@@ -1053,9 +1140,15 @@ fn an_offered_profile_is_answered_and_a_peers_switch_is_told_to_the_caller() {
     assert_eq!((header.device_id, *profile), (channel, piano()));
     assert!(device.offer_profiles(&offer).is_empty());
 
-    let inquiry = on(CiDeviceId::FunctionBlock, PEER, OURS, |header, to| {
-        CiMessage::ProfileInquiry { header, to }
-    });
+    let inquiry = on(
+        CiDeviceId::FunctionBlock,
+        PEER,
+        OURS,
+        |header, destination| CiMessage::ProfileInquiry {
+            header,
+            destination,
+        },
+    );
     let replies = device.on_message(&inquiry, now);
     assert_eq!(
         sent(&replies).len(),
@@ -1063,11 +1156,13 @@ fn an_offered_profile_is_answered_and_a_peers_switch_is_told_to_the_caller() {
         "Channel 2, then the Function Block"
     );
 
-    let set = on(channel, PEER, OURS, |header, to| CiMessage::SetProfileOn {
-        source: header.source,
-        to,
-        format: ProfileFormat::current(target_at(channel, 1)),
-        profile: piano(),
+    let set = on(channel, PEER, OURS, |header, destination| {
+        CiMessage::SetProfileOn {
+            source: header.source,
+            destination,
+            format: ProfileFormat::current(target_at(channel, 1)),
+            profile: piano(),
+        }
     });
     let actions = device.on_message(&set, now);
     assert!(matches!(

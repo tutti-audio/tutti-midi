@@ -28,8 +28,8 @@ pub use note::{
     ReleaseTime, RunSound, SameNoteSound, ShortSound, StringAssignment, Stroke,
 };
 pub use orchestral::{
-    MuteAmount, MuteError, MuteMessage, MuteState, MuteType, ORCHESTRAL_MUTE_AMOUNT,
-    ORCHESTRAL_MUTE_TYPE, PlayingPosition, ReservedMuteType,
+    MuteAmount, MuteError, MuteMessage, MuteState, MuteType, MuteTypeError, ORCHESTRAL_MUTE_AMOUNT,
+    ORCHESTRAL_MUTE_TYPE, PlayingPosition,
 };
 
 use super::{

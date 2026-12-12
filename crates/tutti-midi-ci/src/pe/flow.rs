@@ -10,7 +10,7 @@ use std::time::Duration;
 use tutti_ump::{U7, U14};
 
 use super::chunk::{ChunkNo, PeRequestId};
-use crate::{AckStatus, NakStatus, StatusMessage, TimeoutWait};
+use crate::{AckStatus, NakStatus, PeTerminator, StatusMessage, TimeoutWait};
 
 /// The time that may pass between the chunks of a message, and before a reply to
 /// an inquiry: under 3 seconds (M2-103 §12.2).
@@ -110,15 +110,6 @@ impl PeMessageKind {
     }
 }
 
-/// Which device ends a transaction with a Terminate NAK (M2-103 §12.1).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum PeTerminator {
-    /// The Responder: status data 0 (§12.1.1).
-    Responder,
-    /// The Initiator: status data 1 (§12.1.2).
-    Initiator,
-}
-
 /// What a device says about a chunked transaction in an ACK or a NAK.
 ///
 /// Every signal names the Request ID of the transaction and, in its details,
@@ -180,7 +171,7 @@ pub enum PeSignal {
 }
 
 /// The message a [`PeSignal`] is sent as.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum PeAnswer {
     /// An ACK.
     Ack(StatusMessage<AckStatus>),
@@ -239,7 +230,7 @@ impl PeSignal {
     #[must_use]
     pub fn from_ack(ack: &StatusMessage<AckStatus>) -> Option<(PeTransaction, Self)> {
         let transaction = PeTransaction::from_inquiry_sub_id2(ack.original_sub_id2)?;
-        let (request_id, chunk) = ack.pe_request()?;
+        let (request_id, chunk) = pe_request(&ack.details)?;
         let signal = match ack.status {
             AckStatus::TimeoutWait(wait) => Self::TimeoutWait {
                 request_id,
@@ -260,7 +251,7 @@ impl PeSignal {
     #[must_use]
     pub fn from_nak(nak: &StatusMessage<NakStatus>) -> Option<(PeTransaction, Self)> {
         let transaction = PeTransaction::from_inquiry_sub_id2(nak.original_sub_id2)?;
-        let (request_id, chunk) = nak.pe_request()?;
+        let (request_id, chunk) = pe_request(&nak.details)?;
         let signal = match nak.status {
             NakStatus::ResendLastChunk => Self::Resend {
                 request_id,
@@ -274,6 +265,15 @@ impl PeSignal {
         };
         Some((transaction, signal))
     }
+}
+
+/// The Request ID and chunk number the five details of an ACK or a NAK carry for
+/// Property Exchange (M2-101 §5.10.3), or `None` when they are not a Request ID and a
+/// chunk number.
+fn pe_request(details: &[U7; 5]) -> Option<(PeRequestId, Option<ChunkNo>)> {
+    let request_id = PeRequestId::new(details[0].get())?;
+    let chunk = U14::from_le7([details[1].get(), details[2].get()])?;
+    Some((request_id, ChunkNo::new(chunk.get())))
 }
 
 #[cfg(test)]

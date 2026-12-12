@@ -10,6 +10,7 @@
 //! nothing; an application binds it. [`DrumNoteMapLevel::enabled_on`] says
 //! whether a peer has the Profile enabled on a channel.
 
+use tutti_midi_protocol::{MidiSet, MidiSlot};
 use tutti_ump::sysex::first_non_seven_bit;
 use tutti_ump::{
     ControlValue, ControllerNumber, MidiChannel, NoteNumber, RegisteredPerNoteController, U7,
@@ -353,35 +354,16 @@ impl DrumControl {
     }
 }
 
-/// The set of Note Numbers that have a sound available.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct DrumSounds(u64);
+impl MidiSlot for DrumInstrument {
+    type Word = u64;
 
-impl DrumSounds {
-    /// No sound available.
-    pub const NONE: Self = Self(0);
-
-    /// The set with `instrument` added.
-    #[must_use]
-    pub const fn with(self, instrument: DrumInstrument) -> Self {
-        Self(self.0 | 1 << instrument.index())
+    fn slot(self) -> u8 {
+        // The discriminant is at most 61.
+        self as u8
     }
 
-    /// Whether `instrument` has a sound available.
-    #[must_use]
-    pub const fn contains(self, instrument: DrumInstrument) -> bool {
-        self.0 >> instrument.index() & 1 == 1
-    }
-
-    /// The instruments in the set, in order of Note Number.
-    pub fn iter(self) -> impl Iterator<Item = DrumInstrument> {
-        DrumInstrument::all().filter(move |i| self.contains(*i))
-    }
-}
-
-impl FromIterator<DrumInstrument> for DrumSounds {
-    fn from_iter<I: IntoIterator<Item = DrumInstrument>>(iter: I) -> Self {
-        iter.into_iter().fold(Self::NONE, Self::with)
+    fn from_slot(slot: u8) -> Option<Self> {
+        INSTRUMENTS.get(usize::from(slot)).copied()
     }
 }
 
@@ -395,7 +377,7 @@ pub struct DrumFeatures {
     /// 1, `D1`).
     pub key_based_controllers: bool,
     /// The Note Numbers that have a default sound available (bytes 2 to 10).
-    pub sounds: DrumSounds,
+    pub sounds: MidiSet<DrumInstrument>,
 }
 
 impl DrumFeatures {

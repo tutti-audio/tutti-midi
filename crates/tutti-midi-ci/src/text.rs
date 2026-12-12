@@ -39,7 +39,7 @@ use tutti_ump::BoundedTextError;
 /// `F7`): `MAX_ENCODED` counts the *escaped* bytes, the
 /// ones on the wire. [`new`](Self::new) holds a text to it; a text a peer sent
 /// longer (it declared a larger receive size) is read whole.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct MessageText(String);
 
 impl MessageText {

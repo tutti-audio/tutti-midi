@@ -21,11 +21,11 @@ use super::client::{CallError, CallId, ResourceInitiator};
 use super::data::{OpaqueBody, PeBinary, PeData};
 use super::entry::ResourceEntry;
 use super::fields::{
-    Fields, PeDataError, PeDataFault, PeExtensions, PeText, Place, integer, narrowed,
+    Fields, PeDataError, PeDataValueError, PeExtensions, PeText, Place, integer, narrowed,
     required_text, text,
 };
 use super::kind::{PeResource, StandardResource};
-use super::request::{RequestRefused, ResourceGet, ResourceSet, ResourceTarget};
+use super::request::{RequestRefusedError, ResourceGet, ResourceSet, ResourceTarget};
 use super::store::{ResourceStore, StoreError};
 
 /// A time as Unix seconds: seconds since 1 January 1970 UTC, leap seconds not
@@ -65,20 +65,20 @@ pub struct StateId(BoundedText<1, 36>);
 /// unbounded, so owned.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(try_from = "String", into = "String"))]
+#[cfg_attr(feature = "serde", serde(from = "String", into = "String"))]
 pub struct StateRev(String);
 
 impl StateRev {
-    /// The revision `text` spells.
-    #[must_use]
-    pub fn new(text: &str) -> Self {
-        Self(text.to_owned())
-    }
-
     /// The text.
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+}
+
+impl From<&str> for StateRev {
+    fn from(text: &str) -> Self {
+        Self(text.to_owned())
     }
 }
 
@@ -234,7 +234,7 @@ impl ListEntry for PeStateEntry {
         let title = required_text(&mut f, "title")?;
         let id = f.required("stateId", "a string", text)?.to_owned();
         let state_id = StateId::try_from(id).map_err(|e| f.invalid("stateId", e))?;
-        let rev = f.optional("stateRev", "a string", |j| text(j).map(StateRev::new))?;
+        let rev = f.optional("stateRev", "a string", |j| text(j).map(StateRev::from))?;
         let timestamp = f.optional("timestamp", "an integer", unix_seconds)?;
         let description = f.optional("description", "a string", |j| text(j).map(str::to_owned))?;
         let size = f.optional("size", "an integer", |j| {
@@ -266,7 +266,7 @@ impl EntryList<PeStateEntry> {
     /// The entry of the state `id`.
     #[must_use]
     pub fn entry(&self, id: &StateId) -> Option<&PeStateEntry> {
-        self.entries().iter().find(|e| e.state_id == *id)
+        self.as_slice().iter().find(|e| e.state_id == *id)
     }
 }
 
@@ -286,9 +286,9 @@ impl PeState {
     /// A state of `bytes` that are no format a media type names:
     /// `application/octet-stream`.
     #[must_use]
-    pub fn octets(bytes: Vec<u8>) -> Self {
+    pub fn octet_stream(bytes: Vec<u8>) -> Self {
         Self {
-            body: OpaqueBody::Binary(PeBinary::octets(bytes)),
+            body: OpaqueBody::Binary(PeBinary::octet_stream(bytes)),
             rev: None,
             timestamp: None,
         }
@@ -370,7 +370,7 @@ impl PeState {
     fn parse_json(bytes: &[u8]) -> Result<Self, PeDataError> {
         PeJson::try_from(bytes)
             .map(Self::json)
-            .map_err(|e| PeDataError::new("State", PeDataFault::NotValid(e.into())))
+            .map_err(|e| PeDataError::new("State", PeDataValueError::NotValid(e.into())))
     }
 
     /// Writes the revision and time into the header of a reply.
@@ -404,7 +404,7 @@ impl PeState {
 
 /// The revision and time a device gives a state: the `stateRev` and `timestamp` of
 /// the header of a reply to Get State and to Set State (M2-111 §3.2, §3.3).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct StateStamp {
     /// The device's mark of the state's content.
     pub rev: Option<StateRev>,
@@ -432,10 +432,10 @@ impl StateStamp {
     /// no time.
     pub(super) fn read(extra: &PeExtra) -> Result<Self, PeDataError> {
         let rev = match extra.get("stateRev") {
-            Some(json) => Some(text(json).map(StateRev::new).ok_or_else(|| {
+            Some(json) => Some(text(json).map(StateRev::from).ok_or_else(|| {
                 PeDataError::new(
                     Place::of("State").property("stateRev"),
-                    PeDataFault::WrongType("a string"),
+                    PeDataValueError::WrongType("a string"),
                 )
             })?),
             None => None,
@@ -446,12 +446,12 @@ impl StateStamp {
                 let PeJson::Integer(n) = json else {
                     return Err(PeDataError::new(
                         place,
-                        PeDataFault::WrongType("an integer"),
+                        PeDataValueError::WrongType("an integer"),
                     ));
                 };
                 Some(
                     narrowed::<u64, UnixSeconds>(*n)
-                        .map_err(|e| PeDataError::new(place, PeDataFault::NotValid(e)))?,
+                        .map_err(|e| PeDataError::new(place, PeDataValueError::NotValid(e)))?,
                 )
             }
             None => None,
@@ -514,7 +514,7 @@ impl ResourceStore {
     pub(super) fn note_state(&mut self, id: &StateId, state: &PeState) -> Result<(), StoreError> {
         let target = ResourceTarget::state_list();
         let mut entries = match self.get(&target) {
-            Some(PeData::StateList(list)) => list.clone().into_entries(),
+            Some(PeData::StateList(list)) => list.clone().into_vec(),
             _ => Vec::new(),
         };
         let (_, bytes) = state.to_wire();
@@ -560,7 +560,7 @@ impl ResourceStore {
     pub fn put_state(&mut self, mut entry: PeStateEntry, state: PeState) -> Result<(), StoreError> {
         let list_target = ResourceTarget::state_list();
         let mut entries = match self.get(&list_target) {
-            Some(PeData::StateList(list)) => list.clone().into_entries(),
+            Some(PeData::StateList(list)) => list.clone().into_vec(),
             _ => Vec::new(),
         };
         entry.rev = entry.rev.or_else(|| state.rev.clone());
@@ -582,7 +582,7 @@ impl ResourceStore {
 /// A state that is not sent where it was not taken from.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("the state was saved from another device than the one it is restored to")]
-pub struct WrongDevice {
+pub struct StateDeviceError {
     /// The identity the state was saved with.
     pub saved: DeviceIdentity,
     /// The identity of the device it was to be restored to.
@@ -612,7 +612,7 @@ pub enum GetStateError {
 pub enum RestoreError {
     /// The state belongs to another device.
     #[error(transparent)]
-    WrongDevice(#[from] WrongDevice),
+    StateDeviceError(#[from] StateDeviceError),
     /// The Set cannot be made.
     #[error(transparent)]
     Call(#[from] CallError),
@@ -676,10 +676,10 @@ impl SavedState {
     ///
     /// # Errors
     ///
-    /// [`WrongDevice`] unless `peer` is the identity the state was saved with.
+    /// [`StateDeviceError`] unless `peer` is the identity the state was saved with.
     pub fn restore(&self, peer: &DeviceIdentity) -> Result<ResourceSet, RestoreError> {
         if self.device != *peer {
-            return Err(WrongDevice {
+            return Err(StateDeviceError {
                 saved: self.device,
                 peer: *peer,
             }
@@ -706,7 +706,7 @@ pub enum SavedStateError {
     #[error("{0:?} is not a media type")]
     MediaType(String),
     /// The bytes are not the state of the media type.
-    #[error("the state's bytes do not read back: {0}")]
+    #[error("the state's bytes do not read back: {}: {}", .0, .0.fault)]
     State(#[source] PeDataError),
 }
 
@@ -756,7 +756,7 @@ mod wire {
                 .transpose()?;
             let mut state = PeState::from_wire(media_type.as_ref(), &wire.bytes)
                 .map_err(SavedStateError::State)?;
-            state.rev = wire.rev.as_deref().map(StateRev::new);
+            state.rev = wire.rev.as_deref().map(StateRev::from);
             state.timestamp = wire.timestamp;
             Ok(Self::new(wire.device, state_id, state))
         }
@@ -840,7 +840,7 @@ impl ResourceInitiator {
     ///
     /// # Errors
     ///
-    /// [`RestoreError::WrongDevice`] before anything is sent when `peer` is not the
+    /// [`RestoreError::StateDeviceError`] before anything is sent when `peer` is not the
     /// device the state came from, and [`RestoreError::Call`] as for
     /// [`set`](Self::set).
     pub fn restore_state(
@@ -856,8 +856,8 @@ impl ResourceInitiator {
     }
 }
 
-impl From<RequestRefused> for RestoreError {
-    fn from(refused: RequestRefused) -> Self {
+impl From<RequestRefusedError> for RestoreError {
+    fn from(refused: RequestRefusedError) -> Self {
         Self::Call(refused.into())
     }
 }

@@ -85,7 +85,7 @@ fn a_value_falls_in_the_range_whose_ends_it_borders() {
     for (setting, first, last, discrete) in TABLE_6 {
         for value in [first, last, discrete] {
             assert_eq!(
-                DrawbarSetting::of_value(ControlValue::new(value)).get(),
+                DrawbarSetting::from(ControlValue::new(value)).get(),
                 setting,
                 "{value:#x}"
             );
@@ -121,7 +121,7 @@ fn the_vibrato_chorus_ranges_are_those_of_section_6_1_2_1() {
             "{kind:?}"
         );
         for value in [first, last] {
-            assert_eq!(VibratoChorus::of_value(ControlValue::new(value)), kind);
+            assert_eq!(VibratoChorus::from(ControlValue::new(value)), kind);
         }
     }
 }
@@ -269,7 +269,7 @@ fn the_details_reply_carries_the_one_byte_bitmap_of_table_5() {
     };
     let reply = CiMessage::ProfileDetailsReply {
         header: header_on(channel(0)),
-        to: Muid::new(DST).unwrap(),
+        destination: Muid::new(DST).unwrap(),
         profile: OrganLevel::Extended.profile(),
         target: OrganFeatures::INQUIRY_TARGET,
         data: SevenBitData::<U14>::try_from(features.to_data().to_vec()).unwrap(),

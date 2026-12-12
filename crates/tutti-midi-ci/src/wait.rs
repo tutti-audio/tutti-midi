@@ -5,8 +5,6 @@ use std::time::Duration;
 use tutti_units::Unit;
 use web_time::Instant;
 
-use super::{AckStatus, StatusMessage};
-
 /// How long an Initiator waits on a peer's answer where the specification gives
 /// no limit: 3 seconds. A Profile Inquiry, Set Profile On or Off, or Details
 /// Inquiry waits this long for its answer; a Process Inquiry Capabilities for
@@ -32,16 +30,6 @@ impl TimeoutWait {
     #[must_use]
     pub const fn duration(self) -> Duration {
         Duration::from_millis(self.get() as u64 * 100)
-    }
-
-    /// The wait a Timeout Wait ACK asks (Status Code `0x10`, Status Data in
-    /// tenths of a second), or `None` for any other ACK.
-    #[must_use]
-    pub fn from_ack(ack: &StatusMessage<AckStatus>) -> Option<Self> {
-        match ack.status {
-            AckStatus::TimeoutWait(wait) => Some(wait),
-            _ => None,
-        }
     }
 
     /// Adds this wait to a transaction's deadline (M2-103 §12.2.1: the wait is

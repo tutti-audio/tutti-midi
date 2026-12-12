@@ -19,7 +19,7 @@
 //!   Property Exchange version it follows ([`PeAction::Capabilities`]). A request
 //!   before it is refused ([`PeError::CapabilitiesPending`]); a peer that does not
 //!   answer within [`PE_TIMEOUT`] or refuses with a NAK is
-//!   [`PeAction::CapabilitiesFailed`], and [`ask_capabilities`](PeInitiator::ask_capabilities)
+//!   [`PeAction::CapabilitiesFailed`], and [`inquire_capabilities`](PeInitiator::inquire_capabilities)
 //!   asks again.
 //! - Request IDs (M2-103 §5.3): [`start`](PeInitiator::start) gives each request one of
 //!   the 128 IDs, none in use for another request of this peer, and never more
@@ -65,13 +65,14 @@
 //! out.
 
 use crate::{deadline_passed, sooner};
+use std::iter;
 use web_time::Instant;
 
 use super::body::{BodyLimit, PeBodyError, decode_body, encode_body};
 use super::capabilities::SimultaneousRequests;
 use super::capabilities::{PeCapabilities, PeCiMessage, SUB_ID2_PE_CAPABILITIES_INQUIRY};
 use super::chunk::{ChunkNo, PeChunk, PeChunkError, PeRequestId, split_message};
-use super::flow::{PE_TIMEOUT, PeAnswer, PeMessageKind, PeSignal, PeTerminator, PeTransaction};
+use super::flow::{PE_TIMEOUT, PeAnswer, PeMessageKind, PeSignal, PeTransaction};
 use super::header::{
     PeEncoding, PeEndedBy, PeHeader, PePage, PeReply, PeRequest, PeSetScope, PeStatus,
     PeStatusClass, PeSubscription, PeUpdateCommand,
@@ -81,6 +82,7 @@ use super::reassemble::{
     PeFlowControl, PeReassembler, PeReassemblyError, PeReassemblyLimits, PeReceived, PeStep,
 };
 use super::request_ids::RequestIds;
+use crate::PeTerminator;
 use crate::handshake::Handshake;
 use crate::link::Link;
 use crate::{
@@ -97,7 +99,7 @@ const MAX_RESENDS: u8 = 3;
 const NOTIFY_WAIT: TimeoutWait = TimeoutWait::new(30).unwrap();
 
 /// What an Initiator holds, fixed for the peer it talks to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct PeSettings {
     /// What this device reports to the peer in the Capabilities Inquiry: how
     /// many requests of the peer's it takes at once (M2-103 §5.3).
@@ -265,7 +267,7 @@ impl PeResponse {
 /// Why a reply could not be used.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
-pub enum PeUnreadable {
+pub enum PeReplyError {
     /// Its chunks were refused.
     #[error(transparent)]
     Chunks(#[from] PeReassemblyError),
@@ -311,7 +313,7 @@ pub enum PeOutcome {
     /// No reply came within the time (§12.2).
     TimedOut,
     /// What came cannot be used.
-    Unreadable(PeUnreadable),
+    Unreadable(PeReplyError),
 }
 
 /// A Subscription the Initiator holds (M2-103 §11).
@@ -364,8 +366,8 @@ pub enum PeNotification {
 }
 
 /// Why the Capabilities exchange failed ([`PeAction::CapabilitiesFailed`]).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum PeCapabilitiesFailure {
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum PeCapabilitiesOutcome {
     /// No Reply within [`PE_TIMEOUT`].
     TimedOut,
     /// The peer sent a NAK of the Inquiry.
@@ -381,7 +383,7 @@ pub enum PeAction {
     /// The peer's Capabilities arrived: requests may be made.
     Capabilities(PeCapabilities),
     /// The Capabilities exchange failed.
-    CapabilitiesFailed(PeCapabilitiesFailure),
+    CapabilitiesFailed(PeCapabilitiesOutcome),
     /// A request ended.
     Finished {
         /// Its Request ID, which [`start`](PeInitiator::start) returned and which
@@ -476,7 +478,7 @@ impl PeInitiator {
             reassembler: PeReassembler::new(settings.reassembly),
             subscriptions: Vec::new(),
         };
-        let actions = initiator.ask_capabilities(now);
+        let actions = initiator.inquire_capabilities(now);
         (initiator, actions)
     }
 
@@ -505,11 +507,11 @@ impl PeInitiator {
 
     /// Sends the Capabilities Inquiry again and waits for the Reply, which
     /// replaces what the peer reported before.
-    pub fn ask_capabilities(&mut self, now: Instant) -> Vec<PeAction> {
+    pub fn inquire_capabilities(&mut self, now: Instant) -> Vec<PeAction> {
         self.phase.ask(now, PE_TIMEOUT, ());
         vec![PeAction::Send(CiMessage::PropertyExchange {
             header: self.header(),
-            to: self.link.peer,
+            destination: self.link.peer,
             message: PeCiMessage::CapabilitiesInquiry(self.settings.capabilities),
         })]
     }
@@ -632,10 +634,7 @@ impl PeInitiator {
     /// with nothing waiting.
     #[must_use]
     pub fn deadline(&self) -> Option<Instant> {
-        let waits = self
-            .phase
-            .wait()
-            .into_iter()
+        let waits = iter::once(self.phase.deadline())
             .chain(self.pending.iter().map(|pending| pending.wait))
             .fold(None, sooner);
         waits
@@ -650,7 +649,7 @@ impl PeInitiator {
         let mut actions = Vec::new();
         if self.phase.expire(now) {
             actions.push(PeAction::CapabilitiesFailed(
-                PeCapabilitiesFailure::TimedOut,
+                PeCapabilitiesOutcome::TimedOut,
             ));
         }
         // A message whose next chunk is late: the reassembler dropped it.
@@ -735,7 +734,7 @@ impl PeInitiator {
                 if nak.original_sub_id2 == SUB_ID2_PE_CAPABILITIES_INQUIRY {
                     if self.phase.refuse() {
                         actions.push(PeAction::CapabilitiesFailed(
-                            PeCapabilitiesFailure::Refused(nak.clone()),
+                            PeCapabilitiesOutcome::Refused(nak.clone()),
                         ));
                     }
                 } else if let Some((transaction, signal)) = PeSignal::from_nak(nak) {
@@ -848,7 +847,7 @@ impl PeInitiator {
             }
             Ok(PeStep::Abandoned) => {
                 if let Some(at) = self.find(id, kind) {
-                    self.conclude(at, PeOutcome::Unreadable(PeUnreadable::Abandoned), actions);
+                    self.conclude(at, PeOutcome::Unreadable(PeReplyError::Abandoned), actions);
                 }
             }
             Err(refused) => {
@@ -860,7 +859,7 @@ impl PeInitiator {
                 if let Some(at) = self.find(id, kind) {
                     self.conclude(
                         at,
-                        PeOutcome::Unreadable(PeUnreadable::Chunks(refused.error)),
+                        PeOutcome::Unreadable(PeReplyError::Chunks(refused.error)),
                         actions,
                     );
                 }
@@ -943,7 +942,7 @@ impl PeInitiator {
                 None => {
                     self.conclude(
                         at,
-                        PeOutcome::Unreadable(PeUnreadable::NoSubscribeId),
+                        PeOutcome::Unreadable(PeReplyError::NoSubscribeId),
                         actions,
                     );
                     return;
@@ -955,7 +954,7 @@ impl PeInitiator {
 
     fn reply_outcome(&self, received: PeReceived) -> PeOutcome {
         let PeHeader::Reply(header) = received.header else {
-            return PeOutcome::Unreadable(PeUnreadable::NotAReply);
+            return PeOutcome::Unreadable(PeReplyError::NotAReply);
         };
         // No Reply carries a Notify code (§7.4.1): such a reply is malformed.
         let outcome: fn(PeResponse) -> PeOutcome = match header.status.class() {
@@ -963,7 +962,7 @@ impl PeInitiator {
             PeStatusClass::Retry => PeOutcome::Retry,
             PeStatusClass::ClientError | PeStatusClass::ServerError => PeOutcome::Failed,
             PeStatusClass::Notify => {
-                return PeOutcome::Unreadable(PeUnreadable::NotAReplyStatus(header.status));
+                return PeOutcome::Unreadable(PeReplyError::NotAReplyStatus(header.status));
             }
         };
         match self.decode(header.mutual_encoding, &received.body) {
@@ -1171,7 +1170,7 @@ impl PeInitiator {
     fn send_chunk(&self, kind: PeMessageKind, chunk: PeChunk) -> PeAction {
         PeAction::Send(CiMessage::PropertyExchange {
             header: self.header(),
-            to: self.link.peer,
+            destination: self.link.peer,
             message: PeCiMessage::Chunk { kind, chunk },
         })
     }
@@ -1180,12 +1179,12 @@ impl PeInitiator {
         PeAction::Send(match signal.answer(transaction) {
             PeAnswer::Ack(ack) => CiMessage::Ack {
                 header: self.header(),
-                to: self.link.peer,
+                destination: self.link.peer,
                 ack,
             },
             PeAnswer::Nak(nak) => CiMessage::Nak {
                 header: self.header(),
-                to: self.link.peer,
+                destination: self.link.peer,
                 nak,
             },
         })

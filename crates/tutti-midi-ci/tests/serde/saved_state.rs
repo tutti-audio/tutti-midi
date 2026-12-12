@@ -23,8 +23,8 @@ fn round_trip(saved: &SavedState) -> SavedState {
 
 #[test]
 fn a_binary_state_reads_back_with_its_device_revision_and_time() {
-    let state = PeState::octets(vec![0, 127, 128, 255])
-        .revised(StateRev::new("buui890adj"))
+    let state = PeState::octet_stream(vec![0, 127, 128, 255])
+        .revised(StateRev::from("buui890adj"))
         .stamped(UnixSeconds::new(1_586_786_400).unwrap());
     let saved = saved(state);
     assert_eq!(round_trip(&saved), saved);
@@ -52,7 +52,7 @@ fn the_document_names_each_part() {
 
 #[test]
 fn a_document_that_breaks_a_rule_of_its_parts_is_refused() {
-    let good = serde_json::to_string(&saved(PeState::octets(vec![1]))).unwrap();
+    let good = serde_json::to_string(&saved(PeState::octet_stream(vec![1]))).unwrap();
     for (from, to, says) in [
         (
             r#""state_id":"fullState""#,
@@ -77,7 +77,7 @@ fn a_document_that_breaks_a_rule_of_its_parts_is_refused() {
 /// in the document error's text, since a serde error keeps only its text.
 #[test]
 fn bytes_that_are_not_the_state_name_their_cause() {
-    let good = serde_json::to_string(&saved(PeState::octets(vec![1]))).unwrap();
+    let good = serde_json::to_string(&saved(PeState::octet_stream(vec![1]))).unwrap();
     let bad = good
         .replace(
             r#""media_type":"application/octet-stream""#,

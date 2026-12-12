@@ -116,7 +116,7 @@ pub const DISCOVERY_WINDOW: Duration = Duration::from_secs(3);
 pub const DEFAULT_MAX_PEERS: usize = 256;
 
 /// What Discovery told about a peer, and what was learned since.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct CiPeer {
     data: ReplyData,
     instance_id: Option<ProductInstanceId>,
@@ -332,22 +332,25 @@ impl<R: FnMut() -> u32> CiDevice<R> {
                     actions.push(CiAction::Send(CiMessage::DiscoveryReply {
                         device_id: CiDeviceId::FunctionBlock,
                         source: self.muid,
-                        to: *source,
+                        destination: *source,
                         data: ReplyData::answering(data, self.own),
                     }));
                 }
             }
             CiMessage::DiscoveryReply {
-                source, to, data, ..
+                source,
+                destination,
+                data,
+                ..
             } => {
                 if *source == self.muid {
                     // A Reply from our MUID to our MUID answers our Discovery from a
                     // device that drew our MUID (we never answer ourselves); one to
                     // another MUID is our own Reply looped back.
-                    if *to == self.muid {
+                    if *destination == self.muid {
                         self.collide(now, actions);
                     }
-                } else if *to == self.muid {
+                } else if *destination == self.muid {
                     self.on_reply(*source, *data, actions);
                 }
             }
@@ -358,13 +361,17 @@ impl<R: FnMut() -> u32> CiDevice<R> {
                     actions.push(CiAction::Lost(*target));
                 }
             }
-            CiMessage::EndpointInquiry { header, to, status } => {
-                if *to == self.muid {
+            CiMessage::EndpointInquiry {
+                header,
+                destination,
+                status,
+            } => {
+                if *destination == self.muid {
                     actions.push(match (status, self.instance_id) {
                         (EndpointStatus::ProductInstanceId, Some(id)) => {
                             CiAction::Send(CiMessage::EndpointReply {
                                 header: self.header(),
-                                to: header.source,
+                                destination: header.source,
                                 info: EndpointInfo::ProductInstanceId(id),
                             })
                         }
@@ -377,8 +384,12 @@ impl<R: FnMut() -> u32> CiDevice<R> {
                     });
                 }
             }
-            CiMessage::EndpointReply { header, to, info } => {
-                if *to == self.muid
+            CiMessage::EndpointReply {
+                header,
+                destination,
+                info,
+            } => {
+                if *destination == self.muid
                     && let Some(peer) = self.peers.get_mut(&header.source)
                     && peer.asked
                 {
@@ -388,8 +399,12 @@ impl<R: FnMut() -> u32> CiDevice<R> {
                 }
             }
             // A NAK of the Endpoint Inquiry ends it: the peer has no id to give.
-            CiMessage::Nak { header, to, nak } => {
-                if *to == self.muid
+            CiMessage::Nak {
+                header,
+                destination,
+                nak,
+            } => {
+                if *destination == self.muid
                     && nak.original_sub_id2 == SUB_ID2_ENDPOINT_INQUIRY
                     && let Some(peer) = self.peers.get_mut(&header.source)
                 {
@@ -402,14 +417,18 @@ impl<R: FnMut() -> u32> CiDevice<R> {
             | CiMessage::ProfileDetailsInquiry { .. } => {
                 actions.extend(self.profiles.on_message(self.muid, message));
             }
-            CiMessage::ProcessCapabilitiesInquiry { source, to, .. } => {
-                if *to == self.muid {
+            CiMessage::ProcessCapabilitiesInquiry {
+                source,
+                destination,
+                ..
+            } => {
+                if *destination == self.muid {
                     actions.push(match self.process_refusal(message) {
                         Some(refusal) => refusal,
                         None => CiAction::Send(CiMessage::ProcessCapabilitiesReply {
                             source: self.muid,
                             ci_version: CI_VERSION,
-                            to: *source,
+                            destination: *source,
                             features: ProcessFeatures::MIDI_MESSAGE_REPORT,
                         }),
                     });
@@ -417,12 +436,12 @@ impl<R: FnMut() -> u32> CiDevice<R> {
             }
             CiMessage::MessageReportInquiry {
                 source,
-                to,
+                destination,
                 control,
                 scope,
                 ..
             } => {
-                if *to == self.muid {
+                if *destination == self.muid {
                     actions.push(
                         self.process_refusal(message)
                             .unwrap_or(CiAction::ReportAsked {
@@ -439,10 +458,10 @@ impl<R: FnMut() -> u32> CiDevice<R> {
             // Initiator's.
             CiMessage::PropertyExchange {
                 header,
-                to,
+                destination,
                 message,
             } => {
-                if *to == self.muid
+                if *destination == self.muid
                     && !self
                         .own
                         .categories
@@ -520,7 +539,7 @@ impl<R: FnMut() -> u32> CiDevice<R> {
         if asks {
             actions.push(CiAction::Send(CiMessage::EndpointInquiry {
                 header: self.header(),
-                to: source,
+                destination: source,
                 status: EndpointStatus::ProductInstanceId,
             }));
         }
@@ -597,7 +616,7 @@ impl<R: FnMut() -> u32> CiDevice<R> {
     pub fn refuse_property_exchange(&self, decoded: &Decoded) -> Option<CiMessage> {
         let Decoded::Message(CiMessage::PropertyExchange {
             header,
-            to,
+            destination,
             message,
         }) = decoded
         else {
@@ -610,7 +629,7 @@ impl<R: FnMut() -> u32> CiDevice<R> {
                 ..
             }
         );
-        (*to == self.muid && (is_property_inquiry(message) || subscription)).then(|| {
+        (*destination == self.muid && (is_property_inquiry(message) || subscription)).then(|| {
             nak_message(
                 self.header(),
                 header.source,
@@ -621,11 +640,17 @@ impl<R: FnMut() -> u32> CiDevice<R> {
         })
     }
 
-    /// A NAK of `original` to `to`, on `address`.
-    fn nak(&self, address: CiDeviceId, to: Muid, original: U7, status: NakStatus) -> CiAction {
+    /// A NAK of `original` to `destination`, on `address`.
+    fn nak(
+        &self,
+        address: CiDeviceId,
+        destination: Muid,
+        original: U7,
+        status: NakStatus,
+    ) -> CiAction {
         CiAction::Send(nak_message(
             self.header_on(address),
-            to,
+            destination,
             original,
             status,
             None,

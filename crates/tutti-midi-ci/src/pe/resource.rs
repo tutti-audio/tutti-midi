@@ -22,20 +22,20 @@ mod store;
 pub use cache::PeCacheScope;
 pub use channels::{PeChannelEntry, PeCluster};
 pub use client::{
-    CallError, CallId, MAX_LIST_ENTRIES, PaginationFault, ResourceAction, ResourceEvent,
-    ResourceFailure, ResourceInitiator, UpdateKind,
+    CallError, CallId, MAX_LIST_ENTRIES, PaginationError, ResourceAction, ResourceError,
+    ResourceEvent, ResourceInitiator, UpdateKind,
 };
 pub use controllers::{
-    CcIndex, ControllerIndexError, CtrlControl, CtrlRange, ListedTwice, PeAllCtrlEntry,
+    CcIndex, ControllerIndexError, ControllerListError, CtrlControl, CtrlRange, PeAllCtrlEntry,
     PeChCtrlEntry, PeController, PeCtrl, PeCtrlMapEntry,
 };
 pub use data::{OpaqueBody, PeBinary, PeData, PeOpaque};
 pub use entry::{EntryError, PeResourceList, ResourceEntry, ResourceEntryBuilder};
 pub use fields::{
-    ClusterKind, CtrlKind, CtrlValueKind, ExtensionError, InvalidValue, ModeId, NotAPeMidiMode,
-    ParamPath, ParamPathError, PeBankProgram, PeChannel, PeDataError, PeDataFault, PeExtensions,
-    PeMidiMode, PeText, Place, Priority, RoleName, SignificantBits, StepCount, TypeHint,
-    UnlistedText,
+    ClusterKind, CtrlKind, CtrlValueKind, ExtensionError, InvalidValueError, ModeId, ParamPath,
+    ParamPathError, PeBankProgram, PeChannel, PeDataError, PeDataValueError, PeExtensions,
+    PeMidiMode, PeMidiModeError, PeText, Place, Priority, RoleName, SignificantBits, StepCount,
+    TypeHint, UnlistedTextError,
 };
 pub use info::{PeDeviceInfo, PeJsonSchema};
 pub use kind::{
@@ -48,20 +48,19 @@ pub use link::{
 };
 pub use list::EntryList;
 pub use programs::{PeModeEntry, PeProgramEntry};
-pub use request::{ActionError, RequestRefused, ResourceGet, ResourceSet, ResourceTarget, SetBody};
+pub use request::{
+    ActionError, RequestRefusedError, ResourceGet, ResourceSet, ResourceTarget, SetBody,
+};
 pub use server::{
     DEFAULT_MAX_SUBSCRIPTIONS, PublishError, ResourceResponder, ResponderAction, ResponderEvent,
     ResponderSettings,
-};
-pub use simple::{
-    PeBasicChannelRx, PeBasicChannelTx, PeChannelMode, PeCurrentMode, PeExternalSync, PeLocalOn,
 };
 #[cfg(feature = "serde")]
 pub use state::SavedStateError;
 pub use state::{
     Arrival, CommonState, GetStateError, PeState, PeStateEntry, RefusedAt, RestoreError,
-    SavedState, StateDevice, StateId, StateRev, StateSize, StateStamp, StateVerdict, UnixSeconds,
-    WrongDevice,
+    SavedState, StateDevice, StateDeviceError, StateId, StateRev, StateSize, StateStamp,
+    StateVerdict, UnixSeconds,
 };
 pub use store::{ResourceStore, StoreError};
 

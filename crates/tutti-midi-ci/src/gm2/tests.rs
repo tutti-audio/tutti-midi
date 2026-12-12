@@ -1,4 +1,3 @@
-use tutti_test_support::range_contract::{RangeContract, check_range_contract};
 use tutti_ump::MidiChannel;
 use tutti_ump::stream::GroupSpan;
 
@@ -48,23 +47,16 @@ fn channel_10_of_each_group_starts_as_rhythm_and_the_rest_as_melody() {
     assert_eq!(Gm2SingleChannel::ROLE, Gm2Role::Melody);
 }
 
+// M2-118 §3.3: 16 Channels for each Group the Function Block spans, up to 256.
 #[test]
-fn a_channel_count_is_a_multiple_of_16_up_to_256() {
-    // M2-118 §3.3.
-    check_range_contract(&RangeContract {
-        valid: &[16, 32, 112, 256],
-        invalid: &[0, 1, 15, 17, 24, 255, 257, 272],
-        new: Gm2ChannelCount::new,
-        get: Gm2ChannelCount::get,
-    });
-    assert_eq!(
-        Gm2ChannelCount::new(48).unwrap().groups(),
-        GroupSpan::new(3).unwrap()
-    );
-    assert_eq!(
-        Gm2ChannelCount::new(256).unwrap().groups(),
-        GroupSpan::new(16).unwrap()
-    );
+fn a_function_block_gives_16_channels_for_each_group_it_spans() {
+    for (groups, channels) in [(1, 16), (3, 48), (7, 112), (16, 256)] {
+        assert_eq!(
+            Gm2FunctionBlock::channels(GroupSpan::new(groups).unwrap()),
+            channels,
+            "{groups} Groups"
+        );
+    }
 }
 
 #[test]

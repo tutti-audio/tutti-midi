@@ -1,7 +1,6 @@
 use web_time::Instant;
 
 use super::*;
-use tutti_ump::U7;
 
 #[test]
 fn the_wait_is_a_range_checked_value() {
@@ -12,25 +11,6 @@ fn the_wait_is_a_range_checked_value() {
         valid: &[0, 1, 127],
         invalid: &[128, 255],
     });
-}
-
-#[test]
-fn only_a_timeout_wait_ack_is_a_wait() {
-    let wait = StatusMessage::new(
-        U7::new(0x34).unwrap(),
-        AckStatus::TimeoutWait(TimeoutWait::new(30).unwrap()),
-    );
-    assert_eq!(
-        TimeoutWait::from_ack(&wait),
-        Some(TimeoutWait::new(30).unwrap())
-    );
-    assert_eq!(
-        TimeoutWait::from_ack(&StatusMessage::new(
-            U7::new(0x34).unwrap(),
-            AckStatus::FlowControlNextChunks
-        )),
-        None
-    );
 }
 
 // M2-103 §12.2.1, Example 1: a wait of 0x3C (6 s) is added to the 3 s in hand,

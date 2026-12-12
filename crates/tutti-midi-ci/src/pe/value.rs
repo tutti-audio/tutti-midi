@@ -2,6 +2,7 @@
 //! keeps those properties.
 
 use super::limits::PropertyName;
+use super::pairs::Pairs;
 use super::tree::PeJson;
 
 /// The property names the header types carry themselves.
@@ -40,6 +41,15 @@ pub enum PeExtraError {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PeExtra(Vec<(PropertyName, PeJson)>);
 
+impl<'a> IntoIterator for &'a PeExtra {
+    type Item = (&'a PropertyName, &'a PeJson);
+    type IntoIter = Pairs<'a, PropertyName, PeJson>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
 impl PeExtra {
     /// Adds a property, replacing the value of one with the same name.
     ///
@@ -72,8 +82,8 @@ impl PeExtra {
     }
 
     /// The properties, in order.
-    pub fn iter(&self) -> impl Iterator<Item = (&PropertyName, &PeJson)> {
-        self.0.iter().map(|(n, v)| (n, v))
+    pub fn iter(&self) -> Pairs<'_, PropertyName, PeJson> {
+        Pairs::new(&self.0)
     }
 
     /// Whether there are none.

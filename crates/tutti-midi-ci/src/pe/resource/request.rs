@@ -20,7 +20,7 @@ use super::link::{LinkRole, PeLink};
 /// An inquiry that the rules of Property Exchange refuse.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
-pub enum RequestRefused {
+pub enum RequestRefusedError {
     /// The Resource has entries, and an inquiry for it names one with `resId`
     /// (M2-103 §8.5).
     #[error("{0} needs a resId")]
@@ -105,16 +105,16 @@ pub struct ResourceTarget {
 }
 
 impl TryFrom<PeResource> for ResourceTarget {
-    type Error = RequestRefused;
+    type Error = RequestRefusedError;
 
     /// The Resource without an entry.
     ///
     /// # Errors
     ///
-    /// [`RequestRefused::ResIdRequired`] for a Resource that has entries.
-    fn try_from(resource: PeResource) -> Result<Self, RequestRefused> {
+    /// [`RequestRefusedError::ResIdRequired`] for a Resource that has entries.
+    fn try_from(resource: PeResource) -> Result<Self, RequestRefusedError> {
         if resource.res_id_use() == ResIdUse::Required {
-            return Err(RequestRefused::ResIdRequired(resource));
+            return Err(RequestRefusedError::ResIdRequired(resource));
         }
         Ok(Self {
             resource,
@@ -124,14 +124,14 @@ impl TryFrom<PeResource> for ResourceTarget {
 }
 
 impl TryFrom<StandardResource> for ResourceTarget {
-    type Error = RequestRefused;
+    type Error = RequestRefusedError;
 
     /// The Resource without an entry.
     ///
     /// # Errors
     ///
-    /// [`RequestRefused::ResIdRequired`] for a Resource that has entries.
-    fn try_from(resource: StandardResource) -> Result<Self, RequestRefused> {
+    /// [`RequestRefusedError::ResIdRequired`] for a Resource that has entries.
+    fn try_from(resource: StandardResource) -> Result<Self, RequestRefusedError> {
         Self::try_from(PeResource::from(resource))
     }
 }
@@ -149,14 +149,14 @@ impl ResourceTarget {
     ///
     /// # Errors
     ///
-    /// [`RequestRefused::ResIdUnused`] for a Resource that has no entries.
+    /// [`RequestRefusedError::ResIdUnused`] for a Resource that has no entries.
     pub fn entry(
         resource: impl Into<PeResource>,
         res_id: ResourceId,
-    ) -> Result<Self, RequestRefused> {
+    ) -> Result<Self, RequestRefusedError> {
         let resource = resource.into();
         if resource.res_id_use() == ResIdUse::Unused {
-            return Err(RequestRefused::ResIdUnused(resource));
+            return Err(RequestRefusedError::ResIdUnused(resource));
         }
         Ok(Self {
             resource,
@@ -177,9 +177,9 @@ impl ResourceTarget {
     }
 
     /// Whether the target follows what the ResourceList entry says of `resId`.
-    fn agrees_with(&self, entry: &ResourceEntry) -> Result<(), RequestRefused> {
+    fn agrees_with(&self, entry: &ResourceEntry) -> Result<(), RequestRefusedError> {
         if entry.require_res_id() != self.res_id.is_some() {
-            return Err(RequestRefused::ResIdDisagrees {
+            return Err(RequestRefusedError::ResIdDisagrees {
                 resource: self.resource.clone(),
                 required: entry.require_res_id(),
             });
@@ -190,7 +190,7 @@ impl ResourceTarget {
 
 /// Get Property Data for a Resource, or the Start of a Subscription to it, which
 /// has the same header (M2-103 §7.2, §11.1).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ResourceGet {
     target: ResourceTarget,
     page: Option<PePage>,
@@ -277,11 +277,11 @@ impl ResourceGet {
     ///
     /// # Errors
     ///
-    /// The [`RequestRefused`] that names what the entry does not allow.
-    pub fn check_get(&self, entry: &ResourceEntry) -> Result<(), RequestRefused> {
+    /// The [`RequestRefusedError`] that names what the entry does not allow.
+    pub fn check_get(&self, entry: &ResourceEntry) -> Result<(), RequestRefusedError> {
         let name = || self.target.resource.clone();
         if !entry.can_get() {
-            return Err(RequestRefused::CannotGet(name()));
+            return Err(RequestRefusedError::CannotGet(name()));
         }
         self.check_header(entry)
     }
@@ -290,10 +290,10 @@ impl ResourceGet {
     ///
     /// # Errors
     ///
-    /// The [`RequestRefused`] that names what the entry does not allow.
-    pub fn check_subscribe(&self, entry: &ResourceEntry) -> Result<(), RequestRefused> {
+    /// The [`RequestRefusedError`] that names what the entry does not allow.
+    pub fn check_subscribe(&self, entry: &ResourceEntry) -> Result<(), RequestRefusedError> {
         if !entry.can_subscribe() {
-            return Err(RequestRefused::CannotSubscribe(
+            return Err(RequestRefusedError::CannotSubscribe(
                 self.target.resource.clone(),
             ));
         }
@@ -302,28 +302,30 @@ impl ResourceGet {
 
     /// Refuses a page of a Resource that is no List Resource, which needs no
     /// entry of the ResourceList (M2-103 §8.6.2).
-    pub(super) fn check_page_target(&self) -> Result<(), RequestRefused> {
+    pub(super) fn check_page_target(&self) -> Result<(), RequestRefusedError> {
         if self.page.is_some() && !self.target.resource.is_list() {
-            return Err(RequestRefused::NotPaginable(self.target.resource.clone()));
+            return Err(RequestRefusedError::NotPaginable(
+                self.target.resource.clone(),
+            ));
         }
         Ok(())
     }
 
-    fn check_header(&self, entry: &ResourceEntry) -> Result<(), RequestRefused> {
+    fn check_header(&self, entry: &ResourceEntry) -> Result<(), RequestRefusedError> {
         let name = || self.target.resource.clone();
         self.target.agrees_with(entry)?;
         self.check_page_target()?;
         if self.page.is_some() && !entry.can_paginate() {
-            return Err(RequestRefused::NotDeclaredPaginable(name()));
+            return Err(RequestRefusedError::NotDeclaredPaginable(name()));
         }
         if !entry.encodings().contains(&self.encoding) {
-            return Err(RequestRefused::EncodingNotDeclared {
+            return Err(RequestRefusedError::EncodingNotDeclared {
                 resource: name(),
                 encoding: self.encoding.as_str(),
             });
         }
         if self.flow == PeFlowControl::On && !entry.fc_on_get() {
-            return Err(RequestRefused::FlowControlNotDeclared(name()));
+            return Err(RequestRefusedError::FlowControlNotDeclared(name()));
         }
         Ok(())
     }
@@ -374,11 +376,11 @@ impl ResourceSet {
     ///
     /// # Errors
     ///
-    /// [`RequestRefused::DataOfAnotherResource`] when `target` is another
+    /// [`RequestRefusedError::DataOfAnotherResource`] when `target` is another
     /// Resource.
-    pub fn full(target: ResourceTarget, data: PeData) -> Result<Self, RequestRefused> {
+    pub fn full(target: ResourceTarget, data: PeData) -> Result<Self, RequestRefusedError> {
         if data.resource() != *target.resource() {
-            return Err(RequestRefused::DataOfAnotherResource {
+            return Err(RequestRefusedError::DataOfAnotherResource {
                 data: data.resource(),
                 target: target.resource().clone(),
             });
@@ -429,8 +431,8 @@ impl ResourceSet {
     ///
     /// # Errors
     ///
-    /// The [`RequestRefused`] that names what the entry does not allow.
-    pub fn check(&self, entry: &ResourceEntry) -> Result<(), RequestRefused> {
+    /// The [`RequestRefusedError`] that names what the entry does not allow.
+    pub fn check(&self, entry: &ResourceEntry) -> Result<(), RequestRefusedError> {
         let (scope, media_type) = match &self.body {
             SetBody::Full(data) => (PeSetScope::Whole, data.media_type()),
             SetBody::Partial(_) => (PeSetScope::Partial, None),
@@ -478,7 +480,7 @@ pub(super) struct SetHeader<'a> {
 
 impl SetHeader<'_> {
     /// Checks the Set against the entry of the ResourceList.
-    pub(super) fn check(&self, entry: &ResourceEntry) -> Result<(), RequestRefused> {
+    pub(super) fn check(&self, entry: &ResourceEntry) -> Result<(), RequestRefusedError> {
         let name = || self.target.resource().clone();
         // `partial` includes `full` (M2-103 §14.2).
         let allowed = matches!(
@@ -486,21 +488,21 @@ impl SetHeader<'_> {
             (CanSet::Partial, _) | (CanSet::Full, PeSetScope::Whole)
         );
         if !allowed {
-            return Err(RequestRefused::CannotSet {
+            return Err(RequestRefusedError::CannotSet {
                 resource: name(),
                 scope: self.scope,
             });
         }
         self.target.agrees_with(entry)?;
         if !entry.encodings().contains(&self.encoding) {
-            return Err(RequestRefused::EncodingNotDeclared {
+            return Err(RequestRefusedError::EncodingNotDeclared {
                 resource: name(),
                 encoding: self.encoding.as_str(),
             });
         }
         let media_type = self.media_type.unwrap_or(&MediaType::JSON);
         if !entry.media_types().iter().any(|t| t.same_type(media_type)) {
-            return Err(RequestRefused::MediaTypeNotDeclared {
+            return Err(RequestRefusedError::MediaTypeNotDeclared {
                 resource: name(),
                 media_type: media_type.clone(),
             });
@@ -514,22 +516,22 @@ impl SetHeader<'_> {
 ///
 /// # Errors
 ///
-/// [`RequestRefused::NotListed`] when `held` is none for another Resource.
+/// [`RequestRefusedError::NotListed`] when `held` is none for another Resource.
 pub(super) fn judging_entry<'a>(
     held: Option<&'a ResourceEntry>,
     resource: &PeResource,
-) -> Result<Cow<'a, ResourceEntry>, RequestRefused> {
+) -> Result<Cow<'a, ResourceEntry>, RequestRefusedError> {
     if *resource == StandardResource::ResourceList {
         return Ok(Cow::Owned(ResourceEntry::resource_list()));
     }
     held.map(Cow::Borrowed)
-        .ok_or_else(|| RequestRefused::NotListed(resource.clone()))
+        .ok_or_else(|| RequestRefusedError::NotListed(resource.clone()))
 }
 
 pub(super) fn link_target(
     resource: &PeResource,
     res_id: Option<&ResourceId>,
-) -> Result<ResourceTarget, RequestRefused> {
+) -> Result<ResourceTarget, RequestRefusedError> {
     match res_id {
         Some(id) => ResourceTarget::entry(resource.clone(), id.clone()),
         None => ResourceTarget::try_from(resource.clone()),
@@ -551,5 +553,5 @@ pub enum ActionError {
     Data(#[from] PeDataError),
     /// The Set breaks a rule of the Resource.
     #[error(transparent)]
-    Refused(#[from] RequestRefused),
+    Refused(#[from] RequestRefusedError),
 }

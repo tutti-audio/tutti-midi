@@ -67,6 +67,7 @@
 use crate::{AckStatus, NakStatus};
 use crate::{deadline_passed, sooner};
 use std::collections::{BTreeMap, BTreeSet};
+use std::iter;
 use std::vec::Vec;
 use web_time::Instant;
 
@@ -86,7 +87,7 @@ use super::{
 };
 
 /// A request in flight: what [`ProfileAction::Resolved`] names.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum ProfileRequest {
     /// A Set Profile On.
     SetOn {
@@ -144,7 +145,7 @@ impl ProfileRequest {
 }
 
 /// How a [`ProfileRequest`] ended.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ProfileOutcome {
     /// A Set Profile On or Off was answered by a Report: the state the peer says
@@ -184,7 +185,7 @@ pub enum ProfileChange {
 }
 
 /// What the driver does next.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ProfileAction {
     /// Send this message to the peer, on the Group of the connection.
@@ -243,7 +244,7 @@ pub enum ProfileRequestError {
 }
 
 /// One Profile of the table.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ProfileEntry {
     state: ProfileState,
     channels: Option<ProfileChannels>,
@@ -302,7 +303,7 @@ pub struct EnabledMpeZones {
 }
 
 /// The Profiles a peer supports, per address.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ProfileTable {
     addresses: BTreeMap<CiDeviceId, BTreeMap<ProfileId, ProfileEntry>>,
 }
@@ -512,8 +513,11 @@ impl ProfileInitiator {
     /// is replaced). The table is kept until the final Reply replaces it.
     pub fn inquire(&mut self, now: Instant) -> Vec<ProfileAction> {
         self.inquiry.ask(now, PEER_REPLY_TIMEOUT, BTreeSet::new());
-        vec![self.send(CiDeviceId::FunctionBlock, |header, to| {
-            CiMessage::ProfileInquiry { header, to }
+        vec![self.send(CiDeviceId::FunctionBlock, |header, destination| {
+            CiMessage::ProfileInquiry {
+                header,
+                destination,
+            }
         })]
     }
 
@@ -544,11 +548,11 @@ impl ProfileInitiator {
             });
         }
         self.begin(ProfileRequest::SetOn { address, profile }, now)?;
-        Ok(vec![self.send(address, |header, to| {
+        Ok(vec![self.send(address, |header, destination| {
             CiMessage::SetProfileOn {
                 source: header.source,
                 format: ProfileFormat::current(target),
-                to,
+                destination,
                 profile,
             }
         })])
@@ -566,10 +570,10 @@ impl ProfileInitiator {
         now: Instant,
     ) -> Result<Vec<ProfileAction>, ProfileRequestError> {
         self.begin(ProfileRequest::SetOff { address, profile }, now)?;
-        Ok(vec![self.send(address, |header, to| {
+        Ok(vec![self.send(address, |header, destination| {
             CiMessage::SetProfileOff {
                 header,
-                to,
+                destination,
                 profile,
             }
         })])
@@ -595,10 +599,10 @@ impl ProfileInitiator {
             },
             now,
         )?;
-        Ok(vec![self.send(address, |header, to| {
+        Ok(vec![self.send(address, |header, destination| {
             CiMessage::ProfileDetailsInquiry {
                 header,
-                to,
+                destination,
                 profile,
                 target,
             }
@@ -609,7 +613,7 @@ impl ProfileInitiator {
     /// of every Profile the peer lists on a Channel without a declared maximum, so
     /// that [`set_on`](Self::set_on) can hold a request to it. An inquiry already
     /// waiting for the same answer is not asked again.
-    pub fn ask_maximums(&mut self, now: Instant) -> Vec<ProfileAction> {
+    pub fn inquire_details(&mut self, now: Instant) -> Vec<ProfileAction> {
         let unknown: Vec<_> = self
             .table
             .addresses()
@@ -698,10 +702,8 @@ impl ProfileInitiator {
     fn on_wait(&mut self, address: CiDeviceId, ack: &StatusMessage<AckStatus>, wait: TimeoutWait) {
         let original = ack.original_sub_id2;
         if original == SUB_ID2_PROFILE_INQUIRY {
-            if address == CiDeviceId::FunctionBlock
-                && let Some(pending) = self.inquiry.wait_mut()
-            {
-                wait.extend(pending);
+            if address == CiDeviceId::FunctionBlock {
+                self.inquiry.extend_wait(wait);
             }
             return;
         }
@@ -774,9 +776,7 @@ impl Initiator for ProfileInitiator {
     type Action = ProfileAction;
 
     fn deadline(&self) -> Option<Instant> {
-        self.inquiry
-            .wait()
-            .into_iter()
+        iter::once(self.inquiry.deadline())
             .chain(self.pending.iter().map(|pending| pending.wait))
             .fold(None, sooner)
     }
@@ -856,7 +856,7 @@ impl Initiator for ProfileInitiator {
                 }
             }
             CiMessage::ProfileSpecificData(specific)
-                if from_peer && (specific.to() == Destination::Broadcast || to_us) =>
+                if from_peer && (specific.destination() == Destination::Broadcast || to_us) =>
             {
                 actions.push(ProfileAction::SpecificData {
                     address,
@@ -865,7 +865,7 @@ impl Initiator for ProfileInitiator {
                 });
             }
             CiMessage::Ack { ack, .. } if from_peer && to_us => {
-                if let Some(wait) = TimeoutWait::from_ack(ack) {
+                if let AckStatus::TimeoutWait(wait) = ack.status {
                     self.on_wait(address, ack, wait);
                 }
             }

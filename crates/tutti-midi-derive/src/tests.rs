@@ -1,6 +1,6 @@
 use quote::quote;
 
-use crate::{checked_text, payloads, valued_enum};
+use crate::{checked_text, valued_enum};
 
 fn wire_out(input: proc_macro2::TokenStream) -> String {
     valued_enum::expand_wire(input)
@@ -258,69 +258,6 @@ fn a_checked_text_refuses_what_it_cannot_write_naming_the_type() {
         let msg = checked_refusal(input);
         assert!(
             msg.contains("Name") && msg.contains(reason),
-            "{reason}: {msg}"
-        );
-    }
-}
-
-fn payloads_out(input: proc_macro2::TokenStream) -> String {
-    payloads::expand(input).expect("expands").to_string()
-}
-
-fn payloads_refusal(input: proc_macro2::TokenStream) -> String {
-    payloads::expand(input)
-        .expect_err("the input is refused")
-        .to_string()
-}
-
-/// Each newtype variant gets a `From` of its payload and a `TryFrom` that hands the enum back.
-#[test]
-fn a_payloads_enum_converts_each_variant_both_ways() {
-    let out = payloads_out(quote! {
-        enum Data { Name(Text), List(List<Entry>) }
-    });
-    for written in [
-        "From < Text > for Data",
-        "TryFrom < Data > for Text",
-        "From < List < Entry > > for Data",
-        "TryFrom < Data > for List < Entry >",
-        "type Error = Data",
-        "other => :: core :: result :: Result :: Err (other)",
-    ] {
-        assert!(out.contains(written), "{written}: {out}");
-    }
-}
-
-/// Two variants of one payload type would make `From` ambiguous.
-#[test]
-fn a_payloads_enum_refuses_a_payload_type_two_variants_hold() {
-    let msg = payloads_refusal(quote! { enum Data { A(List<u8>), B(List < u8 >) } });
-    assert!(
-        msg.contains("`Data`") && msg.contains("`A` and `B`") && msg.contains("List"),
-        "{msg}"
-    );
-}
-
-/// Only an enum of one-field tuple variants converts.
-#[test]
-fn a_payloads_enum_refuses_what_is_not_a_newtype_enum() {
-    for (input, reason) in [
-        (quote! { struct Data(u8); }, "only an enum"),
-        (quote! { enum Data<T> { A(T) } }, "a generic enum"),
-        (quote! { enum Data {} }, "an enum with no variant"),
-        (quote! { enum Data { A } }, "variant `A` is not a newtype"),
-        (
-            quote! { enum Data { A(u8, u8) } },
-            "variant `A` is not a newtype",
-        ),
-        (
-            quote! { enum Data { A { x: u8 } } },
-            "variant `A` is not a newtype",
-        ),
-    ] {
-        let msg = payloads_refusal(input);
-        assert!(
-            msg.contains("`Data`") && msg.contains(reason),
             "{reason}: {msg}"
         );
     }

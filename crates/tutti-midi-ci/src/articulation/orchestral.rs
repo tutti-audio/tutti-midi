@@ -148,9 +148,9 @@ pub enum MuteType {
 /// `0x80000000..=0xCFFFFFFF`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, thiserror::Error)]
 #[error("the mute type value {0:#010x} is in a reserved subrange")]
-pub struct ReservedMuteType(u32);
+pub struct MuteTypeError(u32);
 
-impl ReservedMuteType {
+impl MuteTypeError {
     /// The refused 32-bit value.
     #[must_use]
     pub const fn value(self) -> ControlValue {
@@ -166,7 +166,7 @@ pub enum MuteError {
     NotAMuteMessage,
     /// The Mute Type value is in a reserved subrange.
     #[error(transparent)]
-    Reserved(ReservedMuteType),
+    Reserved(MuteTypeError),
 }
 
 impl MuteType {
@@ -234,14 +234,14 @@ impl MuteType {
 }
 
 impl TryFrom<ControlValue> for MuteType {
-    type Error = ReservedMuteType;
+    type Error = MuteTypeError;
 
     /// The Mute Type of a 32-bit value.
     ///
     /// # Errors
     ///
-    /// [`ReservedMuteType`] for a value in a reserved subrange.
-    fn try_from(value: ControlValue) -> Result<Self, ReservedMuteType> {
+    /// [`MuteTypeError`] for a value in a reserved subrange.
+    fn try_from(value: ControlValue) -> Result<Self, MuteTypeError> {
         Ok(match value.get() >> 27 {
             0 => Self::NoMute,
             1 => Self::Straight,
@@ -265,7 +265,7 @@ impl TryFrom<ControlValue> for MuteType {
             29 => Self::Manufacturer4,
             30 => Self::Manufacturer5,
             31 => Self::Manufacturer6,
-            _ => return Err(ReservedMuteType(value.get())),
+            _ => return Err(MuteTypeError(value.get())),
         })
     }
 }

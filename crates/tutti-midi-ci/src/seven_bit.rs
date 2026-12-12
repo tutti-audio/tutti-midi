@@ -57,7 +57,7 @@ impl LengthField for U28 {
 /// of a Reply to Profile Details Inquiry (§7.7.3, [`U14`], at most 16383 bytes,
 /// whose format is the target's) or the data of a Profile Specific Data message
 /// (§7.12, [`U28`], at most 2^28 - 1 bytes, whose meaning is the Profile's).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct SevenBitData<L: LengthField>(Vec<u8>, PhantomData<L>);
 
 impl<L: LengthField> TryFrom<Vec<u8>> for SevenBitData<L> {

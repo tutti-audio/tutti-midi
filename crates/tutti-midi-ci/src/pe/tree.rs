@@ -2,6 +2,7 @@
 //! and writer of its text (M2-103 §6.1).
 
 use super::json;
+use super::pairs::Pairs;
 use super::write;
 
 /// The deepest nesting of arrays and objects the reader accepts. Property Data
@@ -75,8 +76,8 @@ impl PeObject {
     }
 
     /// The properties, in order.
-    pub fn iter(&self) -> impl Iterator<Item = (&str, &PeJson)> {
-        self.0.iter().map(|(n, v)| (n.as_str(), v))
+    pub fn iter(&self) -> Pairs<'_, String, PeJson> {
+        Pairs::new(&self.0)
     }
 
     /// How many properties there are.
@@ -101,6 +102,15 @@ impl PeObject {
             object.0.push((name, value));
         }
         Some(object)
+    }
+}
+
+impl<'a> IntoIterator for &'a PeObject {
+    type Item = (&'a String, &'a PeJson);
+    type IntoIter = Pairs<'a, String, PeJson>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
     }
 }
 

@@ -47,7 +47,7 @@ use std::vec::Vec;
 
 use crate::Tick;
 
-use tutti_midi_ci::{NotSetProfileOn, is_property_exchange};
+use tutti_midi_ci::{SetProfileOnError, is_property_exchange};
 use tutti_ump::flex::{Flex, FlexTextKind};
 use tutti_ump::stream::Stream;
 use tutti_ump::{DeltaClockstamp, Form, Message, TicksPerQuarterNote, Ump, Utility};
@@ -139,7 +139,7 @@ pub enum ClipFileError {
     /// A Set Profile On message of the header that is not one: the MIDI-CI
     /// message of M2-101 section 7.8 is what section 6.2 puts there.
     #[error("clip header's Set Profile On is malformed")]
-    ProfileOn(#[source] NotSetProfileOn),
+    ProfileOn(#[source] SetProfileOnError),
     /// A MIDI-CI Property Exchange message (Universal System Exclusive `7E`,
     /// sub-ID#1 `0D`, sub-ID#2 `30` to `3F`). Section 6.4: Property Data for PE
     /// Resources is not included in a Clip File; section 7.2: the

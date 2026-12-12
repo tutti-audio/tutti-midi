@@ -256,7 +256,7 @@ impl PeRequest {
             (None, None) => None,
             (Some(offset), Some(limit)) => Some(PePage {
                 offset,
-                limit: NonZeroU32::new(limit).ok_or(PeHeaderError::InvalidValue("limit"))?,
+                limit: NonZeroU32::new(limit).ok_or(PeHeaderError::InvalidValueError("limit"))?,
             }),
             (Some(_), None) => return Err(PeHeaderError::Missing("limit")),
             (None, Some(_)) => return Err(PeHeaderError::Missing("offset")),
@@ -370,7 +370,7 @@ impl PeReply {
             status: u16::try_from(status)
                 .ok()
                 .and_then(PeStatus::new)
-                .ok_or(PeHeaderError::InvalidValue("status"))?,
+                .ok_or(PeHeaderError::InvalidValueError("status"))?,
             message: props.string("message", PeMessage::new)?,
             mutual_encoding: props.string("mutualEncoding", PeEncoding::new)?,
             cache_time: props.unsigned("cacheTime")?.map(PeCacheTime::from_secs),
@@ -525,7 +525,7 @@ pub enum PeHeaderError {
     Missing(&'static str),
     /// A property has a value of the wrong type, or past its limit.
     #[error("the property {0:?} has an invalid value")]
-    InvalidValue(&'static str),
+    InvalidValueError(&'static str),
     /// A property that belongs to another shape of header.
     #[error("the property {0:?} does not belong in this header")]
     Misplaced(String),
@@ -534,7 +534,7 @@ pub enum PeHeaderError {
 /// A header that does not fit the message that carries it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("the header is {len} bytes and at most {limit} fit")]
-pub struct PeHeaderTooLong {
+pub struct PeHeaderSizeError {
     /// Its length.
     pub len: usize,
     /// The most that fit.
@@ -570,8 +570,10 @@ impl Props {
     ) -> Result<Option<T>, PeHeaderError> {
         match self.take(key) {
             None => Ok(None),
-            Some(PeJson::String(s)) => new(&s).map(Some).ok_or(PeHeaderError::InvalidValue(key)),
-            Some(_) => Err(PeHeaderError::InvalidValue(key)),
+            Some(PeJson::String(s)) => new(&s)
+                .map(Some)
+                .ok_or(PeHeaderError::InvalidValueError(key)),
+            Some(_) => Err(PeHeaderError::InvalidValueError(key)),
         }
     }
 
@@ -581,8 +583,8 @@ impl Props {
             None => Ok(None),
             Some(PeJson::Integer(n)) => u32::try_from(n)
                 .map(Some)
-                .map_err(|_| PeHeaderError::InvalidValue(key)),
-            Some(_) => Err(PeHeaderError::InvalidValue(key)),
+                .map_err(|_| PeHeaderError::InvalidValueError(key)),
+            Some(_) => Err(PeHeaderError::InvalidValueError(key)),
         }
     }
 
@@ -590,7 +592,7 @@ impl Props {
         match self.take(key) {
             None => Ok(None),
             Some(PeJson::Bool(b)) => Ok(Some(b)),
-            Some(_) => Err(PeHeaderError::InvalidValue(key)),
+            Some(_) => Err(PeHeaderError::InvalidValueError(key)),
         }
     }
 
@@ -679,8 +681,8 @@ impl PeHeader {
     ///
     /// # Errors
     ///
-    /// [`PeHeaderTooLong`] when it does not fit.
-    pub fn encode(&self, max: MaxSysexSize) -> Result<Vec<u8>, PeHeaderTooLong> {
+    /// [`PeHeaderSizeError`] when it does not fit.
+    pub fn encode(&self, max: MaxSysexSize) -> Result<Vec<u8>, PeHeaderSizeError> {
         let mut out = Object::new();
         match self {
             Self::Request(request) => request.write(&mut out),
@@ -718,7 +720,7 @@ impl PeHeader {
         let bytes = out.finish();
         let limit = PE_MAX_HEADER_LEN.min((max.get() as usize).saturating_sub(MESSAGE_OVERHEAD));
         if bytes.len() > limit {
-            return Err(PeHeaderTooLong {
+            return Err(PeHeaderSizeError {
                 len: bytes.len(),
                 limit,
             });
@@ -763,7 +765,7 @@ impl PeSubscription {
                 })?,
                 extra: props.extra()?,
             }),
-            _ => Err(PeHeaderError::InvalidValue("command")),
+            _ => Err(PeHeaderError::InvalidValueError("command")),
         }
     }
 }

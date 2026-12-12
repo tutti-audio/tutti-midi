@@ -12,7 +12,7 @@ use crate::{CiHeader, CiMessage, CiVersion, Decoded, Muid, Unread, UnreadReason}
 fn pe(header: CiHeader, message: PeCiMessage) -> CiMessage {
     CiMessage::PropertyExchange {
         header,
-        to: Muid::new(2).unwrap(),
+        destination: Muid::new(2).unwrap(),
         message,
     }
 }

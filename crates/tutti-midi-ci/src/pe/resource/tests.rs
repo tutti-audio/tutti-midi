@@ -6,7 +6,10 @@ use std::num::NonZeroU32;
 use tutti_units::OutOfRange;
 use web_time::Instant;
 
-use tutti_ump::{ControlValue, ManufacturerBytesError, ManufacturerId, MidiChannel, U7};
+use tutti_ump::{
+    ControlValue, ControllerNumber, Field, ManufacturerBytesError, ManufacturerId, MidiChannel,
+    Nrpn, RegisteredPerNoteController, Rpn, U7,
+};
 
 use super::super::header::{PeEncoding, PePage, PeSetScope};
 use super::super::limits::{MediaType, PeTextError, PropertyNameError, ResourceId};
@@ -104,7 +107,7 @@ fn device_info_requires_its_properties() {
             o.remove(key);
         }
         let error = PeData::decode(StandardResource::DeviceInfo, &object).unwrap_err();
-        assert_eq!(error.fault, PeDataFault::Missing, "{key}");
+        assert_eq!(error.fault, PeDataValueError::Missing, "{key}");
     }
     // A required string is never empty.
     for (key, value) in [
@@ -117,7 +120,7 @@ fn device_info_requires_its_properties() {
         assert_ne!(empty, full, "{key}");
         assert_eq!(
             fails(StandardResource::DeviceInfo, &empty).fault,
-            PeDataFault::Missing,
+            PeDataValueError::Missing,
             "{key}"
         );
     }
@@ -127,7 +130,7 @@ fn device_info_requires_its_properties() {
             r#"[{"title":"","channel":1}]"#
         )
         .fault,
-        PeDataFault::Missing
+        PeDataValueError::Missing
     );
 }
 
@@ -173,7 +176,7 @@ fn a_manufacturer_property_is_kept_and_written_back() {
     let bad = text.replace(r#""x-uniqueKey""#, r#""not_a_name""#);
     assert!(matches!(
         fails(StandardResource::DeviceInfo, &bad).fault,
-        PeDataFault::NotValid(InvalidValue::PropertyName(PropertyNameError::Text(
+        PeDataValueError::NotValid(InvalidValueError::PropertyName(PropertyNameError::Text(
             PeTextError::Character { .. }
         )))
     ));
@@ -199,7 +202,7 @@ fn channel_list_reads_table_11() {
     let PeData::ChannelList(list) = round_trips(StandardResource::ChannelList, text) else {
         panic!("not ChannelList");
     };
-    let first = &list.entries()[0];
+    let first = &list.as_slice()[0];
     assert_eq!(first.channel.get(), 1);
     let bank_program = first.bank_program.unwrap();
     assert_eq!(
@@ -210,7 +213,7 @@ fn channel_list_reads_table_11() {
         ],
         [1, 0, 76]
     );
-    assert_eq!(list.entries()[1].channel.get(), 10);
+    assert_eq!(list.as_slice()[1].channel.get(), 10);
 }
 
 // M2-105 Table 10: `channel` is 1 to 256, across the Groups of a Function Block.
@@ -223,7 +226,7 @@ fn a_channel_number_is_1_to_256() {
     assert!(decode(StandardResource::ChannelList, &entry(257)).is_err());
     assert_eq!(
         fails(StandardResource::ChannelList, r#"[{"channel":1}]"#).fault,
-        PeDataFault::Missing
+        PeDataValueError::Missing
     );
 }
 
@@ -236,7 +239,7 @@ fn a_cluster_reads_its_start_length_and_mode() {
     let PeData::ChannelList(list) = round_trips(StandardResource::ChannelList, text) else {
         panic!("not ChannelList");
     };
-    let cluster = list.entries()[0].cluster.unwrap();
+    let cluster = list.as_slice()[0].cluster.unwrap();
     assert_eq!(cluster.start.get(), 3);
     assert_eq!(cluster.length.get(), 6);
     assert_eq!(cluster.mode, PeMidiMode::OmniOffMono);
@@ -252,7 +255,7 @@ fn a_cluster_has_the_defaults_of_table_10() {
     let PeData::ChannelList(list) = round_trips(StandardResource::ChannelList, text) else {
         panic!("not ChannelList");
     };
-    let cluster = list.entries()[0].cluster.unwrap();
+    let cluster = list.as_slice()[0].cluster.unwrap();
     assert_eq!(cluster.kind, ClusterKind::Mpe1);
     assert_eq!(cluster.mode, PeMidiMode::OmniOffPoly);
 }
@@ -283,7 +286,7 @@ fn channel_links_name_program_collections() {
     let PeData::ChannelList(list) = round_trips(StandardResource::ChannelList, text) else {
         panic!("not ChannelList");
     };
-    let links = &list.entries()[0].links;
+    let links = &list.as_slice()[0].links;
     assert_eq!(links[0].resource, StandardResource::ProgramList);
     assert_eq!(links[0].res_id, Some(id("presets")));
     assert_eq!(links[1].title.as_deref(), Some("User Programs"));
@@ -313,8 +316,8 @@ fn program_list_reads_its_entries() {
     let PeData::ProgramList(list) = round_trips(StandardResource::ProgramList, text) else {
         panic!("not ProgramList");
     };
-    assert_eq!(list.entries()[0].categories, ["Piano", "Keys"]);
-    assert_eq!(list.entries()[1].bank_program.program.get(), 49);
+    assert_eq!(list.as_slice()[0].categories, ["Piano", "Keys"]);
+    assert_eq!(list.as_slice()[1].bank_program.program.get(), 49);
 }
 
 // M2-107 §2.2: `bankPC` is required, three integers 0 to 127.
@@ -322,7 +325,7 @@ fn program_list_reads_its_entries() {
 fn a_program_has_a_3_item_7_bit_bank_pc() {
     assert_eq!(
         fails(StandardResource::ProgramList, r#"[{"title":"A"}]"#).fault,
-        PeDataFault::Missing
+        PeDataValueError::Missing
     );
     for bad in [
         "[0,0]",
@@ -349,8 +352,8 @@ fn mode_list_reads_its_entries() {
     let PeData::ModeList(list) = round_trips(StandardResource::ModeList, text) else {
         panic!("not ModeList");
     };
-    assert_eq!(list.entries()[0].mode_id.as_str(), "singleChannelMode");
-    assert!(list.entries()[1].description.is_none());
+    assert_eq!(list.as_slice()[0].mode_id.as_str(), "singleChannelMode");
+    assert!(list.as_slice()[1].description.is_none());
     let long = format!(r#"[{{"modeId":"{}","title":"T"}}]"#, "m".repeat(37));
     assert!(decode(StandardResource::ModeList, &long).is_err());
 }
@@ -363,7 +366,7 @@ fn current_mode_is_a_mode_id_string() {
     else {
         panic!("not CurrentMode");
     };
-    assert_eq!(mode.0.as_str(), "multiChannelMode");
+    assert_eq!(mode.as_str(), "multiChannelMode");
     assert!(decode(StandardResource::CurrentMode, "3").is_err());
     assert!(decode(StandardResource::CurrentMode, r#""""#).is_err());
 }
@@ -382,7 +385,7 @@ fn channel_mode_is_the_number_of_the_mode() {
         else {
             panic!("not ChannelMode");
         };
-        assert_eq!(got.0, mode);
+        assert_eq!(got, mode);
     }
     assert!(decode(StandardResource::ChannelMode, "0").is_err());
     assert!(decode(StandardResource::ChannelMode, "5").is_err());
@@ -395,11 +398,11 @@ fn a_basic_channel_is_written_1_to_16() {
     let PeData::BasicChannelRx(rx) = round_trips(StandardResource::BasicChannelRx, "1") else {
         panic!("not BasicChannelRx");
     };
-    assert_eq!(rx.0, MidiChannel::new(0).unwrap());
+    assert_eq!(rx, MidiChannel::new(0).unwrap());
     let PeData::BasicChannelTx(tx) = round_trips(StandardResource::BasicChannelTx, "16") else {
         panic!("not BasicChannelTx");
     };
-    assert_eq!(tx.0, MidiChannel::new(15).unwrap());
+    assert_eq!(tx, MidiChannel::new(15).unwrap());
     for resource in [
         StandardResource::BasicChannelRx,
         StandardResource::BasicChannelTx,
@@ -415,11 +418,11 @@ fn a_basic_channel_is_written_1_to_16() {
 fn local_on_and_external_sync_are_booleans() {
     assert_eq!(
         round_trips(StandardResource::LocalOn, "false"),
-        PeData::LocalOn(PeLocalOn(false))
+        PeData::LocalOn(false)
     );
     assert_eq!(
         round_trips(StandardResource::ExternalSync, "true"),
-        PeData::ExternalSync(PeExternalSync(true))
+        PeData::ExternalSync(true)
     );
     assert!(decode(StandardResource::LocalOn, "1").is_err());
     assert!(decode(StandardResource::ExternalSync, r#""true""#).is_err());
@@ -441,15 +444,15 @@ fn all_ctrl_list_reads_table_6() {
     let PeData::AllCtrlList(list) = round_trips(StandardResource::AllCtrlList, ALL_CTRL) else {
         panic!("not AllCtrlList");
     };
-    let [volume, cutoff, hold, wave] = list.entries() else {
+    let [volume, cutoff, hold, wave] = list.as_slice() else {
         panic!("four entries");
     };
     assert_eq!(volume.ctrl.default, Some(ControlValue::MAX));
     assert_eq!(
         volume.ctrl.controller,
         PeController::ControlChange(CcIndex::Pair {
-            msb: U7::new(7).unwrap(),
-            lsb: U7::new(39).unwrap()
+            msb: ControllerNumber::new(7).unwrap(),
+            lsb: ControllerNumber::new(39).unwrap()
         })
     );
     assert_eq!(cutoff.ctrl.recognize, CtrlValueKind::Both);
@@ -485,7 +488,7 @@ fn value_select_needs_a_map() {
         StandardResource::AllCtrlList,
         &entry(r#""typeHint":"valueSelect""#),
     );
-    assert_eq!(error.fault, PeDataFault::Missing);
+    assert_eq!(error.fault, PeDataValueError::Missing);
     assert!(
         decode(
             StandardResource::AllCtrlList,
@@ -623,11 +626,11 @@ fn a_controller_is_listed_twice_only_for_transmit_and_recognize() {
     let PeData::AllCtrlList(pair_list) = round_trips(StandardResource::AllCtrlList, pair) else {
         panic!("not AllCtrlList");
     };
-    let first = pair_list.entries()[0].clone();
+    let first = pair_list.as_slice()[0].clone();
     let repeated = EntryList::try_from(vec![first.clone(), first.clone()]).unwrap_err();
     assert_eq!(
         repeated,
-        ListedTwice {
+        ControllerListError {
             controller: first.ctrl.controller,
             channel: Some(first.channel),
         }
@@ -681,9 +684,9 @@ fn ch_ctrl_list_reads_table_12() {
     let PeData::ChCtrlList(list) = round_trips(StandardResource::ChCtrlList, text) else {
         panic!("not ChCtrlList");
     };
-    assert!(list.entries()[0].default_cc_map());
-    assert!(!list.entries()[1].default_cc_map());
-    assert_eq!(list.entries()[1].ctrl().transmit, CtrlValueKind::None);
+    assert!(list.as_slice()[0].default_cc_map());
+    assert!(!list.as_slice()[1].default_cc_map());
+    assert_eq!(list.as_slice()[1].ctrl().transmit, CtrlValueKind::None);
     let bad = r#"[{"title":"A","ctrlType":"chPress","defaultCCMap":true}]"#;
     assert!(decode(StandardResource::ChCtrlList, bad).is_err());
 }
@@ -697,7 +700,7 @@ fn ctrl_map_list_reads_table_20() {
     let PeData::CtrlMapList(list) = round_trips(StandardResource::CtrlMapList, text) else {
         panic!("not CtrlMapList");
     };
-    assert_eq!(list.entries()[2].value, ControlValue::MAX);
+    assert_eq!(list.as_slice()[2].value, ControlValue::MAX);
     assert!(
         decode(
             StandardResource::CtrlMapList,
@@ -873,7 +876,7 @@ fn a_standard_resource_keeps_its_defaults() {
             matches!(
                 &refused,
                 Err(PeDataError {
-                    fault: PeDataFault::NotValid(InvalidValue::Entry(
+                    fault: PeDataValueError::NotValid(InvalidValueError::Entry(
                         EntryError::NotOverridable { .. }
                     )),
                     ..
@@ -922,7 +925,7 @@ fn a_standard_resource_keeps_its_defaults() {
             let refused = entry(&flipped);
             let Err(PeDataError {
                 fault:
-                    PeDataFault::NotValid(InvalidValue::Entry(EntryError::NotOverridable {
+                    PeDataValueError::NotValid(InvalidValueError::Entry(EntryError::NotOverridable {
                         property: named,
                         ..
                     })),
@@ -1046,7 +1049,7 @@ fn columns_name_a_property_or_a_link() {
     let PeData::ResourceList(list) = round_trips(StandardResource::ResourceList, text) else {
         panic!("not ResourceList");
     };
-    let columns = list.entries()[0].columns();
+    let columns = list.as_slice()[0].columns();
     assert_eq!(columns.len(), 3);
     assert_eq!(
         columns[2].source,
@@ -1072,14 +1075,14 @@ fn columns_name_a_property_or_a_link() {
 fn a_target_has_a_res_id_when_the_resource_has_entries() {
     assert!(matches!(
         ResourceTarget::try_from(StandardResource::ProgramList),
-        Err(RequestRefused::ResIdRequired(PeResource::Standard(
+        Err(RequestRefusedError::ResIdRequired(PeResource::Standard(
             StandardResource::ProgramList
         )))
     ));
     assert!(ResourceTarget::entry(StandardResource::ProgramList, id("general")).is_ok());
     assert!(matches!(
         ResourceTarget::entry(StandardResource::LocalOn, id("x")),
-        Err(RequestRefused::ResIdUnused(PeResource::Standard(
+        Err(RequestRefusedError::ResIdUnused(PeResource::Standard(
             StandardResource::LocalOn
         )))
     ));
@@ -1102,7 +1105,7 @@ fn only_a_list_resource_is_asked_for_a_page() {
         ResourceGet::new(target)
             .paged(page)
             .check_get(&entry_of(StandardResource::LocalOn)),
-        Err(RequestRefused::NotPaginable(_))
+        Err(RequestRefusedError::NotPaginable(_))
     ));
     let list = ResourceTarget::entry(StandardResource::ProgramList, id("g")).unwrap();
     assert_eq!(
@@ -1132,11 +1135,11 @@ fn a_page_of_a_non_list_resource_is_refused_before_the_resource_list_is_known() 
         });
     assert!(matches!(
         init.get(&paged, now),
-        Err(CallError::Refused(RequestRefused::NotPaginable(_)))
+        Err(CallError::Refused(RequestRefusedError::NotPaginable(_)))
     ));
     assert!(matches!(
         init.subscribe(&paged, now),
-        Err(CallError::Refused(RequestRefused::NotPaginable(_)))
+        Err(CallError::Refused(RequestRefusedError::NotPaginable(_)))
     ));
 }
 
@@ -1159,22 +1162,24 @@ fn the_initiator_refuses_resource_list_what_it_does_not_declare() {
     };
     assert!(matches!(
         init.get(&ResourceGet::new(target()).paged(page), now),
-        Err(CallError::Refused(RequestRefused::NotDeclaredPaginable(_)))
+        Err(CallError::Refused(
+            RequestRefusedError::NotDeclaredPaginable(_)
+        ))
     ));
     assert!(matches!(
         init.get(&ResourceGet::new(target()).flow_controlled(), now),
-        Err(CallError::Refused(RequestRefused::FlowControlNotDeclared(
-            _
-        )))
+        Err(CallError::Refused(
+            RequestRefusedError::FlowControlNotDeclared(_)
+        ))
     ));
     assert!(matches!(
         init.subscribe(&ResourceGet::new(target()), now),
-        Err(CallError::Refused(RequestRefused::CannotSubscribe(_)))
+        Err(CallError::Refused(RequestRefusedError::CannotSubscribe(_)))
     ));
     let set = ResourceSet::full(target(), PeData::ResourceList(PeResourceList::new())).unwrap();
     assert!(matches!(
         init.set(&set, now),
-        Err(CallError::Refused(RequestRefused::CannotSet { .. }))
+        Err(CallError::Refused(RequestRefusedError::CannotSet { .. }))
     ));
 }
 
@@ -1193,7 +1198,7 @@ fn a_partial_set_needs_json_among_the_media_types_of_the_entry() {
     );
     assert!(matches!(
         set.check(&entry),
-        Err(RequestRefused::MediaTypeNotDeclared { .. })
+        Err(RequestRefusedError::MediaTypeNotDeclared { .. })
     ));
 }
 
@@ -1201,10 +1206,10 @@ fn a_partial_set_needs_json_among_the_media_types_of_the_entry() {
 #[test]
 fn a_set_carries_data_of_its_resource() {
     let target = ResourceTarget::try_from(StandardResource::LocalOn).unwrap();
-    assert!(ResourceSet::full(target.clone(), PeData::LocalOn(PeLocalOn(true))).is_ok());
+    assert!(ResourceSet::full(target.clone(), PeData::LocalOn(true)).is_ok());
     assert_eq!(
-        ResourceSet::full(target, PeData::ExternalSync(PeExternalSync(true))).unwrap_err(),
-        RequestRefused::DataOfAnotherResource {
+        ResourceSet::full(target, PeData::ExternalSync(true)).unwrap_err(),
+        RequestRefusedError::DataOfAnotherResource {
             data: StandardResource::ExternalSync.into(),
             target: StandardResource::LocalOn.into(),
         }
@@ -1230,18 +1235,18 @@ fn a_get_is_checked_against_its_entry() {
     assert_eq!(channels.check_get(&entry), Ok(()));
     assert!(matches!(
         channels.clone().paged(page).check_get(&entry),
-        Err(RequestRefused::NotDeclaredPaginable(_))
+        Err(RequestRefusedError::NotDeclaredPaginable(_))
     ));
     assert!(matches!(
         channels
             .clone()
             .encoded(PeEncoding::Mcoded7)
             .check_get(&entry),
-        Err(RequestRefused::EncodingNotDeclared { .. })
+        Err(RequestRefusedError::EncodingNotDeclared { .. })
     ));
     assert!(matches!(
         channels.clone().flow_controlled().check_get(&entry),
-        Err(RequestRefused::FlowControlNotDeclared(_))
+        Err(RequestRefusedError::FlowControlNotDeclared(_))
     ));
     let rich = ResourceEntry::standard(StandardResource::ChannelList)
         .encodings(vec![PeEncoding::Ascii, PeEncoding::Mcoded7])
@@ -1271,7 +1276,7 @@ fn a_get_is_checked_against_its_entry() {
                 .build()
                 .unwrap()
         ),
-        Err(RequestRefused::ResIdDisagrees { .. })
+        Err(RequestRefusedError::ResIdDisagrees { .. })
     ));
 }
 
@@ -1281,25 +1286,25 @@ fn a_get_is_checked_against_its_entry() {
 #[test]
 fn a_set_is_checked_against_its_entry() {
     let target = ResourceTarget::try_from(StandardResource::LocalOn).unwrap();
-    let full = ResourceSet::full(target.clone(), PeData::LocalOn(PeLocalOn(true))).unwrap();
+    let full = ResourceSet::full(target.clone(), PeData::LocalOn(true)).unwrap();
     let partial = ResourceSet::partial(target, PartialUpdate::new());
     let local_on = entry_of(StandardResource::LocalOn);
     assert_eq!(full.check(&local_on), Ok(()));
     assert!(matches!(
         partial.check(&local_on),
-        Err(RequestRefused::CannotSet {
+        Err(RequestRefusedError::CannotSet {
             scope: PeSetScope::Partial,
             ..
         })
     ));
     let read_only = ResourceSet::full(
         ResourceTarget::try_from(StandardResource::ChannelMode).unwrap(),
-        PeData::ChannelMode(PeChannelMode(PeMidiMode::OmniOffPoly)),
+        PeData::ChannelMode(PeMidiMode::OmniOffPoly),
     )
     .unwrap();
     assert!(matches!(
         read_only.check(&entry_of(StandardResource::ChannelMode)),
-        Err(RequestRefused::CannotSet {
+        Err(RequestRefusedError::CannotSet {
             scope: PeSetScope::Whole,
             ..
         })
@@ -1323,7 +1328,7 @@ fn a_subscription_needs_can_subscribe() {
     let entry = entry_of(StandardResource::ChannelList);
     assert!(matches!(
         get.check_subscribe(&entry),
-        Err(RequestRefused::CannotSubscribe(_))
+        Err(RequestRefusedError::CannotSubscribe(_))
     ));
     let subscribable = ResourceEntry::standard(StandardResource::ChannelList)
         .can_subscribe(true)
@@ -1418,7 +1423,7 @@ fn a_resource_name_fault_carries_the_text_error() {
     assert_eq!(error.place.to_string(), "resource entry.resource");
     assert!(matches!(
         error.fault,
-        PeDataFault::NotValid(InvalidValue::Text(PeTextError::Character { .. }))
+        PeDataValueError::NotValid(InvalidValueError::Text(PeTextError::Character { .. }))
     ));
 }
 
@@ -1431,12 +1436,12 @@ fn a_priority_fault_carries_the_range_error() {
     let error = fails(StandardResource::AllCtrlList, &entry(r#""priority":9"#));
     assert_eq!(
         error.fault,
-        PeDataFault::NotValid(InvalidValue::Priority(OutOfRange::<Priority>(9)))
+        PeDataValueError::NotValid(InvalidValueError::Priority(OutOfRange::<Priority>(9)))
     );
     let error = fails(StandardResource::AllCtrlList, &entry(r#""priority":300"#));
     assert!(matches!(
         error.fault,
-        PeDataFault::NotValid(InvalidValue::Width {
+        PeDataValueError::NotValid(InvalidValueError::Width {
             value: 300,
             bits: 8,
             ..
@@ -1452,8 +1457,37 @@ fn a_priority_fault_carries_the_range_error() {
             &entry(r#""minMax":[200,10]"#)
         )
         .fault,
-        PeDataFault::NotValid(InvalidValue::MinAboveMax)
+        PeDataValueError::NotValid(InvalidValueError::MinAboveMax)
     );
+}
+
+// M2-117 Table 5: an RPN or NRPN index is the Bank and the Index, a per-note
+// registered controller is one number of M2-104 Appendix A Table 22, and a number the
+// table does not define reads as reserved and writes back unchanged.
+#[test]
+fn a_controller_index_is_the_type_the_lower_crate_holds() {
+    let list = r#"[
+        {"title":"A","ctrlType":"rpn","channel":1,"ctrlIndex":[0,2]},
+        {"title":"B","ctrlType":"nrpn","channel":1,"ctrlIndex":[3,55]},
+        {"title":"C","ctrlType":"pnrc","channel":1,"ctrlIndex":[7]},
+        {"title":"D","ctrlType":"pnrc","channel":1,"ctrlIndex":[200]},
+        {"title":"E","ctrlType":"pnac","channel":1,"ctrlIndex":[74]}]"#;
+    let PeData::AllCtrlList(list) = round_trips(StandardResource::AllCtrlList, list) else {
+        panic!("not AllCtrlList");
+    };
+    let controllers: Vec<PeController> = list.into_iter().map(|e| e.ctrl.controller).collect();
+    let u7 = |n| U7::new(n).unwrap();
+    assert_eq!(controllers[0], PeController::Rpn(Rpn::new(u7(0), u7(2))));
+    assert_eq!(controllers[1], PeController::Nrpn(Nrpn::new(u7(3), u7(55))));
+    assert_eq!(
+        controllers[2],
+        PeController::PerNoteRegistered(Field::Value(RegisteredPerNoteController::Volume))
+    );
+    assert!(matches!(
+        controllers[3],
+        PeController::PerNoteRegistered(Field::Reserved(raw)) if raw.get() == 200
+    ));
+    assert_eq!(controllers[4], PeController::PerNoteAssignable(74));
 }
 
 /// Spec: m2-117/2.1.1#5
@@ -1464,10 +1498,12 @@ fn a_controller_entry_fault_names_the_index_and_the_path_that_failed() {
     // `rpn` takes a bank and an index: one integer is the wrong shape.
     assert_eq!(
         fault(r#""ctrlType":"rpn","ctrlIndex":[0]"#),
-        PeDataFault::NotValid(InvalidValue::ControllerIndex(ControllerIndexError::Shape {
-            kind: CtrlKind::Rpn,
-            integers: 1
-        }))
+        PeDataValueError::NotValid(InvalidValueError::ControllerIndex(
+            ControllerIndexError::Shape {
+                kind: CtrlKind::Rpn,
+                integers: 1
+            }
+        ))
     );
     assert_eq!(
         ControllerIndexError::Shape {
@@ -1479,7 +1515,7 @@ fn a_controller_entry_fault_names_the_index_and_the_path_that_failed() {
     );
     assert_eq!(
         fault(r#""ctrlType":"cc""#),
-        PeDataFault::NotValid(InvalidValue::ControllerIndex(
+        PeDataValueError::NotValid(InvalidValueError::ControllerIndex(
             ControllerIndexError::Missing {
                 kind: CtrlKind::ControlChange
             }
@@ -1494,24 +1530,24 @@ fn a_controller_entry_fault_names_the_index_and_the_path_that_failed() {
     );
     assert_eq!(
         fault(r#""ctrlType":"nrpn","ctrlIndex":[128,0]"#),
-        PeDataFault::NotValid(InvalidValue::ControllerIndex(
+        PeDataValueError::NotValid(InvalidValueError::ControllerIndex(
             ControllerIndexError::NotSevenBit(128)
         ))
     );
     assert_eq!(
         fault(r#""ctrlType":"pnrc","ctrlIndex":[256]"#),
-        PeDataFault::NotValid(InvalidValue::ControllerIndex(
+        PeDataValueError::NotValid(InvalidValueError::ControllerIndex(
             ControllerIndexError::NotAByte(256)
         ))
     );
     let path = |text: &str| fault(&format!(r#""ctrlType":"pBend","paramPath":"{text}""#));
     assert_eq!(
         path("no-slash"),
-        PeDataFault::NotValid(InvalidValue::ParamPath(ParamPathError::NotJsonPointer))
+        PeDataValueError::NotValid(InvalidValueError::ParamPath(ParamPathError::NotJsonPointer))
     );
     assert_eq!(
         path(&format!("/{}", "a".repeat(256))),
-        PeDataFault::NotValid(InvalidValue::ParamPath(ParamPathError::TooLong {
+        PeDataValueError::NotValid(InvalidValueError::ParamPath(ParamPathError::TooLong {
             len: 257
         }))
     );
@@ -1531,13 +1567,13 @@ fn a_device_info_fault_carries_the_manufacturer_bytes_error() {
     };
     assert_eq!(
         fails(StandardResource::DeviceInfo, &text("[0,0,0]")).fault,
-        PeDataFault::NotValid(InvalidValue::ManufacturerId(
+        PeDataValueError::NotValid(InvalidValueError::ManufacturerId(
             ManufacturerBytesError::AllZero
         ))
     );
     assert_eq!(
         fails(StandardResource::DeviceInfo, &text("[65,1,0]")).fault,
-        PeDataFault::NotValid(InvalidValue::ManufacturerId(
+        PeDataValueError::NotValid(InvalidValueError::ManufacturerId(
             ManufacturerBytesError::TrailingBytes { first: 65 }
         ))
     );
@@ -1554,7 +1590,7 @@ fn a_list_entry_fault_carries_the_error_of_the_entry_type() {
     assert_eq!(error.place.to_string(), "resource entry.mediaTypes");
     assert!(matches!(
         error.fault,
-        PeDataFault::NotValid(InvalidValue::Text(PeTextError::Character { .. }))
+        PeDataValueError::NotValid(InvalidValueError::Text(PeTextError::Character { .. }))
     ));
     let error = fails(
         StandardResource::ResourceList,
@@ -1562,7 +1598,7 @@ fn a_list_entry_fault_carries_the_error_of_the_entry_type() {
     );
     assert!(matches!(
         error.fault,
-        PeDataFault::NotValid(InvalidValue::Unlisted(UnlistedText { allowed }))
+        PeDataValueError::NotValid(InvalidValueError::Unlisted(UnlistedTextError { allowed }))
             if allowed.contains(&"Mcoded7")
     ));
 }
@@ -1576,9 +1612,9 @@ fn a_channel_fault_carries_the_function_block_channel_error() {
     );
     assert_eq!(
         error.fault,
-        PeDataFault::NotValid(InvalidValue::FunctionBlockChannel(OutOfRange::<PeChannel>(
-            257
-        )))
+        PeDataValueError::NotValid(InvalidValueError::FunctionBlockChannel(OutOfRange::<
+            PeChannel,
+        >(257)))
     );
 }
 
@@ -1630,7 +1666,9 @@ fn a_list_object_extension_holds_no_nested_object() {
             matches!(
                 decode(nested),
                 Err(PeDataError {
-                    fault: PeDataFault::NotValid(InvalidValue::Extension(ExtensionError::Nested)),
+                    fault: PeDataValueError::NotValid(InvalidValueError::Extension(
+                        ExtensionError::Nested
+                    )),
                     ..
                 })
             ),
@@ -1666,7 +1704,7 @@ fn a_selector_link_needs_a_list_resource_for_its_options() {
     assert!(matches!(
         decode("X-Options"),
         Err(PeDataError {
-            fault: PeDataFault::NotValid(InvalidValue::NotAListResource),
+            fault: PeDataValueError::NotValid(InvalidValueError::NotAListResource),
             ..
         })
     ));
@@ -1712,7 +1750,7 @@ fn a_store_refuses_a_link_to_an_undeclared_action_resource() {
     let PeData::ChannelList(list) = selector.clone() else {
         panic!("not ChannelList");
     };
-    let mut entries = list.into_entries();
+    let mut entries = list.into_vec();
     entries[0].links[0].resource = custom("X-Options");
     assert_eq!(
         store.put(None, PeData::ChannelList(EntryList::new(entries))),
@@ -1776,7 +1814,7 @@ fn a_resource_with_entries_says_require_res_id_true_in_the_resource_list() {
         })
     );
     assert_eq!(
-        store.put(Some(id("a")), PeData::LocalOn(PeLocalOn(true))),
+        store.put(Some(id("a")), PeData::LocalOn(true)),
         Err(StoreError::ResIdDisagrees {
             resource: StandardResource::LocalOn.into(),
             required: false

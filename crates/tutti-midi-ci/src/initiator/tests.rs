@@ -38,14 +38,14 @@ fn from_peer(address: CiDeviceId) -> CiHeader {
 
 fn reply_from(
     source: u32,
-    to: u32,
+    destination: u32,
     address: CiDeviceId,
     enabled: &[ProfileId],
     disabled: &[ProfileId],
 ) -> Decoded {
     Decoded::Message(CiMessage::ProfileReply {
         header: header_from(source, address),
-        to: Muid::new(to).unwrap(),
+        destination: Muid::new(destination).unwrap(),
         profiles: ProfileLists::new(
             ProfileList::try_from(enabled.to_vec()).unwrap(),
             ProfileList::try_from(disabled.to_vec()).unwrap(),
@@ -82,12 +82,18 @@ fn state(i: &ProfileInitiator, address: CiDeviceId, p: ProfileId) -> Option<Prof
 fn it_starts_with_a_profile_inquiry_to_the_function_block_from_us_to_the_peer() {
     // M2-102 §2.4: an Inquiry to 0x7F asks for every Profile.
     let (initiator, actions, now) = start();
-    let [ProfileAction::Send(CiMessage::ProfileInquiry { header, to })] = &actions[..] else {
+    let [
+        ProfileAction::Send(CiMessage::ProfileInquiry {
+            header,
+            destination,
+        }),
+    ] = &actions[..]
+    else {
         panic!("one Inquiry, got {actions:?}");
     };
     assert_eq!(header.device_id, CiDeviceId::FunctionBlock);
     assert_eq!(header.source, Muid::new(OURS).unwrap());
-    assert_eq!(*to, Muid::new(PEER).unwrap());
+    assert_eq!(*destination, Muid::new(PEER).unwrap());
     assert_eq!(initiator.deadline(), Some(now + PEER_REPLY_TIMEOUT));
     assert!(!initiator.is_known());
 }
@@ -237,7 +243,7 @@ fn a_nak_of_the_inquiry_ends_it() {
     let (mut i, _, _) = start();
     let refusal = Decoded::Message(CiMessage::Nak {
         header: header_from(PEER, CiDeviceId::FunctionBlock),
-        to: Muid::new(OURS).unwrap(),
+        destination: Muid::new(OURS).unwrap(),
         nak: StatusMessage::new(U7::new(0x20).unwrap(), NakStatus::MessageNotSupported),
     });
     let actions = i.on_message(&refusal, Instant::now());
@@ -406,7 +412,7 @@ fn set_on_a_channel_sends_the_request_with_its_channel_count() {
     let [
         ProfileAction::Send(CiMessage::SetProfileOn {
             source,
-            to,
+            destination,
             format: sent,
             profile: p,
             ..
@@ -416,7 +422,7 @@ fn set_on_a_channel_sends_the_request_with_its_channel_count() {
         panic!("a Set On, got {actions:?}");
     };
     assert_eq!(
-        (*source, *to, *p),
+        (*source, *destination, *p),
         (
             Muid::new(OURS).unwrap(),
             Muid::new(PEER).unwrap(),
@@ -657,7 +663,7 @@ fn a_nak_from_another_muid_resolves_nothing() {
     i.set_on(ProfileTarget::Group, profile(1), now).unwrap();
     let foreign = Decoded::Message(CiMessage::Nak {
         header: header_from(OTHER, CiDeviceId::Group),
-        to: Muid::new(OURS).unwrap(),
+        destination: Muid::new(OURS).unwrap(),
         nak: StatusMessage::new(U7::new(0x22).unwrap(), NakStatus::ProfileNotSupported)
             .details(profile(1).to_bytes().map(|raw| U7::new(raw).unwrap())),
     });
@@ -712,7 +718,7 @@ fn details_resolves_on_the_reply_that_echoes_the_profile_and_target() {
     let [
         ProfileAction::Send(CiMessage::ProfileDetailsInquiry {
             header,
-            to,
+            destination,
             profile: p,
             target: t,
         }),
@@ -721,7 +727,7 @@ fn details_resolves_on_the_reply_that_echoes_the_profile_and_target() {
         panic!("a Details Inquiry, got {actions:?}");
     };
     assert_eq!(
-        (header.device_id, *to, *p, *t),
+        (header.device_id, *destination, *p, *t),
         (channel(2), Muid::new(PEER).unwrap(), profile(1), target)
     );
 
@@ -730,10 +736,10 @@ fn details_resolves_on_the_reply_that_echoes_the_profile_and_target() {
         max: ProfileChannels::new(6).unwrap(),
     }
     .to_data();
-    let answer = |address, p, target, to| {
+    let answer = |address, p, target, destination| {
         Decoded::Message(CiMessage::ProfileDetailsReply {
             header: from_peer(address),
-            to: Muid::new(to).unwrap(),
+            destination: Muid::new(destination).unwrap(),
             profile: p,
             target,
             data: data.clone(),
@@ -800,13 +806,18 @@ fn details_is_refused_by_a_nak_0x04_and_times_out() {
 fn profile_specific_data_from_the_peer_is_handed_out_whole() {
     let (mut i, _, _) = start();
     let data = SevenBitData::<U28>::try_from(vec![1, 2, 3]).unwrap();
-    for to in [
+    for destination in [
         Destination::Broadcast,
         Destination::Muid(Muid::new(OURS).unwrap()),
     ] {
         let message = Decoded::Message(CiMessage::ProfileSpecificData(
-            ProfileSpecific::new(header_from(PEER, channel(9)), to, profile(1), data.clone())
-                .unwrap(),
+            ProfileSpecific::new(
+                header_from(PEER, channel(9)),
+                destination,
+                profile(1),
+                data.clone(),
+            )
+            .unwrap(),
         ));
         assert_eq!(
             i.on_message(&message, Instant::now()),
@@ -822,11 +833,11 @@ fn profile_specific_data_from_the_peer_is_handed_out_whole() {
 #[test]
 fn profile_specific_data_for_another_muid_or_from_another_source_is_not_ours() {
     let (mut i, _, _) = start();
-    for (source, to) in [(PEER, OTHER), (OTHER, OURS)] {
+    for (source, destination) in [(PEER, OTHER), (OTHER, OURS)] {
         let message = Decoded::Message(CiMessage::ProfileSpecificData(
             ProfileSpecific::new(
                 header_from(source, channel(0)),
-                Destination::Muid(Muid::new(to).unwrap()),
+                Destination::Muid(Muid::new(destination).unwrap()),
                 profile(1),
                 SevenBitData::<U28>::default(),
             )
@@ -943,7 +954,7 @@ fn a_timeout_wait_that_is_not_for_the_set_extends_nothing() {
         ),
         Decoded::Message(CiMessage::Ack {
             header: header_from(OTHER, CiDeviceId::Group),
-            to: Muid::new(OURS).unwrap(),
+            destination: Muid::new(OURS).unwrap(),
             ack: StatusMessage::new(
                 U7::new(0x22).unwrap(),
                 AckStatus::TimeoutWait(TimeoutWait::new(100).unwrap()),
@@ -952,7 +963,7 @@ fn a_timeout_wait_that_is_not_for_the_set_extends_nothing() {
         }),
         Decoded::Message(CiMessage::Ack {
             header: header_from(PEER, CiDeviceId::Group),
-            to: Muid::new(OTHER).unwrap(),
+            destination: Muid::new(OTHER).unwrap(),
             ack: StatusMessage::new(
                 U7::new(0x22).unwrap(),
                 AckStatus::TimeoutWait(TimeoutWait::new(100).unwrap()),
@@ -1003,7 +1014,7 @@ fn a_success_ack_does_not_end_a_set() {
     i.set_on(ProfileTarget::Group, profile(1), now).unwrap();
     let ack = Decoded::Message(CiMessage::Ack {
         header: header_from(PEER, CiDeviceId::Group),
-        to: Muid::new(OURS).unwrap(),
+        destination: Muid::new(OURS).unwrap(),
         ack: StatusMessage::new(U7::new(0x22).unwrap(), AckStatus::Ack)
             .details(profile(1).to_bytes().map(|raw| U7::new(raw).unwrap())),
     });
@@ -1202,7 +1213,7 @@ fn asked_for_the_maximum() -> (ProfileInitiator, Instant) {
 fn maximum_is(max: u16) -> Decoded {
     Decoded::Message(CiMessage::ProfileDetailsReply {
         header: from_peer(channel(2)),
-        to: Muid::new(OURS).unwrap(),
+        destination: Muid::new(OURS).unwrap(),
         profile: profile(1),
         target: InquiryTarget::NUMBER_OF_CHANNELS,
         data: ChannelsDetail {
@@ -1283,12 +1294,12 @@ fn the_maximum_is_asked_for_each_channel_profile_that_has_none_and_not_twice() {
             .collect()
     };
     assert_eq!(
-        asked(&i.ask_maximums(now)),
+        asked(&i.inquire_details(now)),
         [(channel(1), profile(1)), (channel(1), profile(2))],
         "the Group's Profile has no Channel count"
     );
     assert!(
-        asked(&i.ask_maximums(now)).is_empty(),
+        asked(&i.inquire_details(now)).is_empty(),
         "both inquiries are waiting"
     );
 }

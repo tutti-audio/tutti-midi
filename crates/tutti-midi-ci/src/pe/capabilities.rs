@@ -125,7 +125,7 @@ impl PeCapabilities {
 
 /// A Property Exchange message of MIDI-CI: the Capabilities pair, one chunk
 /// of an inquiry or a reply, or the superseded Notify (M2-101 §8.1, §8.13).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum PeCiMessage {
     /// Inquiry: Property Exchange Capabilities, `0x30`.
     CapabilitiesInquiry(PeCapabilities),

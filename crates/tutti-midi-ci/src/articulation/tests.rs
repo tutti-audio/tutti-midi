@@ -259,7 +259,7 @@ fn the_details_reply_travels_in_the_profile_details_message() {
     // M2-101 §7.7: the reply carries the target and its data.
     let reply = CiMessage::ProfileDetailsReply {
         header: header_on(channel(2)),
-        to: Muid::new(testing::PEER).unwrap(),
+        destination: Muid::new(testing::PEER).unwrap(),
         profile: ProfileId::ARTICULATION,
         target: ArticulationDetails::TARGET,
         data: details(ArticulationFeatures::default()).to_data(),

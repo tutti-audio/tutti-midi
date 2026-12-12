@@ -105,8 +105,8 @@ fn preamble_fields(input: &mut &[u8]) -> Res<Preamble> {
         _: literal(CI_SUB_ID_1),
         sub_id2: any,
         version: any,
-        source: wire4.map(Muid::from_bytes),
-        destination: wire4.map(Destination::from_bytes),
+        source: wire4.map(Muid::from_le7),
+        destination: wire4.map(Destination::from_le7),
     })
     .parse_next(input)
 }
@@ -273,10 +273,7 @@ pub(super) fn endpoint_reply_body(mut body: &[u8]) -> Option<(u8, &[u8])> {
 
 /// A Muid, four 7-bit bytes, or `None` (Invalidate MUID's target).
 pub(super) fn target_body(mut body: &[u8]) -> Option<Muid> {
-    wire4
-        .verify_map(Muid::from_bytes)
-        .parse_next(&mut body)
-        .ok()
+    wire4.verify_map(Muid::from_le7).parse_next(&mut body).ok()
 }
 
 /// A Profile Id: five bytes (Table 19), each 7-bit, a one-byte manufacturer id

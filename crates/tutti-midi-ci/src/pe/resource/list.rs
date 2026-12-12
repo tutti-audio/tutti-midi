@@ -25,14 +25,32 @@ impl<T> EntryList<T> {
 
     /// The entries, in order.
     #[must_use]
-    pub fn entries(&self) -> &[T] {
+    pub fn as_slice(&self) -> &[T] {
         &self.0
     }
 
     /// Takes the entries.
     #[must_use]
-    pub fn into_entries(self) -> Vec<T> {
+    pub fn into_vec(self) -> Vec<T> {
         self.0
+    }
+}
+
+impl<'a, T> IntoIterator for &'a EntryList<T> {
+    type Item = &'a T;
+    type IntoIter = core::slice::Iter<'a, T>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+impl<T> IntoIterator for EntryList<T> {
+    type Item = T;
+    type IntoIter = std::vec::IntoIter<T>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
     }
 }
 
@@ -55,7 +73,7 @@ impl<T> EntryList<T> {
     where
         T: ListEntry,
     {
-        PeJson::Array(self.entries().iter().map(T::to_json).collect())
+        PeJson::Array(self.as_slice().iter().map(T::to_json).collect())
     }
 
     pub(super) fn from_items(items: &[PeJson]) -> Result<Self, PeDataError>

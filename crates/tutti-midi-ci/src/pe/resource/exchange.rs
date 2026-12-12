@@ -163,17 +163,14 @@ pub(super) fn store() -> ResourceStore {
             .build()
             .unwrap(),
     );
-    store.put(None, PeData::LocalOn(PeLocalOn(false))).unwrap();
+    store.put(None, PeData::LocalOn(false)).unwrap();
     store.declare(
         ResourceEntry::standard(StandardResource::ChannelMode)
             .build()
             .unwrap(),
     );
     store
-        .put(
-            None,
-            PeData::ChannelMode(PeChannelMode(PeMidiMode::OmniOffPoly)),
-        )
+        .put(None, PeData::ChannelMode(PeMidiMode::OmniOffPoly))
         .unwrap();
     store.declare(
         custom_entry(
@@ -372,7 +369,7 @@ impl Link {
     }
 
     /// The result of the Get that call `call` made.
-    pub(super) fn got(&self, call: CallId) -> Result<PeData, ResourceFailure> {
+    pub(super) fn got(&self, call: CallId) -> Result<PeData, ResourceError> {
         self.events
             .iter()
             .find_map(|e| match e {
@@ -384,7 +381,7 @@ impl Link {
             .unwrap_or_else(|| panic!("no Got for {call:?}: {:?}", self.events))
     }
 
-    pub(super) fn set_result(&self, call: CallId) -> Result<PeStatus, ResourceFailure> {
+    pub(super) fn set_result(&self, call: CallId) -> Result<PeStatus, ResourceError> {
         self.events
             .iter()
             .find_map(|e| match e {
@@ -483,8 +480,8 @@ fn get_returns_the_data_in_each_encoding_the_entry_lists() {
         let Ok(PeData::ChannelList(list)) = link.got(call) else {
             panic!("{encoding:?}: {:?}", link.events);
         };
-        assert_eq!(list.entries().len(), 2, "{encoding:?}");
-        assert_eq!(list.entries()[1].channel.get(), 10);
+        assert_eq!(list.as_slice().len(), 2, "{encoding:?}");
+        assert_eq!(list.as_slice()[1].channel.get(), 10);
     }
 }
 
@@ -530,7 +527,7 @@ fn the_encodings_of_a_resource_are_those_the_resource_list_gave() {
             !matches!(
                 made,
                 Err(CallError::Refused(
-                    RequestRefused::EncodingNotDeclared { .. }
+                    RequestRefusedError::EncodingNotDeclared { .. }
                 ))
             ),
             listed
@@ -554,7 +551,7 @@ fn an_unlisted_encoding_is_refused_by_the_initiator() {
     assert!(matches!(
         made,
         Err(CallError::Refused(
-            RequestRefused::EncodingNotDeclared { .. }
+            RequestRefusedError::EncodingNotDeclared { .. }
         ))
     ));
     assert_eq!(link.wire.len(), sent);
@@ -567,7 +564,7 @@ fn a_resource_not_in_the_list_is_refused_by_the_initiator() {
     let made = link.init.get(&get(StandardResource::ModeList), link.now);
     assert!(matches!(
         made,
-        Err(CallError::Refused(RequestRefused::NotListed(_)))
+        Err(CallError::Refused(RequestRefusedError::NotListed(_)))
     ));
 }
 
@@ -800,7 +797,7 @@ fn the_walk_gathers_the_pages_of_a_list() {
     let Ok(PeData::ProgramList(list)) = link.got(call) else {
         panic!("{:?}", link.events);
     };
-    let titles: Vec<&str> = list.entries().iter().map(|p| p.title.as_str()).collect();
+    let titles: Vec<&str> = list.as_slice().iter().map(|p| p.title.as_str()).collect();
     assert_eq!(
         titles,
         [
@@ -840,7 +837,7 @@ fn a_list_that_does_not_paginate_is_got_whole() {
     let Ok(PeData::ChannelList(list)) = link.got(call) else {
         panic!("{:?}", link.events);
     };
-    assert_eq!(list.entries().len(), 2);
+    assert_eq!(list.as_slice().len(), 2);
     let requests = link.get_requests();
     let channel_gets = requests
         .iter()
@@ -855,7 +852,7 @@ fn a_list_that_does_not_paginate_is_got_whole() {
             NonZeroU32::new(1).unwrap(),
             link.now
         ),
-        Err(CallError::Refused(RequestRefused::NotPaginable(_)))
+        Err(CallError::Refused(RequestRefusedError::NotPaginable(_)))
     ));
 }
 
@@ -927,7 +924,7 @@ impl Script {
     pub(super) fn peer_sends(&mut self, message: PeCiMessage) {
         let decoded = Decoded::Message(CiMessage::PropertyExchange {
             header: CiHeader::new(Muid::new(PEER).unwrap()),
-            to: Muid::new(OURS).unwrap(),
+            destination: Muid::new(OURS).unwrap(),
             message,
         });
         let actions = self.init.on_message(&decoded, self.now);
@@ -1021,8 +1018,8 @@ pub(super) fn paginating_list() -> PeResourceList {
     )
 }
 
-pub(super) fn program_page(from: u8, to: u8) -> PeJson {
-    PeData::ProgramList(EntryList::new((from..to).map(program).collect()))
+pub(super) fn program_page(from: u8, destination: u8) -> PeJson {
+    PeData::ProgramList(EntryList::new((from..destination).map(program).collect()))
         .to_json()
         .unwrap()
 }
@@ -1042,7 +1039,7 @@ fn a_page_without_a_total_count_fails_the_walk() {
     script.reply(id, PeStatus::Ok, None, &program_page(0, 3));
     assert!(matches!(
         script.events.as_slice(),
-        [ResourceEvent::Got { call: c, result: Err(ResourceFailure::Pagination(PaginationFault::NoTotalCount)), .. }]
+        [ResourceEvent::Got { call: c, result: Err(ResourceError::Pagination(PaginationError::NoTotalCount)), .. }]
             if *c == call
     ));
 }
@@ -1066,7 +1063,7 @@ fn an_empty_page_before_the_end_fails_the_walk() {
     assert!(matches!(
         script.events.as_slice(),
         [ResourceEvent::Got {
-            result: Err(ResourceFailure::Pagination(PaginationFault::EmptyPage {
+            result: Err(ResourceError::Pagination(PaginationError::EmptyPage {
                 have: 3,
                 total: 9
             })),
@@ -1089,7 +1086,7 @@ fn a_failed_page_fails_the_walk_with_its_status() {
     script.reply(id, PeStatus::NotFound, None, &PeJson::Null);
     let [
         ResourceEvent::Got {
-            result: Err(ResourceFailure::Peer(outcome)),
+            result: Err(ResourceError::Peer(outcome)),
             ..
         },
     ] = script.events.as_slice()
@@ -1104,11 +1101,7 @@ fn a_failed_page_fails_the_walk_with_its_status() {
 #[test]
 fn set_replaces_the_data_and_get_reads_it_back() {
     let mut link = Link::new(store(), 256);
-    let set = ResourceSet::full(
-        target(StandardResource::LocalOn),
-        PeData::LocalOn(PeLocalOn(true)),
-    )
-    .unwrap();
+    let set = ResourceSet::full(target(StandardResource::LocalOn), PeData::LocalOn(true)).unwrap();
     let made = link.init.set(&set, link.now);
     let call = link.call(made);
     assert_eq!(link.set_result(call), Ok(PeStatus::Ok));
@@ -1121,7 +1114,7 @@ fn set_replaces_the_data_and_get_reads_it_back() {
     ));
     let made = link.init.get(&get(StandardResource::LocalOn), link.now);
     let call = link.call(made);
-    assert_eq!(link.got(call), Ok(PeData::LocalOn(PeLocalOn(true))));
+    assert_eq!(link.got(call), Ok(PeData::LocalOn(true)));
 }
 
 // The Responder holds no store: each call is handed the one it answers from, so a
@@ -1131,16 +1124,14 @@ fn a_get_is_answered_from_the_store_the_responder_is_handed() {
     let mut link = Link::new(store(), 256);
     let made = link.init.get(&get(StandardResource::LocalOn), link.now);
     let call = link.call(made);
-    assert_eq!(link.got(call), Ok(PeData::LocalOn(PeLocalOn(false))));
+    assert_eq!(link.got(call), Ok(PeData::LocalOn(false)));
 
     let mut other = store();
-    other
-        .put(None, PeData::LocalOn(PeLocalOn(true)))
-        .expect("declared");
+    other.put(None, PeData::LocalOn(true)).expect("declared");
     link.store = other;
     let made = link.init.get(&get(StandardResource::LocalOn), link.now);
     let call = link.call(made);
-    assert_eq!(link.got(call), Ok(PeData::LocalOn(PeLocalOn(true))));
+    assert_eq!(link.got(call), Ok(PeData::LocalOn(true)));
 }
 
 // M2-103 §10.2 Tables 31 to 38: a Partial Set changes the two elements and the
@@ -1189,12 +1180,12 @@ fn a_set_the_entry_does_not_allow_is_refused_before_it_is_sent() {
     let sent = link.wire.len();
     let set = ResourceSet::full(
         target(StandardResource::ChannelMode),
-        PeData::ChannelMode(PeChannelMode(PeMidiMode::OmniOnPoly)),
+        PeData::ChannelMode(PeMidiMode::OmniOnPoly),
     )
     .unwrap();
     assert!(matches!(
         link.init.set(&set, link.now),
-        Err(CallError::Refused(RequestRefused::CannotSet { .. }))
+        Err(CallError::Refused(RequestRefusedError::CannotSet { .. }))
     ));
     assert_eq!(link.wire.len(), sent);
 }
@@ -1519,7 +1510,7 @@ fn the_transaction_layer_and_the_client_hold_the_same_subscriptions() {
         .init
         .subscribe(&get(StandardResource::ChannelList), link.now);
     link.call(made);
-    let actions = link.init.ask_capabilities(link.now);
+    let actions = link.init.inquire_capabilities(link.now);
     link.run(actions, Vec::new());
     assert_eq!(link.init.subscriptions().count(), 1);
     assert_one_table(&link);
@@ -1565,7 +1556,7 @@ fn a_subscription_the_entry_does_not_allow_is_refused() {
     assert!(matches!(
         link.init
             .subscribe(&get(StandardResource::DeviceInfo), link.now),
-        Err(CallError::Refused(RequestRefused::CannotSubscribe(_)))
+        Err(CallError::Refused(RequestRefusedError::CannotSubscribe(_)))
     ));
 }
 
@@ -1629,7 +1620,7 @@ fn a_full_update_of_a_simple_resource_is_its_value() {
     assert!(matches!(
         script.events.as_slice(),
         [ResourceEvent::Updated {
-            data: PeData::LocalOn(PeLocalOn(true)),
+            data: PeData::LocalOn(true),
             how: UpdateKind::Full,
             ..
         }]
@@ -1671,7 +1662,7 @@ fn an_update_that_cannot_be_applied_is_answered_and_the_resource_got_again() {
     assert!(matches!(
         script.events.as_slice(),
         [ResourceEvent::Updated {
-            data: PeData::LocalOn(PeLocalOn(true)),
+            data: PeData::LocalOn(true),
             how: UpdateKind::Refreshed,
             ..
         }]
@@ -1788,7 +1779,7 @@ fn a_failed_reply_to_an_update_ends_the_subscription() {
     for chunk in chunks {
         let message = CiMessage::PropertyExchange {
             header: CiHeader::new(Muid::new(OURS).unwrap()),
-            to: Muid::new(PEER).unwrap(),
+            destination: Muid::new(PEER).unwrap(),
             message: PeCiMessage::Chunk {
                 kind: PeMessageKind::SUBSCRIPTION_REPLY,
                 chunk,
@@ -1816,7 +1807,7 @@ fn a_responder_serves_only_the_peers_it_accepted() {
     let mut link = Link::new(store(), 256);
     let stranger = CiMessage::PropertyExchange {
         header: CiHeader::new(Muid::new(0x0400_0004).unwrap()),
-        to: Muid::new(PEER).unwrap(),
+        destination: Muid::new(PEER).unwrap(),
         message: PeCiMessage::CapabilitiesInquiry(PeCapabilities::new(
             SimultaneousRequests::new(1).unwrap(),
         )),
@@ -1883,7 +1874,7 @@ fn the_resource_list_reply_has_every_declared_resource() {
     let mut raw = Raw::new();
     let list = resource_list_on_the_wire(&mut raw);
     let names: Vec<&str> = list
-        .entries()
+        .as_slice()
         .iter()
         .map(|e| e.resource().as_str())
         .collect();
@@ -1901,7 +1892,7 @@ fn the_resource_list_reply_has_every_declared_resource() {
         ]
     );
     // Each listed Resource is one the Responder serves.
-    for entry in list.entries() {
+    for entry in list.as_slice() {
         let id = entry_id_of(entry.resource());
         assert_eq!(
             raw.status(PeCall::Get(pe_get_of(entry, id))),
@@ -1920,7 +1911,7 @@ fn the_resource_list_reply_marks_exactly_the_subscribable_resources() {
     let mut raw = Raw::new();
     let list = resource_list_on_the_wire(&mut raw);
     let marked: Vec<&str> = list
-        .entries()
+        .as_slice()
         .iter()
         .filter(|e| e.can_subscribe())
         .map(|e| e.resource().as_str())
@@ -1930,7 +1921,7 @@ fn the_resource_list_reply_marks_exactly_the_subscribable_resources() {
         ["ChannelList", "X-ProgramEdit", "X-Blob", "X-BigBlob"]
     );
     let mut raw = Raw::new();
-    for entry in list.entries() {
+    for entry in list.as_slice() {
         let mut start = pe_get_of(entry, entry_id_of(entry.resource()));
         start.flow_control = PeFlowControl::Off;
         let status = raw.status(PeCall::Subscribe(start));
@@ -1951,7 +1942,7 @@ fn a_page_is_answered_exactly_where_the_resource_list_says_canpaginate() {
     let mut raw = Raw::new();
     let list = resource_list_on_the_wire(&mut raw);
     let mut paginating = Vec::new();
-    for entry in list.entries() {
+    for entry in list.as_slice() {
         let mut paged = pe_get_of(entry, entry_id_of(entry.resource()));
         paged.page = Some(PePage {
             offset: 0,
@@ -1976,7 +1967,7 @@ fn an_inquiry_without_the_res_id_the_entry_requires_is_refused() {
     let mut raw = Raw::new();
     let list = resource_list_on_the_wire(&mut raw);
     let mut required = Vec::new();
-    for entry in list.entries() {
+    for entry in list.as_slice() {
         let name = entry.resource().as_str();
         let bare = raw.status(PeCall::Get(pe_get_of(entry, None)));
         let with = raw.status(PeCall::Get(pe_get_of(entry, Some("abcd"))));

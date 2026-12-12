@@ -175,15 +175,17 @@ fn a_version_1_discovery_reply_message_is_read() {
     let mut bytes = CiMessage::DiscoveryReply {
         device_id: CiDeviceId::FunctionBlock,
         source: Muid::new(SRC).unwrap(),
-        to: Muid::new(DST).unwrap(),
+        destination: Muid::new(DST).unwrap(),
         data: sample_reply(),
     }
     .encode();
     bytes.truncate(13 + 16);
     bytes[4] = 0x01;
     match decoded(&bytes) {
-        CiMessage::DiscoveryReply { to, data, .. } => {
-            assert_eq!(to, Muid::new(DST).unwrap());
+        CiMessage::DiscoveryReply {
+            destination, data, ..
+        } => {
+            assert_eq!(destination, Muid::new(DST).unwrap());
             assert_eq!(data.version_2, None);
             assert_eq!(data.body, sample_body());
         }
@@ -208,7 +210,7 @@ fn a_reply_shorter_than_version_1_is_malformed() {
     let mut bytes = CiMessage::DiscoveryReply {
         device_id: CiDeviceId::FunctionBlock,
         source: Muid::new(SRC).unwrap(),
-        to: Muid::new(DST).unwrap(),
+        destination: Muid::new(DST).unwrap(),
         data: sample_reply(),
     }
     .encode();
@@ -227,14 +229,16 @@ fn a_discovery_reply_round_trips() {
     let msg = CiMessage::DiscoveryReply {
         device_id: CiDeviceId::FunctionBlock,
         source: Muid::new(SRC).unwrap(),
-        to: Muid::new(DST).unwrap(),
+        destination: Muid::new(DST).unwrap(),
         data: sample_reply(),
     };
     let bytes = msg.encode();
     assert_eq!(bytes[3], SUB_ID2_DISCOVERY_REPLY.get());
     match decoded(&bytes) {
-        CiMessage::DiscoveryReply { to, data, .. } => {
-            assert_eq!(to, Muid::new(DST).unwrap());
+        CiMessage::DiscoveryReply {
+            destination, data, ..
+        } => {
+            assert_eq!(destination, Muid::new(DST).unwrap());
             assert_eq!(data, sample_reply());
         }
         other => panic!("expected Discovery reply, got {other:?}"),
@@ -397,7 +401,7 @@ fn a_written_discovery_names_the_version_its_body_has() {
         let bytes = CiMessage::DiscoveryReply {
             device_id: CiDeviceId::FunctionBlock,
             source: Muid::new(SRC).unwrap(),
-            to: Muid::new(DST).unwrap(),
+            destination: Muid::new(DST).unwrap(),
             data,
         }
         .encode();

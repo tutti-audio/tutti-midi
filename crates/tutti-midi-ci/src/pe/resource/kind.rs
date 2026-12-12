@@ -4,11 +4,11 @@
 use std::fmt;
 
 use super::super::limits::ResourceName;
-use super::fields::UnlistedText;
+use super::fields::UnlistedTextError;
 
 /// What a ResourceList entry declares for a Resource when it names nothing
 /// (M2-103 §14.3).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ResourceDefaults {
     /// Whether the Resource can be read with Get.
     pub can_get: bool,
@@ -52,13 +52,13 @@ impl CanSet {
 }
 
 impl TryFrom<&str> for CanSet {
-    type Error = UnlistedText;
+    type Error = UnlistedTextError;
 
-    fn try_from(text: &str) -> Result<Self, UnlistedText> {
+    fn try_from(text: &str) -> Result<Self, UnlistedTextError> {
         [Self::None, Self::Full, Self::Partial]
             .into_iter()
             .find(|c| c.as_str() == text)
-            .ok_or(UnlistedText {
+            .ok_or(UnlistedTextError {
                 allowed: &["none", "full", "partial"],
             })
     }

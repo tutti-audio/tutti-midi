@@ -111,25 +111,7 @@ pub fn derive_checked_text(input: TokenStream) -> TokenStream {
         .into()
 }
 
-/// Writes `From<Payload> for Enum` and `TryFrom<Enum> for Payload` for each variant of an
-/// enum whose variants are all newtypes.
-///
-/// The `TryFrom` error is the enum itself, handed back when it holds another variant. The
-/// payload types are compared by their tokens, so a type written two ways is not seen as one;
-/// a repeat the compiler finds is a conflicting impl.
-///
-/// A struct, a union, a generic enum, an empty enum, a variant that is not a one-field tuple
-/// and two variants with the same payload type are compile errors that name the type and
-/// the variants.
-#[proc_macro_derive(Payloads)]
-pub fn derive_payloads(input: TokenStream) -> TokenStream {
-    payloads::expand(input.into())
-        .unwrap_or_else(syn::Error::into_compile_error)
-        .into()
-}
-
 mod checked_text;
-mod payloads;
 mod valued_enum;
 
 #[cfg(test)]

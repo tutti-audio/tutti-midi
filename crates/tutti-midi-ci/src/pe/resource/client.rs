@@ -10,7 +10,7 @@ use super::super::chunk::PeRequestId;
 use super::super::header::PeSetScope;
 use super::super::header::{PeEncoding, PePage, PeReply, PeStatus};
 use super::super::initiator::{
-    PeAction, PeCall, PeCapabilitiesFailure, PeChange, PeError, PeGet, PeInitiator, PeNotification,
+    PeAction, PeCall, PeCapabilitiesOutcome, PeChange, PeError, PeGet, PeInitiator, PeNotification,
     PeOutcome, PeResponse, PeSet, PeSettings,
 };
 use super::super::limits::{MediaType, SubscribeId};
@@ -23,7 +23,7 @@ use super::entry::{PeResourceList, ResourceEntry};
 use super::fields::PeDataError;
 use super::kind::{PeResource, StandardResource};
 use super::request::{
-    RequestRefused, ResourceGet, ResourceSet, ResourceTarget, SetBody, judging_entry,
+    RequestRefusedError, ResourceGet, ResourceSet, ResourceTarget, SetBody, judging_entry,
 };
 use super::state::StateStamp;
 use crate::{CiMessage, Decoded, Initiator, Muid};
@@ -50,7 +50,7 @@ impl CallId {
 pub enum CallError {
     /// The inquiry breaks a rule of the Resource or of its ResourceList entry.
     #[error(transparent)]
-    Refused(#[from] RequestRefused),
+    Refused(#[from] RequestRefusedError),
     /// The transaction cannot be started.
     #[error(transparent)]
     Pe(#[from] PeError),
@@ -62,7 +62,7 @@ pub enum CallError {
 /// A pagination that cannot be completed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
-pub enum PaginationFault {
+pub enum PaginationError {
     /// A reply to a paginated Get has no `totalCount`, which the spec has it
     /// carry (M2-103 §8.6.2).
     #[error("the reply has no totalCount")]
@@ -83,9 +83,9 @@ pub enum PaginationFault {
 /// Why a call did not end in the data wanted.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 #[non_exhaustive]
-pub enum ResourceFailure {
+pub enum ResourceError {
     /// The transaction did not end in a reply of success.
-    #[error("the transaction ended {0:?}")]
+    #[error("the transaction did not end in a reply of success")]
     Peer(Box<PeOutcome>),
     /// The Property Data is not JSON.
     #[error(transparent)]
@@ -95,7 +95,7 @@ pub enum ResourceFailure {
     Data(#[from] PeDataError),
     /// The pages of a list do not make one.
     #[error(transparent)]
-    Pagination(#[from] PaginationFault),
+    Pagination(#[from] PaginationError),
     /// A request the call needed next could not be started.
     #[error(transparent)]
     Request(#[from] PeError),
@@ -122,11 +122,11 @@ pub enum ResourceEvent {
     /// The peer's Capabilities arrived and the ResourceList is being got.
     Ready(PeCapabilities),
     /// The Capabilities exchange failed.
-    CapabilitiesFailed(PeCapabilitiesFailure),
+    CapabilitiesFailed(PeCapabilitiesOutcome),
     /// The ResourceList arrived. Calls are checked against it from now on.
     ResourceList(PeResourceList),
     /// The ResourceList could not be got.
-    ResourceListFailed(ResourceFailure),
+    ResourceListFailed(ResourceError),
     /// A Get, or a walk of a List Resource, ended.
     Got {
         /// The call.
@@ -134,7 +134,7 @@ pub enum ResourceEvent {
         /// What was got.
         target: ResourceTarget,
         /// The data, or why not.
-        result: Result<PeData, ResourceFailure>,
+        result: Result<PeData, ResourceError>,
     },
     /// A Set ended.
     Set {
@@ -143,7 +143,7 @@ pub enum ResourceEvent {
         /// The Resource set.
         resource: PeResource,
         /// The status of the reply, 200 or 201, or why not.
-        result: Result<PeStatus, ResourceFailure>,
+        result: Result<PeStatus, ResourceError>,
         /// What the device made of a State it accepted: its new revision and time
         /// (M2-111 §3.3). `None` for a Resource that is not State, and for a Set
         /// that did not succeed.
@@ -165,7 +165,7 @@ pub enum ResourceEvent {
         /// The Resource asked for.
         target: ResourceTarget,
         /// Why not.
-        failure: ResourceFailure,
+        failure: ResourceError,
     },
     /// The Initiator ended a Subscription.
     Unsubscribed {
@@ -175,7 +175,7 @@ pub enum ResourceEvent {
         subscribe_id: SubscribeId,
         /// The reply of the Responder, or why it did not come. The Subscription is
         /// over either way.
-        result: Result<PeStatus, ResourceFailure>,
+        result: Result<PeStatus, ResourceError>,
     },
     /// The data of a Subscription changed.
     Updated {
@@ -194,7 +194,7 @@ pub enum ResourceEvent {
         /// The Subscription.
         subscribe_id: SubscribeId,
         /// Why.
-        failure: ResourceFailure,
+        failure: ResourceError,
     },
     /// The Responder ended a Subscription.
     SubscriptionEnded {
@@ -238,7 +238,7 @@ enum Stepped {
     /// The walk needs the next page.
     More,
     /// The walk is over, with its list or its failure.
-    Ended(Result<PeData, ResourceFailure>),
+    Ended(Result<PeData, ResourceError>),
 }
 
 impl Walk {
@@ -251,7 +251,7 @@ impl Walk {
     }
 
     /// Takes a page of the walk, with the `totalCount` of its reply.
-    fn step(&mut self, step: Result<(PeJson, u32), ResourceFailure>) -> Stepped {
+    fn step(&mut self, step: Result<(PeJson, u32), ResourceError>) -> Stepped {
         let (page, total) = match step {
             Ok(step) => step,
             Err(failure) => return Stepped::Ended(Err(failure)),
@@ -261,15 +261,15 @@ impl Walk {
         self.pages.push(page);
         let have = u32::try_from(self.have).unwrap_or(u32::MAX);
         if self.have > MAX_LIST_ENTRIES {
-            return Stepped::Ended(Err(PaginationFault::TooLong.into()));
+            return Stepped::Ended(Err(PaginationError::TooLong.into()));
         }
         if have >= total {
             let joined = PeData::decode_pages(self.target.resource(), &self.pages)
-                .map_err(ResourceFailure::from);
+                .map_err(ResourceError::from);
             return Stepped::Ended(joined);
         }
         if items == 0 {
-            let fault = PaginationFault::EmptyPage {
+            let fault = PaginationError::EmptyPage {
                 have: self.have,
                 total,
             };
@@ -396,8 +396,8 @@ impl ResourceInitiator {
 
     /// Asks for the peer's Capabilities again, which replace what it reported
     /// before and, once they arrive, the ResourceList.
-    pub fn ask_capabilities(&mut self, now: Instant) -> Vec<ResourceAction> {
-        let actions = self.pe.ask_capabilities(now);
+    pub fn inquire_capabilities(&mut self, now: Instant) -> Vec<ResourceAction> {
+        let actions = self.pe.inquire_capabilities(now);
         self.map(actions, now)
     }
 
@@ -412,7 +412,7 @@ impl ResourceInitiator {
     fn entry(
         &self,
         resource: &PeResource,
-    ) -> Result<Option<Cow<'_, ResourceEntry>>, RequestRefused> {
+    ) -> Result<Option<Cow<'_, ResourceEntry>>, RequestRefusedError> {
         match &self.list {
             None if *resource != StandardResource::ResourceList => Ok(None),
             list => {
@@ -443,7 +443,7 @@ impl ResourceInitiator {
     /// # Errors
     ///
     /// [`CallError::Refused`] when the entry of the ResourceList does not allow
-    /// the inquiry, and [`RequestRefused::NotPaginable`] for a page of a Resource
+    /// the inquiry, and [`RequestRefusedError::NotPaginable`] for a page of a Resource
     /// that is no List Resource, entry or not; [`CallError::Pe`] when it cannot be
     /// started.
     pub fn get(
@@ -486,7 +486,7 @@ impl ResourceInitiator {
     ///
     /// # Errors
     ///
-    /// As for [`get`](Self::get), and [`RequestRefused::NotPaginable`] for a
+    /// As for [`get`](Self::get), and [`RequestRefusedError::NotPaginable`] for a
     /// Resource that is no List Resource.
     pub fn get_list(
         &mut self,
@@ -495,7 +495,7 @@ impl ResourceInitiator {
         now: Instant,
     ) -> Result<(CallId, Vec<ResourceAction>), CallError> {
         if !get.target().resource().is_list() {
-            return Err(RequestRefused::NotPaginable(get.target().resource().clone()).into());
+            return Err(RequestRefusedError::NotPaginable(get.target().resource().clone()).into());
         }
         let paginates = self
             .entry(get.target().resource())?
@@ -578,8 +578,8 @@ impl ResourceInitiator {
     ///
     /// # Errors
     ///
-    /// As for [`get`](Self::get), including [`RequestRefused::NotPaginable`], and
-    /// [`RequestRefused::CannotSubscribe`] for an entry that is not `canSubscribe`.
+    /// As for [`get`](Self::get), including [`RequestRefusedError::NotPaginable`], and
+    /// [`RequestRefusedError::CannotSubscribe`] for an entry that is not `canSubscribe`.
     pub fn subscribe(
         &mut self,
         get: &ResourceGet,
@@ -670,7 +670,7 @@ impl ResourceInitiator {
         let (_, op) = self.ops.remove(at);
         let reply = match outcome {
             PeOutcome::Success(response) => Ok(response),
-            other => Err(ResourceFailure::Peer(Box::new(other))),
+            other => Err(ResourceError::Peer(Box::new(other))),
         };
         match op {
             Op::List => match reply.and_then(|r| decode(StandardResource::ResourceList, &r)) {
@@ -794,7 +794,7 @@ impl ResourceInitiator {
     fn walked(
         &mut self,
         mut walk: Walk,
-        reply: Result<PeResponse, ResourceFailure>,
+        reply: Result<PeResponse, ResourceError>,
         now: Instant,
         out: &mut Vec<ResourceAction>,
     ) {
@@ -804,7 +804,7 @@ impl ResourceInitiator {
             let total = response
                 .header
                 .total_count
-                .ok_or(PaginationFault::NoTotalCount)?;
+                .ok_or(PaginationError::NoTotalCount)?;
             Ok((page, total))
         });
         if let (Ok((page, total)), Some(time)) = (&step, cache_time)
@@ -874,7 +874,7 @@ impl ResourceInitiator {
     fn walk_ended(
         &mut self,
         walk: &Walk,
-        result: Result<PeData, ResourceFailure>,
+        result: Result<PeData, ResourceError>,
         out: &mut Vec<ResourceAction>,
     ) {
         out.push(event(ResourceEvent::Got {
@@ -1000,15 +1000,12 @@ fn pe_get(get: &ResourceGet) -> PeGet {
     }
 }
 
-fn parse(response: &PeResponse) -> Result<PeJson, ResourceFailure> {
+fn parse(response: &PeResponse) -> Result<PeJson, ResourceError> {
     Ok(PeJson::try_from(response.body.as_slice())?)
 }
 
 /// The data of a reply: JSON, or the bytes of its media type.
-fn decode(
-    resource: impl Into<PeResource>,
-    response: &PeResponse,
-) -> Result<PeData, ResourceFailure> {
+fn decode(resource: impl Into<PeResource>, response: &PeResponse) -> Result<PeData, ResourceError> {
     let data = match response.header.media_type.as_ref() {
         Some(media_type) => PeData::decode_bytes(resource, Some(media_type), &response.body)?,
         None => PeData::decode(resource, &parse(response)?)?,

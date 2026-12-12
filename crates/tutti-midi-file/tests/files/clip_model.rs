@@ -5,7 +5,9 @@
 use crate::common;
 use crate::common::{encoded, encoded_clip, read_bytes, read_clip};
 
-use tutti_midi_ci::{NotSetProfileOn, ProfileChannels, ProfileId, ProfileOnRequest, ProfileTarget};
+use tutti_midi_ci::{
+    ProfileChannels, ProfileId, ProfileOnRequest, ProfileTarget, SetProfileOnError,
+};
 use tutti_midi_file::{
     ClipBuildError, ClipFile, ClipFileError, ClipHeader, ClipPart, ClipReadError, ClipSequence,
     MidiFile, MidiFileKind, ReadError, SmfDivision, SmfEvent, SmfParseError, SmfReadError,
@@ -1492,7 +1494,7 @@ fn a_malformed_set_profile_on_is_refused_by_its_fault() {
     assert!(matches!(
         read_with_leading(&bad),
         Err(ClipReadError::Build(ClipBuildError::Format(
-            ClipFileError::ProfileOn(NotSetProfileOn::ChannelsForBlock(3))
+            ClipFileError::ProfileOn(SetProfileOnError::ChannelsForBlock(3))
         )))
     ));
 }

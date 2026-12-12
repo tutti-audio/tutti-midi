@@ -52,14 +52,14 @@ pub(super) fn header() -> CiHeader {
 
 /// The Destination bytes of [`DST`].
 pub(super) fn to_dst() -> [u8; 4] {
-    Muid::new(DST).unwrap().to_bytes()
+    Muid::new(DST).unwrap().to_le7()
 }
 
 /// `7E <id> 0D <sub> 02 src dst`, the preamble of a Version 2 message from
 /// [`SRC`].
 pub(super) fn preamble(device_id: u8, sub: u8, destination: [u8; 4]) -> Vec<u8> {
     let mut bytes = vec![0x7E, device_id, 0x0D, sub, 0x02];
-    bytes.extend(Muid::new(SRC).unwrap().to_bytes());
+    bytes.extend(Muid::new(SRC).unwrap().to_le7());
     bytes.extend(destination);
     bytes
 }
@@ -95,7 +95,7 @@ pub(super) fn nak_with(
 ) -> Decoded {
     Decoded::Message(CiMessage::Nak {
         header: header_from(PEER, address),
-        to: Muid::new(OURS).unwrap(),
+        destination: Muid::new(OURS).unwrap(),
         nak: StatusMessage::new(original, status).details(details.map(|raw| U7::new(raw).unwrap())),
     })
 }
@@ -115,7 +115,7 @@ pub(super) fn wait_with(
 ) -> Decoded {
     Decoded::Message(CiMessage::Ack {
         header: header_from(PEER, address),
-        to: Muid::new(OURS).unwrap(),
+        destination: Muid::new(OURS).unwrap(),
         ack: StatusMessage::new(
             original,
             AckStatus::TimeoutWait(TimeoutWait::new(tenths).unwrap()),

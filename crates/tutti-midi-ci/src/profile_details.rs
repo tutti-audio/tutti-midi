@@ -14,7 +14,7 @@ use super::{
 use tutti_ump::U14;
 
 /// The Inquiry Target Data of a Profile Details reply, typed.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ProfileDetails {
     /// `Number of MIDI Channels` (M2-102 §2.5.1), the Registered Target of any

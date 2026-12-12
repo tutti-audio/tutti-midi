@@ -14,7 +14,7 @@ use super::super::exchange::{
     program_page, sent_gets, subscribed_script, target, update,
 };
 use super::super::{
-    CanSet, EntryList, PeCacheScope, PeData, PeLocalOn, PeOpaque, PeResourceList, ResourceEntry,
+    CanSet, EntryList, PeCacheScope, PeData, PeOpaque, PeResourceList, ResourceEntry,
     ResourceEvent, ResourceGet, ResourceSet, StandardResource,
 };
 
@@ -163,11 +163,8 @@ fn a_set_drops_what_a_get_held() {
         went
     };
     let set = |script: &mut Script, status: PeStatus| {
-        let new = ResourceSet::full(
-            target(StandardResource::LocalOn),
-            PeData::LocalOn(PeLocalOn(true)),
-        )
-        .unwrap();
+        let new =
+            ResourceSet::full(target(StandardResource::LocalOn), PeData::LocalOn(true)).unwrap();
         let (_, actions) = script.init.set(&new, script.now).unwrap();
         script.take(actions);
         let id = script.last_request_id();
@@ -527,7 +524,7 @@ fn a_walk_from_the_cache_keeps_a_manufacturer_property() {
         panic!("a ProgramList")
     };
     assert_eq!(
-        list.entries()[0].extensions.get("x-tag"),
+        list.as_slice()[0].extensions.get("x-tag"),
         Some(&PeJson::Integer(7))
     );
 }

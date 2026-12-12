@@ -4,7 +4,7 @@
 [![docs.rs](https://docs.rs/tutti-midi-derive/badge.svg)](https://docs.rs/tutti-midi-derive)
 [![license](https://img.shields.io/crates/l/tutti-midi-derive.svg)](#license)
 
-Derive macros for the MIDI crates: wire-byte and text enums, and checked text and payload conversions.
+Derive macros for the MIDI crates: wire-byte and text enums, and checked text.
 
 It is an implementation detail of [`tutti-midi-protocol`](https://docs.rs/tutti-midi-protocol) and [`tutti-midi-ci`](https://docs.rs/tutti-midi-ci): the code it writes names those crates, so depend on them and not on this one.
 

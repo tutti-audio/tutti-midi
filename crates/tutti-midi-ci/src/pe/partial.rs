@@ -4,6 +4,7 @@
 
 use std::fmt;
 
+use super::pairs::Pairs;
 use super::tree::{PeDecimal, PeJson, PeObject};
 
 /// A JSON Pointer (RFC 6901): the empty text, or `/` and a reference token, any
@@ -131,6 +132,15 @@ impl TryFrom<&PeJson> for PartialUpdate {
     }
 }
 
+impl<'a> IntoIterator for &'a PartialUpdate {
+    type Item = (&'a JsonPointer, &'a PartialValue);
+    type IntoIter = Pairs<'a, JsonPointer, PartialValue>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
 impl PartialUpdate {
     /// No change.
     #[must_use]
@@ -149,8 +159,8 @@ impl PartialUpdate {
     }
 
     /// The changes, in order.
-    pub fn iter(&self) -> impl Iterator<Item = (&JsonPointer, &PartialValue)> {
-        self.0.iter().map(|(p, v)| (p, v))
+    pub fn iter(&self) -> Pairs<'_, JsonPointer, PartialValue> {
+        Pairs::new(&self.0)
     }
 
     /// Whether there are none.

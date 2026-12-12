@@ -22,7 +22,7 @@ fn one() -> ProfileOfferEntry {
 fn inquiry(address: CiDeviceId) -> CiMessage {
     CiMessage::ProfileInquiry {
         header: header_from(PEER, address),
-        to: own(),
+        destination: own(),
     }
 }
 
@@ -30,7 +30,7 @@ fn set_on(address: CiDeviceId, channels: u16, profile: ProfileId) -> CiMessage {
     CiMessage::SetProfileOn {
         source: Muid::new(PEER).unwrap(),
         format: ProfileFormat::current(target_at(address, channels)),
-        to: own(),
+        destination: own(),
         profile,
     }
 }
@@ -38,7 +38,7 @@ fn set_on(address: CiDeviceId, channels: u16, profile: ProfileId) -> CiMessage {
 fn set_off(address: CiDeviceId, profile: ProfileId) -> CiMessage {
     CiMessage::SetProfileOff {
         header: header_from(PEER, address),
-        to: own(),
+        destination: own(),
         profile,
     }
 }
@@ -318,10 +318,17 @@ fn a_profile_not_offered_at_that_address_is_nakked_with_its_id() {
         (0x23, set_off(channel(1), piano())),
     ] {
         let actions = responder.on_message(own(), &message);
-        let [CiMessage::Nak { header, to, nak }] = sent(&actions)[..] else {
+        let [
+            CiMessage::Nak {
+                header,
+                destination,
+                nak,
+            },
+        ] = sent(&actions)[..]
+        else {
             panic!("a NAK, got {actions:?}");
         };
-        assert_eq!(*to, Muid::new(PEER).unwrap());
+        assert_eq!(*destination, Muid::new(PEER).unwrap());
         assert_eq!(header.device_id, message.header().device_id);
         assert_eq!(nak.original_sub_id2.get(), sub);
         assert_eq!(nak.status, NakStatus::ProfileNotSupported);
@@ -428,7 +435,7 @@ fn details_name_the_channels_in_use_and_the_maximum() {
     let mut responder = responder(&offer);
     let ask = || CiMessage::ProfileDetailsInquiry {
         header: header_from(PEER, channel(0)),
-        to: own(),
+        destination: own(),
         profile: piano(),
         target: InquiryTarget::NUMBER_OF_CHANNELS,
     };
@@ -453,7 +460,7 @@ fn a_message_for_another_device_is_not_answered() {
     let to_other = CiMessage::SetProfileOn {
         source: Muid::new(PEER).unwrap(),
         format: ProfileFormat::current(target_at(channel(0), 1)),
-        to: Muid::new(OTHER).unwrap(),
+        destination: Muid::new(OTHER).unwrap(),
         profile: piano(),
     };
     assert!(responder.on_message(own(), &to_other).is_empty());
@@ -754,7 +761,7 @@ fn an_inquiry_target_that_is_not_the_number_of_channels_is_nakked() {
             own(),
             &CiMessage::ProfileDetailsInquiry {
                 header: header_from(PEER, channel(0)),
-                to: own(),
+                destination: own(),
                 profile: piano(),
                 target,
             },

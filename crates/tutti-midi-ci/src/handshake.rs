@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use crate::deadline_passed;
+use crate::{TimeoutWait, deadline_passed};
 use web_time::Instant;
 
 /// The opening inquiry of an Initiator with one peer (Profile Inquiry, Process
@@ -54,19 +54,18 @@ impl<K, A> Handshake<K, A> {
         }
     }
 
-    /// The wait, while there is one.
-    pub(super) fn wait(&self) -> Option<Option<Instant>> {
+    /// When the wait ends, or `None` with no wait and with a wait that never ends.
+    pub(super) fn deadline(&self) -> Option<Instant> {
         match self {
-            Self::Asking { wait, .. } => Some(*wait),
+            Self::Asking { wait, .. } => *wait,
             _ => None,
         }
     }
 
-    /// The wait, to move its deadline.
-    pub(super) fn wait_mut(&mut self) -> Option<&mut Option<Instant>> {
-        match self {
-            Self::Asking { wait, .. } => Some(wait),
-            _ => None,
+    /// Adds `wait` to the deadline of the wait, while there is one.
+    pub(super) fn extend_wait(&mut self, wait: TimeoutWait) {
+        if let Self::Asking { wait: deadline, .. } = self {
+            wait.extend(deadline);
         }
     }
 

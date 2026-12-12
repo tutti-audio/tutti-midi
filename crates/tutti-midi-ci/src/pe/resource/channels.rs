@@ -3,14 +3,14 @@
 
 use super::super::tree::{PeJson, PeObject};
 use super::fields::{
-    ClusterKind, Fields, PeBankProgram, PeChannel, PeDataError, PeDataFault, PeExtensions,
+    ClusterKind, Fields, PeBankProgram, PeChannel, PeDataError, PeDataValueError, PeExtensions,
     PeMidiMode, PeText, integer, list, narrowed, required_text, text,
 };
 use super::link::PeLink;
 use super::list::ListEntry;
 
 /// A Cluster of Channels, described by the Channel it starts on (M2-105 Table 10).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct PeCluster {
     /// The lowest Channel of the Cluster (`clusterChannelStart`).
     pub start: PeChannel,
@@ -105,8 +105,8 @@ impl ListEntry for PeChannelEntry {
     fn from_json(json: &PeJson) -> Result<Self, PeDataError> {
         let mut f = Fields::new(json, "ChannelList entry")?;
         let title = required_text(&mut f, "title")?;
-        let channel =
-            channel(&mut f, "channel")?.ok_or_else(|| f.fail("channel", PeDataFault::Missing))?;
+        let channel = channel(&mut f, "channel")?
+            .ok_or_else(|| f.fail("channel", PeDataValueError::Missing))?;
         let program_title =
             f.optional("programTitle", "a string", |j| text(j).map(str::to_owned))?;
         let bank_program = f.optional(
@@ -132,8 +132,8 @@ impl ListEntry for PeChannelEntry {
                 kind: kind.unwrap_or(ClusterKind::Other),
             }),
             (None, None) if mode.is_none() && kind.is_none() => None,
-            (None, _) => return Err(f.fail("clusterChannelStart", PeDataFault::Missing)),
-            (Some(_), None) => return Err(f.fail("clusterLength", PeDataFault::Missing)),
+            (None, _) => return Err(f.fail("clusterChannelStart", PeDataValueError::Missing)),
+            (Some(_), None) => return Err(f.fail("clusterLength", PeDataValueError::Missing)),
         };
         let links = list(&mut f, "links", |j| {
             PeLink::from_json(j).map_err(|e| e.fault)

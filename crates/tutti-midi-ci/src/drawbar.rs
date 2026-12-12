@@ -161,16 +161,10 @@ const SETTINGS: [(u32, u32); 9] = [
     (0xE38E_38E2, 0xF1C7_1C72),
 ];
 
-impl DrawbarSetting {
-    /// Off or In.
-    pub const OFF: Self = Self::new(0).unwrap();
-    /// Full or Out.
-    pub const FULL: Self = Self::new(8).unwrap();
-
-    /// The setting a received value falls in. A receiver supports the full
-    /// range (§5.1.2): every value is in one of the nine.
-    #[must_use]
-    pub fn of_value(value: ControlValue) -> Self {
+/// The setting a received value falls in. A receiver supports the full
+/// range (§5.1.2): every value is in one of the nine.
+impl From<ControlValue> for DrawbarSetting {
+    fn from(value: ControlValue) -> Self {
         // The first row starts at 0, so at least one row starts at or below
         // any value, and at most nine do: the setting is `0..=8`.
         let started = SETTINGS.partition_point(|&(first, _)| first <= value.get());
@@ -179,6 +173,13 @@ impl DrawbarSetting {
             None => unreachable!("the nine rows of Table 6 cover every value"),
         }
     }
+}
+
+impl DrawbarSetting {
+    /// Off or In.
+    pub const OFF: Self = Self::new(0).unwrap();
+    /// Full or Out.
+    pub const FULL: Self = Self::new(8).unwrap();
 
     /// The values the setting covers.
     #[must_use]
@@ -224,16 +225,17 @@ const VIBRATO_CHORUS: [(u32, VibratoChorus); 6] = [
     (0xD555_5555, VibratoChorus::C3),
 ];
 
-impl VibratoChorus {
-    /// The type a received value falls in.
-    #[must_use]
-    pub fn of_value(value: ControlValue) -> Self {
+/// The type a received value falls in.
+impl From<ControlValue> for VibratoChorus {
+    fn from(value: ControlValue) -> Self {
         // The first row starts at 0, so at least one row starts at or below
         // any value and `at` is at least 1.
         let at = VIBRATO_CHORUS.partition_point(|&(first, _)| first <= value.get());
         VIBRATO_CHORUS[at - 1].1
     }
+}
 
+impl VibratoChorus {
     /// The values the type covers.
     #[must_use]
     pub fn range(self) -> RangeInclusive<ControlValue> {

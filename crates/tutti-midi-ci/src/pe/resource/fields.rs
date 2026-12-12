@@ -12,8 +12,9 @@ use tutti_ump::{Bank, ManufacturerBytesError, MidiChannel, U7};
 use tutti_midi_derive::{CheckedText, TextEnum};
 
 use super::super::limits::{Held, PeTextError, PropertyName, PropertyNameError};
+use super::super::pairs::Pairs;
 use super::super::tree::{PeJson, PeJsonError, PeObject};
-use super::controllers::{ControllerIndexError, ListedTwice};
+use super::controllers::{ControllerIndexError, ControllerListError};
 use super::entry::EntryError;
 use super::kind::PeResource;
 use super::state::UnixSeconds;
@@ -143,7 +144,7 @@ impl fmt::Display for ParamPath {
 
 /// A Bank Select and Program Change, as the `bankPC` property carries them: the
 /// three 7-bit values, 0-based (M2-105 Table 10, M2-107 §2.2).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct PeBankProgram {
     /// The Bank MSB and LSB.
     pub bank: Bank,
@@ -207,30 +208,30 @@ impl PeMidiMode {
 /// A raw number that is not a MIDI mode: outside 1 to 4.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("{0} is not a MIDI mode (1 to 4)")]
-pub struct NotAPeMidiMode(pub i64);
+pub struct PeMidiModeError(pub i64);
 
 impl TryFrom<i64> for PeMidiMode {
-    type Error = NotAPeMidiMode;
+    type Error = PeMidiModeError;
 
-    fn try_from(number: i64) -> Result<Self, NotAPeMidiMode> {
+    fn try_from(number: i64) -> Result<Self, PeMidiModeError> {
         u8::try_from(number)
             .ok()
             .and_then(Self::new)
-            .ok_or(NotAPeMidiMode(number))
+            .ok_or(PeMidiModeError(number))
     }
 }
 
 /// Text that is none of the values a closed set of property values names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, thiserror::Error)]
 #[error("not one of {}", .allowed.join(", "))]
-pub struct UnlistedText {
+pub struct UnlistedTextError {
     /// The values the property has.
     pub allowed: &'static [&'static str],
 }
 
 /// The kind of a Cluster of Channels (M2-105 Table 10).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, TextEnum)]
-#[text_enum(error = UnlistedText)]
+#[text_enum(error = UnlistedTextError)]
 pub enum ClusterKind {
     /// `other`: any Cluster.
     #[text("other")]
@@ -245,7 +246,7 @@ pub enum ClusterKind {
 
 /// The kind of a controller message (M2-117 Table 5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, TextEnum)]
-#[text_enum(error = UnlistedText)]
+#[text_enum(error = UnlistedTextError)]
 pub enum CtrlKind {
     /// `cc`: Control Change.
     #[text("cc")]
@@ -278,7 +279,7 @@ pub enum CtrlKind {
 
 /// The kind of value a controller sends or recognizes (M2-117 Table 5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, TextEnum)]
-#[text_enum(error = UnlistedText)]
+#[text_enum(error = UnlistedTextError)]
 pub enum CtrlValueKind {
     /// `absolute`: absolute values, the default.
     #[text("absolute")]
@@ -298,7 +299,7 @@ pub enum CtrlValueKind {
 /// map and so is a [`CtrlControl`](super::CtrlControl) of its own (M2-117
 /// §2.1.1.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, TextEnum)]
-#[text_enum(error = UnlistedText)]
+#[text_enum(error = UnlistedTextError)]
 pub enum TypeHint {
     /// `continuous`: a contiguous set of values.
     #[text("continuous")]
@@ -325,13 +326,13 @@ pub(super) fn ints(values: &[u8]) -> PeJson {
 }
 
 /// The integer `n` as the `T` of raw width `R`.
-pub(super) fn narrowed<R, T>(n: i64) -> Result<T, InvalidValue>
+pub(super) fn narrowed<R, T>(n: i64) -> Result<T, InvalidValueError>
 where
     R: TryFrom<i64, Error = TryFromIntError>,
     T: TryFrom<R>,
-    InvalidValue: From<T::Error>,
+    InvalidValueError: From<T::Error>,
 {
-    let raw = R::try_from(n).map_err(|source| InvalidValue::Width {
+    let raw = R::try_from(n).map_err(|source| InvalidValueError::Width {
         value: n,
         bits: u32::try_from(8 * std::mem::size_of::<R>()).unwrap_or(u32::MAX),
         source,
@@ -358,18 +359,19 @@ pub(super) fn u7_array<const N: usize>(json: &PeJson) -> Option<[U7; N]> {
 /// A property that cannot be read from Property Data, or a value a Resource
 /// refuses to carry.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("{place}: {fault}")]
+#[error("Property Data refused at {place}")]
 pub struct PeDataError {
     /// Where the fault is.
     pub place: Place,
     /// What is wrong with it.
-    pub fault: PeDataFault,
+    #[source]
+    pub fault: PeDataValueError,
 }
 
 /// What is wrong with a property of Property Data.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
-pub enum PeDataFault {
+pub enum PeDataValueError {
     /// The property is required and absent, or empty where the spec requires it
     /// not to be (M2-103 §8.3).
     #[error("required and missing")]
@@ -379,7 +381,7 @@ pub enum PeDataFault {
     WrongType(&'static str),
     /// The value is of the type and outside the range or form the spec allows.
     #[error("not valid: {0}")]
-    NotValid(InvalidValue),
+    NotValid(InvalidValueError),
     /// Two properties the spec does not allow together.
     #[error("not allowed with {0}")]
     Conflicts(&'static str),
@@ -395,7 +397,7 @@ pub enum PeDataFault {
 /// refuses it, or the form of the spec that it breaks where no type holds it.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
-pub enum InvalidValue {
+pub enum InvalidValueError {
     /// A text that breaks the limit of its text type.
     #[error(transparent)]
     Text(#[from] PeTextError),
@@ -404,7 +406,7 @@ pub enum InvalidValue {
     PropertyName(#[from] PropertyNameError),
     /// A text that none of the values of a closed set.
     #[error(transparent)]
-    Unlisted(#[from] UnlistedText),
+    Unlisted(#[from] UnlistedTextError),
     /// A number that is no Channel of a Function Block.
     #[error(transparent)]
     FunctionBlockChannel(#[from] OutOfRange<PeChannel>),
@@ -413,7 +415,7 @@ pub enum InvalidValue {
     MidiChannel(#[from] OutOfRange<MidiChannel>),
     /// A number that is no MIDI mode.
     #[error(transparent)]
-    MidiMode(#[from] NotAPeMidiMode),
+    MidiMode(#[from] PeMidiModeError),
     /// A number that is no controller priority.
     #[error(transparent)]
     Priority(#[from] OutOfRange<Priority>),
@@ -444,7 +446,7 @@ pub enum InvalidValue {
     Entry(#[from] EntryError),
     /// A controller list with a controller listed twice.
     #[error(transparent)]
-    ListedTwice(#[from] ListedTwice),
+    ControllerListError(#[from] ControllerListError),
     /// Three bytes that are no Manufacturer id (M2-104 §7.1.3).
     #[error(transparent)]
     ManufacturerId(#[from] ManufacturerBytesError),
@@ -481,7 +483,7 @@ pub enum InvalidValue {
 /// Where in Property Data a fault is: what holds it (a Resource, or an entry of
 /// one), and the property of it when one is at fault, so the whole Property
 /// Data is the fault when there is none.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Place {
     what: String,
     property: Option<String>,
@@ -533,7 +535,7 @@ impl From<&str> for Place {
 }
 
 impl PeDataError {
-    pub(super) fn new(place: impl Into<Place>, fault: PeDataFault) -> Self {
+    pub(super) fn new(place: impl Into<Place>, fault: PeDataValueError) -> Self {
         Self {
             place: place.into(),
             fault,
@@ -577,6 +579,15 @@ impl ExtensionError {
     }
 }
 
+impl<'a> IntoIterator for &'a PeExtensions {
+    type Item = (&'a PropertyName, &'a PeJson);
+    type IntoIter = Pairs<'a, PropertyName, PeJson>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
 impl PeExtensions {
     /// Adds a property, replacing the value of one with the same name.
     ///
@@ -608,8 +619,8 @@ impl PeExtensions {
     }
 
     /// The properties, in order.
-    pub fn iter(&self) -> impl Iterator<Item = (&PropertyName, &PeJson)> {
-        self.items.iter().map(|(n, v)| (n, v))
+    pub fn iter(&self) -> Pairs<'_, PropertyName, PeJson> {
+        Pairs::new(&self.items)
     }
 
     /// Whether there are none.
@@ -637,19 +648,22 @@ impl<'a> Fields<'a> {
         match json {
             PeJson::Object(object) => Ok(Self {
                 what,
-                left: object.iter().collect(),
+                left: object
+                    .iter()
+                    .map(|(name, value)| (name.as_str(), value))
+                    .collect(),
             }),
-            _ => Err(PeDataError::new(what, PeDataFault::NotAnObject)),
+            _ => Err(PeDataError::new(what, PeDataValueError::NotAnObject)),
         }
     }
 
-    pub(super) fn fail(&self, name: &str, fault: PeDataFault) -> PeDataError {
+    pub(super) fn fail(&self, name: &str, fault: PeDataValueError) -> PeDataError {
         PeDataError::new(Place::of(self.what).property(name), fault)
     }
 
     /// The fault of the property `name` whose value is invalid for `why`.
-    pub(super) fn invalid(&self, name: &str, why: impl Into<InvalidValue>) -> PeDataError {
-        self.fail(name, PeDataFault::NotValid(why.into()))
+    pub(super) fn invalid(&self, name: &str, why: impl Into<InvalidValueError>) -> PeDataError {
+        self.fail(name, PeDataValueError::NotValid(why.into()))
     }
 
     fn take(&mut self, name: &str) -> Option<&'a PeJson> {
@@ -672,7 +686,7 @@ impl<'a> Fields<'a> {
             None => Ok(None),
             Some(json) => read(json)
                 .map(Some)
-                .ok_or_else(|| self.fail(name, PeDataFault::WrongType(expected))),
+                .ok_or_else(|| self.fail(name, PeDataValueError::WrongType(expected))),
         }
     }
 
@@ -684,7 +698,7 @@ impl<'a> Fields<'a> {
         read: impl FnOnce(&'a PeJson) -> Option<T>,
     ) -> Result<T, PeDataError> {
         self.optional(name, expected, read)?
-            .ok_or_else(|| self.fail(name, PeDataFault::Missing))
+            .ok_or_else(|| self.fail(name, PeDataValueError::Missing))
     }
 
     /// The remaining properties: those that start `x-` are the manufacturer's;
@@ -693,7 +707,7 @@ impl<'a> Fields<'a> {
     ///
     /// # Errors
     ///
-    /// [`PeDataFault::NotValid`] for a name that is no property name.
+    /// [`PeDataValueError::NotValid`] for a name that is no property name.
     pub(super) fn finish(self) -> Result<PeExtensions, PeDataError> {
         self.finish_as(PeExtensions::default())
     }
@@ -712,13 +726,16 @@ impl<'a> Fields<'a> {
             let valid = PropertyName::try_from(name).map_err(|e| {
                 PeDataError::new(
                     Place::of(self.what).property(name),
-                    PeDataFault::NotValid(e.into()),
+                    PeDataValueError::NotValid(e.into()),
                 )
             })?;
             if valid.as_str().starts_with("x-") {
                 let place = Place::of(self.what).property(name);
                 extensions.insert(valid, value.clone()).map_err(|e| {
-                    PeDataError::new(place, PeDataFault::NotValid(InvalidValue::Extension(e)))
+                    PeDataError::new(
+                        place,
+                        PeDataValueError::NotValid(InvalidValueError::Extension(e)),
+                    )
                 })?;
             }
         }
@@ -754,14 +771,14 @@ pub(super) fn required_text(
     name: &'static str,
 ) -> Result<PeText, PeDataError> {
     let text = fields.required(name, "a string", |j| text(j).map(str::to_owned))?;
-    PeText::new(&text).ok_or_else(|| fields.fail(name, PeDataFault::Missing))
+    PeText::new(&text).ok_or_else(|| fields.fail(name, PeDataValueError::Missing))
 }
 
 /// A property that is an array of `T` read by `read`, each element or none.
 pub(super) fn list<T>(
     fields: &mut Fields<'_>,
     name: &'static str,
-    read: impl Fn(&PeJson) -> Result<T, PeDataFault>,
+    read: impl Fn(&PeJson) -> Result<T, PeDataValueError>,
 ) -> Result<Vec<T>, PeDataError> {
     let Some(items) =
         fields.optional(name, "an array", |j| j.as_array().map(<[PeJson]>::to_vec))?
@@ -781,7 +798,7 @@ pub(super) fn u32_json(value: u32) -> PeJson {
 
 #[cfg(test)]
 mod tests {
-    use super::{CtrlKind, CtrlValueKind, UnlistedText};
+    use super::{CtrlKind, CtrlValueKind, UnlistedTextError};
 
     /// **A property value reads back the variant that writes it, and other text lists every
     /// value in declaration order** (M2-117 Table 5): `chPress` is spelled with a capital P
@@ -794,7 +811,7 @@ mod tests {
         let refused = CtrlValueKind::try_from("never").expect_err("not a value kind");
         assert_eq!(
             refused,
-            UnlistedText {
+            UnlistedTextError {
                 allowed: &["absolute", "relative", "both", "none"],
             }
         );

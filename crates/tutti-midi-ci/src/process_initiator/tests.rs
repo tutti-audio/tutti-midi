@@ -17,7 +17,7 @@ fn features_reply(features: ProcessFeatures) -> Decoded {
     Decoded::Message(CiMessage::ProcessCapabilitiesReply {
         source: Muid::new(PEER).unwrap(),
         ci_version: CI_VERSION,
-        to: Muid::new(OURS).unwrap(),
+        destination: Muid::new(OURS).unwrap(),
         features,
     })
 }
@@ -26,7 +26,7 @@ fn begin(scope: ReportScope) -> Decoded {
     Decoded::Message(CiMessage::MessageReportReply {
         source: Muid::new(PEER).unwrap(),
         ci_version: CI_VERSION,
-        to: Muid::new(OURS).unwrap(),
+        destination: Muid::new(OURS).unwrap(),
         scope,
     })
 }
@@ -34,7 +34,7 @@ fn begin(scope: ReportScope) -> Decoded {
 fn end(address: CiDeviceId) -> Decoded {
     Decoded::Message(CiMessage::MessageReportEnd {
         header: header_from(PEER, address),
-        to: Muid::new(OURS).unwrap(),
+        destination: Muid::new(OURS).unwrap(),
     })
 }
 
@@ -71,13 +71,14 @@ fn known(features: ProcessFeatures) -> (ProcessInitiator, Instant) {
 fn it_starts_with_a_capabilities_inquiry_to_the_peer_on_the_function_block() {
     // §9.2: the Destination is the Function Block, never a Channel.
     let (initiator, actions, now) = start();
-    let [inquiry @ CiMessage::ProcessCapabilitiesInquiry { to, .. }] = sent(&actions)[..] else {
+    let [inquiry @ CiMessage::ProcessCapabilitiesInquiry { destination, .. }] = sent(&actions)[..]
+    else {
         panic!("one inquiry, got {actions:?}");
     };
     let header = inquiry.header();
     assert_eq!(header.device_id, CiDeviceId::FunctionBlock);
     assert_eq!(header.source, Muid::new(OURS).unwrap());
-    assert_eq!(*to, Muid::new(PEER).unwrap());
+    assert_eq!(*destination, Muid::new(PEER).unwrap());
     assert_eq!(initiator.peer(), Muid::new(PEER).unwrap());
     assert_eq!(initiator.features(), None);
     assert_eq!(initiator.deadline(), Some(now + PEER_REPLY_TIMEOUT));
@@ -153,14 +154,17 @@ fn a_report_is_one_inquiry_a_reply_and_an_end_on_the_inquirys_device_id() {
         let actions = initiator.report(request, now).unwrap();
         let [
             inquiry @ CiMessage::MessageReportInquiry {
-                to, control, scope, ..
+                destination,
+                control,
+                scope,
+                ..
             },
         ] = sent(&actions)[..]
         else {
             panic!("one inquiry, got {actions:?}");
         };
         assert_eq!(inquiry.header().device_id, address);
-        assert_eq!(*to, Muid::new(PEER).unwrap());
+        assert_eq!(*destination, Muid::new(PEER).unwrap());
         assert_eq!(*control, DataControl::NonDefault);
         assert_eq!(*scope, request.scope);
         assert!(initiator.is_reporting());
@@ -407,13 +411,13 @@ fn a_message_from_another_source_or_to_another_muid_is_not_this_peers() {
     let from_other = Decoded::Message(CiMessage::MessageReportReply {
         source: Muid::new(OTHER).unwrap(),
         ci_version: CI_VERSION,
-        to: Muid::new(OURS).unwrap(),
+        destination: Muid::new(OURS).unwrap(),
         scope,
     });
     let to_other = Decoded::Message(CiMessage::MessageReportReply {
         source: Muid::new(PEER).unwrap(),
         ci_version: CI_VERSION,
-        to: Muid::new(OTHER).unwrap(),
+        destination: Muid::new(OTHER).unwrap(),
         scope,
     });
     assert!(initiator.on_message(&from_other, now).is_empty());
@@ -425,7 +429,7 @@ fn a_message_from_another_source_or_to_another_muid_is_not_this_peers() {
 fn asking_again_for_the_capabilities_starts_the_wait_over_and_keeps_the_features_until_the_reply() {
     let (mut initiator, now) = known(ProcessFeatures::MIDI_MESSAGE_REPORT);
     let later = now + Duration::from_secs(60);
-    let actions = initiator.inquire(later);
+    let actions = initiator.inquire_capabilities(later);
     assert_eq!(sent(&actions).len(), 1);
     assert_eq!(initiator.deadline(), Some(later + PEER_REPLY_TIMEOUT));
     assert_eq!(

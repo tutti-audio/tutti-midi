@@ -77,9 +77,10 @@ pub use articulation::{
     Articulation, ArticulationDetails, ArticulationDetailsError, ArticulationError,
     ArticulationFeatures, Classification, ColorSound, CoreSound, CustomClassification,
     CustomSounds, EffectSound, GestureSound, IntervallicTrill, MuteAmount, MuteError, MuteMessage,
-    MuteState, MuteType, NoteArticulation, NoteEnding, NoteOffArticulation, ORCHESTRAL_MUTE_AMOUNT,
-    ORCHESTRAL_MUTE_TYPE, PlayingPosition, ReleaseTime, ReservedMuteType, RunSound, SameNoteSound,
-    ShortSound, Sound, SoundSet, StringAssignment, Stroke, SubclassCounts, VariationCount,
+    MuteState, MuteType, MuteTypeError, NoteArticulation, NoteEnding, NoteOffArticulation,
+    ORCHESTRAL_MUTE_AMOUNT, ORCHESTRAL_MUTE_TYPE, PlayingPosition, ReleaseTime, RunSound,
+    SameNoteSound, ShortSound, Sound, SoundSet, StringAssignment, Stroke, SubclassCounts,
+    VariationCount,
 };
 pub use curve::{send_level, volume_gain};
 pub use default_cc::{CcFunction, CcPart, CcReset, CcValue, DefaultCcLevel, SuggestedCc};
@@ -94,11 +95,11 @@ pub use drawbar::{
     OrganFeatures, OrganLevel, OrganOption, OrganValue, VibratoChorus,
 };
 pub use drum_map::{
-    BitmapPosition, DrumControl, DrumFeatures, DrumInstrument, DrumNoteMapLevel, DrumSounds,
+    BitmapPosition, DrumControl, DrumFeatures, DrumInstrument, DrumNoteMapLevel,
     MutuallyExclusiveSet,
 };
 pub use endpoint::{EndpointInfo, EndpointStatus};
-pub use gm2::{Gm2ChannelCount, Gm2FunctionBlock, Gm2Role, Gm2SingleChannel};
+pub use gm2::{Gm2FunctionBlock, Gm2Role, Gm2SingleChannel};
 pub use initiate::Initiator;
 pub use initiator::{
     EnabledMpeZones, ProfileAction, ProfileChange, ProfileEntry, ProfileInitiator, ProfileOutcome,
@@ -109,55 +110,55 @@ pub use pe::SavedStateError;
 pub use pe::{
     ActionError, Arrival, BodyLimit, BufferLimit, CallError, CallId, CanSet, CcIndex, ChunkNo,
     ChunkPosition, ChunkTotal, ClusterKind, ColumnSource, CommonState, ConfirmIcon, ConfirmType,
-    Confirmation, ControllerIndexError, CtrlControl, CtrlKind, CtrlRange, CtrlValueKind,
-    CustomResource, DEFAULT_MAX_SUBSCRIPTIONS, EntryError, EntryList, ExtensionError,
-    GetStateError, InvalidValue, JsonPointer, LinkRole, ListedTwice, MAX_LIST_ENTRIES, MediaType,
-    ModeId, NoChunkZero, NotAPeMidiMode, OpaqueBody, PE_JSON_MAX_DEPTH, PE_MAX_CHUNK_DATA_LEN,
-    PE_MAX_HEADER_LEN, PE_TIMEOUT, PaginationFault, ParamPath, ParamPathError, PartialError,
-    PartialUpdate, PartialValue, PeAction, PeAllCtrlEntry, PeAnswer, PeBankProgram,
-    PeBasicChannelRx, PeBasicChannelTx, PeBinary, PeBodyError, PeBuffered, PeCacheScope,
-    PeCacheTime, PeCall, PeCapabilities, PeCapabilitiesFailure, PeChCtrlEntry, PeChange, PeChannel,
-    PeChannelEntry, PeChannelMode, PeChunk, PeChunkError, PeCiMessage, PeCluster, PeColumn,
-    PeController, PeCtrl, PeCtrlMapEntry, PeCurrentMode, PeData, PeDataError, PeDataFault,
-    PeDecimal, PeDeviceInfo, PeEncoding, PeEndedBy, PeError, PeExpired, PeExtensions,
-    PeExternalSync, PeExtra, PeExtraError, PeFlowControl, PeGet, PeHeader, PeHeaderError,
-    PeHeaderTooLong, PeHeld, PeInitiator, PeJson, PeJsonError, PeJsonSchema, PeLink, PeLocalOn,
-    PeMessage, PeMessageKind, PeMidiMode, PeModeEntry, PeNotification, PeObject, PeOpaque,
+    Confirmation, ControllerIndexError, ControllerListError, CtrlControl, CtrlKind, CtrlRange,
+    CtrlValueKind, CustomResource, DEFAULT_MAX_SUBSCRIPTIONS, EntryError, EntryList,
+    ExtensionError, GetStateError, InvalidValueError, JsonPointer, LinkRole, MAX_LIST_ENTRIES,
+    MediaType, ModeId, NoChunkZero, OpaqueBody, PE_JSON_MAX_DEPTH, PE_MAX_CHUNK_DATA_LEN,
+    PE_MAX_HEADER_LEN, PE_TIMEOUT, PaginationError, Pairs, ParamPath, ParamPathError, PartialError,
+    PartialUpdate, PartialValue, PeAction, PeAllCtrlEntry, PeAnswer, PeBankProgram, PeBinary,
+    PeBodyError, PeBuffered, PeCacheScope, PeCacheTime, PeCall, PeCapabilities,
+    PeCapabilitiesOutcome, PeChCtrlEntry, PeChange, PeChannel, PeChannelEntry, PeChunk,
+    PeChunkError, PeCiMessage, PeCluster, PeColumn, PeController, PeCtrl, PeCtrlMapEntry, PeData,
+    PeDataError, PeDataValueError, PeDecimal, PeDeviceInfo, PeEncoding, PeEndedBy, PeError,
+    PeExpired, PeExtensions, PeExtra, PeExtraError, PeFlowControl, PeGet, PeHeader, PeHeaderError,
+    PeHeaderSizeError, PeHeld, PeInitiator, PeJson, PeJsonError, PeJsonSchema, PeLink, PeMessage,
+    PeMessageKind, PeMidiMode, PeMidiModeError, PeModeEntry, PeNotification, PeObject, PeOpaque,
     PeOutcome, PePage, PeProgramEntry, PeReassembler, PeReassemblyError, PeReassemblyLimits,
-    PeReceived, PeRefused, PeReply, PeRequest, PeRequestId, PeResource, PeResourceList, PeResponse,
-    PeSet, PeSetScope, PeSettings, PeSignal, PeState, PeStateEntry, PeStatus, PeStatusClass,
-    PeStep, PeSubscribed, PeSubscription, PeTerminator, PeText, PeTextError, PeTransaction,
-    PeUnreadable, PeUpdateCommand, PeVersion, Place, Priority, PropertyName, PropertyNameError,
-    PublishError, RefusedAt, RequestRefused, ResIdUse, ResourceAction, ResourceDefaults,
-    ResourceEntry, ResourceEntryBuilder, ResourceEvent, ResourceFailure, ResourceGet, ResourceId,
+    PeReceived, PeRefusedError, PeReply, PeReplyError, PeRequest, PeRequestId, PeResource,
+    PeResourceList, PeResponse, PeSet, PeSetScope, PeSettings, PeSignal, PeState, PeStateEntry,
+    PeStatus, PeStatusClass, PeStep, PeSubscribed, PeSubscription, PeText, PeTextError,
+    PeTransaction, PeUpdateCommand, PeVersion, Place, Priority, PropertyName, PropertyNameError,
+    PublishError, RefusedAt, RequestRefusedError, ResIdUse, ResourceAction, ResourceDefaults,
+    ResourceEntry, ResourceEntryBuilder, ResourceError, ResourceEvent, ResourceGet, ResourceId,
     ResourceInitiator, ResourceName, ResourceResponder, ResourceSet, ResourceStore, ResourceTarget,
     ResponderAction, ResponderEvent, ResponderSettings, RestoreError, RoleName,
     SUB_ID2_PE_CAPABILITIES_INQUIRY, SUB_ID2_PE_CAPABILITIES_REPLY, SUB_ID2_PE_NOTIFY, SavedState,
     SelectorAction, SetBody, SignificantBits, SimpleAction, SimultaneousRequests, StandardResource,
-    StateDevice, StateId, StateRev, StateSize, StateStamp, StateVerdict, StepCount, StoreError,
-    StreamLimit, SubscribeId, TypeHint, UnixSeconds, UnlistedText, UnmodelledResource,
-    UntypedResource, UpdateKind, WrongDevice, decode_body, encode_body, mcoded7, split_message,
+    StateDevice, StateDeviceError, StateId, StateRev, StateSize, StateStamp, StateVerdict,
+    StepCount, StoreError, StreamLimit, SubscribeId, TypeHint, UnixSeconds, UnlistedTextError,
+    UnmodelledResource, UntypedResource, UpdateKind, decode_body, encode_body, mcoded7,
+    split_message,
 };
 pub use process::{
-    ChannelControllers, DataControl, NotADataControl, NoteData, ProcessFeatures, ReportScope,
+    ChannelControllers, DataControl, DataControlError, NoteData, ProcessFeatures, ReportScope,
     SUB_ID2_MESSAGE_REPORT_END, SUB_ID2_MESSAGE_REPORT_INQUIRY, SUB_ID2_MESSAGE_REPORT_REPLY,
     SUB_ID2_PROCESS_CAPABILITIES_INQUIRY, SUB_ID2_PROCESS_CAPABILITIES_REPLY, SystemMessages,
 };
 pub use process_initiator::{ProcessAction, ProcessError, ProcessInitiator, ReportRequest};
 pub use profile::{
-    ChannelsDetail, CountedVersion, InquiryTarget, ListTooLong, ManufacturerProfile,
-    NotSetProfileOn, ProfileChannels, ProfileFormat, ProfileId, ProfileList, ProfileLists,
-    ProfileOnRequest, ProfileSpecific, ProfileState, ProfileTarget, SUB_ID2_PROFILE_ADDED,
+    ChannelsDetail, CountedVersion, InquiryTarget, ManufacturerProfile, ProfileChannels,
+    ProfileFormat, ProfileId, ProfileList, ProfileListError, ProfileLists, ProfileOnRequest,
+    ProfileSpecific, ProfileState, ProfileTarget, SUB_ID2_PROFILE_ADDED,
     SUB_ID2_PROFILE_DETAILS_INQUIRY, SUB_ID2_PROFILE_DETAILS_REPLY, SUB_ID2_PROFILE_DISABLED,
     SUB_ID2_PROFILE_ENABLED, SUB_ID2_PROFILE_INQUIRY, SUB_ID2_PROFILE_REMOVED,
     SUB_ID2_PROFILE_REPLY, SUB_ID2_PROFILE_SPECIFIC_DATA, SUB_ID2_SET_PROFILE_OFF,
-    SUB_ID2_SET_PROFILE_ON, StandardProfile,
+    SUB_ID2_SET_PROFILE_ON, SetProfileOnError, StandardProfile,
 };
 pub use profile_details::ProfileDetails;
 pub use profile_responder::{OfferError, ProfileOffer, ProfileOfferEntry};
 pub use rotary::{RotaryControl, RotarySpeaker, RotaryValue};
 pub use seven_bit::{LengthField, ProfileDataError, SevenBitData};
-pub use status::{AckStatus, NakStatus, StatusCode, StatusMessage};
+pub use status::{AckStatus, NakStatus, PeTerminator, StatusCode, StatusMessage};
 pub use text::MessageText;
 pub use two_state::{SwitchMeaning, TwoState};
 pub use wait::{PEER_REPLY_TIMEOUT, TimeoutWait};
@@ -274,13 +275,13 @@ impl From<Whole> for CiDeviceId {
 /// A raw value that is not a Device ID.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("{0} ({0:#04x}) is not a MIDI-CI Device ID (reserved)")]
-pub struct NotADeviceId(pub u8);
+pub struct CiDeviceIdError(pub u8);
 
 impl TryFrom<u8> for CiDeviceId {
-    type Error = NotADeviceId;
+    type Error = CiDeviceIdError;
 
-    fn try_from(raw: u8) -> Result<Self, NotADeviceId> {
-        Self::new(raw).ok_or(NotADeviceId(raw))
+    fn try_from(raw: u8) -> Result<Self, CiDeviceIdError> {
+        Self::new(raw).ok_or(CiDeviceIdError(raw))
     }
 }
 
@@ -320,7 +321,7 @@ impl Muid {
 
     /// The four little-endian 7-bit wire bytes.
     #[must_use]
-    pub const fn to_bytes(self) -> [u8; 4] {
+    pub const fn to_le7(self) -> [u8; 4] {
         // The range holds 28 bits, so nothing is masked off.
         U28::masked(self.get()).to_le7()
     }
@@ -328,7 +329,7 @@ impl Muid {
     /// The MUID of four little-endian 7-bit wire bytes, or `None` for a byte
     /// with its top bit set, a reserved value or the broadcast value.
     #[must_use]
-    pub fn from_bytes(b: [u8; 4]) -> Option<Self> {
+    pub fn from_le7(b: [u8; 4]) -> Option<Self> {
         Self::new(U28::from_le7(b)?.get())
     }
 }
@@ -343,14 +344,14 @@ pub enum Destination {
 }
 
 impl Destination {
-    fn to_bytes(self) -> [u8; 4] {
+    fn to_le7(self) -> [u8; 4] {
         match self {
             Destination::Broadcast => U28::MAX.to_le7(),
-            Destination::Muid(muid) => muid.to_bytes(),
+            Destination::Muid(muid) => muid.to_le7(),
         }
     }
 
-    fn from_bytes(b: [u8; 4]) -> Option<Self> {
+    fn from_le7(b: [u8; 4]) -> Option<Self> {
         let raw = U28::from_le7(b)?.get();
         if raw == Muid::BROADCAST_RAW {
             Some(Destination::Broadcast)
@@ -372,7 +373,7 @@ impl Destination {
 /// on the list, so they go to one device. A [`CiMessage`] holds exactly that
 /// and no other: a variant that is broadcast has no destination field, and one
 /// that is not has a [`Muid`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct CiHeader {
     /// The Device ID: a Channel, the Group, or the Function Block.
     pub device_id: CiDeviceId,
@@ -401,7 +402,7 @@ impl CiHeader {
             self.device_id,
             sub_id2,
             self.ci_version,
-            self.source.to_bytes(),
+            self.source.to_le7(),
             destination,
             out,
         );
@@ -441,13 +442,13 @@ fn encode_preamble(
         version.get(),
     ]);
     out.extend(source);
-    out.extend(destination.to_bytes());
+    out.extend(destination.to_le7());
 }
 
 /// A decoded MIDI-CI message: its [`CiHeader`] plus a typed body. Non-exhaustive:
 /// a message kind this codec does not model decodes to an [`Unread`] with
 /// [`UnreadReason::UnsupportedMessage`], and one may be added.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum CiMessage {
     /// Discovery, the opening handshake advertising identity and capabilities
@@ -470,7 +471,7 @@ pub enum CiMessage {
         /// MUID of the sender.
         source: Muid,
         /// The initiator, whose MUID the Discovery came from.
-        to: Muid,
+        destination: Muid,
         /// Advertised identity and capabilities, the echoed Output Path ID and
         /// the Function Block.
         data: ReplyData,
@@ -489,7 +490,7 @@ pub enum CiMessage {
         /// Addressing preamble.
         header: CiHeader,
         /// The device asked.
-        to: Muid,
+        destination: Muid,
         /// What is asked.
         status: EndpointStatus,
     },
@@ -498,7 +499,7 @@ pub enum CiMessage {
         /// Addressing preamble.
         header: CiHeader,
         /// The device that asked.
-        to: Muid,
+        destination: Muid,
         /// The answer.
         info: EndpointInfo,
     },
@@ -507,7 +508,7 @@ pub enum CiMessage {
         /// Addressing preamble.
         header: CiHeader,
         /// The device being answered.
-        to: Muid,
+        destination: Muid,
         /// What it says.
         ack: StatusMessage<AckStatus>,
     },
@@ -516,7 +517,7 @@ pub enum CiMessage {
         /// Addressing preamble.
         header: CiHeader,
         /// The device being answered.
-        to: Muid,
+        destination: Muid,
         /// Which message was rejected, and why.
         nak: StatusMessage<NakStatus>,
     },
@@ -529,7 +530,7 @@ pub enum CiMessage {
         /// CI message version.
         ci_version: CiVersion,
         /// The device asked.
-        to: Muid,
+        destination: Muid,
     },
     /// Reply to Process Inquiry Capabilities (§9.3), on the Function Block.
     ProcessCapabilitiesReply {
@@ -538,7 +539,7 @@ pub enum CiMessage {
         /// CI message version.
         ci_version: CiVersion,
         /// The device that asked.
-        to: Muid,
+        destination: Muid,
         /// The features supported.
         features: ProcessFeatures,
     },
@@ -550,7 +551,7 @@ pub enum CiMessage {
         /// CI message version.
         ci_version: CiVersion,
         /// The device asked.
-        to: Muid,
+        destination: Muid,
         /// How much to report.
         control: DataControl,
         /// Where, and which kinds of message.
@@ -565,7 +566,7 @@ pub enum CiMessage {
         /// CI message version.
         ci_version: CiVersion,
         /// The device that asked.
-        to: Muid,
+        destination: Muid,
         /// What the Responder will report.
         scope: ReportScope,
     },
@@ -575,7 +576,7 @@ pub enum CiMessage {
         /// Addressing preamble.
         header: CiHeader,
         /// The device that asked.
-        to: Muid,
+        destination: Muid,
     },
     /// Profile Inquiry (M2-101 §7.2): asks which Profiles a device supports at
     /// the address in the header. To one device.
@@ -583,7 +584,7 @@ pub enum CiMessage {
         /// Addressing preamble; its Device ID is the address asked.
         header: CiHeader,
         /// The device asked.
-        to: Muid,
+        destination: Muid,
     },
     /// Reply to Profile Inquiry (§7.3): the Profiles enabled and disabled at the
     /// address in the header.
@@ -591,7 +592,7 @@ pub enum CiMessage {
         /// Addressing preamble; its Device ID is the address described.
         header: CiHeader,
         /// The device that asked.
-        to: Muid,
+        destination: Muid,
         /// The two lists.
         profiles: ProfileLists,
     },
@@ -605,7 +606,7 @@ pub enum CiMessage {
         /// there: a Version 1 sender has no count field.
         format: ProfileFormat,
         /// The device asked.
-        to: Muid,
+        destination: Muid,
         /// The Profile to enable.
         profile: ProfileId,
     },
@@ -614,7 +615,7 @@ pub enum CiMessage {
         /// Addressing preamble; its Device ID is the address.
         header: CiHeader,
         /// The device asked.
-        to: Muid,
+        destination: Muid,
         /// The Profile to disable.
         profile: ProfileId,
     },
@@ -663,7 +664,7 @@ pub enum CiMessage {
         /// Addressing preamble; its Device ID is the address.
         header: CiHeader,
         /// The device asked.
-        to: Muid,
+        destination: Muid,
         /// The Profile.
         profile: ProfileId,
         /// What is asked.
@@ -674,7 +675,7 @@ pub enum CiMessage {
         /// Addressing preamble; its Device ID is the address.
         header: CiHeader,
         /// The device that asked.
-        to: Muid,
+        destination: Muid,
         /// The Profile.
         profile: ProfileId,
         /// The target answered, as it was in the Profile Details Inquiry.
@@ -688,7 +689,7 @@ pub enum CiMessage {
         /// Addressing preamble; its Device ID is the Function Block (§8.2).
         header: CiHeader,
         /// The device it is for.
-        to: Muid,
+        destination: Muid,
         /// The message.
         message: PeCiMessage,
     },
@@ -784,24 +785,24 @@ impl CiMessage {
             | CiMessage::ProfileDisabled { .. }
             | CiMessage::ProfileAdded { .. }
             | CiMessage::ProfileRemoved { .. } => Destination::Broadcast,
-            CiMessage::ProfileSpecificData(specific) => specific.to(),
-            CiMessage::DiscoveryReply { to, .. }
-            | CiMessage::EndpointInquiry { to, .. }
-            | CiMessage::EndpointReply { to, .. }
-            | CiMessage::Ack { to, .. }
-            | CiMessage::Nak { to, .. }
-            | CiMessage::ProcessCapabilitiesInquiry { to, .. }
-            | CiMessage::ProcessCapabilitiesReply { to, .. }
-            | CiMessage::MessageReportInquiry { to, .. }
-            | CiMessage::MessageReportReply { to, .. }
-            | CiMessage::MessageReportEnd { to, .. }
-            | CiMessage::ProfileInquiry { to, .. }
-            | CiMessage::ProfileReply { to, .. }
-            | CiMessage::SetProfileOn { to, .. }
-            | CiMessage::SetProfileOff { to, .. }
-            | CiMessage::ProfileDetailsInquiry { to, .. }
-            | CiMessage::ProfileDetailsReply { to, .. }
-            | CiMessage::PropertyExchange { to, .. } => Destination::Muid(*to),
+            CiMessage::ProfileSpecificData(specific) => specific.destination(),
+            CiMessage::DiscoveryReply { destination, .. }
+            | CiMessage::EndpointInquiry { destination, .. }
+            | CiMessage::EndpointReply { destination, .. }
+            | CiMessage::Ack { destination, .. }
+            | CiMessage::Nak { destination, .. }
+            | CiMessage::ProcessCapabilitiesInquiry { destination, .. }
+            | CiMessage::ProcessCapabilitiesReply { destination, .. }
+            | CiMessage::MessageReportInquiry { destination, .. }
+            | CiMessage::MessageReportReply { destination, .. }
+            | CiMessage::MessageReportEnd { destination, .. }
+            | CiMessage::ProfileInquiry { destination, .. }
+            | CiMessage::ProfileReply { destination, .. }
+            | CiMessage::SetProfileOn { destination, .. }
+            | CiMessage::SetProfileOff { destination, .. }
+            | CiMessage::ProfileDetailsInquiry { destination, .. }
+            | CiMessage::ProfileDetailsReply { destination, .. }
+            | CiMessage::PropertyExchange { destination, .. } => Destination::Muid(*destination),
         }
     }
 
@@ -857,7 +858,7 @@ impl CiMessage {
         match self {
             CiMessage::Discovery { data, .. } => data.encode_body(out),
             CiMessage::DiscoveryReply { data, .. } => data.encode_body(out),
-            CiMessage::InvalidateMuid { target, .. } => out.extend(target.to_bytes()),
+            CiMessage::InvalidateMuid { target, .. } => out.extend(target.to_le7()),
             CiMessage::EndpointInquiry { status, .. } => out.extend([status.get().get()]),
             CiMessage::EndpointReply { info, .. } => info.encode_body(out),
             CiMessage::Ack { ack, .. } => ack.encode_body(out),
@@ -1023,92 +1024,101 @@ impl CiMessage {
             (SUB_ID2_INVALIDATE_MUID, None) => {
                 read::target_body(body).map(|target| CiMessage::InvalidateMuid { header, target })
             }
-            (SUB_ID2_DISCOVERY_REPLY, Some(to)) => {
+            (SUB_ID2_DISCOVERY_REPLY, Some(destination)) => {
                 ReplyData::decode_body(body).map(|data| CiMessage::DiscoveryReply {
                     device_id: header.device_id,
                     source: header.source,
-                    to,
+                    destination,
                     data,
                 })
             }
-            (SUB_ID2_ENDPOINT_INQUIRY, Some(to)) => match read::endpoint_inquiry_body(body) {
-                None => None,
-                Some(raw) => match EndpointStatus::new(raw) {
-                    Some(status) => Some(CiMessage::EndpointInquiry { header, to, status }),
-                    None => return unread(UnreadReason::ReservedStatus),
-                },
-            },
-            (SUB_ID2_ENDPOINT_REPLY, Some(to)) => match read::endpoint_reply_body(body) {
+            (SUB_ID2_ENDPOINT_INQUIRY, Some(destination)) => {
+                match read::endpoint_inquiry_body(body) {
+                    None => None,
+                    Some(raw) => match EndpointStatus::new(raw) {
+                        Some(status) => Some(CiMessage::EndpointInquiry {
+                            header,
+                            destination,
+                            status,
+                        }),
+                        None => return unread(UnreadReason::ReservedStatus),
+                    },
+                }
+            }
+            (SUB_ID2_ENDPOINT_REPLY, Some(destination)) => match read::endpoint_reply_body(body) {
                 None => None,
                 Some((raw, data)) => match EndpointStatus::new(raw) {
                     Some(EndpointStatus::ProductInstanceId) => ProductInstanceId::from_bytes(data)
                         .map(|id| CiMessage::EndpointReply {
                             header,
-                            to,
+                            destination,
                             info: EndpointInfo::ProductInstanceId(id),
                         }),
                     None => return unread(UnreadReason::ReservedStatus),
                 },
             },
-            (SUB_ID2_PROCESS_CAPABILITIES_INQUIRY, Some(to)) => {
+            (SUB_ID2_PROCESS_CAPABILITIES_INQUIRY, Some(destination)) => {
                 Some(CiMessage::ProcessCapabilitiesInquiry {
                     source: header.source,
                     ci_version: header.ci_version,
-                    to,
+                    destination,
                 })
             }
-            (SUB_ID2_PROCESS_CAPABILITIES_REPLY, Some(to)) => {
-                read::features_body(body).map(|features| CiMessage::ProcessCapabilitiesReply {
+            (SUB_ID2_PROCESS_CAPABILITIES_REPLY, Some(destination)) => read::features_body(body)
+                .map(|features| CiMessage::ProcessCapabilitiesReply {
                     source: header.source,
                     ci_version: header.ci_version,
-                    to,
+                    destination,
                     features,
-                })
-            }
-            (SUB_ID2_MESSAGE_REPORT_INQUIRY, Some(to)) => {
+                }),
+            (SUB_ID2_MESSAGE_REPORT_INQUIRY, Some(destination)) => {
                 read::report_inquiry_body(header.device_id, body).map(|(control, scope)| {
                     CiMessage::MessageReportInquiry {
                         source: header.source,
                         ci_version: header.ci_version,
-                        to,
+                        destination,
                         control,
                         scope,
                     }
                 })
             }
-            (SUB_ID2_MESSAGE_REPORT_REPLY, Some(to)) => {
+            (SUB_ID2_MESSAGE_REPORT_REPLY, Some(destination)) => {
                 read::report_reply_body(header.device_id, body).map(|scope| {
                     CiMessage::MessageReportReply {
                         source: header.source,
                         ci_version: header.ci_version,
-                        to,
+                        destination,
                         scope,
                     }
                 })
             }
-            (SUB_ID2_MESSAGE_REPORT_END, Some(to)) => {
-                Some(CiMessage::MessageReportEnd { header, to })
-            }
-            (SUB_ID2_PROFILE_INQUIRY, Some(to)) => Some(CiMessage::ProfileInquiry { header, to }),
-            (SUB_ID2_PROFILE_REPLY, Some(to)) => {
+            (SUB_ID2_MESSAGE_REPORT_END, Some(destination)) => Some(CiMessage::MessageReportEnd {
+                header,
+                destination,
+            }),
+            (SUB_ID2_PROFILE_INQUIRY, Some(destination)) => Some(CiMessage::ProfileInquiry {
+                header,
+                destination,
+            }),
+            (SUB_ID2_PROFILE_REPLY, Some(destination)) => {
                 read::profile_reply_body(body).map(|profiles| CiMessage::ProfileReply {
                     header,
-                    to,
+                    destination,
                     profiles,
                 })
             }
-            (SUB_ID2_SET_PROFILE_ON, Some(to)) => {
+            (SUB_ID2_SET_PROFILE_ON, Some(destination)) => {
                 read::format_body(header, body).map(|(format, profile)| CiMessage::SetProfileOn {
                     source: header.source,
                     format,
-                    to,
+                    destination,
                     profile,
                 })
             }
-            (SUB_ID2_SET_PROFILE_OFF, Some(to)) => {
+            (SUB_ID2_SET_PROFILE_OFF, Some(destination)) => {
                 read::profile_body(body).map(|profile| CiMessage::SetProfileOff {
                     header,
-                    to,
+                    destination,
                     profile,
                 })
             }
@@ -1133,27 +1143,24 @@ impl CiMessage {
             }
             (SUB_ID2_PROFILE_REMOVED, None) => read::profile_body(body)
                 .map(|profile| CiMessage::ProfileRemoved { header, profile }),
-            (SUB_ID2_PROFILE_DETAILS_INQUIRY, Some(to)) => {
+            (SUB_ID2_PROFILE_DETAILS_INQUIRY, Some(destination)) => {
                 read::details_inquiry_body(body).map(|(profile, target)| {
                     CiMessage::ProfileDetailsInquiry {
                         header,
-                        to,
+                        destination,
                         profile,
                         target,
                     }
                 })
             }
-            (SUB_ID2_PROFILE_DETAILS_REPLY, Some(to)) => {
-                read::details_reply_body(body).map(|(profile, target, data)| {
-                    CiMessage::ProfileDetailsReply {
-                        header,
-                        to,
-                        profile,
-                        target,
-                        data,
-                    }
-                })
-            }
+            (SUB_ID2_PROFILE_DETAILS_REPLY, Some(destination)) => read::details_reply_body(body)
+                .map(|(profile, target, data)| CiMessage::ProfileDetailsReply {
+                    header,
+                    destination,
+                    profile,
+                    target,
+                    data,
+                }),
             (SUB_ID2_PROFILE_SPECIFIC_DATA, _) => {
                 read::specific_data_body(body).map(|(profile, data)| {
                     CiMessage::ProfileSpecificData(ProfileSpecific::read(
@@ -1164,16 +1171,27 @@ impl CiMessage {
                     ))
                 })
             }
-            (id, Some(to)) if PeCiMessage::is_sub_id2(id) => PeCiMessage::decode(sub_id2, body)
-                .map(|message| CiMessage::PropertyExchange {
+            (id, Some(destination)) if PeCiMessage::is_sub_id2(id) => {
+                PeCiMessage::decode(sub_id2, body).map(|message| CiMessage::PropertyExchange {
                     header,
-                    to,
+                    destination,
                     message,
-                }),
-            (SUB_ID2_ACK, Some(to)) => StatusMessage::<AckStatus>::decode_body(body)
-                .map(|ack| CiMessage::Ack { header, to, ack }),
-            (SUB_ID2_NAK, Some(to)) => StatusMessage::<NakStatus>::decode_body(body)
-                .map(|nak| CiMessage::Nak { header, to, nak }),
+                })
+            }
+            (SUB_ID2_ACK, Some(destination)) => {
+                StatusMessage::<AckStatus>::decode_body(body).map(|ack| CiMessage::Ack {
+                    header,
+                    destination,
+                    ack,
+                })
+            }
+            (SUB_ID2_NAK, Some(destination)) => {
+                StatusMessage::<NakStatus>::decode_body(body).map(|nak| CiMessage::Nak {
+                    header,
+                    destination,
+                    nak,
+                })
+            }
             // A message sent to the one kind of destination it is not defined
             // with: Broadcast where it must not be, a device where it must be
             // Broadcast.
@@ -1215,7 +1233,7 @@ impl CiMessage {
 }
 
 /// What [`CiMessage::decode`] made of a payload.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[must_use]
 pub enum Decoded {
     /// A message this codec models.
@@ -1236,7 +1254,7 @@ pub enum Decoded {
 /// The fields are the raw bytes, because the reason may be that one of them was
 /// not valid: the Device ID may be reserved, the version may be 0, the source may
 /// be a MUID nobody can own (`None`, and then there is nobody to answer).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Unread {
     /// The Device ID byte as sent.
     pub device_id: u8,
@@ -1326,18 +1344,18 @@ impl Unread {
                 ci_version: CI_VERSION,
                 source: own,
             },
-            to: self.source?,
+            destination: self.source?,
             nak: StatusMessage::new(U7::new(self.sub_id2)?, self.reason.nak_status()),
         })
     }
 }
 
-/// The one NAK builder (M2-101 §5.11): from the device of `from`, to `to`, of the
+/// The one NAK builder (M2-101 §5.11): from the device of `from`, to `destination`, of the
 /// message with Sub-ID#2 `original`; `profile` fills the five detail bytes
 /// (§5.11.3) of a NAK about a Profile.
 pub(crate) fn nak_message(
     from: CiHeader,
-    to: Muid,
+    destination: Muid,
     original: U7,
     status: NakStatus,
     profile: Option<ProfileId>,
@@ -1345,7 +1363,7 @@ pub(crate) fn nak_message(
     let nak = StatusMessage::new(original, status);
     CiMessage::Nak {
         header: from,
-        to,
+        destination,
         nak: match profile {
             Some(profile) => nak.details(profile.to_bytes().map(U7::masked)),
             None => nak,

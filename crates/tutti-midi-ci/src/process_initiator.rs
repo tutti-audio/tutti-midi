@@ -43,8 +43,9 @@
 //! starts the wait again, for the End; so the time a report takes is bounded by
 //! the peer's silence, not by how much it has to say.
 
-use crate::NakStatus;
+use crate::{AckStatus, NakStatus};
 use crate::{deadline_passed, sooner};
+use std::iter;
 use std::vec::Vec;
 use web_time::Instant;
 
@@ -77,7 +78,7 @@ impl ReportRequest {
 }
 
 /// What the driver does next.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ProcessAction {
     /// Send this message to the peer, on the Group of the connection.
@@ -150,7 +151,7 @@ impl ProcessInitiator {
             capabilities: Handshake::Unanswered,
             report: None,
         };
-        let actions = initiator.inquire(now);
+        let actions = initiator.inquire_capabilities(now);
         (initiator, actions)
     }
 
@@ -168,13 +169,13 @@ impl ProcessInitiator {
     }
 
     /// Asks for the capabilities again: a wait already running starts over.
-    pub fn inquire(&mut self, now: Instant) -> Vec<ProcessAction> {
+    pub fn inquire_capabilities(&mut self, now: Instant) -> Vec<ProcessAction> {
         self.capabilities.ask(now, PEER_REPLY_TIMEOUT, ());
-        vec![self.send(CiDeviceId::FunctionBlock, |header, to| {
+        vec![self.send(CiDeviceId::FunctionBlock, |header, destination| {
             CiMessage::ProcessCapabilitiesInquiry {
                 source: header.source,
                 ci_version: header.ci_version,
-                to,
+                destination,
             }
         })]
     }
@@ -208,11 +209,11 @@ impl ProcessInitiator {
             wait: now.checked_add(PEER_REPLY_TIMEOUT),
         });
         let ReportRequest { control, scope } = request;
-        Ok(vec![self.send(scope.address(), |header, to| {
+        Ok(vec![self.send(scope.address(), |header, destination| {
             CiMessage::MessageReportInquiry {
                 source: header.source,
                 ci_version: header.ci_version,
-                to,
+                destination,
                 control,
                 scope,
             }
@@ -230,9 +231,7 @@ impl ProcessInitiator {
     fn on_wait(&mut self, address: CiDeviceId, original: U7, wait: TimeoutWait) {
         match original {
             SUB_ID2_PROCESS_CAPABILITIES_INQUIRY if address == CiDeviceId::FunctionBlock => {
-                if let Some(pending) = self.capabilities.wait_mut() {
-                    wait.extend(pending);
-                }
+                self.capabilities.extend_wait(wait);
             }
             SUB_ID2_MESSAGE_REPORT_INQUIRY => {
                 if let Some(report) = self
@@ -284,9 +283,7 @@ impl Initiator for ProcessInitiator {
     type Action = ProcessAction;
 
     fn deadline(&self) -> Option<Instant> {
-        self.capabilities
-            .wait()
-            .into_iter()
+        iter::once(self.capabilities.deadline())
             .chain(self.report.map(|report| report.wait))
             .fold(None, sooner)
     }
@@ -329,7 +326,7 @@ impl Initiator for ProcessInitiator {
                 }
             }
             CiMessage::Ack { ack, .. } => {
-                if let Some(wait) = TimeoutWait::from_ack(ack) {
+                if let AckStatus::TimeoutWait(wait) = ack.status {
                     self.on_wait(address, ack.original_sub_id2, wait);
                 }
             }

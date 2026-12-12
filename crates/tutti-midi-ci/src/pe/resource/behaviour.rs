@@ -7,9 +7,7 @@ use std::time::Duration;
 
 use super::super::capabilities::{PeCiMessage, SimultaneousRequests};
 use super::super::chunk::{PeChunk, PeRequestId, split_message};
-use super::super::flow::{
-    PE_TIMEOUT, PeAnswer, PeMessageKind, PeSignal, PeTerminator, PeTransaction,
-};
+use super::super::flow::{PE_TIMEOUT, PeAnswer, PeMessageKind, PeSignal, PeTransaction};
 use super::super::header::{
     PeEncoding, PeEndedBy, PeHeader, PePage, PeReply, PeSetScope, PeStatus, PeSubscription,
     PeUpdateCommand,
@@ -22,6 +20,7 @@ use super::super::tree::{PeJson, PeObject};
 use super::super::value::{PeExtra, PeExtraError};
 use super::exchange::*;
 use super::*;
+use crate::PeTerminator;
 use crate::testing::{OURS, PEER};
 use crate::{CiHeader, CiMessage, Decoded, Initiator, MaxSysexSize, Muid, TimeoutWait};
 
@@ -33,7 +32,7 @@ fn from_initiator(message: CiMessage) -> Decoded {
 fn pe_message(message: PeCiMessage) -> Decoded {
     from_initiator(CiMessage::PropertyExchange {
         header: CiHeader::new(Muid::new(OURS).unwrap()),
-        to: Muid::new(PEER).unwrap(),
+        destination: Muid::new(PEER).unwrap(),
         message,
     })
 }
@@ -41,10 +40,18 @@ fn pe_message(message: PeCiMessage) -> Decoded {
 /// A signal of the Initiator about a transaction of the Responder's.
 fn signal_message(transaction: PeTransaction, signal: PeSignal) -> Decoded {
     let header = CiHeader::new(Muid::new(OURS).unwrap());
-    let to = Muid::new(PEER).unwrap();
+    let destination = Muid::new(PEER).unwrap();
     from_initiator(match signal.answer(transaction) {
-        PeAnswer::Ack(ack) => CiMessage::Ack { header, to, ack },
-        PeAnswer::Nak(nak) => CiMessage::Nak { header, to, nak },
+        PeAnswer::Ack(ack) => CiMessage::Ack {
+            header,
+            destination,
+            ack,
+        },
+        PeAnswer::Nak(nak) => CiMessage::Nak {
+            header,
+            destination,
+            nak,
+        },
     })
 }
 
@@ -484,7 +491,7 @@ fn a_flow_controlled_reply_goes_a_chunk_for_each_ack() {
     let Ok(PeData::ChannelList(list)) = link.got(call) else {
         panic!("{:?}", link.events);
     };
-    assert_eq!(list.entries().len(), 12);
+    assert_eq!(list.as_slice().len(), 12);
     // After the inquiry the wire alternates: a chunk, its ACK, a chunk, its ACK.
     let flow: Vec<bool> = link.wire[mark + 1..]
         .iter()
@@ -613,8 +620,14 @@ fn a_set_under_flow_control_is_acked_a_chunk_at_a_time() {
         link.store.get(&target),
         Some(&blob_data("X-BigBlob", &bytes))
     );
-    let from_resp = link.wire[mark..].iter().filter(|(to, _)| !*to).count();
-    let to_resp = link.wire[mark..].iter().filter(|(to, _)| *to).count();
+    let from_resp = link.wire[mark..]
+        .iter()
+        .filter(|(destination, _)| !*destination)
+        .count();
+    let to_resp = link.wire[mark..]
+        .iter()
+        .filter(|(destination, _)| *destination)
+        .count();
     // One ACK for each chunk but the last, and the reply.
     assert_eq!(
         to_resp, from_resp,
@@ -715,26 +728,20 @@ fn a_set_for_a_busy_resource_is_held_until_it_is_ready() {
     let local_on = super::exchange::target(StandardResource::LocalOn);
     link.resp
         .mark_busy(local_on.clone(), TimeoutWait::new(10).unwrap());
-    let set = ResourceSet::full(local_on.clone(), PeData::LocalOn(PeLocalOn(true))).unwrap();
+    let set = ResourceSet::full(local_on.clone(), PeData::LocalOn(true)).unwrap();
     let made = link.init.set(&set, link.now);
     let call = link.call(made);
-    assert_eq!(
-        link.store.get(&local_on),
-        Some(&PeData::LocalOn(PeLocalOn(false)))
-    );
+    assert_eq!(link.store.get(&local_on), Some(&PeData::LocalOn(false)));
     let sent = link.resp.ready(&mut link.store, &local_on, link.now);
     link.publish(sent);
     assert_eq!(link.set_result(call), Ok(PeStatus::Ok));
-    assert_eq!(
-        link.store.get(&local_on),
-        Some(&PeData::LocalOn(PeLocalOn(true)))
-    );
+    assert_eq!(link.store.get(&local_on), Some(&PeData::LocalOn(true)));
 }
 
 fn reply_header(link: &Link, to_initiator: bool) -> Vec<super::super::header::PeReply> {
     link.wire
         .iter()
-        .filter(|(to, _)| *to != to_initiator)
+        .filter(|(destination, _)| *destination != to_initiator)
         .filter_map(|(_, m)| match m {
             CiMessage::PropertyExchange {
                 message: PeCiMessage::Chunk { chunk, .. },
@@ -767,7 +774,7 @@ fn binary_property_data_reaches_the_caller_with_its_media_type() {
         panic!("not binary");
     };
     assert_eq!(*binary.media_type(), octets());
-    assert_eq!(binary.bytes(), blob_bytes(300));
+    assert_eq!(binary.as_bytes(), blob_bytes(300));
     let replies = reply_header(&link, true);
     assert!(replies.iter().any(|r| r.media_type == Some(octets())));
 }
@@ -788,7 +795,7 @@ fn a_set_of_binary_data_carries_its_media_type() {
     let sets: Vec<_> = link
         .wire
         .iter()
-        .filter(|(to, _)| *to)
+        .filter(|(destination, _)| *destination)
         .filter_map(|(_, m)| match m {
             CiMessage::PropertyExchange {
                 message: PeCiMessage::Chunk { kind, chunk },
@@ -820,7 +827,7 @@ fn a_media_type_the_entry_does_not_list_is_refused() {
     assert!(matches!(
         link.init.set(&set, link.now),
         Err(CallError::Refused(
-            RequestRefused::MediaTypeNotDeclared { .. }
+            RequestRefusedError::MediaTypeNotDeclared { .. }
         ))
     ));
     // The Responder: text/plain, and JSON by omission.
@@ -874,11 +881,11 @@ fn only_an_untyped_resource_holds_binary_data() {
         PeData::decode_bytes(StandardResource::LocalOn, Some(&octets()), b"x"),
         Err(PeDataError::new(
             "LocalOn",
-            PeDataFault::NotValid(InvalidValue::ResourceIsTyped)
+            PeDataValueError::NotValid(InvalidValueError::ResourceIsTyped)
         ))
     );
     let json_bytes = PeData::decode_bytes(StandardResource::LocalOn, None, b"true").unwrap();
-    assert_eq!(json_bytes, PeData::LocalOn(PeLocalOn(true)));
+    assert_eq!(json_bytes, PeData::LocalOn(true));
 }
 
 // M2-103 §8.3: a media type is declared by type and subtype; the parameters and the
@@ -902,12 +909,12 @@ fn a_media_type_is_matched_by_type_and_subtype() {
     );
     assert!(matches!(
         set_of("application/x-other; application/octet-stream").check(&entry),
-        Err(RequestRefused::MediaTypeNotDeclared { .. })
+        Err(RequestRefusedError::MediaTypeNotDeclared { .. })
     ));
     // What is written is the type as it was made.
     let (written, _) = blob_data("X-Blob", &[1]).to_wire();
     assert_eq!(written, Some(octets()));
-    assert_eq!(PeData::LocalOn(PeLocalOn(true)).to_wire().0, None);
+    assert_eq!(PeData::LocalOn(true).to_wire().0, None);
 }
 
 // M2-103 §6.1.6: Property Data is JSON unless `mediaType` declares another type; a
@@ -918,7 +925,7 @@ fn json_with_parameters_decodes_as_a_typed_value() {
     let media = MediaType::new("application/json; charset=utf-8").unwrap();
     assert_eq!(
         PeData::decode_bytes(StandardResource::LocalOn, Some(&media), b"true"),
-        Ok(PeData::LocalOn(PeLocalOn(true)))
+        Ok(PeData::LocalOn(true))
     );
 }
 
@@ -951,7 +958,7 @@ fn a_publish_that_cannot_be_made_names_the_resource() {
         link.resp.publish(
             &mut link.store,
             &local_on,
-            PeData::ExternalSync(PeExternalSync(true)),
+            PeData::ExternalSync(true),
             link.now
         ),
         Err(PublishError::DataOfAnotherResource {
@@ -973,7 +980,7 @@ fn a_simple_action_link_reads_table_69() {
     let PeData::ProgramList(list) = &data else {
         panic!("not ProgramList");
     };
-    let links = &list.entries()[0].links;
+    let links = &list.as_slice()[0].links;
     let Some(LinkRole::Simple(copy)) = &links[0].role else {
         panic!("not simple");
     };
@@ -1041,7 +1048,7 @@ fn a_selector_action_link_reads_table_73() {
     let PeData::ChannelList(list) = &data else {
         panic!("not ChannelList");
     };
-    let link = &list.entries()[0].links[0];
+    let link = &list.as_slice()[0].links[0];
     let Some(LinkRole::Selector(action)) = &link.role else {
         panic!("not a selector");
     };
@@ -1061,7 +1068,7 @@ fn a_selection_is_a_set_of_the_selected_property() {
     let PeData::ChannelList(list) = data else {
         panic!("not ChannelList");
     };
-    let link = &list.entries()[0].links[0];
+    let link = &list.as_slice()[0].links[0];
     let chosen: PeObject = match json(r#"{"output":"LA","name":"Left Alt","selected":false}"#) {
         PeJson::Object(o) => o,
         _ => panic!("not an object"),
@@ -1115,7 +1122,7 @@ fn another_role_is_kept_by_name() {
         panic!("not ChannelList");
     };
     assert!(
-        matches!(&list.entries()[0].links[0].role, Some(LinkRole::Other(n)) if n.as_str() == "x-vendorRole")
+        matches!(&list.as_slice()[0].links[0].role, Some(LinkRole::Other(n)) if n.as_str() == "x-vendorRole")
     );
     assert!(
         PeData::decode(
@@ -1284,7 +1291,7 @@ fn an_action_is_made_only_of_the_role_the_link_declares() {
     else {
         panic!("not ChannelList");
     };
-    let selector = list.entries()[0].links[0].clone();
+    let selector = list.as_slice()[0].links[0].clone();
     let chosen = match json(r#"{"output":"LA"}"#) {
         PeJson::Object(o) => o,
         _ => panic!("not an object"),
@@ -1336,7 +1343,7 @@ fn an_action_sets_the_entry_its_link_names() {
     assert_eq!(set.target().res_id(), Some(&id("general")));
     assert_eq!(
         ResourceSet::try_from(&action(None)),
-        Err(ActionError::Refused(RequestRefused::ResIdRequired(
+        Err(ActionError::Refused(RequestRefusedError::ResIdRequired(
             StandardResource::ProgramList.into()
         )))
     );
@@ -1357,7 +1364,7 @@ fn an_action_sets_the_entry_its_link_names() {
     assert_eq!(set.target().res_id(), Some(&id("ch1")));
     assert_eq!(
         ResourceSet::from_selection(&selector(None), &chosen),
-        Err(ActionError::Refused(RequestRefused::ResIdRequired(
+        Err(ActionError::Refused(RequestRefusedError::ResIdRequired(
             StandardResource::ProgramList.into()
         )))
     );
@@ -1367,7 +1374,7 @@ fn an_action_sets_the_entry_its_link_names() {
     else {
         panic!("not ChannelList");
     };
-    assert_eq!(list.entries()[0].links[0].res_id, Some(id("ch1")));
+    assert_eq!(list.as_slice()[0].links[0].res_id, Some(id("ch1")));
 }
 
 // M2-103 Table 72: a `resId` of a Link, and the `actionResId` of a selector, are 1 to
@@ -1401,7 +1408,7 @@ fn a_link_res_id_has_only_the_characters_of_a_res_id() {
     };
     let mut chosen = PeObject::new();
     chosen.insert("p", program_edit().to_json().unwrap());
-    let set = ResourceSet::from_selection(&list.entries()[0].links[0], &chosen).unwrap();
+    let set = ResourceSet::from_selection(&list.as_slice()[0].links[0], &chosen).unwrap();
     let mut link = Link::new(store(), 256);
     let made = link.init.set(&set, link.now);
     link.call(made);

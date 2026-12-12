@@ -28,7 +28,7 @@ fn nak_of(bytes: &[u8]) -> StatusMessage<NakStatus> {
 fn nak_round_trips() {
     let msg = CiMessage::Nak {
         header: header(),
-        to: Muid::new(DST).unwrap(),
+        destination: Muid::new(DST).unwrap(),
         nak: StatusMessage::new(SUB_ID2_DISCOVERY, NakStatus::VersionNotSupported),
     };
     assert_eq!(CiMessage::decode(&msg.encode()), Decoded::Message(msg));
@@ -46,7 +46,7 @@ fn nak_carries_its_version_2_details_and_text() {
     .message(text("body one byte short"));
     let msg = CiMessage::Nak {
         header: header(),
-        to: Muid::new(DST).unwrap(),
+        destination: Muid::new(DST).unwrap(),
         nak: nak.clone(),
     };
     assert_eq!(nak_of(&msg.encode()), nak);
@@ -164,7 +164,7 @@ fn an_ack_round_trips_with_its_sub_id_and_body() {
     .message(text("Accepted Beat"));
     let msg = CiMessage::Ack {
         header: header(),
-        to: Muid::new(DST).unwrap(),
+        destination: Muid::new(DST).unwrap(),
         ack: ack.clone(),
     };
     let bytes = msg.encode();
@@ -274,7 +274,7 @@ fn a_text_round_trips_through_a_nak() {
         let nak = StatusMessage::new(U7::new(1).unwrap(), NakStatus::Nak).message(text(s));
         let msg = CiMessage::Nak {
             header: header(),
-            to: Muid::new(DST).unwrap(),
+            destination: Muid::new(DST).unwrap(),
             nak,
         };
         assert_eq!(nak_of(&msg.encode()).message.as_str(), s);

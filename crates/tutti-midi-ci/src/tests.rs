@@ -27,17 +27,17 @@ fn muid_refuses_the_reserved_range_and_the_broadcast_value() {
 fn muid_round_trips_through_wire_bytes() {
     for raw in [0u32, 1, 0x0123_4567, 0x0FFF_FEFF] {
         let m = Muid::new(raw).unwrap();
-        assert_eq!(Muid::from_bytes(m.to_bytes()), Some(m));
+        assert_eq!(Muid::from_le7(m.to_le7()), Some(m));
     }
     // Least significant seven bits first.
     assert_eq!(
-        Muid::new(0x0123_4567).unwrap().to_bytes(),
+        Muid::new(0x0123_4567).unwrap().to_le7(),
         [0x67, 0x0A, 0x0D, 0x09]
     );
     // A byte with its top bit set, and the reserved range, are not a MUID.
-    assert_eq!(Muid::from_bytes([0x80, 0, 0, 0]), None);
-    assert_eq!(Muid::from_bytes([0x7F, 0x7F, 0x7F, 0x7F]), None);
-    assert_eq!(Muid::from_bytes([0x00, 0x7E, 0x7F, 0x7F]), None);
+    assert_eq!(Muid::from_le7([0x80, 0, 0, 0]), None);
+    assert_eq!(Muid::from_le7([0x7F, 0x7F, 0x7F, 0x7F]), None);
+    assert_eq!(Muid::from_le7([0x00, 0x7E, 0x7F, 0x7F]), None);
 }
 
 fn sample_body() -> DeviceBody {
@@ -90,11 +90,11 @@ fn invalidate_muid_round_trips() {
 fn a_reply_keeps_the_device_it_goes_to() {
     let msg = CiMessage::Nak {
         header: header(),
-        to: Muid::new(0x0042_4242).unwrap(),
+        destination: Muid::new(0x0042_4242).unwrap(),
         nak: StatusMessage::new(U7::new(0x20).unwrap(), NakStatus::MessageNotSupported),
     };
     let bytes = msg.encode();
-    assert_eq!(&bytes[9..13], Muid::new(0x0042_4242).unwrap().to_bytes());
+    assert_eq!(&bytes[9..13], Muid::new(0x0042_4242).unwrap().to_le7());
     assert_eq!(decoded(&bytes), msg);
     assert_eq!(
         msg.destination(),
@@ -147,7 +147,7 @@ fn a_message_that_is_not_read_keeps_its_header() {
                 ci_version: CI_VERSION,
                 source: Muid::new(0x77).unwrap(),
             },
-            to: Muid::new(SRC).unwrap(),
+            destination: Muid::new(SRC).unwrap(),
             nak: StatusMessage::new(U7::new(0x3E).unwrap(), NakStatus::MessageNotSupported),
         }
     );
@@ -231,7 +231,7 @@ fn a_reserved_device_id_is_refused() {
 // only, so any other Device ID is a malformed message (NAK 0x41, §5.11).
 #[test]
 fn a_device_id_other_than_the_function_block_is_malformed_where_the_table_lists_only_7f() {
-    let (source, to) = (Muid::new(SRC).unwrap(), Muid::new(9).unwrap());
+    let (source, destination) = (Muid::new(SRC).unwrap(), Muid::new(9).unwrap());
     let body = DeviceBody::new(
         tutti_midi_test_support::device_identity_one_byte_manufacturer(),
         CiCategories::PROFILE_CONFIGURATION,
@@ -246,21 +246,21 @@ fn a_device_id_other_than_the_function_block_is_malformed_where_the_table_lists_
         CiMessage::DiscoveryReply {
             device_id: CiDeviceId::FunctionBlock,
             source,
-            to,
+            destination,
             data: ReplyData::new(body),
         },
         CiMessage::InvalidateMuid {
             header: header(),
-            target: to,
+            target: destination,
         },
         CiMessage::EndpointInquiry {
             header: header(),
-            to,
+            destination,
             status: EndpointStatus::ProductInstanceId,
         },
         CiMessage::EndpointReply {
             header: header(),
-            to,
+            destination,
             info: EndpointInfo::ProductInstanceId(ProductInstanceId::new("a").unwrap()),
         },
     ];
@@ -276,7 +276,7 @@ fn a_device_id_other_than_the_function_block_is_malformed_where_the_table_lists_
                 UnreadReason::Malformed,
                 "{message:?} at {id:#x}"
             );
-            let CiMessage::Nak { nak, .. } = got.nak(to).unwrap() else {
+            let CiMessage::Nak { nak, .. } = got.nak(destination).unwrap() else {
                 panic!("a NAK")
             };
             assert_eq!(nak.status, NakStatus::Malformed);
@@ -320,14 +320,14 @@ fn the_broadcast_rule_is_held_in_both_directions() {
         data: sample(),
     }
     .encode();
-    discovery_to_one[9..13].copy_from_slice(&Muid::new(7).unwrap().to_bytes());
+    discovery_to_one[9..13].copy_from_slice(&Muid::new(7).unwrap().to_le7());
     assert_eq!(
         unread(&discovery_to_one).reason,
         UnreadReason::WrongDestination
     );
 
     let mut invalidate_to_one = invalidate();
-    invalidate_to_one[9..13].copy_from_slice(&Muid::new(7).unwrap().to_bytes());
+    invalidate_to_one[9..13].copy_from_slice(&Muid::new(7).unwrap().to_le7());
     assert_eq!(
         unread(&invalidate_to_one).reason,
         UnreadReason::WrongDestination
@@ -337,17 +337,17 @@ fn the_broadcast_rule_is_held_in_both_directions() {
         CiMessage::DiscoveryReply {
             device_id: CiDeviceId::FunctionBlock,
             source: Muid::new(SRC).unwrap(),
-            to: Muid::new(7).unwrap(),
+            destination: Muid::new(7).unwrap(),
             data: sample_reply(),
         },
         CiMessage::Ack {
             header: header(),
-            to: Muid::new(7).unwrap(),
+            destination: Muid::new(7).unwrap(),
             ack: StatusMessage::new(U7::new(0x34).unwrap(), AckStatus::Ack),
         },
         CiMessage::Nak {
             header: header(),
-            to: Muid::new(7).unwrap(),
+            destination: Muid::new(7).unwrap(),
             nak: StatusMessage::new(U7::new(0x34).unwrap(), NakStatus::Nak),
         },
     ] {
@@ -369,7 +369,7 @@ fn an_unreadable_ack_or_nak_is_not_nakked() {
         let mut bytes = invalidate();
         bytes[3] = kind.get();
         bytes.truncate(13); // a unicast body is missing: malformed
-        bytes[9..13].copy_from_slice(&Muid::new(7).unwrap().to_bytes());
+        bytes[9..13].copy_from_slice(&Muid::new(7).unwrap().to_le7());
         bytes.extend_from_slice(&[0x01, 0x00, 0x00, 0, 0, 0, 0, 0, 0x05, 0x00]); // ml 5, no text
         let got = unread(&bytes);
         assert_eq!(got.reason, UnreadReason::Malformed);
@@ -487,7 +487,7 @@ fn long_message() -> CiMessage {
     CiMessage::DiscoveryReply {
         device_id: CiDeviceId::FunctionBlock,
         source: Muid::new(SRC).unwrap(),
-        to: Muid::new(2).unwrap(),
+        destination: Muid::new(2).unwrap(),
         data: sample_reply(),
     }
 }

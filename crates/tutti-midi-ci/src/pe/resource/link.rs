@@ -3,8 +3,8 @@
 use super::super::limits::{PropertyName, ResourceId, ResourceName};
 use super::super::tree::{PeJson, PeObject};
 use super::fields::{
-    Fields, InvalidValue, PeDataError, PeDataFault, PeExtensions, RoleName, UnlistedText, boolean,
-    text,
+    Fields, InvalidValueError, PeDataError, PeDataValueError, PeExtensions, RoleName,
+    UnlistedTextError, boolean, text,
 };
 use super::kind::PeResource;
 
@@ -43,13 +43,13 @@ impl ConfirmType {
 }
 
 impl TryFrom<&str> for ConfirmType {
-    type Error = UnlistedText;
+    type Error = UnlistedTextError;
 
-    fn try_from(text: &str) -> Result<Self, UnlistedText> {
+    fn try_from(text: &str) -> Result<Self, UnlistedTextError> {
         [Self::OkCancel, Self::YesNo]
             .into_iter()
             .find(|c| c.as_str() == text)
-            .ok_or(UnlistedText {
+            .ok_or(UnlistedTextError {
                 allowed: &["okcancel", "yesno"],
             })
     }
@@ -80,9 +80,9 @@ impl ConfirmIcon {
 }
 
 impl TryFrom<&str> for ConfirmIcon {
-    type Error = UnlistedText;
+    type Error = UnlistedTextError;
 
-    fn try_from(text: &str) -> Result<Self, UnlistedText> {
+    fn try_from(text: &str) -> Result<Self, UnlistedTextError> {
         [
             Self::Exclamation,
             Self::Warning,
@@ -91,14 +91,14 @@ impl TryFrom<&str> for ConfirmIcon {
         ]
         .into_iter()
         .find(|c| c.as_str() == text)
-        .ok_or(UnlistedText {
+        .ok_or(UnlistedTextError {
             allowed: &["exclamation", "warning", "information", "question"],
         })
     }
 }
 
 /// A question put to the user before an Action is done (M2-103 Table 68).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Confirmation {
     /// The message of the box (`confirmMsg`).
     pub message: String,
@@ -238,7 +238,7 @@ impl PeLink {
             Some("selectorAction") => {
                 // The options of a selector are a List Resource (§13.1.2).
                 if !resource.is_list() {
-                    return Err(f.invalid("resource", InvalidValue::NotAListResource));
+                    return Err(f.invalid("resource", InvalidValueError::NotAListResource));
                 }
                 Some(LinkRole::Selector(read_selector(&mut f)?))
             }
@@ -274,7 +274,7 @@ fn read_simple(f: &mut Fields<'_>) -> Result<SimpleAction, PeDataError> {
             icon,
         }),
         (None, None, None) => None,
-        (None, _, _) => return Err(f.fail("confirmMsg", PeDataFault::Missing)),
+        (None, _, _) => return Err(f.fail("confirmMsg", PeDataValueError::Missing)),
     };
     Ok(SimpleAction {
         prop_data,
@@ -302,7 +302,7 @@ fn read_selector(f: &mut Fields<'_>) -> Result<SelectorAction, PeDataError> {
 }
 
 /// What a Column of a table shows (M2-103 §14.5).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum ColumnSource {
     /// `property`: a property of each object of the List Resource.
     Property(PropertyName),
@@ -311,7 +311,7 @@ pub enum ColumnSource {
 }
 
 /// A Column of the table a List Resource describes (`columns`, M2-103 Table 80).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct PeColumn {
     /// What the Column shows.
     pub source: ColumnSource,
@@ -344,8 +344,10 @@ impl PeColumn {
             (None, Some(l)) => ResourceName::try_from(l)
                 .map(|n| ColumnSource::Link(PeResource::from_name(&n)))
                 .map_err(|e| f.invalid("link", e))?,
-            (None, None) => return Err(f.fail("property", PeDataFault::Missing)),
-            (Some(_), Some(_)) => return Err(f.fail("link", PeDataFault::Conflicts("property"))),
+            (None, None) => return Err(f.fail("property", PeDataValueError::Missing)),
+            (Some(_), Some(_)) => {
+                return Err(f.fail("link", PeDataValueError::Conflicts("property")));
+            }
         };
         // The properties a later version adds are dropped.
         f.finish()?;

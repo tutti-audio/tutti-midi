@@ -43,7 +43,7 @@ impl Rng {
 }
 
 fn muid(raw: u32) -> [u8; 4] {
-    Muid::new(raw).unwrap().to_bytes()
+    Muid::new(raw).unwrap().to_le7()
 }
 
 /// A payload: arbitrary bytes, or a CI preamble from the peer to us on a drawn Device ID and

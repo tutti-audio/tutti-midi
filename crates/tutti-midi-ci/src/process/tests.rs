@@ -72,7 +72,7 @@ fn the_message_data_control_is_closed_over_table_44() {
     assert_eq!(DataControl::new(0x7F), Some(DataControl::Full));
     for raw in (0x02..=0x7E).chain(0x80..=0xFF) {
         assert_eq!(DataControl::new(raw), None, "{raw:#x}");
-        assert_eq!(DataControl::try_from(raw), Err(NotADataControl(raw)));
+        assert_eq!(DataControl::try_from(raw), Err(DataControlError(raw)));
     }
     assert_eq!(u8::from(DataControl::Full), 0x7F);
 }
@@ -143,7 +143,7 @@ fn the_capabilities_inquiry_is_table_40_on_the_function_block() {
     let message = CiMessage::ProcessCapabilitiesInquiry {
         source: Muid::new(SRC).unwrap(),
         ci_version: CI_VERSION,
-        to: Muid::new(DST).unwrap(),
+        destination: Muid::new(DST).unwrap(),
     };
     let mut want = preamble(0x7F, 0x40, to_dst());
     assert_eq!(message.encode(), want);
@@ -162,7 +162,7 @@ fn the_capabilities_reply_is_table_41_with_the_features_byte() {
     let message = CiMessage::ProcessCapabilitiesReply {
         source: Muid::new(SRC).unwrap(),
         ci_version: CI_VERSION,
-        to: Muid::new(DST).unwrap(),
+        destination: Muid::new(DST).unwrap(),
         features: ProcessFeatures::MIDI_MESSAGE_REPORT,
     };
     let mut want = preamble(0x7F, 0x41, to_dst());
@@ -192,7 +192,7 @@ fn inquiry(control: DataControl, scope: ReportScope) -> CiMessage {
     CiMessage::MessageReportInquiry {
         source: Muid::new(SRC).unwrap(),
         ci_version: CI_VERSION,
-        to: Muid::new(DST).unwrap(),
+        destination: Muid::new(DST).unwrap(),
         control,
         scope,
     }
@@ -290,7 +290,7 @@ fn the_message_report_reply_is_table_45_on_the_inquirys_device_id() {
     let message = CiMessage::MessageReportReply {
         source: Muid::new(SRC).unwrap(),
         ci_version: CI_VERSION,
-        to: Muid::new(DST).unwrap(),
+        destination: Muid::new(DST).unwrap(),
         scope,
     };
     let mut want = preamble(0x7E, 0x43, to_dst());
@@ -311,7 +311,7 @@ fn the_end_of_message_report_is_table_46_with_no_body() {
     ] {
         let message = CiMessage::MessageReportEnd {
             header: header_on(address),
-            to: Muid::new(DST).unwrap(),
+            destination: Muid::new(DST).unwrap(),
         };
         let want = preamble(id, 0x44, to_dst());
         assert_eq!(message.encode(), want);

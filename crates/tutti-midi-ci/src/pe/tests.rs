@@ -578,7 +578,7 @@ fn a_header_is_held_to_the_receivable_sysex_size() {
     assert_eq!(fits.len(), 104);
     assert_eq!(
         with(128 - 24 - base + 1).encode(small),
-        Err(PeHeaderTooLong {
+        Err(PeHeaderSizeError {
             len: 105,
             limit: 104
         })
@@ -588,7 +588,7 @@ fn a_header_is_held_to_the_receivable_sysex_size() {
     assert_eq!(top.len(), PE_MAX_HEADER_LEN);
     assert_eq!(
         with(PE_MAX_HEADER_LEN - base + 1).encode(big()),
-        Err(PeHeaderTooLong {
+        Err(PeHeaderSizeError {
             len: PE_MAX_HEADER_LEN + 1,
             limit: PE_MAX_HEADER_LEN
         })

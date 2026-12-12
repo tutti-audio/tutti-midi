@@ -6,7 +6,9 @@ use core::marker::PhantomData;
 use super::super::header::PeEncoding;
 use super::super::limits::{MediaType, ResourceName};
 use super::super::tree::{PeJson, PeObject};
-use super::fields::{Fields, PeDataError, PeDataFault, PeExtensions, UnlistedText, list, text};
+use super::fields::{
+    Fields, PeDataError, PeDataValueError, PeExtensions, UnlistedTextError, list, text,
+};
 use super::kind::{
     CanSet, CustomResource, PeResource, StandardResource, UnmodelledResource, UntypedResource,
 };
@@ -321,15 +323,15 @@ impl ResourceEntry {
             ..defaults
         };
         let types = list(&mut f, "mediaTypes", |j| {
-            let text = j.as_str().ok_or(PeDataFault::WrongType("a string"))?;
-            MediaType::try_from(text).map_err(|e| PeDataFault::NotValid(e.into()))
+            let text = j.as_str().ok_or(PeDataValueError::WrongType("a string"))?;
+            MediaType::try_from(text).map_err(|e| PeDataValueError::NotValid(e.into()))
         })?;
         if !types.is_empty() {
             entry.media_types = Some(types);
         }
         let encodings = list(&mut f, "encodings", |j| {
-            let text = j.as_str().ok_or(PeDataFault::WrongType("a string"))?;
-            encoding_of(text).map_err(|e| PeDataFault::NotValid(e.into()))
+            let text = j.as_str().ok_or(PeDataValueError::WrongType("a string"))?;
+            encoding_of(text).map_err(|e| PeDataValueError::NotValid(e.into()))
         })?;
         if !encodings.is_empty() {
             entry.encodings = Some(encodings);
@@ -600,7 +602,7 @@ impl ResourceEntry {
 
 /// The encoding a ResourceList names. The spec spells Mcoded7 with a capital C
 /// once (M2-103 Table 82), so the names are read without regard to case.
-fn encoding_of(text: &str) -> Result<PeEncoding, UnlistedText> {
+fn encoding_of(text: &str) -> Result<PeEncoding, UnlistedTextError> {
     [
         PeEncoding::Ascii,
         PeEncoding::Mcoded7,
@@ -608,7 +610,7 @@ fn encoding_of(text: &str) -> Result<PeEncoding, UnlistedText> {
     ]
     .into_iter()
     .find(|e| e.as_str().eq_ignore_ascii_case(text))
-    .ok_or(UnlistedText {
+    .ok_or(UnlistedTextError {
         allowed: &["ASCII", "Mcoded7", "zlib+Mcoded7"],
     })
 }
@@ -617,6 +619,24 @@ fn encoding_of(text: &str) -> Result<PeEncoding, UnlistedText> {
 /// not counting ResourceList (M2-103 §14).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PeResourceList(Vec<ResourceEntry>);
+
+impl<'a> IntoIterator for &'a PeResourceList {
+    type Item = &'a ResourceEntry;
+    type IntoIter = core::slice::Iter<'a, ResourceEntry>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+impl IntoIterator for PeResourceList {
+    type Item = ResourceEntry;
+    type IntoIter = std::vec::IntoIter<ResourceEntry>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
 
 impl PeResourceList {
     /// A list with no entry.
@@ -637,7 +657,7 @@ impl PeResourceList {
 
     /// The entries, in order.
     #[must_use]
-    pub fn entries(&self) -> &[ResourceEntry] {
+    pub fn as_slice(&self) -> &[ResourceEntry] {
         &self.0
     }
 
@@ -661,13 +681,13 @@ impl PeResourceList {
             if out.entry(&entry.resource).is_some() {
                 return Err(PeDataError::new(
                     entry.resource.as_str(),
-                    PeDataFault::Conflicts("another entry of the same Resource"),
+                    PeDataValueError::Conflicts("another entry of the same Resource"),
                 ));
             }
             if entry.resource == StandardResource::ResourceList {
                 return Err(PeDataError::new(
                     "ResourceList",
-                    PeDataFault::NotValid(EntryError::ListsItself.into()),
+                    PeDataValueError::NotValid(EntryError::ListsItself.into()),
                 ));
             }
             out.0.push(entry);

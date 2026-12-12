@@ -60,25 +60,25 @@ fn push(
     kind: PeMessageKind,
     c: PeChunk,
     now: Instant,
-) -> Result<PeStep, PeRefused> {
+) -> Result<PeStep, PeRefusedError> {
     r.push(Muid::new(1).unwrap(), kind, c, PeFlowControl::Off, now)
 }
 
-fn complete(step: Result<PeStep, PeRefused>) -> PeReceived {
+fn complete(step: Result<PeStep, PeRefusedError>) -> PeReceived {
     match step {
         Ok(PeStep::Complete { message, .. }) => *message,
         other => panic!("not complete: {other:?}"),
     }
 }
 
-fn pending(step: Result<PeStep, PeRefused>) -> Option<PeSignal> {
+fn pending(step: Result<PeStep, PeRefusedError>) -> Option<PeSignal> {
     match step {
         Ok(PeStep::Pending { send }) => send,
         other => panic!("not pending: {other:?}"),
     }
 }
 
-fn refused(step: Result<PeStep, PeRefused>) -> PeRefused {
+fn refused(step: Result<PeStep, PeRefusedError>) -> PeRefusedError {
     step.expect_err("the chunk is refused")
 }
 

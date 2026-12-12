@@ -6,6 +6,8 @@ use std::time::Duration;
 
 use web_time::Instant;
 
+use crate::PeTerminator;
+use crate::StatusCode;
 use tutti_ump::U7;
 
 use super::super::*;
@@ -40,7 +42,7 @@ fn settings() -> PeSettings {
 fn from_peer(message: PeCiMessage) -> Decoded {
     Decoded::Message(CiMessage::PropertyExchange {
         header: CiHeader::new(Muid::new(PEER).unwrap()),
-        to: Muid::new(OURS).unwrap(),
+        destination: Muid::new(OURS).unwrap(),
         message,
     })
 }
@@ -137,10 +139,18 @@ fn raw(details: &[U7; 5]) -> [u8; 5] {
 
 fn signal_message(transaction: PeTransaction, signal: PeSignal) -> Decoded {
     let header = CiHeader::new(Muid::new(PEER).unwrap());
-    let to = Muid::new(OURS).unwrap();
+    let destination = Muid::new(OURS).unwrap();
     Decoded::Message(match signal.answer(transaction) {
-        PeAnswer::Ack(ack) => CiMessage::Ack { header, to, ack },
-        PeAnswer::Nak(nak) => CiMessage::Nak { header, to, nak },
+        PeAnswer::Ack(ack) => CiMessage::Ack {
+            header,
+            destination,
+            ack,
+        },
+        PeAnswer::Nak(nak) => CiMessage::Nak {
+            header,
+            destination,
+            nak,
+        },
     })
 }
 
@@ -293,7 +303,7 @@ fn the_capabilities_inquiry_times_out_at_three_seconds_and_a_nak_refuses_it() {
     assert_eq!(
         i.on_timeout(now + 3 * SECOND),
         [PeAction::CapabilitiesFailed(
-            PeCapabilitiesFailure::TimedOut
+            PeCapabilitiesOutcome::TimedOut
         )]
     );
     assert_eq!(
@@ -311,17 +321,17 @@ fn the_capabilities_inquiry_times_out_at_three_seconds_and_a_nak_refuses_it() {
     let nak = StatusMessage::new(U7::new(0x30).unwrap(), NakStatus::MessageNotSupported);
     let refusal = Decoded::Message(CiMessage::Nak {
         header: CiHeader::new(Muid::new(PEER).unwrap()),
-        to: Muid::new(OURS).unwrap(),
+        destination: Muid::new(OURS).unwrap(),
         nak: nak.clone(),
     });
     assert_eq!(
         i.on_message(&refusal, now),
         [PeAction::CapabilitiesFailed(
-            PeCapabilitiesFailure::Refused(nak)
+            PeCapabilitiesOutcome::Refused(nak)
         )]
     );
     // Asking again starts the exchange over.
-    let again = i.ask_capabilities(now);
+    let again = i.inquire_capabilities(now);
     assert_eq!(sent(&again).len(), 1);
     i.on_message(&caps_reply(1), now);
     assert!(i.capabilities().is_some());
@@ -432,7 +442,7 @@ fn a_body_that_does_not_decode_is_unreadable() {
     .1;
     assert!(matches!(
         outcome,
-        PeOutcome::Unreadable(PeUnreadable::Body(_))
+        PeOutcome::Unreadable(PeReplyError::Body(_))
     ));
 }
 
@@ -484,7 +494,7 @@ fn a_notify_status_is_not_a_reply_status() {
     .1;
     assert_eq!(
         outcome,
-        PeOutcome::Unreadable(PeUnreadable::NotAReplyStatus(PeStatus::TimedOut))
+        PeOutcome::Unreadable(PeReplyError::NotAReplyStatus(PeStatus::TimedOut))
     );
 }
 
@@ -666,12 +676,15 @@ fn a_timeout_wait_for_nothing_in_flight_extends_nothing() {
         },
     );
     i.on_message(&set_wait, now);
-    let Decoded::Message(CiMessage::Ack { to, ack, .. }) = timeout_wait(request, 0x7F) else {
+    let Decoded::Message(CiMessage::Ack {
+        destination, ack, ..
+    }) = timeout_wait(request, 0x7F)
+    else {
         unreachable!()
     };
     let other = Decoded::Message(CiMessage::Ack {
         header: CiHeader::new(Muid::new(OTHER).unwrap()),
-        to,
+        destination,
         ack,
     });
     i.on_message(&other, now);
@@ -1205,7 +1218,7 @@ fn a_start_that_gives_no_id_or_fails_holds_no_subscription() {
         PeMessageKind::SUBSCRIPTION_REPLY,
     );
     let outcome = one_finished(&deliver(&mut i, no_id, now)).1;
-    assert_eq!(outcome, PeOutcome::Unreadable(PeUnreadable::NoSubscribeId));
+    assert_eq!(outcome, PeOutcome::Unreadable(PeReplyError::NoSubscribeId));
     let (request, _) = i
         .start(PeCall::Subscribe(PeGet::new(name("X"))), now)
         .unwrap();
@@ -1386,10 +1399,10 @@ fn messages_from_another_device_or_to_another_are_not_this_peers() {
     let (mut i, now) = ready(1);
     let (request, _) = i.start(get("State"), now).unwrap();
     let (kind, chunk) = reply_chunks(request, ok(PeStatus::Ok), b"").remove(0);
-    for (source, to) in [(OTHER, OURS), (PEER, OTHER)] {
+    for (source, destination) in [(OTHER, OURS), (PEER, OTHER)] {
         let message = Decoded::Message(CiMessage::PropertyExchange {
             header: CiHeader::new(Muid::new(source).unwrap()),
-            to: Muid::new(to).unwrap(),
+            destination: Muid::new(destination).unwrap(),
             message: PeCiMessage::Chunk {
                 kind,
                 chunk: chunk.clone(),
@@ -1519,10 +1532,10 @@ fn a_notify_that_is_not_for_a_request_in_flight_changes_nothing() {
         assert!(i.on_message(&notify(request, status), now).is_empty());
     }
     let chunk = PeChunk::notify(request, PeStatus::Terminate);
-    for (source, to) in [(OTHER, OURS), (PEER, OTHER)] {
+    for (source, destination) in [(OTHER, OURS), (PEER, OTHER)] {
         let message = Decoded::Message(CiMessage::PropertyExchange {
             header: CiHeader::new(Muid::new(source).unwrap()),
-            to: Muid::new(to).unwrap(),
+            destination: Muid::new(destination).unwrap(),
             message: PeCiMessage::Notify(chunk.clone()),
         });
         assert!(i.on_message(&message, now).is_empty());

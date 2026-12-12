@@ -6,7 +6,7 @@ use tutti_ump::stream::{DeviceIdentity, SoftwareRevision};
 
 use super::super::tree::{PeJson, PeObject};
 use super::fields::{
-    Fields, PeDataError, PeDataFault, PeExtensions, PeText, ints, list, required_text, text,
+    Fields, PeDataError, PeDataValueError, PeExtensions, PeText, ints, list, required_text, text,
     u7_array,
 };
 use super::link::PeLink;
@@ -125,6 +125,6 @@ impl PeJsonSchema {
 
     pub(super) fn from_json(json: &PeJson) -> Result<Self, PeDataError> {
         Self::new(json.clone())
-            .ok_or_else(|| PeDataError::new("JSONSchema", PeDataFault::NotAnObject))
+            .ok_or_else(|| PeDataError::new("JSONSchema", PeDataValueError::NotAnObject))
     }
 }

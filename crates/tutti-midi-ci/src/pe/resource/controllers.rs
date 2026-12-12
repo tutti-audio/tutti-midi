@@ -1,14 +1,16 @@
 //! The controller Resources (M2-117): AllCtrlList, ChCtrlList and CtrlMapList.
 
-use tutti_ump::{ControlValue, U7};
+use tutti_ump::{
+    ControlValue, ControllerNumber, Field, Nrpn, RegisteredPerNoteController, Rpn, U7,
+};
 
 use super::super::limits::ResourceId;
 use super::super::tree::{PeJson, PeObject};
 use super::channels::channel;
 use super::fields::{
-    CtrlKind, CtrlValueKind, Fields, InvalidValue, ParamPath, PeChannel, PeDataError, PeDataFault,
-    PeExtensions, PeText, Place, Priority, SignificantBits, StepCount, TypeHint, boolean, integer,
-    ints, narrowed, required_text, text, u32_json, unsigned32,
+    CtrlKind, CtrlValueKind, Fields, InvalidValueError, ParamPath, PeChannel, PeDataError,
+    PeDataValueError, PeExtensions, PeText, Place, Priority, SignificantBits, StepCount, TypeHint,
+    boolean, integer, ints, narrowed, required_text, text, u32_json, unsigned32,
 };
 use super::list::{EntryList, ListEntry};
 
@@ -23,23 +25,14 @@ pub enum PeController {
     /// `pPress`: Poly Pressure.
     PolyPressure,
     /// `rpn`: a Registered Controller, by Bank (MSB) and Index (LSB).
-    Rpn {
-        /// The Bank.
-        bank: U7,
-        /// The Index.
-        index: U7,
-    },
+    Rpn(Rpn),
     /// `nrpn`: an Assignable Controller, by Bank (MSB) and Index (LSB).
-    Nrpn {
-        /// The Bank.
-        bank: U7,
-        /// The Index.
-        index: U7,
-    },
+    Nrpn(Nrpn),
     /// `pBend`: Pitch Bend.
     PitchBend,
-    /// `pnrc`: a Per-Note Registered Controller, by index.
-    PerNoteRegistered(u8),
+    /// `pnrc`: a Per-Note Registered Controller (M2-104 Appendix A Table 22): a number
+    /// the table does not define reads as reserved and writes back unchanged.
+    PerNoteRegistered(Field<RegisteredPerNoteController>),
     /// `pnac`: a Per-Note Assignable Controller, by index.
     PerNoteAssignable(u8),
     /// `pnp`: Per-Note Pitch Bend.
@@ -50,13 +43,13 @@ pub enum PeController {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CcIndex {
     /// A 7-bit controller.
-    Single(U7),
+    Single(ControllerNumber),
     /// A 14-bit controller: the MSB and LSB controller numbers.
     Pair {
         /// The MSB controller number.
-        msb: U7,
+        msb: ControllerNumber,
         /// The LSB controller number.
-        lsb: U7,
+        lsb: ControllerNumber,
     },
 }
 
@@ -68,8 +61,8 @@ impl PeController {
             Self::ControlChange(_) => CtrlKind::ControlChange,
             Self::ChannelPressure => CtrlKind::ChannelPressure,
             Self::PolyPressure => CtrlKind::PolyPressure,
-            Self::Rpn { .. } => CtrlKind::Rpn,
-            Self::Nrpn { .. } => CtrlKind::Nrpn,
+            Self::Rpn(_) => CtrlKind::Rpn,
+            Self::Nrpn(_) => CtrlKind::Nrpn,
             Self::PitchBend => CtrlKind::PitchBend,
             Self::PerNoteRegistered(_) => CtrlKind::PerNoteRegistered,
             Self::PerNoteAssignable(_) => CtrlKind::PerNoteAssignable,
@@ -82,10 +75,13 @@ impl PeController {
         match self {
             Self::ControlChange(CcIndex::Single(n)) => Some(ints(&[n.get()])),
             Self::ControlChange(CcIndex::Pair { msb, lsb }) => Some(ints(&[msb.get(), lsb.get()])),
-            Self::Rpn { bank, index } | Self::Nrpn { bank, index } => {
-                Some(ints(&[bank.get(), index.get()]))
-            }
-            Self::PerNoteRegistered(n) | Self::PerNoteAssignable(n) => Some(ints(&[n])),
+            Self::Rpn(rpn) => Some(ints(&[rpn.bank().get(), rpn.index().get()])),
+            Self::Nrpn(nrpn) => Some(ints(&[nrpn.bank().get(), nrpn.index().get()])),
+            Self::PerNoteRegistered(number) => Some(ints(&[match number {
+                Field::Value(number) => number as u8,
+                Field::Reserved(raw) => raw.get(),
+            }])),
+            Self::PerNoteAssignable(n) => Some(ints(&[n])),
             Self::ChannelPressure
             | Self::PolyPressure
             | Self::PitchBend
@@ -102,27 +98,33 @@ impl PeController {
                 .and_then(U7::new)
                 .ok_or(ControllerIndexError::NotSevenBit(n))
         };
+        let number = |n: i64| {
+            byte(n)
+                .ok()
+                .and_then(ControllerNumber::new)
+                .ok_or(ControllerIndexError::NotSevenBit(n))
+        };
         Ok(match (kind, index) {
             (CtrlKind::ChannelPressure, _) => Self::ChannelPressure,
             (CtrlKind::PolyPressure, _) => Self::PolyPressure,
             (CtrlKind::PitchBend, _) => Self::PitchBend,
             (CtrlKind::PerNotePitchBend, _) => Self::PerNotePitchBend,
             (CtrlKind::ControlChange, Some(&[n])) => {
-                Self::ControlChange(CcIndex::Single(seven(n)?))
+                Self::ControlChange(CcIndex::Single(number(n)?))
             }
             (CtrlKind::ControlChange, Some(&[msb, lsb])) => Self::ControlChange(CcIndex::Pair {
-                msb: seven(msb)?,
-                lsb: seven(lsb)?,
+                msb: number(msb)?,
+                lsb: number(lsb)?,
             }),
-            (CtrlKind::Rpn, Some(&[bank, index])) => Self::Rpn {
-                bank: seven(bank)?,
-                index: seven(index)?,
-            },
-            (CtrlKind::Nrpn, Some(&[bank, index])) => Self::Nrpn {
-                bank: seven(bank)?,
-                index: seven(index)?,
-            },
-            (CtrlKind::PerNoteRegistered, Some(&[n])) => Self::PerNoteRegistered(byte(n)?),
+            (CtrlKind::Rpn, Some(&[bank, index])) => {
+                Self::Rpn(Rpn::new(seven(bank)?, seven(index)?))
+            }
+            (CtrlKind::Nrpn, Some(&[bank, index])) => {
+                Self::Nrpn(Nrpn::new(seven(bank)?, seven(index)?))
+            }
+            (CtrlKind::PerNoteRegistered, Some(&[n])) => {
+                Self::PerNoteRegistered(Field::from_raw(byte(n)?))
+            }
             (CtrlKind::PerNoteAssignable, Some(&[n])) => Self::PerNoteAssignable(byte(n)?),
             (kind, None) => return Err(ControllerIndexError::Missing { kind }),
             (kind, Some(index)) => {
@@ -162,7 +164,7 @@ pub enum ControllerIndexError {
 
 /// How a controller is meant to be shown and driven (`typeHint`, `ctrlMapId`;
 /// M2-117 §2.1.1.2).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum CtrlControl {
     /// Any control; the hint and the value map are each optional.
     Free {
@@ -181,7 +183,7 @@ pub enum CtrlControl {
 
 /// What a controller recognizes: every value, a number of steps, or a range of
 /// values. `stepCount` and `minMax` shall not both be present (M2-117 §2.1.1.3).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CtrlRange {
     /// The whole 32-bit range.
     Full,
@@ -349,7 +351,7 @@ impl PeCtrl {
             .transpose()?;
         let control = match hint_text.as_deref() {
             Some("valueSelect") => CtrlControl::ValueSelect {
-                map: map.ok_or_else(|| f.fail("ctrlMapId", PeDataFault::Missing))?,
+                map: map.ok_or_else(|| f.fail("ctrlMapId", PeDataValueError::Missing))?,
             },
             Some(other) => CtrlControl::Free {
                 hint: Some(TypeHint::try_from(other).map_err(|e| f.invalid("typeHint", e))?),
@@ -373,8 +375,10 @@ impl PeCtrl {
             (None, None) => CtrlRange::Full,
             (Some(n), None) => CtrlRange::Steps(n),
             (None, Some((min, max))) if min <= max => CtrlRange::MinMax { min, max },
-            (None, Some(_)) => return Err(f.invalid("minMax", InvalidValue::MinAboveMax)),
-            (Some(_), Some(_)) => return Err(f.fail("minMax", PeDataFault::Conflicts("stepCount"))),
+            (None, Some(_)) => return Err(f.invalid("minMax", InvalidValueError::MinAboveMax)),
+            (Some(_), Some(_)) => {
+                return Err(f.fail("minMax", PeDataValueError::Conflicts("stepCount")));
+            }
         };
         Ok(Self {
             title,
@@ -459,7 +463,7 @@ impl PeChCtrlEntry {
 /// (M2-117 §2.1.3, §3.1.3).
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("{controller:?}{} is listed twice, and not once for transmit and once for recognize", channel_text(.channel))]
-pub struct ListedTwice {
+pub struct ControllerListError {
     /// The controller listed twice.
     pub controller: PeController,
     /// The Channel of the entries in an AllCtrlList; `None` in a ChCtrlList,
@@ -479,14 +483,14 @@ fn complementary(a: &PeCtrl, b: &PeCtrl) -> bool {
 
 fn check_unique<'a>(
     items: impl Iterator<Item = (PeController, Option<PeChannel>, &'a PeCtrl)>,
-) -> Result<(), ListedTwice> {
+) -> Result<(), ControllerListError> {
     let seen: Vec<_> = items.collect();
     for (at, &(controller, channel, ctrl)) in seen.iter().enumerate() {
         for &(other_controller, other_channel, other) in &seen[..at] {
             if (controller, channel) == (other_controller, other_channel)
                 && !complementary(ctrl, other)
             {
-                return Err(ListedTwice {
+                return Err(ControllerListError {
                     controller,
                     channel,
                 });
@@ -497,7 +501,7 @@ fn check_unique<'a>(
 }
 
 impl PeAllCtrlEntry {
-    fn check_unique(entries: &[Self]) -> Result<(), ListedTwice> {
+    fn check_unique(entries: &[Self]) -> Result<(), ControllerListError> {
         check_unique(
             entries
                 .iter()
@@ -508,15 +512,15 @@ impl PeAllCtrlEntry {
 
 /// The Property Data of AllCtrlList (M2-117 §2).
 impl TryFrom<Vec<PeAllCtrlEntry>> for EntryList<PeAllCtrlEntry> {
-    type Error = ListedTwice;
+    type Error = ControllerListError;
 
     /// The list of `entries`.
     ///
     /// # Errors
     ///
-    /// [`ListedTwice`] for a controller listed twice, other than once for what it
+    /// [`ControllerListError`] for a controller listed twice, other than once for what it
     /// sends and once for what it recognizes.
-    fn try_from(entries: Vec<PeAllCtrlEntry>) -> Result<Self, ListedTwice> {
+    fn try_from(entries: Vec<PeAllCtrlEntry>) -> Result<Self, ControllerListError> {
         PeAllCtrlEntry::check_unique(&entries)?;
         Ok(Self::new(entries))
     }
@@ -532,8 +536,8 @@ impl ListEntry for PeAllCtrlEntry {
 
     fn from_json(json: &PeJson) -> Result<Self, PeDataError> {
         let mut f = Fields::new(json, "AllCtrlList entry")?;
-        let channel =
-            channel(&mut f, "channel")?.ok_or_else(|| f.fail("channel", PeDataFault::Missing))?;
+        let channel = channel(&mut f, "channel")?
+            .ok_or_else(|| f.fail("channel", PeDataValueError::Missing))?;
         let mut ctrl = PeCtrl::read(&mut f)?;
         ctrl.extensions = f.finish()?;
         Ok(Self { channel, ctrl })
@@ -541,26 +545,26 @@ impl ListEntry for PeAllCtrlEntry {
 
     fn check_list(entries: &[Self]) -> Result<(), PeDataError> {
         Self::check_unique(entries)
-            .map_err(|e| PeDataError::new("AllCtrlList", PeDataFault::NotValid(e.into())))
+            .map_err(|e| PeDataError::new("AllCtrlList", PeDataValueError::NotValid(e.into())))
     }
 }
 
 impl PeChCtrlEntry {
-    fn check_unique(entries: &[Self]) -> Result<(), ListedTwice> {
+    fn check_unique(entries: &[Self]) -> Result<(), ControllerListError> {
         check_unique(entries.iter().map(|e| (e.ctrl.controller, None, &e.ctrl)))
     }
 }
 
 /// The Property Data of ChCtrlList (M2-117 §3).
 impl TryFrom<Vec<PeChCtrlEntry>> for EntryList<PeChCtrlEntry> {
-    type Error = ListedTwice;
+    type Error = ControllerListError;
 
     /// The list of `entries`.
     ///
     /// # Errors
     ///
-    /// [`ListedTwice`] as for [`EntryList<PeAllCtrlEntry>`](EntryList)'s `TryFrom`.
-    fn try_from(entries: Vec<PeChCtrlEntry>) -> Result<Self, ListedTwice> {
+    /// [`ControllerListError`] as for [`EntryList<PeAllCtrlEntry>`](EntryList)'s `TryFrom`.
+    fn try_from(entries: Vec<PeChCtrlEntry>) -> Result<Self, ControllerListError> {
         PeChCtrlEntry::check_unique(&entries)?;
         Ok(Self::new(entries))
     }
@@ -590,19 +594,19 @@ impl ListEntry for PeChCtrlEntry {
             PeController::ControlChange(index) => Ok(Self::with_default_cc_map(ctrl, index)),
             _ => Err(PeDataError::new(
                 Place::of("ChCtrlList entry").property("defaultCCMap"),
-                PeDataFault::NotValid(InvalidValue::NotControlChange),
+                PeDataValueError::NotValid(InvalidValueError::NotControlChange),
             )),
         }
     }
 
     fn check_list(entries: &[Self]) -> Result<(), PeDataError> {
         Self::check_unique(entries)
-            .map_err(|e| PeDataError::new("ChCtrlList", PeDataFault::NotValid(e.into())))
+            .map_err(|e| PeDataError::new("ChCtrlList", PeDataValueError::NotValid(e.into())))
     }
 }
 
 /// A named value of a controller, an entry of CtrlMapList (M2-117 §4, Table 19).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct PeCtrlMapEntry {
     /// The unsigned 32-bit value.
     pub value: ControlValue,

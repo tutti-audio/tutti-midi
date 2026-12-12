@@ -8,7 +8,7 @@ fn id(text: &str) -> ProductInstanceId {
 fn inquiry() -> CiMessage {
     CiMessage::EndpointInquiry {
         header: CiHeader::new(Muid::new(0x0123_4567).unwrap()),
-        to: Muid::new(0x0007_7777).unwrap(),
+        destination: Muid::new(0x0007_7777).unwrap(),
         status: EndpointStatus::ProductInstanceId,
     }
 }
@@ -16,7 +16,7 @@ fn inquiry() -> CiMessage {
 fn reply(text: &str) -> CiMessage {
     CiMessage::EndpointReply {
         header: CiHeader::new(Muid::new(0x0007_7777).unwrap()),
-        to: Muid::new(0x0123_4567).unwrap(),
+        destination: Muid::new(0x0123_4567).unwrap(),
         info: EndpointInfo::ProductInstanceId(id(text)),
     }
 }
@@ -25,8 +25,8 @@ fn reply(text: &str) -> CiMessage {
 fn the_inquiry_is_table_9_byte_for_byte() {
     // 7E 7F 0D 72 ver src dst status.
     let mut want = vec![0x7E, 0x7F, 0x0D, 0x72, 0x02];
-    want.extend(Muid::new(0x0123_4567).unwrap().to_bytes());
-    want.extend(Muid::new(0x0007_7777).unwrap().to_bytes());
+    want.extend(Muid::new(0x0123_4567).unwrap().to_le7());
+    want.extend(Muid::new(0x0007_7777).unwrap().to_le7());
     want.push(0x00);
     assert_eq!(inquiry().encode(), want);
     assert_eq!(CiMessage::decode(&want), Decoded::Message(inquiry()));
@@ -37,8 +37,8 @@ fn the_inquiry_is_table_9_byte_for_byte() {
 fn the_reply_is_table_11_byte_for_byte() {
     // ... status, lid LSB first, data.
     let mut want = vec![0x7E, 0x7F, 0x0D, 0x73, 0x02];
-    want.extend(Muid::new(0x0007_7777).unwrap().to_bytes());
-    want.extend(Muid::new(0x0123_4567).unwrap().to_bytes());
+    want.extend(Muid::new(0x0007_7777).unwrap().to_le7());
+    want.extend(Muid::new(0x0123_4567).unwrap().to_le7());
     want.extend([0x00, 0x03, 0x00]);
     want.extend(*b"A-7");
     assert_eq!(reply("A-7").encode(), want);

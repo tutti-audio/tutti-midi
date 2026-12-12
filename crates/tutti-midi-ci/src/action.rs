@@ -3,7 +3,7 @@
 use super::{CiMessage, DataControl, Muid, ProfileId, ProfileState, ProfileTarget, ReportScope};
 
 /// What the driver does next.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum CiAction {
     /// Send this message to the peer(s) on the connection.

@@ -5,7 +5,7 @@ use super::super::*;
 #[test]
 fn a_value_is_low_up_to_7fffffff_and_high_from_80000000() {
     // M2-121 §6.1.1, §6.1.2.2: 0x00000000-0x7FFFFFFF and 0x80000000-0xFFFFFFFF.
-    let state = |raw| TwoState::of(ControlValue::new(raw));
+    let state = |raw| TwoState::from(ControlValue::new(raw));
     assert_eq!(state(0), TwoState::Low);
     assert_eq!(state(0x7FFF_FFFF), TwoState::Low);
     assert_eq!(state(0x8000_0000), TwoState::High);
@@ -19,7 +19,7 @@ fn a_two_position_sender_uses_the_ends_of_the_halves() {
     assert_eq!(TwoState::Low.value().get(), 0);
     assert_eq!(TwoState::High.value().get(), 0xFFFF_FFFF);
     for state in [TwoState::Low, TwoState::High] {
-        assert_eq!(TwoState::of(state.value()), state);
+        assert_eq!(TwoState::from(state.value()), state);
     }
 }
 

@@ -6,8 +6,16 @@ use std::vec::Vec;
 
 use tutti_ump::{U7, U14};
 
-use super::pe::{ChunkNo, PeRequestId};
-use super::{MessageText, PeTerminator, ProfileId, TimeoutWait};
+use super::{MessageText, ProfileId, TimeoutWait};
+
+/// Which device ends a transaction with a Terminate NAK (M2-103 §12.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PeTerminator {
+    /// The Responder: status data 0 (§12.1.1).
+    Responder,
+    /// The Initiator: status data 1 (§12.1.2).
+    Initiator,
+}
 
 mod sealed {
     pub trait Sealed {}
@@ -38,7 +46,7 @@ pub trait StatusCode: sealed::Sealed + Copy + Default {
 /// understand: everything past its first byte was added in Message Format
 /// Version 2, an older device sent an empty NAK, and each absent field reads as
 /// zero or empty.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct StatusMessage<S: StatusCode> {
     /// `Original Transaction Sub-ID#2 Classification`: the sub-ID#2 of the
     /// message this answers (ACK, §5.10.1), or of the message being NAK'd, 0 if
@@ -100,14 +108,6 @@ impl<S: StatusCode> StatusMessage<S> {
         bytes == profile.to_bytes() || bytes == [0; 5]
     }
 
-    /// The Request ID and chunk number the five details carry for Property
-    /// Exchange, or `None` when they are not a Request ID and a chunk number.
-    pub(crate) fn pe_request(&self) -> Option<(PeRequestId, Option<ChunkNo>)> {
-        let request_id = PeRequestId::new(self.details[0].get())?;
-        let chunk = U14::from_le7([self.details[1].get(), self.details[2].get()])?;
-        Some((request_id, ChunkNo::new(chunk.get())))
-    }
-
     /// The body of Table 13 or Table 15.
     pub(crate) fn encode_body(&self, out: &mut impl Extend<u8>) {
         out.extend([
@@ -167,29 +167,6 @@ pub enum AckStatus {
 
 impl sealed::Sealed for AckStatus {}
 
-impl AckStatus {
-    /// The status code.
-    #[must_use]
-    pub const fn code(self) -> U7 {
-        match self {
-            Self::Ack => U7::masked(0x00),
-            Self::TimeoutWait(_) => U7::masked(0x10),
-            Self::FlowControlNextChunks => U7::masked(0x11),
-            Self::Other { code, .. } => code,
-        }
-    }
-
-    /// The status data.
-    #[must_use]
-    pub const fn data(self) -> U7 {
-        match self {
-            Self::TimeoutWait(wait) => U7::masked(wait.get()),
-            Self::Ack | Self::FlowControlNextChunks => U7::masked(0x00),
-            Self::Other { data, .. } => data,
-        }
-    }
-}
-
 impl StatusCode for AckStatus {
     const NAME: &'static str = "Ack";
 
@@ -205,11 +182,20 @@ impl StatusCode for AckStatus {
     }
 
     fn code(self) -> U7 {
-        Self::code(self)
+        match self {
+            Self::Ack => U7::masked(0x00),
+            Self::TimeoutWait(_) => U7::masked(0x10),
+            Self::FlowControlNextChunks => U7::masked(0x11),
+            Self::Other { code, .. } => code,
+        }
     }
 
     fn data(self) -> U7 {
-        Self::data(self)
+        match self {
+            Self::TimeoutWait(wait) => U7::masked(wait.get()),
+            Self::Ack | Self::FlowControlNextChunks => U7::masked(0x00),
+            Self::Other { data, .. } => data,
+        }
     }
 }
 
@@ -260,39 +246,6 @@ pub enum NakStatus {
 
 impl sealed::Sealed for NakStatus {}
 
-impl NakStatus {
-    /// The status code.
-    #[must_use]
-    pub const fn code(self) -> U7 {
-        match self {
-            Self::Nak => U7::masked(0x00),
-            Self::MessageNotSupported => U7::masked(0x01),
-            Self::VersionNotSupported => U7::masked(0x02),
-            Self::NotInUse => U7::masked(0x03),
-            Self::ProfileNotSupported => U7::masked(0x04),
-            Self::ResendLastChunk => U7::masked(0x12),
-            Self::Terminate(_) => U7::masked(0x20),
-            Self::ChunksOutOfSequence => U7::masked(0x21),
-            Self::Retry => U7::masked(0x40),
-            Self::Malformed => U7::masked(0x41),
-            Self::Timeout => U7::masked(0x42),
-            Self::Busy(_) => U7::masked(0x43),
-            Self::Other { code, .. } => code,
-        }
-    }
-
-    /// The status data.
-    #[must_use]
-    pub const fn data(self) -> U7 {
-        match self {
-            Self::Terminate(PeTerminator::Initiator) => U7::masked(0x01),
-            Self::Busy(wait) => U7::masked(wait.get()),
-            Self::Other { data, .. } => data,
-            _ => U7::masked(0x00),
-        }
-    }
-}
-
 impl StatusCode for NakStatus {
     const NAME: &'static str = "Nak";
 
@@ -317,11 +270,30 @@ impl StatusCode for NakStatus {
     }
 
     fn code(self) -> U7 {
-        Self::code(self)
+        match self {
+            Self::Nak => U7::masked(0x00),
+            Self::MessageNotSupported => U7::masked(0x01),
+            Self::VersionNotSupported => U7::masked(0x02),
+            Self::NotInUse => U7::masked(0x03),
+            Self::ProfileNotSupported => U7::masked(0x04),
+            Self::ResendLastChunk => U7::masked(0x12),
+            Self::Terminate(_) => U7::masked(0x20),
+            Self::ChunksOutOfSequence => U7::masked(0x21),
+            Self::Retry => U7::masked(0x40),
+            Self::Malformed => U7::masked(0x41),
+            Self::Timeout => U7::masked(0x42),
+            Self::Busy(_) => U7::masked(0x43),
+            Self::Other { code, .. } => code,
+        }
     }
 
     fn data(self) -> U7 {
-        Self::data(self)
+        match self {
+            Self::Terminate(PeTerminator::Initiator) => U7::masked(0x01),
+            Self::Busy(wait) => U7::masked(wait.get()),
+            Self::Other { data, .. } => data,
+            _ => U7::masked(0x00),
+        }
     }
 }
 

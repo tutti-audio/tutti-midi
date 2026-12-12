@@ -48,7 +48,7 @@ use super::{
 };
 
 /// Whether a peer's Set Profile On or Off may switch an offered Profile.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) enum PeerSwitching {
     /// A peer may switch it.
     #[default]
@@ -58,7 +58,7 @@ pub(crate) enum PeerSwitching {
 }
 
 /// One Profile offered at one address.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ProfileOfferEntry {
     enabled: Option<ProfileChannels>,
     max: ProfileChannels,
@@ -169,7 +169,7 @@ pub enum OfferError {
 /// The Profiles a device offers, each at a Channel, the Group or the Function
 /// Block ([`CiDeviceId`]), by address and Profile Id. Plain data compared by
 /// content.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ProfileOffer {
     entries: BTreeMap<(CiDeviceId, ProfileId), ProfileOfferEntry>,
 }
@@ -374,37 +374,40 @@ impl ProfileResponder {
     /// to the device of `own`.
     pub(crate) fn on_message(&mut self, own: Muid, message: &CiMessage) -> Vec<CiAction> {
         match message {
-            CiMessage::ProfileInquiry { header, to } if *to == own => {
-                self.inquiry(own, header.device_id, header.source)
-            }
+            CiMessage::ProfileInquiry {
+                header,
+                destination,
+            } if *destination == own => self.inquiry(own, header.device_id, header.source),
             CiMessage::SetProfileOn {
                 source,
                 format,
-                to,
+                destination,
                 profile,
-            } if *to == own => self.set_on(own, *source, *format, *profile),
+            } if *destination == own => self.set_on(own, *source, *format, *profile),
             CiMessage::SetProfileOff {
                 header,
-                to,
+                destination,
                 profile,
-            } if *to == own => self.set_off(own, header.source, header.device_id, *profile),
+            } if *destination == own => {
+                self.set_off(own, header.source, header.device_id, *profile)
+            }
             CiMessage::ProfileDetailsInquiry {
                 header,
-                to,
+                destination,
                 profile,
                 target,
-            } if *to == own => {
+            } if *destination == own => {
                 self.details(own, header.source, header.device_id, *profile, *target)
             }
             _ => Vec::new(),
         }
     }
 
-    fn inquiry(&self, own: Muid, address: CiDeviceId, to: Muid) -> Vec<CiAction> {
+    fn inquiry(&self, own: Muid, address: CiDeviceId, destination: Muid) -> Vec<CiAction> {
         let reply = |at: CiDeviceId| {
             CiAction::Send(CiMessage::ProfileReply {
                 header: header(own, at),
-                to,
+                destination,
                 profiles: self.lists(at),
             })
         };
@@ -439,14 +442,14 @@ impl ProfileResponder {
     /// The NAK for a Profile not offered at `address`.
     fn not_offered(
         own: Muid,
-        to: Muid,
+        destination: Muid,
         address: CiDeviceId,
         original: U7,
         profile: ProfileId,
     ) -> Vec<CiAction> {
         vec![CiAction::Send(nak_message(
             header(own, address),
-            to,
+            destination,
             original,
             NakStatus::ProfileNotSupported,
             Some(profile),
@@ -561,7 +564,7 @@ impl ProfileResponder {
     fn details(
         &self,
         own: Muid,
-        to: Muid,
+        destination: Muid,
         address: CiDeviceId,
         profile: ProfileId,
         target: InquiryTarget,
@@ -569,7 +572,7 @@ impl ProfileResponder {
         let Some(entry) = self.table.get(address, profile) else {
             return Self::not_offered(
                 own,
-                to,
+                destination,
                 address,
                 super::SUB_ID2_PROFILE_DETAILS_INQUIRY,
                 profile,
@@ -578,7 +581,7 @@ impl ProfileResponder {
         if target != InquiryTarget::NUMBER_OF_CHANNELS {
             return vec![CiAction::Send(nak_message(
                 header(own, address),
-                to,
+                destination,
                 super::SUB_ID2_PROFILE_DETAILS_INQUIRY,
                 NakStatus::Nak,
                 Some(profile),
@@ -594,7 +597,7 @@ impl ProfileResponder {
         };
         vec![CiAction::Send(CiMessage::ProfileDetailsReply {
             header: header(own, address),
-            to,
+            destination,
             profile,
             target,
             data: detail.to_data(),

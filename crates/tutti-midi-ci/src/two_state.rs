@@ -13,17 +13,18 @@ pub enum TwoState {
     High,
 }
 
-impl TwoState {
-    /// The state `value` is in.
-    #[must_use]
-    pub const fn of(value: ControlValue) -> Self {
+/// The state `value` is in.
+impl From<ControlValue> for TwoState {
+    fn from(value: ControlValue) -> Self {
         if value.get() >= ControlValue::CENTER.get() {
             Self::High
         } else {
             Self::Low
         }
     }
+}
 
+impl TwoState {
     /// The value a sender gives the state: the end of its half,
     /// `0x00000000` or `0xFFFFFFFF`. M2-122 Table 5 says a two-position
     /// controller should send these; M2-121 §6.1 states only the ranges of

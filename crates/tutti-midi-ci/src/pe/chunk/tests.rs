@@ -230,7 +230,7 @@ fn a_header_past_the_maximum_is_refused() {
     assert!(split_message(id(), &header_of(104), &[], SMALLEST).is_ok());
     assert_eq!(
         split_message(id(), &header_of(105), &[], SMALLEST),
-        Err(PeChunkError::Header(PeHeaderTooLong {
+        Err(PeChunkError::Header(PeHeaderSizeError {
             len: 105,
             limit: 104
         }))

@@ -2,7 +2,7 @@
 //! (M2-116 section 6.2) as SysEx7 packets: the framing only, the message is
 //! [`ProfileOnRequest`]'s.
 
-use tutti_midi_ci::{NotSetProfileOn, ProfileOnRequest};
+use tutti_midi_ci::{ProfileOnRequest, SetProfileOnError};
 use tutti_ump::{Form, Message, MidiGroup, Ump};
 
 /// `request` as the packets a header holds it in, on the first Group.
@@ -16,7 +16,7 @@ pub(crate) fn profile_packets(request: ProfileOnRequest) -> impl Iterator<Item =
 /// End.
 pub(crate) fn profiles(
     packets: impl Iterator<Item = Ump>,
-) -> impl Iterator<Item = Result<ProfileOnRequest, NotSetProfileOn>> {
+) -> impl Iterator<Item = Result<ProfileOnRequest, SetProfileOnError>> {
     packets
         .scan(Vec::new(), |payload: &mut Vec<u8>, ump| {
             let Ok(Message::Sysex7(_, packet)) = ump.decode() else {

@@ -144,13 +144,13 @@ impl DataControl {
 /// A raw value that is not a Message Data Control.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("{0} ({0:#04x}) is not a MIDI Message Report data control (reserved)")]
-pub struct NotADataControl(pub u8);
+pub struct DataControlError(pub u8);
 
 impl TryFrom<u8> for DataControl {
-    type Error = NotADataControl;
+    type Error = DataControlError;
 
-    fn try_from(raw: u8) -> Result<Self, NotADataControl> {
-        Self::new(raw).ok_or(NotADataControl(raw))
+    fn try_from(raw: u8) -> Result<Self, DataControlError> {
+        Self::new(raw).ok_or(DataControlError(raw))
     }
 }
 

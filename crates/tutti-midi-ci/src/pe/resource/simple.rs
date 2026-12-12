@@ -1,129 +1,64 @@
 //! The Simple Property Resources (M2-103 §8.7): `CurrentMode`, `ChannelMode`,
-//! `BasicChannelRx`, `BasicChannelTx`, `LocalOn` and `ExternalSync`.
+//! `BasicChannelRx`, `BasicChannelTx`, `LocalOn` and `ExternalSync`. Their Property
+//! Data is one scalar, which `PeData` holds as its own type; this reads and writes
+//! the JSON of each.
 
 use tutti_ump::MidiChannel;
 
 use super::super::tree::PeJson;
-use super::fields::{ModeId, PeDataError, PeDataFault, PeMidiMode, narrowed};
-
-/// The Property Data of CurrentMode: the id of the Mode in use (M2-106 §3).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PeCurrentMode(pub ModeId);
-
-/// The Property Data of ChannelMode: the MIDI mode of a one-channel device
-/// (M2-108 §2.2).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PeChannelMode(pub PeMidiMode);
-
-/// The Property Data of BasicChannelRx: the Channel the device receives on,
-/// written 1 to 16 (M2-108 §3).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PeBasicChannelRx(pub MidiChannel);
-
-/// The Property Data of BasicChannelTx: the Channel the device sends on, written
-/// 1 to 16 (M2-108 §4).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PeBasicChannelTx(pub MidiChannel);
-
-/// The Property Data of LocalOn: `true` when the local input drives the tone
-/// generator (M2-109 §2.2).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PeLocalOn(pub bool);
-
-/// The Property Data of ExternalSync: `true` when the clock follows external
-/// MIDI sync messages (M2-112 §2).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PeExternalSync(pub bool);
+use super::fields::{ModeId, PeDataError, PeDataValueError, PeMidiMode, narrowed};
 
 fn wrong(resource: &'static str, expected: &'static str) -> PeDataError {
-    PeDataError::new(resource, PeDataFault::WrongType(expected))
+    PeDataError::new(resource, PeDataValueError::WrongType(expected))
 }
 
-impl PeCurrentMode {
-    pub(super) fn to_json(&self) -> PeJson {
-        self.0.as_str().into()
-    }
-
-    pub(super) fn from_json(json: &PeJson) -> Result<Self, PeDataError> {
-        let text = json
-            .as_str()
-            .ok_or_else(|| wrong("CurrentMode", "a string"))?;
-        ModeId::try_from(text)
-            .map(Self)
-            .map_err(|e| PeDataError::new("CurrentMode", PeDataFault::NotValid(e.into())))
-    }
+/// The JSON of CurrentMode: the id of the Mode in use (M2-106 §3).
+pub(super) fn current_mode_json(mode: &ModeId) -> PeJson {
+    mode.as_str().into()
 }
 
-impl PeChannelMode {
-    pub(super) fn to_json(self) -> PeJson {
-        i64::from(self.0.number()).into()
-    }
-
-    pub(super) fn from_json(json: &PeJson) -> Result<Self, PeDataError> {
-        let PeJson::Integer(n) = json else {
-            return Err(wrong("ChannelMode", "an integer"));
-        };
-        PeMidiMode::try_from(*n)
-            .map(Self)
-            .map_err(|e| PeDataError::new("ChannelMode", PeDataFault::NotValid(e.into())))
-    }
+pub(super) fn current_mode_from(json: &PeJson) -> Result<ModeId, PeDataError> {
+    let text = json
+        .as_str()
+        .ok_or_else(|| wrong("CurrentMode", "a string"))?;
+    ModeId::try_from(text)
+        .map_err(|e| PeDataError::new("CurrentMode", PeDataValueError::NotValid(e.into())))
 }
 
-/// A Channel written 1 to 16.
-fn channel_json(channel: MidiChannel) -> PeJson {
+/// The JSON of ChannelMode: the MIDI mode of a one-channel device (M2-108 §2.2).
+pub(super) fn channel_mode_json(mode: PeMidiMode) -> PeJson {
+    i64::from(mode.number()).into()
+}
+
+pub(super) fn channel_mode_from(json: &PeJson) -> Result<PeMidiMode, PeDataError> {
+    let PeJson::Integer(n) = json else {
+        return Err(wrong("ChannelMode", "an integer"));
+    };
+    PeMidiMode::try_from(*n)
+        .map_err(|e| PeDataError::new("ChannelMode", PeDataValueError::NotValid(e.into())))
+}
+
+/// The JSON of a Channel, written 1 to 16: BasicChannelRx (M2-108 §3) and
+/// BasicChannelTx (M2-108 §4).
+pub(super) fn channel_json(channel: MidiChannel) -> PeJson {
     i64::from(channel.get() + 1).into()
 }
 
-fn channel_from(resource: &'static str, json: &PeJson) -> Result<MidiChannel, PeDataError> {
+pub(super) fn channel_from(
+    resource: &'static str,
+    json: &PeJson,
+) -> Result<MidiChannel, PeDataError> {
     let PeJson::Integer(n) = json else {
         return Err(wrong(resource, "an integer"));
     };
     narrowed::<u8, MidiChannel>(*n - 1)
-        .map_err(|e| PeDataError::new(resource, PeDataFault::NotValid(e)))
+        .map_err(|e| PeDataError::new(resource, PeDataValueError::NotValid(e)))
 }
 
-impl PeBasicChannelRx {
-    pub(super) fn to_json(self) -> PeJson {
-        channel_json(self.0)
-    }
-
-    pub(super) fn from_json(json: &PeJson) -> Result<Self, PeDataError> {
-        channel_from("BasicChannelRx", json).map(Self)
-    }
-}
-
-impl PeBasicChannelTx {
-    pub(super) fn to_json(self) -> PeJson {
-        channel_json(self.0)
-    }
-
-    pub(super) fn from_json(json: &PeJson) -> Result<Self, PeDataError> {
-        channel_from("BasicChannelTx", json).map(Self)
-    }
-}
-
-impl PeLocalOn {
-    pub(super) fn to_json(self) -> PeJson {
-        self.0.into()
-    }
-
-    pub(super) fn from_json(json: &PeJson) -> Result<Self, PeDataError> {
-        match json {
-            PeJson::Bool(b) => Ok(Self(*b)),
-            _ => Err(wrong("LocalOn", "a boolean")),
-        }
-    }
-}
-
-impl PeExternalSync {
-    pub(super) fn to_json(self) -> PeJson {
-        self.0.into()
-    }
-
-    pub(super) fn from_json(json: &PeJson) -> Result<Self, PeDataError> {
-        match json {
-            PeJson::Bool(b) => Ok(Self(*b)),
-            _ => Err(wrong("ExternalSync", "a boolean")),
-        }
+/// A boolean of LocalOn (M2-109 §2.2) or ExternalSync (M2-112 §2).
+pub(super) fn bool_from(resource: &'static str, json: &PeJson) -> Result<bool, PeDataError> {
+    match json {
+        PeJson::Bool(b) => Ok(*b),
+        _ => Err(wrong(resource, "a boolean")),
     }
 }

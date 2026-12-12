@@ -2,7 +2,7 @@
 
 use super::super::tree::{PeJson, PeObject};
 use super::fields::{
-    Fields, ModeId, PeBankProgram, PeDataError, PeDataFault, PeExtensions, PeText, list,
+    Fields, ModeId, PeBankProgram, PeDataError, PeDataValueError, PeExtensions, PeText, list,
     required_text, text,
 };
 use super::link::PeLink;
@@ -90,10 +90,10 @@ fn strings(items: &[String]) -> PeJson {
     PeJson::Array(items.iter().map(|s| s.as_str().into()).collect())
 }
 
-fn string_item(json: &PeJson) -> Result<String, PeDataFault> {
+fn string_item(json: &PeJson) -> Result<String, PeDataValueError> {
     json.as_str()
         .map(str::to_owned)
-        .ok_or(PeDataFault::WrongType("a string"))
+        .ok_or(PeDataValueError::WrongType("a string"))
 }
 
 /// A Mode of the device, an entry of ModeList (M2-106 §2.2).

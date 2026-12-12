@@ -310,7 +310,7 @@ fn the_details_messages_are_tables_9_and_10_with_the_drum_profile_id() {
     // M2-125 Table 9: the inquiry names the Profile and target 0x01.
     let inquiry = CiMessage::ProfileDetailsInquiry {
         header: header_on(channel(1)),
-        to: Muid::new(DST).unwrap(),
+        destination: Muid::new(DST).unwrap(),
         profile: DrumNoteMapLevel::MeetsMinimum.profile(),
         target: DrumFeatures::INQUIRY_TARGET,
     };
@@ -328,7 +328,7 @@ fn the_details_messages_are_tables_9_and_10_with_the_drum_profile_id() {
     let data = SevenBitData::<U14>::try_from(features.to_data().to_vec()).unwrap();
     let reply = CiMessage::ProfileDetailsReply {
         header: header_on(channel(1)),
-        to: Muid::new(DST).unwrap(),
+        destination: Muid::new(DST).unwrap(),
         profile: DrumNoteMapLevel::MeetsMinimum.profile(),
         target: DrumFeatures::INQUIRY_TARGET,
         data,

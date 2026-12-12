@@ -2,7 +2,7 @@
 //! numbers that label them, the chunk itself, and the split of one message into
 //! chunks that fit a device's Receivable Maximum SysEx Message Size.
 
-use super::header::{MESSAGE_OVERHEAD, PE_MAX_HEADER_LEN, PeHeader, PeHeaderTooLong, PeStatus};
+use super::header::{MESSAGE_OVERHEAD, PE_MAX_HEADER_LEN, PeHeader, PeHeaderSizeError, PeStatus};
 use crate::MaxSysexSize;
 use tutti_ump::sysex::first_non_seven_bit;
 use tutti_ump::{U7, U14};
@@ -147,7 +147,7 @@ pub enum PeChunkError {
     },
     /// The header does not fit the Receivable Maximum SysEx Message Size.
     #[error(transparent)]
-    Header(#[from] PeHeaderTooLong),
+    Header(#[from] PeHeaderSizeError),
     /// The message needs more chunks than the 14-bit count holds.
     #[error(
         "the message needs {needed} chunks and a count holds at most {}",
@@ -167,7 +167,7 @@ pub enum PeChunkError {
 ///
 /// Its fields are private: a chunk carries Header Data only in the first
 /// (§8.3.1), and a field is at most 14 bits long, and each constructor holds both.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct PeChunk {
     request_id: PeRequestId,
     total: ChunkTotal,

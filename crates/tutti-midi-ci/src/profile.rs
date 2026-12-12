@@ -7,7 +7,7 @@
 //!
 //! Each message's destination follows its table in M2-101 §7. The four reports
 //! (Added, Removed, Enabled, Disabled) always go to the Broadcast MUID and carry
-//! no `to`; the Inquiry, the Reply, Set On, Set Off and the two Details messages
+//! no `destination`; the Inquiry, the Reply, Set On, Set Off and the two Details messages
 //! go to one MUID; Profile Specific Data carries a [`Destination`],
 //! since §7.12 allows the Broadcast MUID only where the Profile defines it. A
 //! message of the wrong kind decodes to an [`Unread`](super::Unread) with
@@ -333,14 +333,14 @@ pub enum ProfileState {
 /// A list the wire cannot hold: a count is 14 bits (§7.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("{} Profile Ids do not fit a 14-bit count (at most {})", .len, ProfileList::MAX_LEN)]
-pub struct ListTooLong {
+pub struct ProfileListError {
     /// The length refused.
     pub len: usize,
 }
 
 /// A list of Profile Ids of at most `MAX_LEN` Ids, the largest count a Reply to
 /// Profile Inquiry carries.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ProfileList(Vec<ProfileId>);
 
 impl ProfileList {
@@ -360,12 +360,21 @@ impl ProfileList {
     }
 }
 
-impl TryFrom<Vec<ProfileId>> for ProfileList {
-    type Error = ListTooLong;
+impl<'a> IntoIterator for &'a ProfileList {
+    type Item = &'a ProfileId;
+    type IntoIter = core::slice::Iter<'a, ProfileId>;
 
-    fn try_from(ids: Vec<ProfileId>) -> Result<Self, ListTooLong> {
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+impl TryFrom<Vec<ProfileId>> for ProfileList {
+    type Error = ProfileListError;
+
+    fn try_from(ids: Vec<ProfileId>) -> Result<Self, ProfileListError> {
         if ids.len() > Self::MAX_LEN {
-            return Err(ListTooLong { len: ids.len() });
+            return Err(ProfileListError { len: ids.len() });
         }
         Ok(Self(ids))
     }
@@ -373,7 +382,7 @@ impl TryFrom<Vec<ProfileId>> for ProfileList {
 
 /// The two lists of a Reply to Profile Inquiry (§7.3): the Profiles supported and
 /// currently enabled, and those supported but currently disabled.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ProfileLists {
     enabled: ProfileList,
     disabled: ProfileList,
@@ -457,10 +466,10 @@ impl InquiryTarget {
 /// defines one cuts its data into several messages), so [`new`](Self::new)
 /// refuses a larger one. A receiver reads the message whatever its size, as a
 /// sender's mistake is not a reason to drop data.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ProfileSpecific {
     header: CiHeader,
-    to: Destination,
+    destination: Destination,
     profile: ProfileId,
     data: SevenBitData<U28>,
 }
@@ -471,31 +480,32 @@ impl ProfileSpecific {
     /// 4-byte length and `F7`).
     pub const BROADCAST_MAX_DATA: usize = 512 - 24;
 
-    /// The message `header` and `profile` send `data` to `to`, or `None` for data
+    /// The message `header` and `profile` send `data` to `destination`, or `None` for data
     /// over [`BROADCAST_MAX_DATA`](Self::BROADCAST_MAX_DATA) bytes to the
     /// Broadcast MUID.
     pub fn new(
         header: CiHeader,
-        to: Destination,
+        destination: Destination,
         profile: ProfileId,
         data: SevenBitData<U28>,
     ) -> Option<Self> {
-        if to == Destination::Broadcast && data.as_bytes().len() > Self::BROADCAST_MAX_DATA {
+        if destination == Destination::Broadcast && data.as_bytes().len() > Self::BROADCAST_MAX_DATA
+        {
             return None;
         }
-        Some(Self::read(header, to, profile, data))
+        Some(Self::read(header, destination, profile, data))
     }
 
     /// The message as it was received, whatever its size.
     pub(super) fn read(
         header: CiHeader,
-        to: Destination,
+        destination: Destination,
         profile: ProfileId,
         data: SevenBitData<U28>,
     ) -> Self {
         Self {
             header,
-            to,
+            destination,
             profile,
             data,
         }
@@ -509,8 +519,8 @@ impl ProfileSpecific {
 
     /// To one device, or to all.
     #[must_use]
-    pub fn to(&self) -> Destination {
-        self.to
+    pub fn destination(&self) -> Destination {
+        self.destination
     }
 
     /// The Profile.
@@ -527,7 +537,7 @@ impl ProfileSpecific {
 }
 
 /// The Registered Target Data `Number of MIDI Channels` (M2-102 §2.5.1, Table 8).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ChannelsDetail {
     /// The number of Channels currently in use by this Profile, 0 when it is
     /// not enabled.
@@ -783,7 +793,7 @@ pub struct ProfileOnRequest {
 /// Why bytes are not a [`ProfileOnRequest`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, thiserror::Error)]
 #[non_exhaustive]
-pub enum NotSetProfileOn {
+pub enum SetProfileOnError {
     /// Not a MIDI-CI Set Profile On: the bytes are not `7E <device> 0D 22` and
     /// a preamble, or are too short for one.
     #[error("not a MIDI-CI Set Profile On")]
@@ -805,7 +815,7 @@ pub enum NotSetProfileOn {
 }
 
 impl TryFrom<&[u8]> for ProfileOnRequest {
-    type Error = NotSetProfileOn;
+    type Error = SetProfileOnError;
 
     /// Reads a CI byte payload. The MUIDs are not read: whatever they are, the
     /// message is a request for the Profile. A Message Format Version 1
@@ -813,21 +823,21 @@ impl TryFrom<&[u8]> for ProfileOnRequest {
     ///
     /// # Errors
     ///
-    /// [`NotSetProfileOn`], naming the first thing that is wrong.
-    fn try_from(bytes: &[u8]) -> Result<Self, NotSetProfileOn> {
+    /// [`SetProfileOnError`], naming the first thing that is wrong.
+    fn try_from(bytes: &[u8]) -> Result<Self, SetProfileOnError> {
         let Some((preamble, body)) = read::preamble(bytes) else {
-            return Err(NotSetProfileOn::NotThatMessage);
+            return Err(SetProfileOnError::NotThatMessage);
         };
         if U7::new(preamble.sub_id2) != Some(SUB_ID2_SET_PROFILE_ON) {
-            return Err(NotSetProfileOn::NotThatMessage);
+            return Err(SetProfileOnError::NotThatMessage);
         }
-        CiVersion::new(preamble.version).ok_or(NotSetProfileOn::Version(preamble.version))?;
+        CiVersion::new(preamble.version).ok_or(SetProfileOnError::Version(preamble.version))?;
         let device_id = CiDeviceId::new(preamble.device_id)
-            .ok_or(NotSetProfileOn::DeviceId(preamble.device_id))?;
+            .ok_or(SetProfileOnError::DeviceId(preamble.device_id))?;
         let (profile, channels) =
-            read::profile_with_count_body(body).ok_or(NotSetProfileOn::Body)?;
+            read::profile_with_count_body(body).ok_or(SetProfileOnError::Body)?;
         let target = ProfileTarget::from_wire(device_id, channels)
-            .map_err(NotSetProfileOn::ChannelsForBlock)?;
+            .map_err(SetProfileOnError::ChannelsForBlock)?;
         Ok(Self { target, profile })
     }
 }
@@ -842,7 +852,7 @@ impl ProfileOnRequest {
             self.target.address(),
             SUB_ID2_SET_PROFILE_ON,
             CI_VERSION,
-            Destination::Broadcast.to_bytes(),
+            Destination::Broadcast.to_le7(),
             Destination::Broadcast,
             &mut out,
         );

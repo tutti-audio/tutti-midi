@@ -34,7 +34,7 @@ bitflags! {
     /// Bit D1, Protocol Negotiation, is deprecated (Table 7) and has no flag:
     /// a device built from this type cannot advertise it, and a peer's D1 is
     /// dropped when its bitmap is read.
-    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
     pub struct CiCategories: u8 {
         /// Supports Profile Configuration.
         const PROFILE_CONFIGURATION = 1 << 2;
@@ -100,7 +100,7 @@ fn version_of(has_version_2_fields: bool) -> CiVersion {
 /// What follows them is Message Format Version 2's and differs by direction:
 /// [`DiscoveryData`] appends the Initiator's Output Path ID, [`ReplyData`] the
 /// Output Path Instance ID it echoes and the Function Block.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct DeviceBody {
     /// The device's SysEx identity: the 3-byte manufacturer id, the family and
     /// model (each a little-endian pair of 7-bit bytes) and the 4-byte software
@@ -146,7 +146,7 @@ impl DeviceBody {
 
 /// The body of a Discovery message (M2-101 Table 6): the [`DeviceBody`] and, in
 /// Message Format Version 2, the initiator's Output Path ID.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct DiscoveryData {
     /// The device's identity, categories and receive buffer size.
     pub body: DeviceBody,
@@ -196,7 +196,7 @@ impl DiscoveryData {
 
 /// The body of a Reply to Discovery message (M2-101 Table 8): the
 /// [`DeviceBody`] and, in Message Format Version 2, [`ReplyVersion2`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ReplyData {
     /// The device's identity, categories and receive buffer size.
     pub body: DeviceBody,
@@ -206,7 +206,7 @@ pub struct ReplyData {
 }
 
 /// The Message Format Version 2 fields of a Reply to Discovery (Table 8).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ReplyVersion2 {
     /// The **Initiator's Output Path Instance ID** (from the Discovery message
     /// received), the Output Path ID of the Discovery being answered

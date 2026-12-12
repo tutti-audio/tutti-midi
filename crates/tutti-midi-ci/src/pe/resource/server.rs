@@ -11,9 +11,7 @@ use tutti_units::Losses;
 use super::super::body::{BodyLimit, decode_body, encode_body};
 use super::super::capabilities::{PeCapabilities, PeCiMessage, SimultaneousRequests};
 use super::super::chunk::{PeChunk, PeChunkError, PeRequestId, split_message};
-use super::super::flow::{
-    PE_TIMEOUT, PeAnswer, PeMessageKind, PeSignal, PeTerminator, PeTransaction,
-};
+use super::super::flow::{PE_TIMEOUT, PeAnswer, PeMessageKind, PeSignal, PeTransaction};
 use super::super::header::{
     PeEncoding, PeEndedBy, PeHeader, PeReply, PeRequest, PeSetScope, PeStatus, PeStatusClass,
     PeSubscription, PeUpdateCommand,
@@ -30,10 +28,11 @@ use super::entry::ResourceEntry;
 use super::fields::PeDataError;
 use super::kind::{PeResource, StandardResource};
 use super::request::{
-    RequestRefused, ResourceGet, ResourceTarget, SetHeader, judging_entry, link_target,
+    RequestRefusedError, ResourceGet, ResourceTarget, SetHeader, judging_entry, link_target,
 };
 use super::state::{Arrival, PeState, RefusedAt, StateDevice, StateId, StateVerdict};
 use super::store::{ResourceStore, StoreError};
+use crate::PeTerminator;
 use crate::{CiHeader, CiMessage, Decoded, Destination, MaxSysexSize, Muid, TimeoutWait};
 
 /// The most resends of a chunk, whether for a NAK or for the lack of an ACK,
@@ -49,7 +48,7 @@ const MAX_QUEUED_CHANGES: usize = 64;
 pub const DEFAULT_MAX_SUBSCRIPTIONS: usize = 256;
 
 /// What a Responder holds, fixed for the device.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ResponderSettings {
     /// What this device reports in the Capabilities Reply: how many requests of
     /// the peer's it takes at once (M2-103 §5.3).
@@ -61,7 +60,7 @@ pub struct ResponderSettings {
 }
 
 /// What the Responder tells its caller happened.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ResponderEvent {
     /// An Initiator's Set changed the data, which the store holds now.
@@ -294,23 +293,23 @@ fn refusal(status: PeStatus, why: impl Into<String>) -> Refusal {
 
 /// The answer to an inquiry the rules of its Resource refuse, with the status of
 /// M2-103 Table 15 for the rule it breaks.
-fn refused(error: RequestRefused) -> Refusal {
+fn refused(error: RequestRefusedError) -> Refusal {
     let status = match &error {
-        RequestRefused::NotListed(_) => PeStatus::NotFound,
-        RequestRefused::CannotGet(_)
-        | RequestRefused::CannotSet { .. }
-        | RequestRefused::CannotSubscribe(_) => PeStatus::NotAllowed,
-        RequestRefused::FlowControlNotDeclared(_) => PeStatus::FlowControlUnsupported,
-        RequestRefused::EncodingNotDeclared { .. }
-        | RequestRefused::MediaTypeNotDeclared { .. } => PeStatus::UnsupportedMedia,
+        RequestRefusedError::NotListed(_) => PeStatus::NotFound,
+        RequestRefusedError::CannotGet(_)
+        | RequestRefusedError::CannotSet { .. }
+        | RequestRefusedError::CannotSubscribe(_) => PeStatus::NotAllowed,
+        RequestRefusedError::FlowControlNotDeclared(_) => PeStatus::FlowControlUnsupported,
+        RequestRefusedError::EncodingNotDeclared { .. }
+        | RequestRefusedError::MediaTypeNotDeclared { .. } => PeStatus::UnsupportedMedia,
         // The Initiator's `ResourceSet::full` raises DataOfAnotherResource; a Set
         // the Responder reads is built from its own header and data.
-        RequestRefused::ResIdRequired(_)
-        | RequestRefused::ResIdUnused(_)
-        | RequestRefused::ResIdDisagrees { .. }
-        | RequestRefused::NotPaginable(_)
-        | RequestRefused::NotDeclaredPaginable(_)
-        | RequestRefused::DataOfAnotherResource { .. } => PeStatus::BadRequest,
+        RequestRefusedError::ResIdRequired(_)
+        | RequestRefusedError::ResIdUnused(_)
+        | RequestRefusedError::ResIdDisagrees { .. }
+        | RequestRefusedError::NotPaginable(_)
+        | RequestRefusedError::NotDeclaredPaginable(_)
+        | RequestRefusedError::DataOfAnotherResource { .. } => PeStatus::BadRequest,
     };
     refusal(status, error.to_string())
 }
@@ -601,7 +600,7 @@ impl ResourceResponder {
                     }
                     out.push(ResponderAction::Send(CiMessage::PropertyExchange {
                         header: self.header(),
-                        to: source,
+                        destination: source,
                         message: PeCiMessage::CapabilitiesReply(self.settings.capabilities),
                     }));
                     self.drain(store, source, now, &mut out);
@@ -825,12 +824,12 @@ impl ResourceResponder {
         ResponderAction::Send(match signal.answer(kind.transaction) {
             PeAnswer::Ack(ack) => CiMessage::Ack {
                 header: self.header(),
-                to: peer,
+                destination: peer,
                 ack,
             },
             PeAnswer::Nak(nak) => CiMessage::Nak {
                 header: self.header(),
-                to: peer,
+                destination: peer,
                 nak,
             },
         })
@@ -950,7 +949,7 @@ impl ResourceResponder {
         for chunk in chunks {
             out.push(ResponderAction::Send(CiMessage::PropertyExchange {
                 header: self.header(),
-                to: peer,
+                destination: peer,
                 message: PeCiMessage::Chunk { kind, chunk },
             }));
         }
@@ -1143,7 +1142,9 @@ impl ResourceResponder {
         let json = held.to_json().ok_or_else(|| {
             PeDataError::new(
                 target.resource().as_str(),
-                super::fields::PeDataFault::NotValid(super::fields::InvalidValue::NoJsonForm),
+                super::fields::PeDataValueError::NotValid(
+                    super::fields::InvalidValueError::NoJsonForm,
+                ),
             )
         })?;
         let json = update.apply(&json)?;

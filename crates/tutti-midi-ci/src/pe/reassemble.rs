@@ -11,9 +11,10 @@ use tutti_units::Unit;
 use web_time::Instant;
 
 use super::chunk::{ChunkNo, ChunkPosition, ChunkTotal, PeChunk, PeRequestId};
-use super::flow::{PE_TIMEOUT, PeMessageKind, PeSignal, PeTerminator};
+use super::flow::{PE_TIMEOUT, PeMessageKind, PeSignal};
 use super::header::{PeHeader, PeHeaderError, PeSubscription};
 use crate::Muid;
+use crate::PeTerminator;
 use crate::TimeoutWait;
 
 /// The most messages received at once from all peers: 1 to 128, the Request IDs
@@ -137,16 +138,17 @@ pub enum PeReassemblyError {
 /// A refused chunk, and the signal the spec has the receiver send for it, if
 /// any.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("{error}")]
-pub struct PeRefused {
+#[error("a chunk was refused")]
+pub struct PeRefusedError {
     /// Why.
+    #[source]
     pub error: PeReassemblyError,
     /// What to send.
     pub send: Option<PeSignal>,
 }
 
 /// A message whose next chunk did not come in time (M2-103 §12.2).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct PeExpired {
     /// The device sending it.
     pub peer: Muid,
@@ -264,7 +266,7 @@ impl PeReassembler {
     ///
     /// # Errors
     ///
-    /// A [`PeRefused`]: the message the chunk belongs to is dropped when the
+    /// A [`PeRefusedError`]: the message the chunk belongs to is dropped when the
     /// chunk is out of sequence, has a count that disagrees, passes the buffer
     /// limit or has a bad header, and is kept when the chunk is a first chunk for
     /// an ID in use or comes past the [`StreamLimit`].
@@ -275,12 +277,12 @@ impl PeReassembler {
         chunk: PeChunk,
         reply_flow: PeFlowControl,
         now: Instant,
-    ) -> Result<PeStep, PeRefused> {
+    ) -> Result<PeStep, PeRefusedError> {
         let id = chunk.request_id();
         self.streams
             .retain(|s| !(s.is(peer, kind, id) && deadline_passed(s.wait, now)));
         let at = self.streams.iter().position(|s| s.is(peer, kind, id));
-        let refuse = |error, send| Err(PeRefused { error, send });
+        let refuse = |error, send| Err(PeRefusedError { error, send });
         let number = match chunk.position() {
             ChunkPosition::Abandoned => {
                 return match at {
@@ -344,15 +346,15 @@ impl PeReassembler {
         chunk: &PeChunk,
         reply_flow: PeFlowControl,
         now: Instant,
-    ) -> Result<usize, PeRefused> {
+    ) -> Result<usize, PeRefusedError> {
         let id = chunk.request_id();
         if self.streams.len() >= usize::from(self.limits.streams.get()) {
-            return Err(PeRefused {
+            return Err(PeRefusedError {
                 error: PeReassemblyError::TooManyStreams(self.limits.streams),
                 send: None,
             });
         }
-        let header = PeHeader::try_from(chunk.header()).map_err(|e| PeRefused {
+        let header = PeHeader::try_from(chunk.header()).map_err(|e| PeRefusedError {
             error: e.into(),
             send: Some(PeSignal::Malformed { request_id: id }),
         })?;
@@ -398,11 +400,11 @@ impl PeReassembler {
         number: ChunkNo,
         chunk: &PeChunk,
         now: Instant,
-    ) -> Result<PeStep, PeRefused> {
+    ) -> Result<PeStep, PeRefusedError> {
         let id = chunk.request_id();
         let drop_with = |this: &mut Self, error, send| {
             this.streams.remove(at);
-            Err(PeRefused { error, send })
+            Err(PeRefusedError { error, send })
         };
         let stream = &self.streams[at];
         // The chunk is final when it names itself as the last; otherwise it
