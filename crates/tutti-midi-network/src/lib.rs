@@ -12,14 +12,15 @@
 //!   correction, retransmit and the idle declaration. They take datagrams and
 //!   an [`Instant`](web_time::Instant), and hand back [`Transmit`]s and
 //!   [`Event`]s ([`NetworkEndpoint`]); they own no socket and read no clock.
-//! - [`NetworkLink`] runs a [`NetworkEndpoint`] over a `std::net::UdpSocket` on an
-//!   executor's socket task; its events are a `Stream`.
+//! - [`NetworkLink`] runs a [`NetworkEndpoint`] over a `std::net::UdpSocket` , fed by
+//!   the [`LinkLoop`] the application runs on a thread it picks; its events are a
+//!   `Stream`.
 //! - [`Advertisement`] and [`Browser`] publish and find Hosts by mDNS.
 //!
 //! ```
 //! use std::net::SocketAddr;
 //! use web_time::Instant;
-//! use tutti_ump::{EndpointName, ProductInstanceId};
+//! use tutti_ump::stream::{EndpointName, ProductInstanceId};
 //! use tutti_midi_network::{
 //!     Client, Credentials, EndpointIdentity, Event, Host, HostConfig, NetworkEndpoint,
 //!     SessionConfig, SessionState,
@@ -83,9 +84,7 @@ pub use command::{
     RetransmitRefusal, RetransmitRequest, UmpData, UmpDataError, UserAuthChallenge, UserAuthState,
     UserAuthentication,
 };
-pub use config::{
-    Fec, IdleInterval, Requests, Retransmit, SessionConfig, Timer,
-};
+pub use config::{Fec, IdleInterval, Requests, Retransmit, SessionConfig, Timer};
 pub use datagram::{
     Commands, DatagramBuilder, MAX_DATAGRAM_BYTES, Refused, SIGNATURE, SignatureError, parse,
 };
@@ -99,4 +98,4 @@ pub use event::{AuthFailure, EndedBy, Event, SendError, SessionState, Transmit};
 pub use policy::{Admission, Credentials};
 pub use sequence::SequenceNumber;
 pub use text::{ByeText, NakText, Username};
-pub use udp::{LinkEnded, NetworkEvents, NetworkLink, PendingEvents};
+pub use udp::{LinkEnded, LinkLoop, NetworkEvents, NetworkLink, PendingEvents};

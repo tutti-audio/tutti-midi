@@ -4,21 +4,34 @@ use std::collections::VecDeque;
 use std::time::Duration;
 
 use futures_lite::StreamExt;
-use tutti_fixtures::block_on_within;
-use tutti_platform::{Executor};
-use web_time::{Instant};
+use tutti_midi_test_support::block_on_within;
 use tutti_units::Losses;
+use web_time::Instant;
 
 use tutti_midi_network::{
     Admission, AuthMethods, ByeReason, Client, Command, Credentials, DatagramBuilder, EndedBy,
-    EndpointIdentity, Event, Host, HostConfig, Invitation, MAX_QUEUED_EVENTS, NetworkEndpoint,
-    NetworkLink, SessionConfig, SessionState, parse,
+    EndpointIdentity, Event, Host, HostConfig, Invitation, LinkLoop, MAX_QUEUED_EVENTS,
+    NetworkEndpoint, NetworkLink, SessionConfig, SessionState, parse,
 };
 
 use crate::sim::{identity, note_on};
 
 /// A hang guard: a wait that ends in time never reaches it.
 const HANG_GUARD: Duration = Duration::from_secs(30);
+
+/// Runs `socket_loop` on a thread of its own, as an application does.
+fn run_on_thread<E: NetworkEndpoint + Send + 'static>(
+    socket_loop: LinkLoop<E>,
+) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || socket_loop.run())
+}
+
+/// Binds a link over `endpoint` on loopback and runs its loop on a thread.
+fn linked<E: NetworkEndpoint + Send + 'static>(endpoint: E) -> NetworkLink<E> {
+    let (link, socket_loop) = NetworkLink::bind("127.0.0.1:0", endpoint).unwrap();
+    run_on_thread(socket_loop);
+    link
+}
 
 /// The next event of `link` that `want` takes, skipping the others.
 fn next_event<E: NetworkEndpoint + Send + 'static, T>(
@@ -43,16 +56,12 @@ fn established<E: NetworkEndpoint + Send + 'static>(link: &NetworkLink<E>) -> En
     })
 }
 
-fn host(executor: &Executor, config: HostConfig) -> NetworkLink<Host> {
-    NetworkLink::bind(executor, "127.0.0.1:0", Host::new(config)).unwrap()
+fn host(config: HostConfig) -> NetworkLink<Host> {
+    linked(Host::new(config))
 }
 
 /// A Client link that has invited the Host at `host`.
-fn client(
-    executor: &Executor,
-    identity: EndpointIdentity,
-    host: std::net::SocketAddr,
-) -> NetworkLink<Client> {
+fn client(identity: EndpointIdentity, host: std::net::SocketAddr) -> NetworkLink<Client> {
     let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     let client = Client::new(
         identity,
@@ -61,7 +70,8 @@ fn client(
         host,
         Instant::now(),
     );
-    let link = NetworkLink::spawn(executor, socket, client).unwrap();
+    let (link, socket_loop) = NetworkLink::new(socket, client).unwrap();
+    run_on_thread(socket_loop);
     link.with(|c, now| c.connect(now));
     link
 }
@@ -72,15 +82,10 @@ fn client(
 /// Spec: m2-124/6.4#1, m2-124/6.5#1, m2-124/6.16#1, m2-124/2.2#1, m2-124/3.3#1
 #[test]
 fn a_session_runs_over_two_links_from_invitation_to_bye() {
-    let executor = Executor::new();
     let mut config = HostConfig::new(identity("Studio", "HOST-1"));
     config.admission = Admission::Confirm;
-    let host = host(&executor, config);
-    let client = client(
-        &executor,
-        identity("Laptop", "CLIENT-1"),
-        host.local_addr().unwrap(),
-    );
+    let host = host(config);
+    let client = client(identity("Laptop", "CLIENT-1"), host.local_addr().unwrap());
     let client_addr = client.local_addr().unwrap();
 
     let (peer, remote) = next_event(&host, |e| match e {
@@ -140,13 +145,11 @@ fn a_session_runs_over_two_links_from_invitation_to_bye() {
 /// Spec: m2-124/9#1
 #[test]
 fn a_device_serves_a_client_and_is_a_client_of_another_host_on_two_ports() {
-    let executor = Executor::new();
     let device = identity("Workbench", "DEV-1");
-    let other_host = host(&executor, HostConfig::new(identity("Studio", "HOST-1")));
-    let device_host = host(&executor, HostConfig::new(device));
-    let device_client = client(&executor, device, other_host.local_addr().unwrap());
+    let other_host = host(HostConfig::new(identity("Studio", "HOST-1")));
+    let device_host = host(HostConfig::new(device));
+    let device_client = client(device, other_host.local_addr().unwrap());
     let visitor = client(
-        &executor,
         identity("Laptop", "CLIENT-1"),
         device_host.local_addr().unwrap(),
     );
@@ -169,16 +172,11 @@ fn a_device_serves_a_client_and_is_a_client_of_another_host_on_two_ports() {
 /// Spec: m2-124/10#1, m2-124/3.2#5, m2-124/4.4#7, m2-124/10#2
 #[test]
 fn a_device_with_two_endpoints_runs_a_host_for_each_on_its_own_port_and_name() {
-    let executor = Executor::new();
     let (keys, synth) = (identity("Keys", "DEV-1"), identity("Synth", "DEV-1"));
-    let hosts = [keys, synth].map(|id| host(&executor, HostConfig::new(id)));
-    let clients = hosts.each_ref().map(|h| {
-        client(
-            &executor,
-            identity("Laptop", "CLIENT-1"),
-            h.local_addr().unwrap(),
-        )
-    });
+    let hosts = [keys, synth].map(|id| host(HostConfig::new(id)));
+    let clients = hosts
+        .each_ref()
+        .map(|h| client(identity("Laptop", "CLIENT-1"), h.local_addr().unwrap()));
     for h in &hosts {
         established(h);
     }
@@ -197,11 +195,10 @@ fn a_device_with_two_endpoints_runs_a_host_for_each_on_its_own_port_and_name() {
 /// Spec: m2-124/3.2#1
 #[test]
 fn a_host_holds_the_one_port_it_bound_for_its_whole_life() {
-    let executor = Executor::new();
-    let host = host(&executor, HostConfig::new(identity("Studio", "HOST-1")));
+    let host = host(HostConfig::new(identity("Studio", "HOST-1")));
     let address = host.local_addr().unwrap();
     assert_ne!(address.port(), 0, "a dedicated, bound port");
-    let client = client(&executor, identity("Laptop", "CLIENT-1"), address);
+    let client = client(identity("Laptop", "CLIENT-1"), address);
     established(&host);
     established(&client);
     client.with(|c, now| c.close(now, ByeReason::UserTerminated));
@@ -216,8 +213,7 @@ fn a_host_holds_the_one_port_it_bound_for_its_whole_life() {
 /// Spec: m2-124/3.2#2
 #[test]
 fn a_host_sends_from_the_port_it_listens_on() {
-    let executor = Executor::new();
-    let host = host(&executor, HostConfig::new(identity("Studio", "HOST-1")));
+    let host = host(HostConfig::new(identity("Studio", "HOST-1")));
     let peer = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     peer.set_read_timeout(Some(HANG_GUARD)).unwrap();
     let mut invitation = DatagramBuilder::new();
@@ -240,18 +236,9 @@ fn a_host_sends_from_the_port_it_listens_on() {
 /// Spec: m2-124/2.2#2, m2-124/2.2#3, m2-124/3.3#6
 #[test]
 fn a_second_session_to_one_host_runs_from_a_different_client_port() {
-    let executor = Executor::new();
-    let host = host(&executor, HostConfig::new(identity("Studio", "HOST-1")));
-    let first = client(
-        &executor,
-        identity("Laptop", "CLIENT-1"),
-        host.local_addr().unwrap(),
-    );
-    let second = client(
-        &executor,
-        identity("Tablet", "CLIENT-2"),
-        host.local_addr().unwrap(),
-    );
+    let host = host(HostConfig::new(identity("Studio", "HOST-1")));
+    let first = client(identity("Laptop", "CLIENT-1"), host.local_addr().unwrap());
+    let second = client(identity("Tablet", "CLIENT-2"), host.local_addr().unwrap());
     established(&first);
     established(&second);
     assert_ne!(first.local_addr().unwrap(), second.local_addr().unwrap());
@@ -288,8 +275,7 @@ impl NetworkEndpoint for Panics {
 /// again, with the cause in `failure`.
 #[test]
 fn a_stream_whose_task_ended_yields_none_and_keeps_yielding_none() {
-    let executor = Executor::new();
-    let link = NetworkLink::bind(&executor, "127.0.0.1:0", Panics).unwrap();
+    let link = linked(Panics);
     assert!(link.failure().is_none(), "the task is running");
     std::net::UdpSocket::bind("127.0.0.1:0")
         .unwrap()
@@ -305,14 +291,9 @@ fn a_stream_whose_task_ended_yields_none_and_keeps_yielding_none() {
 /// has nothing, and what a Session queued is taken once.
 #[test]
 fn pending_takes_only_what_is_queued_and_does_not_wait() {
-    let executor = Executor::new();
-    let host = host(&executor, HostConfig::new(identity("Studio", "HOST-1")));
+    let host = host(HostConfig::new(identity("Studio", "HOST-1")));
     assert_eq!(host.pending().count(), 0, "nothing queued, nothing awaited");
-    let client = client(
-        &executor,
-        identity("Laptop", "CLIENT-1"),
-        host.local_addr().unwrap(),
-    );
+    let client = client(identity("Laptop", "CLIENT-1"), host.local_addr().unwrap());
     // Wait for the Host's Established, which leaves nothing else queued ahead
     // of the UMP that follows.
     established(&host);
@@ -360,8 +341,7 @@ impl NetworkEndpoint for Flood {
 /// and the queue keeps its bound.
 #[test]
 fn events_past_the_queue_bound_are_counted_lost_exactly() {
-    let executor = Executor::new();
-    let link = NetworkLink::bind(&executor, "127.0.0.1:0", Flood::default()).unwrap();
+    let link = linked(Flood::default());
     let excess = 7;
     link.with(|flood, _| flood.owed = MAX_QUEUED_EVENTS + excess);
     assert_eq!(link.losses(), Losses::lost(excess as u64));
@@ -373,13 +353,8 @@ fn events_past_the_queue_bound_are_counted_lost_exactly() {
 /// Spec: m2-124/6.16#1
 #[test]
 fn dropping_a_client_link_ends_its_session_at_the_host() {
-    let executor = Executor::new();
-    let host = host(&executor, HostConfig::new(identity("Studio", "HOST-1")));
-    let client = client(
-        &executor,
-        identity("Laptop", "CLIENT-1"),
-        host.local_addr().unwrap(),
-    );
+    let host = host(HostConfig::new(identity("Studio", "HOST-1")));
+    let client = client(identity("Laptop", "CLIENT-1"), host.local_addr().unwrap());
     established(&host);
     established(&client);
     drop(client);
@@ -396,15 +371,9 @@ fn dropping_a_client_link_ends_its_session_at_the_host() {
 /// Spec: m2-124/6.16#1
 #[test]
 fn dropping_a_host_link_ends_every_session_at_its_clients() {
-    let executor = Executor::new();
-    let host = host(&executor, HostConfig::new(identity("Studio", "HOST-1")));
-    let clients = ["CLIENT-1", "CLIENT-2"].map(|id| {
-        client(
-            &executor,
-            identity("Laptop", id),
-            host.local_addr().unwrap(),
-        )
-    });
+    let host = host(HostConfig::new(identity("Studio", "HOST-1")));
+    let clients = ["CLIENT-1", "CLIENT-2"]
+        .map(|id| client(identity("Laptop", id), host.local_addr().unwrap()));
     for c in &clients {
         established(c);
     }
@@ -454,8 +423,7 @@ impl NetworkEndpoint for Echo {
 /// own poke, which a deadline set through `with` sends, does not.
 #[test]
 fn a_zero_length_datagram_from_another_port_reaches_the_endpoint_but_the_pokes_do_not() {
-    let executor = Executor::new();
-    let link = NetworkLink::bind(&executor, "127.0.0.1:0", Echo::default()).unwrap();
+    let link = linked(Echo::default());
     let to = link.local_addr().unwrap();
     let other = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     let other_addr = other.local_addr().unwrap();
@@ -481,13 +449,8 @@ fn a_zero_length_datagram_from_another_port_reaches_the_endpoint_but_the_pokes_d
 /// Spec: m2-124/6.16#1
 #[test]
 fn close_says_bye_and_a_send_after_it_fails() {
-    let executor = Executor::new();
-    let host = host(&executor, HostConfig::new(identity("Studio", "HOST-1")));
-    let client = client(
-        &executor,
-        identity("Laptop", "CLIENT-1"),
-        host.local_addr().unwrap(),
-    );
+    let host = host(HostConfig::new(identity("Studio", "HOST-1")));
+    let client = client(identity("Laptop", "CLIENT-1"), host.local_addr().unwrap());
     established(&host);
     established(&client);
 
@@ -504,4 +467,32 @@ fn close_says_bye_and_a_send_after_it_fails() {
         "no Session is established after a close"
     );
     client.close();
+}
+
+/// Dropping the link ends `run`: the loop returns, and its handle joins.
+#[test]
+fn the_loop_returns_once_its_link_is_dropped() {
+    let (link, socket_loop) = NetworkLink::bind("127.0.0.1:0", Echo::default()).unwrap();
+    let runner = run_on_thread(socket_loop);
+    drop(link);
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || done_tx.send(runner.join()).unwrap());
+    assert!(
+        done_rx
+            .recv_timeout(HANG_GUARD)
+            .expect("run returns within the hang guard")
+            .is_ok(),
+        "the loop does not panic"
+    );
+}
+
+/// A loop dropped without running ends the link's stream with a cause.
+#[test]
+fn a_loop_dropped_unrun_ends_the_stream() {
+    let (link, socket_loop) = NetworkLink::bind("127.0.0.1:0", Echo::default()).unwrap();
+    assert!(link.failure().is_none());
+    drop(socket_loop);
+    let mut events = link.events();
+    assert_eq!(block_on_within(events.next(), HANG_GUARD), Some(None));
+    assert!(link.failure().is_some());
 }

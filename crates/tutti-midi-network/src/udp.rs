@@ -1,34 +1,29 @@
-//! [`NetworkLink`]: a [`NetworkEndpoint`] over a `std::net::UdpSocket`, run by a
-//! socket task on an [`Executor`].
+//! [`NetworkLink`]: a [`NetworkEndpoint`] over a `std::net::UdpSocket`, fed by a
+//! [`LinkLoop`] the application runs on a thread of its choice.
 
 use futures_core::Stream;
 use std::collections::VecDeque;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::pin::Pin;
-use std::sync::{Arc, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
-use tutti_platform::{Executor, Task};
-use web_time::{Instant};
-use tutti_rt::Mutex;
 use tutti_units::Losses;
+use web_time::Instant;
 
 use crate::{Event, MAX_DATAGRAM_BYTES, MAX_QUEUED_EVENTS, NetworkEndpoint};
 
-/// The longest the socket task blocks in one read: when the endpoint has no
+/// The longest the socket loop blocks in one read: when the endpoint has no
 /// deadline of its own, and the bound on how late a stop is seen.
 const IDLE_WAIT_MAX: Duration = Duration::from_millis(100);
 
-/// The shortest the socket task blocks in one read: a socket read timeout of
+/// The shortest the socket loop blocks in one read: a socket read timeout of
 /// zero means forever.
 const WAIT_MIN: Duration = Duration::from_millis(1);
 
-/// The name of the socket task's thread.
-const THREAD_NAME: &str = "tutti-midi-network";
-
-/// Why a [`NetworkLink`]'s socket task ended: the socket's error, which the
-/// task could not carry on past.
+/// Why a [`NetworkLink`]'s socket loop ended: the socket's error, which the
+/// loop could not carry on past.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("the network link's socket failed ({kind:?}): {message}")]
 pub struct LinkEnded {
@@ -66,7 +61,7 @@ struct State<E> {
     next_id: u64,
     ended: Option<LinkEnded>,
     stop: bool,
-    /// When the socket task next looks at the endpoint's clock at the latest.
+    /// When the socket loop next looks at the endpoint's clock at the latest.
     armed: Instant,
 }
 
@@ -91,7 +86,7 @@ impl<E: NetworkEndpoint> State<E> {
     }
 
     /// Ends the link for good after `error` came from the socket: the stream
-    /// ends and the task stops at its next turn. The wakers are woken by the
+    /// ends and the loop stops at its next turn. The wakers are woken by the
     /// caller once it holds no lock.
     #[must_use = "wake them after releasing the lock"]
     fn fail(&mut self, error: &io::Error) -> Vec<Waker> {
@@ -161,39 +156,33 @@ impl<E> Shared<E> {
     /// holder leaves the state consistent where it can panic (the endpoint's
     /// own calls).
     fn state(&self) -> MutexGuard<'_, State<E>> {
-        self.state.lock()
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
-/// A [`NetworkEndpoint`] running over a UDP socket: a socket task reads
+/// A [`NetworkEndpoint`] running over a UDP socket: a socket loop reads
 /// datagrams, keeps the endpoint's clock and sends what the endpoint queues,
 /// and the application reads the endpoint's [`Event`]s from [`events`](Self::events).
 ///
-/// Fed by the link's socket task, which runs on the [`Executor`]: nothing to
-/// drive. The task has a thread of its own that the executor starts, and it
-/// holds the endpoint only while it feeds it. The application hands the
-/// endpoint UMP, or ends a Session, through [`with`](Self::with), which sends
-/// what the call queued before it returns.
-///
-/// Drop a link before the executor it runs on: the executor's own stop waits
-/// out its bound for a thread that is still reading.
+/// Fed by the link's [`LinkLoop`], which [`new`](Self::new) returns beside
+/// the link and the application runs on a thread it picks: the link has
+/// nothing else to drive. The loop holds the endpoint only while it feeds it.
+/// The application hands the endpoint UMP, or ends a Session, through
+/// [`with`](Self::with), which sends what the call queued before it returns.
 ///
 /// The link's queue holds at most [`MAX_QUEUED_EVENTS`] events: one that finds
 /// it full is counted in [`losses`](Self::losses) and dropped, never
 /// waited on.
 ///
-/// Dropping the link stops the task: the thread leaves its read within
-/// 100 ms of the drop (at once when the poke it is sent lands)
-/// and closes its socket handle. Dropping the link first sends a Bye
+/// Dropping the link stops the loop: [`LinkLoop::run`] leaves its read within
+/// 100 ms of the drop (at once when the poke it is sent lands) and returns,
+/// closing its socket handle. Dropping the link first sends a Bye
 /// ([`NetworkEndpoint::close_all`]) to every Session it holds.
 pub struct NetworkLink<E: NetworkEndpoint + Send + 'static> {
     shared: Arc<Shared<E>>,
     /// The caller's handle: it sends what [`with`](Self::with) queued and
-    /// pokes the task. The task reads through its own clone.
+    /// pokes the loop. The loop reads through its own clone.
     socket: UdpSocket,
-    /// Held for its drop, which cancels the task.
-    #[expect(dead_code, reason = "held for its drop, which cancels the task")]
-    task: Task<()>,
 }
 
 impl<E: NetworkEndpoint + Send + 'static> core::fmt::Debug for NetworkLink<E> {
@@ -206,14 +195,13 @@ impl<E: NetworkEndpoint + Send + 'static> core::fmt::Debug for NetworkLink<E> {
 
 impl<E: NetworkEndpoint + Send + 'static> NetworkLink<E> {
     /// A link over `socket`, which is the one source address the peer sees: a
-    /// Host's listening port, a Client's own. The socket task starts on a
-    /// thread of its own from `executor`.
+    /// Host's listening port, a Client's own, and the [`LinkLoop`] that feeds
+    /// it. Nothing runs until the application calls [`LinkLoop::run`].
     ///
     /// # Errors
     ///
-    /// The error from duplicating the socket, or the OS's refusal to start the
-    /// thread.
-    pub fn spawn(executor: &Executor, socket: UdpSocket, endpoint: E) -> io::Result<Self> {
+    /// The error from duplicating the socket.
+    pub fn new(socket: UdpSocket, endpoint: E) -> io::Result<(Self, LinkLoop<E>)> {
         let task_socket = socket.try_clone()?;
         let shared = Arc::new(Shared {
             state: Mutex::new(State {
@@ -228,27 +216,29 @@ impl<E: NetworkEndpoint + Send + 'static> NetworkLink<E> {
                 armed: Instant::now(),
             }),
         });
-        // The guard is in the future from the start: a future dropped before
-        // its first poll still ends the stream.
+        // The guard is in the loop from the start: a loop dropped before it
+        // runs still ends the stream.
         let ending = Ending {
             shared: shared.clone(),
             cause: None,
         };
-        let task = executor.spawn_dedicated(THREAD_NAME, None, run(ending, task_socket))?;
-        Ok(Self {
-            shared,
-            socket,
-            task,
-        })
+        let link = Self { shared, socket };
+        Ok((
+            link,
+            LinkLoop {
+                ending,
+                socket: task_socket,
+            },
+        ))
     }
 
-    /// A link over a new socket bound to `addr`; see [`spawn`](Self::spawn).
+    /// A link over a new socket bound to `addr`; see [`new`](Self::new).
     ///
     /// # Errors
     ///
-    /// The error from binding, or from [`spawn`](Self::spawn).
-    pub fn bind(executor: &Executor, addr: impl ToSocketAddrs, endpoint: E) -> io::Result<Self> {
-        Self::spawn(executor, UdpSocket::bind(addr)?, endpoint)
+    /// The error from binding, or from [`new`](Self::new).
+    pub fn bind(addr: impl ToSocketAddrs, endpoint: E) -> io::Result<(Self, LinkLoop<E>)> {
+        Self::new(UdpSocket::bind(addr)?, endpoint)
     }
 
     /// The address the socket is bound to.
@@ -261,7 +251,7 @@ impl<E: NetworkEndpoint + Send + 'static> NetworkLink<E> {
     }
 
     /// Runs `f` on the endpoint at the current time, on the caller's thread,
-    /// then sends what it queued. The socket task is told of an earlier
+    /// then sends what it queued. The socket loop is told of an earlier
     /// deadline the call set.
     ///
     /// `f` runs under the link's lock: calling one of the link's own methods
@@ -291,7 +281,7 @@ impl<E: NetworkEndpoint + Send + 'static> NetworkLink<E> {
 
     /// The link's events as a [`Stream`], the oldest first.
     ///
-    /// It ends (`None`) once the socket task has ended and the queue is
+    /// It ends (`None`) once the socket loop has ended and the queue is
     /// empty; [`failure`](Self::failure) says why.
     pub fn events(&self) -> NetworkEvents<'_, E> {
         NetworkEvents {
@@ -300,7 +290,7 @@ impl<E: NetworkEndpoint + Send + 'static> NetworkLink<E> {
         }
     }
 
-    /// Why the socket task ended, or `None` while it runs.
+    /// Why the socket loop ended, or `None` while it runs.
     #[must_use]
     pub fn failure(&self) -> Option<LinkEnded> {
         self.shared.state().ended.clone()
@@ -329,9 +319,9 @@ impl<E: NetworkEndpoint + Send + 'static> NetworkLink<E> {
     }
 
     /// Ends the link: a Bye ([`NetworkEndpoint::close_all`]) to every Session, then
-    /// the socket task is told to stop, which it does within 100 ms (at once when
+    /// the socket loop is told to stop, which it does within 100 ms (at once when
     /// the poke it is sent lands). Nothing waits for it. The stream ends once the
-    /// task has, and a send after this finds no Session established.
+    /// loop has, and a send after this finds no Session established.
     ///
     /// Dropping the link does the same, and a link that was closed is not closed
     /// again.
@@ -351,9 +341,9 @@ impl<E: NetworkEndpoint + Send + 'static> NetworkLink<E> {
         self.poke();
     }
 
-    /// Wakes the socket task from its read with a zero-length datagram from
+    /// Wakes the socket loop from its read with a zero-length datagram from
     /// the socket to itself. A poke that cannot be sent is not an error: the
-    /// task looks at the clock within 100 ms anyway.
+    /// loop looks at the clock within 100 ms anyway.
     fn poke(&self) {
         if let Ok(local) = self.socket.local_addr() {
             let _ = self.socket.send_to(&[], poke_addr(local));
@@ -378,9 +368,9 @@ fn poke_addr(mut local: SocketAddr) -> SocketAddr {
     local
 }
 
-/// Ends the link's stream when the socket task is over, however it ends: the
-/// socket's error, a stop, a panic in the endpoint, or the executor dropping
-/// the task, even before its first poll.
+/// Ends the link's stream when the socket loop is over, however it ends: the
+/// socket's error, a stop, a panic in the endpoint, or the loop dropped
+/// without running.
 struct Ending<E> {
     shared: Arc<Shared<E>>,
     cause: Option<LinkEnded>,
@@ -390,7 +380,7 @@ impl<E> Drop for Ending<E> {
     fn drop(&mut self) {
         let cause = self.cause.take().unwrap_or_else(|| LinkEnded {
             kind: io::ErrorKind::Other,
-            message: "the socket task stopped".to_owned(),
+            message: "the socket loop stopped".to_owned(),
         });
         let wakers = {
             let mut state = self.shared.state();
@@ -401,11 +391,34 @@ impl<E> Drop for Ending<E> {
     }
 }
 
-/// The socket task: reads datagrams for the endpoint, keeps its clock and
-/// sends what it queues, until the link stops it or the socket fails.
-async fn run<E: NetworkEndpoint + Send + 'static>(mut ending: Ending<E>, socket: UdpSocket) {
-    if let Err(error) = serve(&ending.shared, &socket) {
-        ending.cause = Some(LinkEnded::new(&error));
+/// The socket loop of a [`NetworkLink`]: it reads datagrams for the endpoint,
+/// keeps its clock and sends what it queues, until the link stops it or the
+/// socket fails. [`NetworkLink::new`] returns it; nothing happens until
+/// [`run`](Self::run).
+///
+/// Dropping it unrun ends the link's stream, as a loop that returned does.
+#[must_use = "the link is fed only while its loop runs"]
+pub struct LinkLoop<E: NetworkEndpoint + Send + 'static> {
+    ending: Ending<E>,
+    socket: UdpSocket,
+}
+
+impl<E: NetworkEndpoint + Send + 'static> core::fmt::Debug for LinkLoop<E> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("LinkLoop").finish_non_exhaustive()
+    }
+}
+
+impl<E: NetworkEndpoint + Send + 'static> LinkLoop<E> {
+    /// Feeds the link until it is closed or dropped, or the socket fails, then
+    /// returns. It blocks in a read of at most 100 ms at a time, so the
+    /// application runs it on a thread of its own. However it ends (a panic in
+    /// the endpoint included), the link's stream ends and
+    /// [`NetworkLink::failure`] says why.
+    pub fn run(mut self) {
+        if let Err(error) = serve(&self.ending.shared, &self.socket) {
+            self.ending.cause = Some(LinkEnded::new(&error));
+        }
     }
 }
 
@@ -446,7 +459,7 @@ fn serve<E: NetworkEndpoint>(shared: &Shared<E>, socket: &UdpSocket) -> io::Resu
             Err(e) => return Err(e),
         };
         let mut state = shared.state();
-        // The link was dropped while the task read: its Bye is sent, and
+        // The link was dropped while the loop read: its Bye is sent, and
         // nothing is handled after it.
         if state.stop {
             return Ok(());
@@ -471,11 +484,11 @@ fn serve<E: NetworkEndpoint>(shared: &Shared<E>, socket: &UdpSocket) -> io::Resu
 
 /// The events of a [`NetworkLink`] as a [`Stream`]: [`NetworkLink::events`].
 ///
-/// Fed by the link's socket task, which runs on the executor: nothing to
-/// drive. The task wakes it when an event is queued or the task ends. It
-/// yields the oldest queued event; once the task has ended and the queue is
+/// Fed by the link's [`LinkLoop`]: nothing to drive. The loop wakes it when an
+/// event is queued or the loop ends. It
+/// yields the oldest queued event; once the loop has ended and the queue is
 /// empty it yields `None`, and keeps yielding it. [`NetworkLink::failure`]
-/// says why the task ended.
+/// says why the loop ended.
 ///
 /// Several streams of one link share its queue: each event goes to one of them.
 #[must_use = "a stream does nothing until it is polled"]

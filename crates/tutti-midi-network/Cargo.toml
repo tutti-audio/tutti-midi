@@ -23,15 +23,12 @@ mdns-sd = { workspace = true }
 futures-core = { workspace = true }
 tutti-units = { workspace = true, default-features = false }
 tutti-ump = { workspace = true, default-features = false }
-# `Instant`, the one clock type, and the `Executor` the socket task runs on.
-# `Mutex`, the lock that refuses a wait inside a render.
 
 [dev-dependencies]
 proptest = "1.9.0"
 futures-lite = { workspace = true }
 tutti-test-support = { workspace = true }
 tutti-midi-test-support = { workspace = true }
-assert_no_alloc = { workspace = true }
 
 [package.metadata.docs.rs]
 all-features = true

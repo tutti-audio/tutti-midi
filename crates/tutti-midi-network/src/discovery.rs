@@ -12,8 +12,7 @@ use std::task::{Context, Poll};
 use futures_core::Stream;
 
 use mdns_sd::{ResolvedService, ServiceDaemon, ServiceEvent, ServiceInfo};
-use tutti_ump::{BoundedTextError};
-use tutti_ump::stream::{InstanceIdError};
+use tutti_ump::stream::{InstanceIdError, NameError};
 
 use crate::EndpointIdentity;
 
@@ -53,7 +52,7 @@ pub enum DiscoveryError {
     },
     /// The Endpoint Name in the TXT record is not a valid name.
     #[error("the UMPEndpointName is invalid")]
-    EndpointName(#[source] BoundedTextError),
+    EndpointName(#[source] NameError),
     /// The Product Instance Id in the TXT record is not a valid Id.
     #[error("the ProductInstanceId is invalid")]
     InstanceId(#[source] InstanceIdError),

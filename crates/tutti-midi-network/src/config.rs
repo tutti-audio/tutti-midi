@@ -220,7 +220,7 @@ impl SessionConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tutti_fixtures::{RangeContract, check_range_contract};
+    use tutti_test_support::range_contract::{RangeContract, check_range_contract};
 
     const MS: fn(u64) -> Duration = Duration::from_millis;
 
@@ -229,7 +229,6 @@ mod tests {
         check_range_contract(&RangeContract {
             new: Timer::new,
             get: Timer::get,
-            of: Some(|raw| Timer::new(raw).unwrap()),
             valid: &[MS(1), MS(250), TIMER_MAX],
             invalid: &[
                 Duration::ZERO,
@@ -246,7 +245,6 @@ mod tests {
         check_range_contract(&RangeContract {
             new: IdleInterval::new,
             get: IdleInterval::get,
-            of: Some(|raw| IdleInterval::new(raw).unwrap()),
             valid: &[MS(1), MS(10), MS(300)],
             invalid: &[Duration::ZERO, MS(301), Duration::from_secs(5)],
         });

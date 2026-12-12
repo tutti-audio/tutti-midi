@@ -1,9 +1,7 @@
 //! [`Command`]: one Command Packet (M2-124 section 5.4) as a value, with the
 //! one writer and the one reader of its bytes.
 
-use tutti_ump::{BoundedTextError};
-
-use tutti_ump::stream::{EndpointName, InstanceIdError, ProductInstanceId};
+use tutti_ump::stream::{EndpointName, InstanceIdError, NameError, ProductInstanceId};
 use tutti_ump::{Ump, split_stream};
 
 use tutti_ump::{BoundedText, BoundedTextError};
@@ -648,7 +646,7 @@ pub enum ParseError {
     Utf8(#[source] std::str::Utf8Error),
     /// The Endpoint Name is not a valid name.
     #[error("the Endpoint Name is invalid")]
-    Name(#[source] BoundedTextError),
+    Name(#[source] NameError),
     /// The Product Instance Id is not a valid Id.
     #[error("the Product Instance Id is invalid")]
     InstanceId(#[source] InstanceIdError),
@@ -893,7 +891,7 @@ impl Command {
                 let digest = payload.get(..32).ok_or_else(bad_length)?;
                 let name =
                     std::str::from_utf8(trimmed(&payload[32..])).map_err(ParseError::Utf8)?;
-                let username = Username::try_from(name).map_err(ParseError::Text)?;
+                let username = name.parse::<Username>().map_err(ParseError::Text)?;
                 Ok(Self::InvitationWithUserAuth(Box::new(UserAuthentication {
                     digest: read_digest(digest),
                     username,

@@ -56,6 +56,9 @@ pub(crate) enum Direction {
     HostToClient,
 }
 
+/// Decides what becomes of each datagram.
+type FateRule = Box<dyn FnMut(Direction, &[u8]) -> Fate>;
+
 pub(crate) struct Sim {
     pub now: Instant,
     pub host: Host,
@@ -64,7 +67,7 @@ pub(crate) struct Sim {
     pub log: Vec<(Direction, Vec<u8>)>,
     pub client_events: Vec<Event>,
     pub host_events: Vec<Event>,
-    fate: Box<dyn FnMut(Direction, &[u8]) -> Fate>,
+    fate: FateRule,
 }
 
 impl Sim {

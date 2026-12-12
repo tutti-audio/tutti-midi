@@ -3,9 +3,9 @@
 
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
-use tutti_fixtures::midi::ms;
-use web_time::Instant;
+use tutti_midi_test_support::ms;
 use tutti_units::Losses;
+use web_time::Instant;
 
 use tutti_midi_network::{
     Admission, AuthChallenge, AuthFailure, AuthMethods, AuthState, Bye, ByeReason, Client, Command,
