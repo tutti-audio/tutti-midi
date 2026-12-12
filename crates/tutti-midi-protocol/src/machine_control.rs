@@ -27,7 +27,7 @@
 //! [`MmcReservedCommand`] or [`MmcOtherField`], skipped by the length its code gives
 //! (RP-013 p.6), including the extension sets (`00 nn`, `00 00 nn`). A message
 //! that is not a whole number of well-formed commands or fields, or is longer
-//! than [`MMC_MAX_DATA`] bytes, is [`UniversalRead::Unread`](crate::UniversalRead::Unread).
+//! than [`MMC_MAX_DATA`] bytes, is [`UniversalRead::Malformed`](crate::UniversalRead::Malformed).
 //!
 //! # Writing
 //!

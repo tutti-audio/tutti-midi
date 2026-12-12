@@ -139,7 +139,7 @@ fn a_dump_that_is_short_of_a_word_is_unread() {
     payload.extend_from_slice(NAME);
     payload.extend(&data[..data.len() - 3]);
     payload.push(0);
-    assert_eq!(parse(&payload), UniversalRead::Unread);
+    assert_eq!(parse(&payload), UniversalRead::Malformed);
 }
 
 /// `08 04 bb tt <name> [xx yy zz] x128 chksum`, the same as the Bulk Tuning Dump with a bank select byte added; for this
@@ -256,13 +256,13 @@ fn a_single_note_change_carries_ll_changes_and_ll_is_its_length() {
     // ll = 2 with one change's bytes, and ll = 1 with two.
     assert_eq!(
         parse(&[0x7F, 0x7F, 0x08, 0x02, 0x04, 0x02, 0x3C, 0x3D, 0x00, 0x00]),
-        UniversalRead::Unread
+        UniversalRead::Malformed
     );
     assert_eq!(
         parse(&[
             0x7F, 0x7F, 0x08, 0x02, 0x04, 0x01, 0x3C, 0x3D, 0x00, 0x00, 0x40, 0x41, 0x40, 0x00,
         ]),
-        UniversalRead::Unread
+        UniversalRead::Malformed
     );
     // No changes at all is a message with none.
     let TuningMessage::RealTimeNoteChange { changes, .. } =
@@ -303,7 +303,7 @@ fn the_bank_form_of_the_note_change_is_real_or_non_real_time_by_its_header() {
     // 08 02 is defined in real time only.
     assert_eq!(
         parse(&[0x7E, 0x7F, 0x08, 0x02, 0x00, 0x00]),
-        UniversalRead::Unread
+        UniversalRead::Unrecognized
     );
 }
 
@@ -322,7 +322,7 @@ fn the_channel_bytes_name_channels_by_bit() {
                 }
                 other => panic!("{other:?}"),
             },
-            UniversalRead::Unread => None,
+            UniversalRead::Malformed => None,
             other => panic!("{other:?}"),
         }
     };
@@ -380,7 +380,7 @@ fn scale_octave_tuning_has_two_forms_and_two_timings() {
     assert!((offsets.offset(PitchClass::E).get() - 100.0).abs() < 0.02);
     // Twelve offsets and no fewer.
     two.truncate(two.len() - 2);
-    assert_eq!(parse(&two), UniversalRead::Unread);
+    assert_eq!(parse(&two), UniversalRead::Malformed);
 }
 
 /// A key above 127 cannot be on the wire; a note-number byte of 7F is key 127.

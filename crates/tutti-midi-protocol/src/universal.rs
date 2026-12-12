@@ -23,13 +23,14 @@
 //!   ([`MmcCommand`](crate::machine_control::MmcCommand), [`MmcInfoField`](crate::machine_control::MmcInfoField)).
 //! - The MIDI Tuning Standard (`08`): [`TuningMessage`], with its
 //!   [frequency data](crate::TuningFrequency). A dump whose checksum does not hold is
-//!   [`UniversalRead::BadChecksum`], not `Unread`.
+//!   [`UniversalRead::BadChecksum`], not `Malformed`.
 //!
-//! Anything else is [`UniversalRead::Unread`] when it is Universal (another sub-id, or one
-//! of these cut short or with data bytes over), and [`UniversalRead::Foreign`] when the
-//! SysEx id is a manufacturer's. Neither is an error: a stream is never dropped
-//! for a message nobody here reads. MIDI-CI (`7E dev 0D`) is Universal too and
-//! is `tutti-midi-device`'s codec; here it is `Unread`.
+//! Anything else Universal is [`UniversalRead::Unrecognized`] when its sub-id is not one of
+//! these (a receiver ignores an ID it does not recognise, M1), and
+//! [`UniversalRead::Malformed`] when its sub-id is one of these and the body is cut short or
+//! has data bytes over. A manufacturer's SysEx id is [`UniversalRead::Foreign`]. None is an
+//! error: a stream is never dropped for a message nobody here reads. MIDI-CI (`7E dev 0D`)
+//! is Universal too and is `tutti-midi-device`'s codec; here it is `Unrecognized`.
 //!
 //! # The device id
 //!
@@ -579,9 +580,15 @@ pub enum UniversalRead {
     /// does with one; an instrument does not apply it ([`UniversalReader`]
     /// counts it, [`losses`](UniversalReader::losses)).
     BadChecksum(BadChecksum),
-    /// Universal (`7E` or `7F`), but not one this crate reads, or one of them
-    /// that does not parse (cut short, or with bytes after its end).
-    Unread,
+    /// Universal (`7E` or `7F`) with a sub-ID this crate does not read: MIDI-CI (`0D`),
+    /// General MIDI 2 (`09 03`), Sample Dump, Show Control and the rest. A receiver that
+    /// does not recognise the ID ignores the message (M1, Universal System Exclusive), so
+    /// it is no loss.
+    Unrecognized,
+    /// Universal (`7E` or `7F`) with a sub-ID this crate reads, whose body does not parse:
+    /// cut short, with bytes after its end, or a field out of range. A message that ends
+    /// before its sub-ID is malformed too.
+    Malformed,
     /// Not Universal: a manufacturer's System Exclusive.
     Foreign,
 }
@@ -699,17 +706,20 @@ impl UniversalReader {
                 self.lose_if_for_us(to);
                 return None;
             }
-            // A message of a kind the reader does not read, or one it cannot parse: a
-            // header that names no one is counted, as it may be ours.
-            UniversalRead::Unread => {
+            // A message of a kind it reads that does not parse: a header that names no one
+            // is counted, as it may be ours.
+            UniversalRead::Malformed => {
                 if header.is_none_or(|to| self.is_for_us(to).is_some()) {
                     self.undelivered += Losses::lost(1);
                 }
                 return None;
             }
             // A response comes from a device and is no one's to receive; a manufacturer's
-            // message is not Universal. Neither is a message of this reader's to deliver.
-            UniversalRead::MachineControlResponse { .. } | UniversalRead::Foreign => return None,
+            // message is not Universal, and a sub-ID not recognised is ignored. None is a
+            // message of this reader's to deliver.
+            UniversalRead::MachineControlResponse { .. }
+            | UniversalRead::Unrecognized
+            | UniversalRead::Foreign => return None,
         };
         let to = self.is_for_us(recipient)?;
         Some(Heard { to, message })
@@ -738,10 +748,12 @@ impl UniversalReader {
     /// - a message that completed, is addressed to this device or to all, and is not
     ///   delivered: a dump that failed its checksum ([`UniversalRead::BadChecksum`]), a
     ///   truncated Machine Control command ([`UniversalRead::MachineControlTruncated`]), and
-    ///   a Universal message that is not of a kind the reader reads or does not parse
-    ///   ([`UniversalRead::Unread`]; one whose header is cut before its Device ID counts too).
+    ///   a Universal message of a kind the reader reads that does not parse
+    ///   ([`UniversalRead::Malformed`]; one whose header is cut before its Device ID counts too).
     ///
-    /// Not losses: a message addressed to another device, a manufacturer's System Exclusive
+    /// Not losses: a message addressed to another device, a Universal message whose sub-ID the
+    /// reader does not read ([`UniversalRead::Unrecognized`]: MIDI-CI, General MIDI 2 On, ...;
+    /// a receiver ignores an ID it does not recognise), a manufacturer's System Exclusive
     /// ([`UniversalRead::Foreign`]), and a Machine Control Response
     /// ([`UniversalRead::MachineControlResponse`]). A response is a valid message a device
     /// sends to its controller, and an instrument's reader has no type to deliver one in

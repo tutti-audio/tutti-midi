@@ -28,9 +28,10 @@ fn closes(held: &HeldControllers) -> Vec<Message> {
 }
 
 /// RP-015: Reset All Controllers sets the pedals (64, 65, 66, 67) to 0 and the pitch bender
-/// to centre ("Set Pedals (#64, #65, #66, #67) to 0", "Set pitch bender to center (64/0)"), so
-/// the channel's controllers of that set are no longer off their normal position. Only that
-/// channel's are, and Hold 2 (69), which RP-015 does not list, stays held.
+/// to centre ("Set Pedals (#64, #65, #66, #67) to 0", "Set pitch bender to center (64/0)"), and
+/// "any other controllers that a device can respond to" to 0: Hold 2 (69), a hold switch, is
+/// among them. The channel's controllers are no longer off their normal position; only that
+/// channel's are.
 /// Spec: rp-015/details#1
 #[test]
 fn reset_all_controllers_returns_the_pedals_and_the_bend_of_its_channel() {
@@ -51,15 +52,12 @@ fn reset_all_controllers_returns_the_pedals_and_the_bend_of_its_channel() {
     )));
     assert_eq!(held.len(), 11);
     held.observe(cc1(0, ControllerNumber::RESET_ALL, 0));
-    // Channel 0 keeps Hold 2; channel 1 keeps all five.
-    assert_eq!(held.len(), 6);
-    assert_eq!(
-        closes(&held)[0],
-        Message::midi1(
-            address(0),
-            Voice1::control_change(ControllerNumber::HOLD_2, U7::MIN)
-        )
-    );
+    // Channel 0 holds nothing; channel 1 keeps all five.
+    assert_eq!(held.len(), 5);
+    assert!(closes(&held).iter().all(|m| matches!(
+        m,
+        Message::Midi1(a, _) if *a == address(1)
+    )));
     // A MIDI 2.0 Reset All Controllers does the same on its own lane.
     let mut held = HeldControllers::new();
     held.observe(Ump::from(Message::midi2(
@@ -73,6 +71,30 @@ fn reset_all_controllers_returns_the_pedals_and_the_bend_of_its_channel() {
     assert_eq!(held.len(), 2);
     held.observe(Ump::from(Message::midi2(
         address(2),
+        Voice2::control_change(ControllerNumber::RESET_ALL, ControlValue::MIN),
+    )));
+    assert!(held.is_empty());
+}
+
+/// RP-015's catch-all ("any other controllers ... set to 0") releases a held Hold 2 (69) on
+/// Reset All Controllers, in both protocols.
+/// Spec: rp-015/details#1
+#[test]
+fn reset_all_controllers_releases_hold_2_in_both_protocols() {
+    let mut held = HeldControllers::new();
+    held.observe(cc1(0, ControllerNumber::HOLD_2, 127));
+    assert_eq!(held.len(), 1);
+    held.observe(cc1(0, ControllerNumber::RESET_ALL, 0));
+    assert!(held.is_empty());
+
+    let mut held = HeldControllers::new();
+    held.observe(Ump::from(Message::midi2(
+        address(3),
+        Voice2::control_change(ControllerNumber::HOLD_2, ControlValue::MAX),
+    )));
+    assert_eq!(held.len(), 1);
+    held.observe(Ump::from(Message::midi2(
+        address(3),
         Voice2::control_change(ControllerNumber::RESET_ALL, ControlValue::MIN),
     )));
     assert!(held.is_empty());

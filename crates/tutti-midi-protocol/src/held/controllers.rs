@@ -25,7 +25,9 @@ const HELD: u16 = 0x3f;
 /// allocation; a caller that wants it off the stack boxes it.
 ///
 /// A message is folded in with [`observe`](Self::observe): Reset All Controllers (CC 121)
-/// forgets the lane's pedals 64 to 67 and its bend (RP-015's response); a pedal at or past
+/// forgets the lane's five pedals and its bend (RP-015 lists pedals 64 to 67 and the bend,
+/// then sets "any other controllers that a device can respond to" to 0, which takes in Hold 2,
+/// a hold switch); a pedal at or past
 /// the middle of its range (MIDI 1.0 Detailed Specification, Control Change
 /// messages: 0 to 63 off, 64 to 127 on; MIDI 2.0 the upper half of the 32-bit
 /// range) or a bend off centre is held, and back at its normal position it is
@@ -163,12 +165,11 @@ impl HeldControllers {
     }
 
     /// Forgets what `lane` holds that Reset All Controllers returned to its normal position:
-    /// the pedals 64 to 67 and the pitch bend (RP-015). Hold 2 is not among them.
+    /// the pedals 64 to 67 and the pitch bend (RP-015), and Hold 2, one of RP-015's "other
+    /// controllers that a device can respond to".
     fn reset_lane(&mut self, lane: GroupChannelIndex) {
         for bit in 0..=BEND {
-            if PEDALS.get(usize::from(bit)) != Some(&ControllerNumber::HOLD_2) {
-                self.forget(lane, bit);
-            }
+            self.forget(lane, bit);
         }
     }
 

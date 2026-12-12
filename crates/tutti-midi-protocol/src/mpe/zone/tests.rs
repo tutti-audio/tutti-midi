@@ -383,8 +383,7 @@ fn messages_that_share_no_channel_configure_each_zone_as_stated() {
 /// M1-100 Appendix B.5: "the most recent MCM shall steal channels from the earlier MCM". The
 /// lower zone of 7 members (channels 2 to 8) then an upper zone of `0x0B` = 11 members, which
 /// by section 2.2.1 ("Member Channels assigned sequentially from Channel 15 downwards") are
-/// channels 5 to 15: the lower zone keeps 2 to 4. The spec's Figure 5 draws the upper zone as
-/// 6 to 15 (ten members, `0x0A`) and the lower zone as 2 to 5; that message is tested too.
+/// channels 5 to 15: the lower zone keeps 2 to 4 (the counting of B.3).
 #[test]
 fn a_newer_zone_takes_the_channels_it_overlaps_from_the_older_one() {
     let zones = receive(&[mcm(0, 7), mcm(15, 11)]).unwrap();
@@ -392,16 +391,6 @@ fn a_newer_zone_takes_the_channels_it_overlaps_from_the_older_one() {
     assert_eq!(
         members_of(zones.on(MpeZone::Upper).unwrap()),
         (5..=15).collect::<Vec<_>>()
-    );
-
-    let zones = receive(&[mcm(0, 7), mcm(15, 10)]).unwrap();
-    assert_eq!(
-        members_of(zones.on(MpeZone::Lower).unwrap()),
-        vec![2, 3, 4, 5]
-    );
-    assert_eq!(
-        members_of(zones.on(MpeZone::Upper).unwrap()),
-        (6..=15).collect::<Vec<_>>()
     );
 
     // The same rule from the other side: the upper zone first, the lower one newer.
@@ -413,6 +402,24 @@ fn a_newer_zone_takes_the_channels_it_overlaps_from_the_older_one() {
     assert_eq!(
         members_of(zones.on(MpeZone::Upper).unwrap()),
         vec![13, 14, 15]
+    );
+}
+
+/// Spec: m1-100/2.2.1
+/// Figure 5 of M1-100 draws the upper zone as channels 6 to 15 (ten members) and the lower
+/// zone as 2 to 5, while the message it illustrates sends `0x0B` = 11 members (the example
+/// text's "11 Channels (6-15)" does not count to 11 either). This pins the drawing's figures
+/// with the message that produces them, `0x0A`: the newer zone still takes what it overlaps.
+#[test]
+fn a_newer_zone_of_ten_members_matches_figure_5_s_drawing() {
+    let zones = receive(&[mcm(0, 7), mcm(15, 10)]).unwrap();
+    assert_eq!(
+        members_of(zones.on(MpeZone::Lower).unwrap()),
+        vec![2, 3, 4, 5]
+    );
+    assert_eq!(
+        members_of(zones.on(MpeZone::Upper).unwrap()),
+        (6..=15).collect::<Vec<_>>()
     );
 }
 

@@ -339,7 +339,7 @@ fn an_mtc_full_message_out_of_range_is_unread() {
     ] {
         assert_eq!(
             parse(&bytes(hr, mn, sc, fr)),
-            UniversalRead::Unread,
+            UniversalRead::Malformed,
             "{hr} {mn} {sc} {fr}"
         );
     }
@@ -348,10 +348,11 @@ fn an_mtc_full_message_out_of_range_is_unread() {
 }
 
 /// A message that is not one this crate reads is a typed outcome, never a
-/// refusal that drops a stream: a manufacturer's SysEx is `Foreign`, another
-/// Universal message (GM2 On, MIDI-CI) or a cut or overlong one is `Unread`.
+/// refusal that drops a stream: a manufacturer's SysEx is `Foreign`, a Universal
+/// message with a sub-ID not read (GM2 On, MIDI-CI) is `Unrecognized`, and a cut or
+/// overlong one of a read sub-ID is `Malformed`.
 #[test]
-fn what_is_not_read_is_foreign_or_unread() {
+fn what_is_not_read_is_foreign_unrecognized_or_malformed() {
     assert_eq!(
         parse(&[0xF0, 0x41, 0x10, 0x42, 0xF7]),
         UniversalRead::Foreign,
@@ -362,17 +363,29 @@ fn what_is_not_read_is_foreign_or_unread() {
         UniversalRead::Foreign,
         "an empty message"
     );
-    for unread in [
+    for unrecognized in [
         &[0xF0, 0x7E, 0x7F, 0x09, 0x03, 0xF7][..],
         &[0xF0, 0x7E, 0x7F, 0x0D, 0x70, 0x01, 0xF7],
-        &[0xF0, 0x7F, 0x7F, 0x04, 0x01, 0x00, 0xF7],
+        &[0xF0, 0x7F, 0x7F, 0x04, 0x09, 0x00, 0x00, 0xF7],
+    ] {
+        assert_eq!(
+            parse(unrecognized),
+            UniversalRead::Unrecognized,
+            "{unrecognized:02X?}"
+        );
+    }
+    for malformed in [
+        &[0xF0, 0x7F, 0x7F, 0x04, 0x01, 0x00, 0xF7][..],
         &[0xF0, 0x7F, 0x7F, 0x04, 0x01, 0x00, 0x40, 0x01, 0xF7],
         &[0xF0, 0x7E, 0x7F, 0x09, 0x01, 0x00, 0xF7],
         &[0xF0, 0x7E, 0x7F, 0x06, 0x02, 0x41, 0x01, 0xF7],
         &[0xF0, 0x7E, 0xF7],
-        &[0xF0, 0x7F, 0x7F, 0x04, 0x09, 0x00, 0x00, 0xF7],
     ] {
-        assert_eq!(parse(unread), UniversalRead::Unread, "{unread:02X?}");
+        assert_eq!(
+            parse(malformed),
+            UniversalRead::Malformed,
+            "{malformed:02X?}"
+        );
     }
 }
 
@@ -547,11 +560,13 @@ fn the_reader_allocates_nothing_for_a_full_dump_an_overlong_message_and_a_bad_ch
 }
 
 /// **A message the reader cannot deliver and that is for it is counted once**: a Universal
-/// message that does not parse (Master Volume with one data byte, M1 p.57; trailing bytes after
-/// a whole message), one of a kind it does not read, a Universal header cut before its Device
-/// ID, and a Machine Control command whose segment is cut short (RP-013 p.40). One for another
-/// device, a manufacturer's message and a Machine Control Response (RP-013 p.2, a device
-/// answering its controller, which no `Universal` can hold) are not losses.
+/// message of a sub-ID it reads that does not parse (Master Volume with one data byte, M1 p.57;
+/// trailing bytes after a whole message; a cut tuning or MTC Full Message), a Universal header
+/// cut before its Device ID, and a Machine Control command whose segment is cut short
+/// (RP-013 p.40). One for another device, a manufacturer's message, a sub-ID it does not
+/// recognise (MIDI-CI `0D`, which a receiver ignores, M1; GM System On `09 01` is delivered) and a Machine
+/// Control Response (RP-013 p.2, a device answering its controller, which no `Universal` can
+/// hold) are not losses.
 #[test]
 fn a_universal_message_the_reader_cannot_deliver_is_counted_when_it_is_for_it() {
     let own = 5;
@@ -568,8 +583,30 @@ fn a_universal_message_the_reader_cannot_deliver_is_counted_when_it_is_for_it() 
     let trailing = [0xF0, 0x7F, 0x7F, 0x04, 0x01, 0x00, 0x40, 0x00, 0xF7];
     assert_eq!(lost(&trailing), Losses::lost(1), "bytes after the message");
     let unknown = |device: u8| [0xF0, 0x7E, device, 0x09, 0x05, 0xF7];
-    assert_eq!(lost(&unknown(0x7F)), Losses::lost(1), "an unread GM sub-id");
-    assert_eq!(lost(&unknown(6)), Losses::ZERO);
+    assert_eq!(lost(&unknown(0x7F)), Losses::ZERO, "an unread GM sub-id");
+    assert_eq!(lost(&unknown(own)), Losses::ZERO);
+    assert_eq!(
+        lost(&[0xF0, 0x7E, 0x7F, 0x0D, 0x70, 0x01, 0xF7]),
+        Losses::ZERO,
+        "MIDI-CI"
+    );
+    let mut r = reader(own);
+    assert_eq!(
+        feed(&mut r, packets(0, &[0xF0, 0x7E, 0x7F, 0x09, 0x01, 0xF7])).len(),
+        1,
+        "GM System On is read and delivered"
+    );
+    assert_eq!(r.losses(), Losses::ZERO);
+    assert_eq!(
+        lost(&[0xF0, 0x7F, 0x7F, 0x08, 0x02, 0x00, 0xF7]),
+        Losses::lost(1),
+        "a cut tuning message"
+    );
+    assert_eq!(
+        lost(&[0xF0, 0x7F, 0x7F, 0x01, 0x01, 0x00, 0xF7]),
+        Losses::lost(1),
+        "a cut MTC Full Message"
+    );
     assert_eq!(lost(&[0xF0, 0x7F, 0xF7]), Losses::lost(1), "no Device ID");
 
     let segment = |device: u8| [0xF0, 0x7F, device, 0x06, 0x53, 0x09, 0x01, 0x02, 0xF7];
@@ -595,7 +632,7 @@ fn a_universal_message_the_reader_cannot_deliver_is_counted_when_it_is_for_it() 
 
     // Each is counted once, and the counts add.
     let mut r = reader(own);
-    for bytes in [&cut_volume(0x7F)[..], &trailing, &unknown(own)] {
+    for bytes in [&cut_volume(0x7F)[..], &trailing, &[0xF0, 0x7F, 0xF7]] {
         assert!(feed(&mut r, packets(0, bytes)).is_empty());
     }
     assert_eq!(r.losses(), Losses::lost(3));
@@ -845,30 +882,34 @@ mod machine_control {
             locate(0x00, 0, 0, 0, 0),
             UniversalRead::Universal(_)
         ));
-        assert_eq!(locate(0x18, 0, 0, 0, 0), UniversalRead::Unread, "hour 24");
+        assert_eq!(
+            locate(0x18, 0, 0, 0, 0),
+            UniversalRead::Malformed,
+            "hour 24"
+        );
         assert_eq!(
             locate(0x00, 60, 0, 0, 0),
-            UniversalRead::Unread,
+            UniversalRead::Malformed,
             "minute 60"
         );
         assert_eq!(
             locate(0x00, 0, 0, 24, 0),
-            UniversalRead::Unread,
+            UniversalRead::Malformed,
             "frame 24 at 24 fps"
         );
         assert_eq!(
             locate(0x00, 0, 0, 0, 100),
-            UniversalRead::Unread,
+            UniversalRead::Malformed,
             "subframes 100"
         );
         assert_eq!(
             locate(0x00, 0, 0x40, 1, 0),
-            UniversalRead::Unread,
+            UniversalRead::Malformed,
             "blank with a frame"
         );
         assert_eq!(
             locate(0x00, 0, 0, 0x20, 0),
-            UniversalRead::Unread,
+            UniversalRead::Malformed,
             "status where subframes are due"
         );
     }
@@ -942,7 +983,7 @@ mod machine_control {
         assert_eq!(names.iter().collect::<Vec<_>>(), [MmcName::of(0x7F)]);
         assert_eq!(
             parse(&framed(0x7F, 0x06, &[0x43, 0x01, 0x02])),
-            UniversalRead::Unread,
+            UniversalRead::Malformed,
             "an UPDATE sub-command other than 00 and 01"
         );
     }
@@ -999,7 +1040,7 @@ mod machine_control {
         assert_eq!(devices.iter().collect::<Vec<_>>(), [Recipient::AllCall]);
         assert_eq!(
             parse(&framed(0x7F, 0x06, &[0x52, 0x03, 0x00, 0x7F, 0x01])),
-            UniversalRead::Unread,
+            UniversalRead::Malformed,
             "7F is no group's number"
         );
     }
@@ -1028,7 +1069,7 @@ mod machine_control {
         );
         assert_eq!(
             parse(&framed(0x7F, 0x06, &[0x50, 0x02, 0x03, 0x7F])),
-            UniversalRead::Unread,
+            UniversalRead::Malformed,
             "7F is reserved, not a name to execute"
         );
         let MmcCommand::Event(event) = one_command(&[
@@ -1083,7 +1124,7 @@ mod machine_control {
         assert_eq!(commands[3], MmcCommand::Play);
         assert_eq!(
             parse(&framed(0x7F, 0x06, &[0x00, 0x00, 0x00])),
-            UniversalRead::Unread,
+            UniversalRead::Malformed,
             "a third extension level"
         );
     }
@@ -1095,10 +1136,10 @@ mod machine_control {
         assert_eq!(MMC_MAX_DATA, 48);
         let long = |n: usize| framed(0x7F, 0x06, &vec![0x01; n]);
         assert!(matches!(parse(&long(48)), UniversalRead::Universal(_)));
-        assert_eq!(parse(&long(49)), UniversalRead::Unread);
+        assert_eq!(parse(&long(49)), UniversalRead::Malformed);
         assert_eq!(
             parse(&framed(0x7F, 0x06, &[])),
-            UniversalRead::Unread,
+            UniversalRead::Malformed,
             "no command"
         );
         let mut list = MmcCommands::new();
@@ -1138,7 +1179,10 @@ mod machine_control {
         assert_eq!(fields(5, &[0x7C]), [MmcInfoField::Wait]);
         assert_eq!(fields(5, &[0x7F]), [MmcInfoField::Resume]);
         assert_eq!(response(5, &[0x7C]).0, SysexDeviceId::new(5).unwrap());
-        assert_eq!(parse(&framed(0x7F, 0x07, &[0x7C])), UniversalRead::Unread);
+        assert_eq!(
+            parse(&framed(0x7F, 0x07, &[0x7C])),
+            UniversalRead::Malformed
+        );
     }
 
     /// RP-013 p.78: SELECTED TIME CODE answers `43 02 15 21 00`, which is
@@ -1205,7 +1249,7 @@ mod machine_control {
         assert_eq!(done.process_success, McpSuccess::Complete);
         assert_eq!(
             parse(&framed(1, 0x07, &[0x48, 0x03, 0x01, 0x44, 0x07])),
-            UniversalRead::Unread,
+            UniversalRead::Malformed,
             "success code 7 is undefined"
         );
     }
@@ -1332,7 +1376,7 @@ mod machine_control {
         for code in [0x0A, 0x1F, 0x27, 0x4A, 0x5F, 0x64, 0x7E] {
             assert_eq!(
                 parse(&framed(1, 0x07, &[0x43, 0x04, 0x00, 0x00, code, 0x00])),
-                UniversalRead::Unread,
+                UniversalRead::Malformed,
                 "{code:#04x}"
             );
         }
@@ -1355,7 +1399,7 @@ mod machine_control {
         ));
         assert_eq!(
             parse(&framed(1, 0x07, &[0x01, 0x60, 0, 0, 0x20, 0b0000_0001])),
-            UniversalRead::Unread
+            UniversalRead::Malformed
         );
     }
 

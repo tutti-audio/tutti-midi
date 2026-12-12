@@ -400,16 +400,49 @@ fn addressed(input: &mut &[u8]) -> Res<(UniversalRead, Option<U7>)> {
     Ok(read)
 }
 
+/// Whether the sub-ID of a Universal payload (class, device, sub-ID 1, sub-ID 2) is one
+/// [`addressed`] reads, whatever follows it. A payload that ends before its sub-IDs, or
+/// inside the second one of a pair, is cut short, not of another kind: it is `Malformed`
+/// when the first sub-ID is read or absent.
+fn reads_sub_id(payload: &[u8]) -> bool {
+    let (Some(&class), Some(&first)) = (payload.first(), payload.get(2)) else {
+        return true;
+    };
+    let second = payload.get(3).copied();
+    let pair = |reads: &[u8]| second.is_none_or(|second| reads.contains(&second));
+    match (class, first) {
+        // General Information: Identity Request, Reply; General MIDI: On, Off.
+        (UNIVERSAL_NON_REAL_TIME, 0x06 | 0x09) => pair(&[0x01, 0x02]),
+        // MTS, non-real-time: every form but `02`.
+        (UNIVERSAL_NON_REAL_TIME, 0x08) => {
+            pair(&[0x00, 0x01, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09])
+        }
+        (UNIVERSAL_REAL_TIME, 0x01) => pair(&[0x01]),
+        // Device Control: volume, balance, fine and coarse tuning.
+        (UNIVERSAL_REAL_TIME, 0x04) => pair(&[0x01, 0x02, 0x03, 0x04]),
+        // MIDI Machine Control commands and responses: the command bytes follow.
+        (UNIVERSAL_REAL_TIME, 0x06 | 0x07) => true,
+        // MTS, real-time: note changes and octave tuning.
+        (UNIVERSAL_REAL_TIME, 0x08) => pair(&[0x02, 0x07, 0x08, 0x09]),
+        _ => false,
+    }
+}
+
 /// The payload of a Universal SysEx message (between `F0` and `F7`) as what it
 /// is: a message and who it names, a Machine Control message only a receiver
-/// makes, a dump that fails its checksum, or `Unread`.
+/// makes, a dump that fails its checksum, a sub-ID this crate does not read
+/// (`Unrecognized`), or a read sub-ID whose body does not parse (`Malformed`).
 ///
 /// MTS's checksum: the XOR of the bytes of the message, leaving out the F0, F7
 /// and the checksum field, masked with 7F.
 pub(super) fn parse(payload: &[u8]) -> UniversalRead {
     let mut input = payload;
     let Ok((read, checksum)) = addressed.parse_next(&mut input) else {
-        return UniversalRead::Unread;
+        return if reads_sub_id(payload) {
+            UniversalRead::Malformed
+        } else {
+            UniversalRead::Unrecognized
+        };
     };
     // Only a tuning dump has a checksum, and it is an `Addressed` message.
     if let (Some(found), UniversalRead::Universal(Addressed { to, .. }), Some((_, body))) =
