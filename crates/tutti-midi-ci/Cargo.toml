@@ -24,7 +24,7 @@ serde = ["dep:serde", "tutti-ump/serde"]
 
 [dependencies]
 web-time = { workspace = true }
-bitflags = "2"
+bitflags = "2.9"
 thiserror = { workspace = true, features = ["std"] }
 tutti-midi-derive = { workspace = true }
 tutti-midi-protocol = { workspace = true }
@@ -32,11 +32,11 @@ tutti-units = { workspace = true, default-features = false }
 tutti-ump = { workspace = true, default-features = false }
 winnow = { workspace = true }
 miniz_oxide = { version = "0.9.1", default-features = false, features = ["with-alloc"] }
-serde = { version = "1", optional = true, features = ["derive"] }
+serde = { version = "1.0.200", optional = true, features = ["derive"] }
 
 [dev-dependencies]
 proptest = "1.9.0"
-serde_json = "1"
+serde_json = "1.0.100"
 tutti-test-support = { workspace = true }
 tutti-midi-test-support = { workspace = true }
 assert_no_alloc = { workspace = true }

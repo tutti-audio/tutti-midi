@@ -23,17 +23,17 @@ serde = ["dep:serde", "tutti-ump/serde", "tutti-midi-ci/serde", "tutti-midi-prot
 
 [dependencies]
 web-time = { workspace = true }
-bitflags = "2"
+bitflags = "2.9"
 thiserror = { workspace = true, features = ["std"] }
 tutti-units = { workspace = true, default-features = false }
-tutti-midi-ci = { workspace = true, default-features = false }
+tutti-midi-ci = { workspace = true }
 tutti-midi-protocol = { workspace = true }
 tutti-ump = { workspace = true, default-features = false }
-serde = { version = "1", optional = true, features = ["derive"] }
+serde = { version = "1.0.200", optional = true, features = ["derive"] }
 
 [dev-dependencies]
 proptest = "1.9.0"
-serde_json = "1"
+serde_json = "1.0.100"
 tutti-test-support = { workspace = true }
 tutti-midi-test-support = { workspace = true }
 assert_no_alloc = { workspace = true }

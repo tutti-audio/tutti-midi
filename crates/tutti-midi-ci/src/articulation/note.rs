@@ -11,10 +11,11 @@
 //! (§7, Figure 2). Whether the Profile is enabled is a MIDI-CI matter, not
 //! this module's.
 //!
-//! The Profile's controllers (M2-123 §8) are here too: [`MuteType`] and
-//! [`MuteAmount`], two Registered Controllers read through [`MuteMessage`],
-//! [`MuteState`] a receiver's state of them, and [`PlayingPosition`], a
-//! Registered Per-Note Controller.
+//! The Profile's controllers (M2-123 §8) are the orchestral module's:
+//! [`MuteType`](crate::MuteType) and [`MuteAmount`](crate::MuteAmount), two
+//! Registered Controllers read through [`MuteMessage`](crate::MuteMessage),
+//! [`MuteState`](crate::MuteState) a receiver's state of them, and
+//! [`PlayingPosition`](crate::PlayingPosition), a Registered Per-Note Controller.
 
 use tutti_ump::{Attribute, NoteNumber, NoteVelocity, OtherAttribute, U4, Voice2};
 

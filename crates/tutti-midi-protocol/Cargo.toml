@@ -27,7 +27,7 @@ tutti-midi-derive = { workspace = true }
 tutti-units = { workspace = true }
 tutti-music = { workspace = true }
 tutti-ump = { workspace = true }
-serde = { version = "1", optional = true, default-features = false, features = ["derive", "alloc"] }
+serde = { version = "1.0.200", optional = true, default-features = false, features = ["derive", "alloc"] }
 # Pure-Rust `round` and `floor`, which `core` lacks.
 libm = "0.2.15"
 winnow = { workspace = true }
@@ -35,7 +35,7 @@ thiserror = { workspace = true }
 unicode-normalization = { workspace = true }
 
 [dev-dependencies]
-serde_json = "1"
+serde_json = "1.0.100"
 proptest = "1.9.0"
 tutti-midi-protocol = { path = ".", features = ["serde"] }
 tutti-test-support = { workspace = true }

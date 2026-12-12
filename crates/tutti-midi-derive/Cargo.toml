@@ -20,5 +20,5 @@ proc-macro = true
 [dependencies]
 # Reads the enum or struct and writes the impls.
 syn = { version = "2.0.119", default-features = false, features = ["derive", "parsing", "printing", "proc-macro", "clone-impls"] }
-quote = "1"
-proc-macro2 = "1"
+quote = "1.0.37"
+proc-macro2 = "1.0.91"
