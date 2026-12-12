@@ -16,8 +16,6 @@
 
 use std::sync::Arc;
 
-use tutti_midi_state::NoteKeyEvent;
-use tutti_midi_state::channel_voice;
 use tutti_midi_sysex::MtcRate;
 use tutti_music::{MeterChange, MeterMap, SmpteFrameRate, TimeSignature};
 use tutti_tempo::{TempoMap, TempoPoint, Transition};
@@ -1092,6 +1090,38 @@ impl Track {
     }
 }
 
+/// What a channel voice packet does to a key.
+enum NoteEdge {
+    /// A note starts, at its MIDI 2.0 velocity (a MIDI 1.0 Note On is translated).
+    On(NoteNumber, NoteVelocity),
+    /// A note ends.
+    Off(NoteNumber),
+}
+
+/// The key a Note On or Note Off packet names, in either protocol. A MIDI 1.0 Note On at
+/// velocity 0 is an off, a MIDI 2.0 one an on, as in [`Ump::is_note_off`].
+fn note_edge(ump: Ump) -> Option<(Address, NoteEdge)> {
+    match ump.decode().ok()? {
+        Message::Midi1(address, Voice1::NoteOn { note, velocity }) if velocity == U7::MIN => {
+            Some((address, NoteEdge::Off(note)))
+        }
+        Message::Midi1(address, Voice1::NoteOff { note, .. })
+        | Message::Midi2(address, Voice2::NoteOff { note, .. }) => {
+            Some((address, NoteEdge::Off(note)))
+        }
+        Message::Midi1(address, voice @ Voice1::NoteOn { .. }) => match Voice2::try_from(voice) {
+            Ok(Voice2::NoteOn { note, velocity, .. }) => {
+                Some((address, NoteEdge::On(note, velocity)))
+            }
+            _ => None,
+        },
+        Message::Midi2(address, Voice2::NoteOn { note, velocity, .. }) => {
+            Some((address, NoteEdge::On(note, velocity)))
+        }
+        _ => None,
+    }
+}
+
 /// The notes of `packets`, a Note On paired with its Note Off, in order of
 /// onset and then `(group, channel, note)`: the pairing of [`Track::notes`]
 /// and [`ClipSequence::notes`](crate::ClipSequence::notes).
@@ -1103,36 +1133,32 @@ pub(crate) fn pair_notes(packets: impl Iterator<Item = (Tick, Ump)>) -> Vec<Pair
     let mut out: Vec<PairedNote> = Vec::new();
 
     for (tick, ump) in packets {
-        // `NoteKeyEvent` reads a MIDI 1.0 or 2.0 channel-voice packet and counts a
-        // MIDI 1.0 Note On at velocity 0 as an off, as `Ump::is_note_off` does.
-        let Ok(note_key_event @ (NoteKeyEvent::On(key) | NoteKeyEvent::Off(key))) =
-            NoteKeyEvent::try_from(&ump)
-        else {
+        let Some((address, edge)) = note_edge(ump) else {
             continue;
         };
-        let Address { group, channel } = key.address();
-        let note = key.note();
-        let map_key = (group, channel, note);
-        if matches!(note_key_event, NoteKeyEvent::Off(_)) {
-            if let Some((start, velocity)) = held.get_mut(&map_key).and_then(Vec::pop) {
-                out.push(PairedNote {
-                    group,
-                    channel,
-                    note,
-                    velocity,
-                    start,
-                    end: tick.max(start),
-                });
+        let Address { group, channel } = address;
+        match edge {
+            NoteEdge::Off(note) => {
+                if let Some((start, velocity)) =
+                    held.get_mut(&(group, channel, note)).and_then(Vec::pop)
+                {
+                    out.push(PairedNote {
+                        group,
+                        channel,
+                        note,
+                        velocity,
+                        start,
+                        end: tick.max(start),
+                    });
+                }
             }
-        } else {
-            // A MIDI 1.0 Note On translates (`channel_voice`), a MIDI 2.0 one
-            // keeps its 16 bits; a MIDI 2.0 Note On at velocity 0 is
-            // neither a start nor an end.
-            if let Some((_, Voice2::NoteOn { velocity, .. })) = channel_voice(ump)
-                && velocity.get() > 0
-            {
-                held.entry(map_key).or_default().push((tick, velocity));
+            // A MIDI 2.0 Note On at velocity 0 is neither a start nor an end.
+            NoteEdge::On(note, velocity) if velocity.get() > 0 => {
+                held.entry((group, channel, note))
+                    .or_default()
+                    .push((tick, velocity));
             }
+            NoteEdge::On(..) => {}
         }
     }
 
