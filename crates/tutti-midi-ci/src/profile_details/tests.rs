@@ -167,3 +167,16 @@ fn a_drum_reply_under_an_unknown_target_is_none() {
         None
     );
 }
+
+/// Spec: m2-120/3.7#1
+#[test]
+fn the_mpe_features_are_read_for_the_mpe_profile_by_the_features_target() {
+    // M2-120 Table 8: the bitmap's bit 0 is the Channel Response Type Notification.
+    let reply = data(&[0x01, 0x01, 0x00, 0x00]);
+    let Some(ProfileDetails::Mpe(features)) = reply.decode(ProfileId::MPE, FEATURES) else {
+        panic!("the features of the MPE Profile are typed")
+    };
+    assert!(features.channel_response_notification);
+    // Another Profile on the same target is not the MPE Profile's reply.
+    assert_eq!(reply.decode(id(0x31, 0x01, 0x01, 0x01), FEATURES), None);
+}

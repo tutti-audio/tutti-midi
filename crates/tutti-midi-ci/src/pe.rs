@@ -110,8 +110,8 @@ pub use capabilities::{
     SUB_ID2_PE_CAPABILITIES_REPLY, SUB_ID2_PE_NOTIFY, SimultaneousRequests,
 };
 pub use chunk::{
-    ChunkNo, ChunkPosition, ChunkTotal, PE_MAX_CHUNK_DATA_LEN, PeChunk, PeChunkError, PeRequestId,
-    split_message,
+    ChunkNo, ChunkPosition, ChunkTotal, NoChunkZero, PE_MAX_CHUNK_DATA_LEN, PeChunk, PeChunkError,
+    PeRequestId, split_message,
 };
 pub use flow::{PE_TIMEOUT, PeAnswer, PeMessageKind, PeSignal, PeTerminator, PeTransaction};
 pub use header::{
@@ -137,21 +137,21 @@ pub use resource::SavedStateError;
 pub use resource::{
     ActionError, Arrival, CallError, CallId, CanSet, CcIndex, ClusterKind, ColumnSource,
     CommonState, ConfirmIcon, ConfirmType, Confirmation, ControllerIndexError, CtrlControl,
-    CtrlKind, CtrlRange, CtrlValueKind, CustomResource, EntryError, EntryList, ExtensionError,
-    GetStateError, InvalidValue, LinkRole, ListedTwice, MAX_LIST_ENTRIES, ModeId, NotAPeMidiMode,
-    OpaqueBody, PaginationFault, ParamPath, ParamPathError, PeAllCtrlEntry, PeBankProgram,
-    PeBasicChannelRx, PeBasicChannelTx, PeBinary, PeCacheScope, PeChCtrlEntry, PeChannel,
-    PeChannelEntry, PeChannelMode, PeCluster, PeColumn, PeController, PeCtrl, PeCtrlMapEntry,
-    PeCurrentMode, PeData, PeDataError, PeDataFault, PeDeviceInfo, PeExtensions, PeExternalSync,
-    PeJsonSchema, PeLink, PeLocalOn, PeMidiMode, PeModeEntry, PeOpaque, PeProgramEntry, PeResource,
-    PeResourceList, PeState, PeStateEntry, PeText, Place, Priority, PublishError, RefusedAt,
-    RequestRefused, ResIdUse, ResourceAction, ResourceDefaults, ResourceEntry,
-    ResourceEntryBuilder, ResourceEvent, ResourceFailure, ResourceGet, ResourceInitiator,
-    ResourceResponder, ResourceSet, ResourceStore, ResourceTarget, ResponderAction, ResponderEvent,
-    ResponderSettings, RestoreError, RoleName, SavedState, SelectorAction, SetBody,
-    SignificantBits, SimpleAction, StandardResource, StateDevice, StateId, StateRev, StateSize,
-    StateStamp, StateVerdict, StepCount, StoreError, TypeHint, UnixSeconds, UnlistedText,
-    UnmodelledResource, UntypedResource, UpdateKind, WrongDevice,
+    CtrlKind, CtrlRange, CtrlValueKind, CustomResource, DEFAULT_MAX_SUBSCRIPTIONS, EntryError,
+    EntryList, ExtensionError, GetStateError, InvalidValue, LinkRole, ListedTwice,
+    MAX_LIST_ENTRIES, ModeId, NotAPeMidiMode, OpaqueBody, PaginationFault, ParamPath,
+    ParamPathError, PeAllCtrlEntry, PeBankProgram, PeBasicChannelRx, PeBasicChannelTx, PeBinary,
+    PeCacheScope, PeChCtrlEntry, PeChannel, PeChannelEntry, PeChannelMode, PeCluster, PeColumn,
+    PeController, PeCtrl, PeCtrlMapEntry, PeCurrentMode, PeData, PeDataError, PeDataFault,
+    PeDeviceInfo, PeExtensions, PeExternalSync, PeJsonSchema, PeLink, PeLocalOn, PeMidiMode,
+    PeModeEntry, PeOpaque, PeProgramEntry, PeResource, PeResourceList, PeState, PeStateEntry,
+    PeText, Place, Priority, PublishError, RefusedAt, RequestRefused, ResIdUse, ResourceAction,
+    ResourceDefaults, ResourceEntry, ResourceEntryBuilder, ResourceEvent, ResourceFailure,
+    ResourceGet, ResourceInitiator, ResourceResponder, ResourceSet, ResourceStore, ResourceTarget,
+    ResponderAction, ResponderEvent, ResponderSettings, RestoreError, RoleName, SavedState,
+    SelectorAction, SetBody, SignificantBits, SimpleAction, StandardResource, StateDevice, StateId,
+    StateRev, StateSize, StateStamp, StateVerdict, StepCount, StoreError, TypeHint, UnixSeconds,
+    UnlistedText, UnmodelledResource, UntypedResource, UpdateKind, WrongDevice,
 };
 pub use tree::{PE_JSON_MAX_DEPTH, PeDecimal, PeJson, PeJsonError, PeObject};
 pub use value::{PeExtra, PeExtraError};

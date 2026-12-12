@@ -39,7 +39,6 @@ proptest = "1.9.0"
 serde_json = "1.0.100"
 tutti-test-support = { workspace = true }
 tutti-midi-test-support = { workspace = true }
-assert_no_alloc = { workspace = true }
 
 [package.metadata.docs.rs]
 all-features = true

@@ -39,7 +39,7 @@ use std::collections::BTreeMap;
 use std::vec::Vec;
 
 use tutti_midi_protocol::{MpeChannels, MpeOverlap, MpeZoneSet, MpeZoneSpan};
-use tutti_ump::MidiChannel;
+use tutti_ump::{MidiChannel, U7};
 
 use super::{
     CI_VERSION, ChannelsDetail, CiAction, CiDeviceId, CiHeader, CiMessage, InquiryTarget, Muid,
@@ -221,6 +221,24 @@ impl ProfileOffer {
 
     fn get(&self, address: CiDeviceId, profile: ProfileId) -> Option<&ProfileOfferEntry> {
         self.entries.get(&(address, profile))
+    }
+
+    /// The Profile a Set Profile On naming `asked` enables at `address`: `asked`,
+    /// or for the Level `0x7F` ("Highest Possible", M2-102 Table 13) the highest
+    /// Level offered of that Profile; `asked` again when nothing is offered.
+    fn resolve(&self, address: CiDeviceId, asked: ProfileId) -> ProfileId {
+        if self.entries.contains_key(&(address, asked)) {
+            return asked;
+        }
+        self.entries
+            .keys()
+            .filter(|(at, offered)| *at == address && asked.is_met_by(*offered))
+            .map(|&(_, offered)| offered)
+            .max_by_key(|offered| match offered {
+                ProfileId::Standard(standard) => standard.level(),
+                ProfileId::Manufacturer(_) => U7::MIN,
+            })
+            .unwrap_or(asked)
     }
 
     /// Whether nothing is offered.
@@ -423,7 +441,7 @@ impl ProfileResponder {
         own: Muid,
         to: Muid,
         address: CiDeviceId,
-        original: u8,
+        original: U7,
         profile: ProfileId,
     ) -> Vec<CiAction> {
         vec![CiAction::Send(nak_message(
@@ -443,11 +461,13 @@ impl ProfileResponder {
         profile: ProfileId,
     ) -> Vec<CiAction> {
         let address = format.address();
+        let asked = profile;
+        let profile = self.offer.resolve(address, asked);
         let (Some(offered), Some(kept)) = (
             self.offer.get(address, profile).copied(),
             self.table.get(address, profile).copied(),
         ) else {
-            return Self::not_offered(own, peer, address, super::SUB_ID2_SET_PROFILE_ON, profile);
+            return Self::not_offered(own, peer, address, super::SUB_ID2_SET_PROFILE_ON, asked);
         };
         // A count of 0, or none from a Version 1 sender, takes the Channels the Profile last used.
         let count = counted(

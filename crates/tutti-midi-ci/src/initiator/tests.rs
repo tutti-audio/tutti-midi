@@ -1,7 +1,5 @@
 use std::time::Duration;
 use tutti_midi_protocol::{MpeChannels, MpeOverlap, MpeZoneSpan};
-use tutti_ump::stream::DeviceIdentity;
-use tutti_ump::stream::SoftwareRevision;
 use tutti_ump::{MidiChannel, U7};
 use web_time::Instant;
 
@@ -12,6 +10,11 @@ use super::super::*;
 
 fn profile(n: u8) -> ProfileId {
     ProfileId::from_bytes([0x7E, n, 0, 1, 1]).unwrap()
+}
+
+/// Profile `n` at `level`.
+fn profile_at(n: u8, level: u8) -> ProfileId {
+    ProfileId::from_bytes([0x7E, n, 0, 1, level]).unwrap()
 }
 
 fn start() -> (ProfileInitiator, Vec<ProfileAction>, Instant) {
@@ -479,6 +482,44 @@ fn set_on_resolves_on_the_enabled_report_of_that_profile_at_that_address() {
     assert_eq!(i.deadline(), None);
 }
 
+/// Spec: m2-102/3.2#1 (Table 13: Level 0x7F is "Highest Possible")
+#[test]
+fn a_set_on_at_the_highest_level_resolves_on_the_report_of_any_level_of_that_profile() {
+    let (mut i, now) = known();
+    let target = ProfileTarget::Channel {
+        channel: MidiChannel::new(0).unwrap(),
+        channels: ProfileChannels::new(2).unwrap(),
+    };
+    let ProfileId::Standard(base) = profile(1) else {
+        panic!("a Standard Defined Profile");
+    };
+    let asked = ProfileId::Standard(base.at_highest_level());
+    let actions = i.set_on(target, asked, now).unwrap();
+    let [ProfileAction::Send(CiMessage::SetProfileOn { profile, .. })] = &actions[..] else {
+        panic!("one Set Profile On");
+    };
+    assert_eq!(profile.to_bytes(), [0x7E, 1, 0, 1, 0x7F]);
+    // Another Profile is not the answer.
+    let actions = i.on_message(&enabled(channel(0), profile_at(2, 3), 2), now);
+    assert!(
+        actions
+            .iter()
+            .all(|a| !matches!(a, ProfileAction::Resolved { .. }))
+    );
+    // A Level of the asked Profile is.
+    let actions = i.on_message(&enabled(channel(0), profile_at(1, 2), 2), now);
+    assert!(actions.iter().any(|a| matches!(
+        a,
+        ProfileAction::Resolved {
+            outcome: ProfileOutcome::Reported {
+                state: ProfileState::Enabled,
+                ..
+            },
+            ..
+        }
+    )));
+}
+
 #[test]
 fn set_on_answered_by_a_disabled_report_is_the_peer_unable_to_comply() {
     // M2-102 §2.6: the device replies with a Profile Disabled Report.
@@ -553,7 +594,7 @@ fn a_nak_of_a_set_resolves_it_as_refused_whatever_its_status() {
         let actions = i.on_message(
             &nak_with(
                 CiDeviceId::FunctionBlock,
-                0x22,
+                SUB_ID2_SET_PROFILE_ON,
                 status,
                 profile(1).to_bytes(),
             ),
@@ -588,19 +629,19 @@ fn a_nak_for_another_profile_or_another_message_resolves_nothing() {
     for refusal in [
         nak_with(
             CiDeviceId::Group,
-            0x22,
+            SUB_ID2_SET_PROFILE_ON,
             NakStatus::ProfileNotSupported,
             profile(2).to_bytes(),
         ),
         nak_with(
             CiDeviceId::Group,
-            0x23,
+            SUB_ID2_SET_PROFILE_OFF,
             NakStatus::ProfileNotSupported,
             profile(1).to_bytes(),
         ),
         nak_with(
             channel(0),
-            0x22,
+            SUB_ID2_SET_PROFILE_ON,
             NakStatus::ProfileNotSupported,
             profile(1).to_bytes(),
         ),
@@ -735,7 +776,7 @@ fn details_is_refused_by_a_nak_0x04_and_times_out() {
     let actions = i.on_message(
         &nak_with(
             channel(2),
-            0x28,
+            SUB_ID2_PROFILE_DETAILS_INQUIRY,
             NakStatus::ProfileNotSupported,
             profile(1).to_bytes(),
         ),
@@ -847,7 +888,12 @@ fn a_timeout_wait_adds_its_time_to_a_sets_deadline() {
     // 50 x 100 ms = 5 s, added to the 3 s the set had.
     assert!(
         i.on_message(
-            &wait_with(CiDeviceId::Group, 0x22, 50, profile(1).to_bytes()),
+            &wait_with(
+                CiDeviceId::Group,
+                SUB_ID2_SET_PROFILE_ON,
+                50,
+                profile(1).to_bytes()
+            ),
             now
         )
         .is_empty()
@@ -877,9 +923,24 @@ fn a_timeout_wait_that_is_not_for_the_set_extends_nothing() {
     let before = i.deadline();
     for ack in [
         // Another Profile, another address, another message, another source, another destination.
-        wait_with(CiDeviceId::Group, 0x22, 100, profile(2).to_bytes()),
-        wait_with(channel(0), 0x22, 100, profile(1).to_bytes()),
-        wait_with(CiDeviceId::Group, 0x23, 100, profile(1).to_bytes()),
+        wait_with(
+            CiDeviceId::Group,
+            SUB_ID2_SET_PROFILE_ON,
+            100,
+            profile(2).to_bytes(),
+        ),
+        wait_with(
+            channel(0),
+            SUB_ID2_SET_PROFILE_ON,
+            100,
+            profile(1).to_bytes(),
+        ),
+        wait_with(
+            CiDeviceId::Group,
+            SUB_ID2_SET_PROFILE_OFF,
+            100,
+            profile(1).to_bytes(),
+        ),
         Decoded::Message(CiMessage::Ack {
             header: header_from(OTHER, CiDeviceId::Group),
             to: Muid::new(OURS).unwrap(),
@@ -912,13 +973,23 @@ fn a_zero_wait_changes_nothing_and_each_wait_adds_its_own() {
     i.set_on(ProfileTarget::Group, profile(1), now).unwrap();
     let before = i.deadline().unwrap();
     i.on_message(
-        &wait_with(CiDeviceId::Group, 0x22, 0, profile(1).to_bytes()),
+        &wait_with(
+            CiDeviceId::Group,
+            SUB_ID2_SET_PROFILE_ON,
+            0,
+            profile(1).to_bytes(),
+        ),
         now,
     );
     assert_eq!(i.deadline(), Some(before));
     for _ in 0..2 {
         i.on_message(
-            &wait_with(CiDeviceId::Group, 0x22, 5, profile(1).to_bytes()),
+            &wait_with(
+                CiDeviceId::Group,
+                SUB_ID2_SET_PROFILE_ON,
+                5,
+                profile(1).to_bytes(),
+            ),
             now,
         );
     }
@@ -945,14 +1016,22 @@ fn a_timeout_wait_for_nothing_in_flight_is_ignored() {
     let (mut i, _) = known();
     assert!(
         i.on_message(
-            &wait_with(CiDeviceId::Group, 0x22, 50, profile(1).to_bytes()),
+            &wait_with(
+                CiDeviceId::Group,
+                SUB_ID2_SET_PROFILE_ON,
+                50,
+                profile(1).to_bytes()
+            ),
             Instant::now()
         )
         .is_empty()
     );
     assert!(
-        i.on_message(&wait(CiDeviceId::FunctionBlock, 0x20, 50), Instant::now())
-            .is_empty()
+        i.on_message(
+            &wait(CiDeviceId::FunctionBlock, SUB_ID2_PROFILE_INQUIRY, 50),
+            Instant::now()
+        )
+        .is_empty()
     );
     assert_eq!(i.deadline(), None);
 }
@@ -963,7 +1042,12 @@ fn a_timeout_wait_extends_a_details_request() {
     let target = InquiryTarget::NUMBER_OF_CHANNELS;
     i.details(channel(2), profile(1), target, now).unwrap();
     i.on_message(
-        &wait_with(channel(2), 0x28, 100, profile(1).to_bytes()),
+        &wait_with(
+            channel(2),
+            SUB_ID2_PROFILE_DETAILS_INQUIRY,
+            100,
+            profile(1).to_bytes(),
+        ),
         now,
     );
     assert_eq!(
@@ -975,14 +1059,20 @@ fn a_timeout_wait_extends_a_details_request() {
 #[test]
 fn an_inquiry_with_a_timeout_wait_outlives_the_profile_timeout() {
     let (mut i, _, now) = start();
-    i.on_message(&wait(CiDeviceId::FunctionBlock, 0x20, 100), now);
+    i.on_message(
+        &wait(CiDeviceId::FunctionBlock, SUB_ID2_PROFILE_INQUIRY, 100),
+        now,
+    );
     assert!(i.on_timeout(now + PEER_REPLY_TIMEOUT).is_empty());
     assert!(i.on_timeout(now + Duration::from_secs(9)).is_empty());
     // The set still completes at the final Reply, and a wait past the end is the timeout.
     let actions = i.on_message(&reply(CiDeviceId::FunctionBlock, &[], &[]), now);
     assert_eq!(actions, [ProfileAction::ProfilesKnown]);
     let (mut i, _, now) = start();
-    i.on_message(&wait(CiDeviceId::FunctionBlock, 0x20, 100), now);
+    i.on_message(
+        &wait(CiDeviceId::FunctionBlock, SUB_ID2_PROFILE_INQUIRY, 100),
+        now,
+    );
     assert!(
         i.on_timeout(now + PEER_REPLY_TIMEOUT + Duration::from_secs(10) - Duration::from_nanos(1))
             .is_empty()
@@ -997,19 +1087,8 @@ fn an_inquiry_with_a_timeout_wait_outlives_the_profile_timeout() {
 // completes at the final Reply on 0x7F with nothing in the table (§7.13, M2-102 §2.4).
 #[test]
 fn an_inquiry_of_tuttis_own_responder_completes_with_an_empty_table() {
-    use tutti_ump::ManufacturerId;
     let now = Instant::now();
-    let identity = DeviceIdentity {
-        manufacturer: ManufacturerId::new(0x41).unwrap(),
-        family: [U7::new(1).unwrap(), U7::new(2).unwrap()],
-        model: [U7::new(3).unwrap(), U7::new(4).unwrap()],
-        revision: SoftwareRevision::from([
-            U7::new(5).unwrap(),
-            U7::new(6).unwrap(),
-            U7::new(7).unwrap(),
-            U7::new(8).unwrap(),
-        ]),
-    };
+    let identity = tutti_midi_test_support::device_identity_one_byte_manufacturer();
     let (mut device, _) = CiDevice::new(
         identity,
         CiCategories::empty(),

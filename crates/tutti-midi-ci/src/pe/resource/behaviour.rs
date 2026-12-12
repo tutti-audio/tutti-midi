@@ -700,7 +700,7 @@ fn a_responder_asks_again_while_the_resource_stays_busy() {
         .on_timeout(&mut link.store, link.now + Duration::from_secs(2));
     assert!(matches!(
         acks_and_naks(&again).as_slice(),
-        [PeSignal::TimeoutWait { wait, .. }] if wait.tenths() == 20
+        [PeSignal::TimeoutWait { wait, .. }] if wait.get() == 20
     ));
     // A Resource that is not busy is answered at once.
     let other = link.init.get(&get(StandardResource::LocalOn), link.now);

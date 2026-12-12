@@ -105,7 +105,7 @@ fn the_inquiry_is_table_17_byte_for_byte() {
     let want = preamble(0x03, 0x20, to_dst());
     assert_eq!(message.encode(), want);
     assert_eq!(decoded(&want), message);
-    assert_eq!(SUB_ID2_PROFILE_INQUIRY, 0x20);
+    assert_eq!(SUB_ID2_PROFILE_INQUIRY.get(), 0x20);
     assert_eq!(
         message.destination(),
         Destination::Muid(Muid::new(DST).unwrap())
@@ -773,7 +773,7 @@ proptest! {
             Destination::Broadcast => prop_assert_eq!(wire, &BROADCAST),
             Destination::Muid(m) => prop_assert_eq!(wire, &m.to_bytes()),
         }
-        prop_assert_eq!(bytes[3], message.sub_id2());
+        prop_assert_eq!(bytes[3], message.sub_id2().get());
     }
 
     #[test]

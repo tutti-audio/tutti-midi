@@ -29,7 +29,7 @@ use winnow::combinator::{alt, delimited, opt, repeat, separated};
 use winnow::error::{ContextError, ErrMode};
 use winnow::token::{literal, one_of, take, take_while};
 
-use super::super::escape::hex4;
+use super::super::escape::{hex4, simple_escape};
 use super::tree::{PE_JSON_MAX_DEPTH, PeDecimal, PeJson, PeObject};
 
 type Res<T> = winnow::ModalResult<T, ContextError>;
@@ -51,14 +51,9 @@ fn piece(input: &mut &[u8]) -> Res<Vec<u16>> {
 
 fn escape(input: &mut &[u8]) -> Res<u16> {
     alt((
-        literal(b'"').value(0x22),
-        literal(b'\\').value(0x5C),
-        literal(b'/').value(0x2F),
-        literal(b'b').value(0x08),
-        literal(b'f').value(0x0C),
-        literal(b'n').value(0x0A),
-        literal(b'r').value(0x0D),
-        literal(b't').value(0x09),
+        take(1usize).verify_map(|letter: &[u8]| {
+            simple_escape(letter[0]).and_then(|c| u16::try_from(u32::from(c)).ok())
+        }),
         (literal(b'u'), take(4usize).verify_map(hex4)).map(|(_, unit)| unit),
     ))
     .parse_next(input)

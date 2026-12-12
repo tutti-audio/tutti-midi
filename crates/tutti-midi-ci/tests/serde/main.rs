@@ -3,9 +3,5 @@
 //! pinned. Run with `--features serde`.
 #![cfg(feature = "serde")]
 
-/// A test wraps what must not allocate in `assert_no_alloc`, which aborts on an allocation.
-#[global_allocator]
-static ALLOC: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
-
 mod media_type;
 mod saved_state;

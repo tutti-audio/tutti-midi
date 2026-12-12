@@ -2,6 +2,7 @@
 
 use super::super::tree::PeJson;
 use super::fields::PeDataError;
+use super::{PeChannelEntry, PeCtrlMapEntry, PeModeEntry, PeProgramEntry, PeStateEntry};
 
 /// The Property Data of a Resource that is a list of entries: ChannelList
 /// (M2-105 §4.3), AllCtrlList (M2-117 §2), ChCtrlList (M2-117 §3), CtrlMapList
@@ -18,9 +19,7 @@ impl<T> Default for EntryList<T> {
 }
 
 impl<T> EntryList<T> {
-    /// A list of `entries`.
-    #[must_use]
-    pub fn new(entries: Vec<T>) -> Self {
+    pub(crate) fn new(entries: Vec<T>) -> Self {
         Self(entries)
     }
 
@@ -71,3 +70,23 @@ impl<T> EntryList<T> {
         Ok(Self::new(entries))
     }
 }
+
+/// The lists whose entries have no rule across them: any entries are a list.
+/// A list of controllers is `TryFrom`, which refuses a controller listed twice.
+macro_rules! any_entries_are_a_list {
+    ($($entry:ty),*) => {$(
+        impl From<Vec<$entry>> for EntryList<$entry> {
+            fn from(entries: Vec<$entry>) -> Self {
+                Self::new(entries)
+            }
+        }
+    )*};
+}
+
+any_entries_are_a_list!(
+    PeChannelEntry,
+    PeModeEntry,
+    PeProgramEntry,
+    PeCtrlMapEntry,
+    PeStateEntry
+);

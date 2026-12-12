@@ -44,7 +44,7 @@
 //! the peer's silence, not by how much it has to say.
 
 use crate::NakStatus;
-use crate::{deadline_after, deadline_passed, sooner};
+use crate::{deadline_passed, sooner};
 use std::vec::Vec;
 use web_time::Instant;
 
@@ -52,6 +52,7 @@ use super::Initiator;
 use super::handshake::Handshake;
 use super::link::Link;
 use super::{PEER_REPLY_TIMEOUT, TimeoutWait};
+use tutti_ump::U7;
 
 use super::{
     CiDeviceId, CiHeader, CiMessage, DataControl, Decoded, Muid, ProcessFeatures, ReportScope,
@@ -204,7 +205,7 @@ impl ProcessInitiator {
         self.report = Some(Report {
             request,
             stage: Stage::AwaitingReply,
-            wait: deadline_after(now, PEER_REPLY_TIMEOUT),
+            wait: now.checked_add(PEER_REPLY_TIMEOUT),
         });
         let ReportRequest { control, scope } = request;
         Ok(vec![self.send(scope.address(), |header, to| {
@@ -226,7 +227,7 @@ impl ProcessInitiator {
 
     /// A Timeout Wait: the time asked is added to the deadline of the transaction
     /// it names.
-    fn on_wait(&mut self, address: CiDeviceId, original: u8, wait: TimeoutWait) {
+    fn on_wait(&mut self, address: CiDeviceId, original: U7, wait: TimeoutWait) {
         match original {
             SUB_ID2_PROCESS_CAPABILITIES_INQUIRY if address == CiDeviceId::FunctionBlock => {
                 if let Some(pending) = self.capabilities.wait_mut() {
@@ -252,7 +253,7 @@ impl ProcessInitiator {
         nak: &StatusMessage<NakStatus>,
         actions: &mut Vec<ProcessAction>,
     ) {
-        match nak.original_sub_id2.get() {
+        match nak.original_sub_id2 {
             SUB_ID2_PROCESS_CAPABILITIES_INQUIRY
                 if address == CiDeviceId::FunctionBlock && self.capabilities.refuse() =>
             {
@@ -312,7 +313,7 @@ impl Initiator for ProcessInitiator {
                     && scope.address() == report.request.scope.address()
                 {
                     report.stage = Stage::Reporting;
-                    report.wait = deadline_after(now, PEER_REPLY_TIMEOUT);
+                    report.wait = now.checked_add(PEER_REPLY_TIMEOUT);
                     actions.push(ProcessAction::ReportBegan {
                         declared: scope.within(&report.request.scope),
                     });
@@ -329,7 +330,7 @@ impl Initiator for ProcessInitiator {
             }
             CiMessage::Ack { ack, .. } => {
                 if let Some(wait) = TimeoutWait::from_ack(ack) {
-                    self.on_wait(address, ack.original_sub_id2.get(), wait);
+                    self.on_wait(address, ack.original_sub_id2, wait);
                 }
             }
             CiMessage::Nak { nak, .. } => self.on_nak(address, nak, &mut actions),

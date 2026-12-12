@@ -344,7 +344,7 @@ impl OrganOption {
     pub const fn default_value(self) -> Option<ControlValue> {
         match self {
             Self::VibratoChorusOn => Some(ControlValue::new(0)),
-            Self::KeyClick | Self::Crosstalk => Some(ControlValue::new(0x8000_0000)),
+            Self::KeyClick | Self::Crosstalk => Some(ControlValue::CENTER),
             _ => None,
         }
     }

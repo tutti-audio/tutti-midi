@@ -89,20 +89,19 @@ pub(super) fn unread(bytes: &[u8]) -> Unread {
 /// `details`.
 pub(super) fn nak_with(
     address: CiDeviceId,
-    original: u8,
+    original: U7,
     status: NakStatus,
     details: [u8; 5],
 ) -> Decoded {
     Decoded::Message(CiMessage::Nak {
         header: header_from(PEER, address),
         to: Muid::new(OURS).unwrap(),
-        nak: StatusMessage::new(U7::new(original).unwrap(), status)
-            .details(details.map(|raw| U7::new(raw).unwrap())),
+        nak: StatusMessage::new(original, status).details(details.map(|raw| U7::new(raw).unwrap())),
     })
 }
 
 /// A NAK from [`PEER`] to [`OURS`] of `original`, on `address`.
-pub(super) fn nak(address: CiDeviceId, original: u8, status: NakStatus) -> Decoded {
+pub(super) fn nak(address: CiDeviceId, original: U7, status: NakStatus) -> Decoded {
     nak_with(address, original, status, [0; 5])
 }
 
@@ -110,7 +109,7 @@ pub(super) fn nak(address: CiDeviceId, original: u8, status: NakStatus) -> Decod
 /// asking `tenths` of a second more, with `details`.
 pub(super) fn wait_with(
     address: CiDeviceId,
-    original: u8,
+    original: U7,
     tenths: u8,
     details: [u8; 5],
 ) -> Decoded {
@@ -118,7 +117,7 @@ pub(super) fn wait_with(
         header: header_from(PEER, address),
         to: Muid::new(OURS).unwrap(),
         ack: StatusMessage::new(
-            U7::new(original).unwrap(),
+            original,
             AckStatus::TimeoutWait(TimeoutWait::new(tenths).unwrap()),
         )
         .details(details.map(|raw| U7::new(raw).unwrap())),
@@ -127,7 +126,7 @@ pub(super) fn wait_with(
 
 /// A Timeout Wait ACK from [`PEER`] to [`OURS`] of `original`, on `address`,
 /// asking `tenths` of a second more.
-pub(super) fn wait(address: CiDeviceId, original: u8, tenths: u8) -> Decoded {
+pub(super) fn wait(address: CiDeviceId, original: U7, tenths: u8) -> Decoded {
     wait_with(address, original, tenths, [0; 5])
 }
 

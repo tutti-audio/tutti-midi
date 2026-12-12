@@ -5,9 +5,11 @@
 //! [`SevenBitData::<U14>::decode`] reads it by that pair and by nothing else, never by
 //! its length.
 
+use tutti_midi_protocol::MpeFeatures;
+
 use super::{
-    ArticulationDetails, ArticulationLevel, ChannelsDetail, CustomSounds, DrumFeatures,
-    DrumNoteMapLevel, InquiryTarget, OrganFeatures, OrganLevel, ProfileId, SevenBitData,
+    ArticulationDetails, ChannelsDetail, CustomSounds, DrumFeatures, DrumNoteMapLevel,
+    InquiryTarget, OrganFeatures, OrganLevel, ProfileId, SevenBitData,
 };
 use tutti_ump::U14;
 
@@ -28,6 +30,8 @@ pub enum ProfileDetails {
     Articulation(ArticulationDetails),
     /// The Articulation Profile's custom sounds (M2-123 §9.2).
     ArticulationCustom(CustomSounds),
+    /// The MPE Profile's optional features (M2-120 §3.7, Table 8).
+    Mpe(MpeFeatures),
 }
 
 impl SevenBitData<U14> {
@@ -37,9 +41,8 @@ impl SevenBitData<U14> {
     ///
     /// It covers the Registered Target `Number of MIDI Channels` of any Profile,
     /// the Drawbar Organ (M2-121), Default Drum Note Map (M2-125) and Note On
-    /// Orchestral Articulation (M2-123) Profiles. The MPE Profile's reply
-    /// (M2-120) is `tutti_midi_protocol`'s `MpeFeatures::from_data`: this crate
-    /// does not depend on that one.
+    /// Orchestral Articulation (M2-123) Profiles, and the MPE Profile's
+    /// Optional Features (M2-120).
     #[must_use]
     pub fn decode(&self, profile: ProfileId, target: InquiryTarget) -> Option<ProfileDetails> {
         if target == InquiryTarget::NUMBER_OF_CHANNELS {
@@ -52,7 +55,9 @@ impl SevenBitData<U14> {
             && target == DrumFeatures::INQUIRY_TARGET
         {
             DrumFeatures::from_data(bytes).map(ProfileDetails::Drum)
-        } else if profile == ArticulationLevel::One.profile() {
+        } else if profile == ProfileId::MPE && target.get().get() == MpeFeatures::INQUIRY_TARGET {
+            MpeFeatures::from_data(bytes).map(ProfileDetails::Mpe)
+        } else if profile == ProfileId::ARTICULATION {
             if target == ArticulationDetails::TARGET {
                 ArticulationDetails::try_from(self)
                     .ok()

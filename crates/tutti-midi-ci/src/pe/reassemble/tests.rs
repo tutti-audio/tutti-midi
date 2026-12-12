@@ -6,6 +6,7 @@ use std::time::Duration;
 use super::*;
 use crate::MaxSysexSize;
 use crate::pe::{PeRequest, ResourceName, split_message};
+use tutti_ump::U14;
 
 const KIND: PeMessageKind = PeMessageKind::SET_INQUIRY;
 const SECOND: Duration = Duration::from_secs(1);
@@ -41,8 +42,8 @@ fn chunk(request_id: u8, total: u16, position: u16, data: &[u8]) -> PeChunk {
     };
     PeChunk::new(
         id(request_id),
-        ChunkTotal::from_wire(total).unwrap(),
-        ChunkPosition::from_wire(position).unwrap(),
+        ChunkTotal::from(U14::new(total).unwrap()),
+        ChunkPosition::from(U14::new(position).unwrap()),
         header,
         data.to_vec(),
     )
@@ -536,8 +537,8 @@ fn flow_request(flow: PeFlowControl) -> Vec<u8> {
 fn with_header(header: Vec<u8>, total: u16, position: u16, data: &[u8]) -> PeChunk {
     PeChunk::new(
         id(1),
-        ChunkTotal::from_wire(total).unwrap(),
-        ChunkPosition::from_wire(position).unwrap(),
+        ChunkTotal::from(U14::new(total).unwrap()),
+        ChunkPosition::from(U14::new(position).unwrap()),
         if position == 1 { header } else { vec![] },
         data.to_vec(),
     )

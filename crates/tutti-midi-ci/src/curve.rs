@@ -4,11 +4,6 @@
 use tutti_ump::ControlValue;
 use tutti_units::{Amplitude, Db};
 
-/// The value as a fraction of full scale, `0.0..=1.0`.
-fn fraction(value: ControlValue) -> f64 {
-    f64::from(value.get()) / f64::from(u32::MAX)
-}
-
 /// The gain a volume controller value sets: `40 * log10(value / 0xFFFFFFFF)`
 /// dB, so the amplitude goes as the square of the value, `0 dB` at
 /// `0xFFFFFFFF` and `-inf` at `0` (M2-125 §5.1 for CC#7 and §6.1.1 for
@@ -24,14 +19,14 @@ fn fraction(value: ControlValue) -> f64 {
 #[must_use]
 pub fn volume_gain(value: ControlValue) -> Db {
     // `log10(0)` is `-inf`, which `Db` carries as silence.
-    Db::new(40.0 * fraction(value).log10())
+    Db::new(40.0 * value.normalized().get().log10())
 }
 
 /// The send level a reverb send value sets: linear in amplitude, `1.0`
 /// (100%) at `0xFFFFFFFF` (M2-125 §5.2 for CC#91 and §6.1.8 for RPNC#91).
 #[must_use]
 pub fn send_level(value: ControlValue) -> Amplitude {
-    Amplitude::new(fraction(value))
+    Amplitude::new(value.normalized().get())
 }
 
 #[cfg(test)]

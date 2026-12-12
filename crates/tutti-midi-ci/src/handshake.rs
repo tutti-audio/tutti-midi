@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use crate::{deadline_after, deadline_passed};
+use crate::deadline_passed;
 use web_time::Instant;
 
 /// The opening inquiry of an Initiator with one peer (Profile Inquiry, Process
@@ -39,7 +39,7 @@ impl<K, A> Handshake<K, A> {
             Self::Unanswered => None,
         };
         *self = Self::Asking {
-            wait: deadline_after(now, wait),
+            wait: now.checked_add(wait),
             progress,
             previous,
         };

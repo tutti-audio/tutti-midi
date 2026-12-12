@@ -4,8 +4,8 @@
 
 use super::header::{MESSAGE_OVERHEAD, PE_MAX_HEADER_LEN, PeHeader, PeHeaderTooLong, PeStatus};
 use crate::MaxSysexSize;
-use tutti_ump::U14;
 use tutti_ump::sysex::first_non_seven_bit;
+use tutti_ump::{U7, U14};
 use tutti_units::Unit;
 
 /// The most bytes the Property Data of one chunk holds, 16383: its length is a
@@ -28,16 +28,36 @@ pub struct PeRequestId(u8);
 ))]
 pub struct ChunkNo(u16);
 
-impl ChunkNo {
-    /// The two 7-bit wire bytes, least significant first.
-    #[must_use]
-    pub const fn to_le7(self) -> [u8; 2] {
-        // The range holds 14 bits, so nothing is masked off.
-        U14::masked(self.get()).to_le7()
+impl From<PeRequestId> for U7 {
+    fn from(id: PeRequestId) -> Self {
+        // The range is 0 to 127: nothing is masked off.
+        U7::masked(id.get())
     }
+}
 
+impl From<ChunkNo> for U14 {
+    fn from(number: ChunkNo) -> Self {
+        // The range is 1 to 16383: nothing is masked off.
+        U14::masked(number.get())
+    }
+}
+
+/// A wire value of zero is no chunk number: chunks count from 1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, thiserror::Error)]
+#[error("a chunk number is at least 1")]
+pub struct NoChunkZero;
+
+impl TryFrom<U14> for ChunkNo {
+    type Error = NoChunkZero;
+
+    fn try_from(wire: U14) -> Result<Self, NoChunkZero> {
+        Self::new(wire.get()).ok_or(NoChunkZero)
+    }
+}
+
+impl ChunkNo {
     /// The largest chunk number, 16383.
-    pub const MAX: u16 = 0x3FFF;
+    pub const MAX: u16 = U14::MAX.get();
 
     /// The first chunk.
     pub const FIRST: Self = Self::new(1).unwrap();
@@ -59,35 +79,18 @@ pub enum ChunkTotal {
     Known(ChunkNo),
 }
 
-impl ChunkTotal {
-    /// The two 7-bit wire bytes, least significant first.
-    #[must_use]
-    pub const fn to_le7(self) -> [u8; 2] {
-        match self {
-            Self::Unknown => [0, 0],
-            Self::Known(n) => n.to_le7(),
-        }
-    }
-
-    /// The wire value.
-    #[must_use]
-    pub const fn wire(self) -> u16 {
-        match self {
-            Self::Unknown => 0,
-            Self::Known(n) => n.get(),
-        }
-    }
-
+impl From<U14> for ChunkTotal {
     /// The total a wire value names: 0 is [`Unknown`](Self::Unknown).
-    #[must_use]
-    pub const fn from_wire(raw: u16) -> Option<Self> {
-        if raw == 0 {
-            Some(Self::Unknown)
-        } else {
-            match ChunkNo::new(raw) {
-                Some(n) => Some(Self::Known(n)),
-                None => None,
-            }
+    fn from(wire: U14) -> Self {
+        ChunkNo::try_from(wire).map_or(Self::Unknown, Self::Known)
+    }
+}
+
+impl From<ChunkTotal> for U14 {
+    fn from(total: ChunkTotal) -> Self {
+        match total {
+            ChunkTotal::Unknown => U14::MIN,
+            ChunkTotal::Known(n) => n.into(),
         }
     }
 }
@@ -102,35 +105,18 @@ pub enum ChunkPosition {
     Abandoned,
 }
 
-impl ChunkPosition {
-    /// The two 7-bit wire bytes, least significant first.
-    #[must_use]
-    pub const fn to_le7(self) -> [u8; 2] {
-        match self {
-            Self::Abandoned => [0, 0],
-            Self::Number(n) => n.to_le7(),
-        }
-    }
-
-    /// The wire value.
-    #[must_use]
-    pub const fn wire(self) -> u16 {
-        match self {
-            Self::Abandoned => 0,
-            Self::Number(n) => n.get(),
-        }
-    }
-
+impl From<U14> for ChunkPosition {
     /// The position a wire value names: 0 is [`Abandoned`](Self::Abandoned).
-    #[must_use]
-    pub const fn from_wire(raw: u16) -> Option<Self> {
-        if raw == 0 {
-            Some(Self::Abandoned)
-        } else {
-            match ChunkNo::new(raw) {
-                Some(n) => Some(Self::Number(n)),
-                None => None,
-            }
+    fn from(wire: U14) -> Self {
+        ChunkNo::try_from(wire).map_or(Self::Abandoned, Self::Number)
+    }
+}
+
+impl From<ChunkPosition> for U14 {
+    fn from(position: ChunkPosition) -> Self {
+        match position {
+            ChunkPosition::Abandoned => U14::MIN,
+            ChunkPosition::Number(n) => n.into(),
         }
     }
 }
@@ -213,18 +199,18 @@ impl TryFrom<&[u8]> for PeChunk {
         let mut cursor = Cursor(bytes);
         let request_id = cursor.byte()?;
         let header_len = cursor.pair()?;
-        let header = cursor.take(header_len.into())?.to_vec();
+        let header = cursor.take(usize::from(header_len.get()))?.to_vec();
         let total = cursor.pair()?;
         let position = cursor.pair()?;
         let data_len = cursor.pair()?;
-        let data = cursor.take(data_len.into())?.to_vec();
+        let data = cursor.take(usize::from(data_len.get()))?.to_vec();
         if !cursor.0.is_empty() {
             return Err(PeChunkError::Length);
         }
         Self::new(
             PeRequestId::new(request_id).ok_or(PeChunkError::NotSevenBit { at: 0 })?,
-            ChunkTotal::from_wire(total).ok_or(PeChunkError::Length)?,
-            ChunkPosition::from_wire(position).ok_or(PeChunkError::Length)?,
+            total.into(),
+            position.into(),
             header,
             data,
         )
@@ -272,18 +258,21 @@ impl PeChunk {
     /// The fields of a Notify message for `request_id` (M2-101 Table 39): Header
     /// Data of the one property `status`, one chunk of one, no Property Data.
     /// [`PeCiMessage::Notify`](super::PeCiMessage::Notify) carries it.
+    ///
+    /// # Panics
+    ///
+    /// Never: the header is a few bytes, which the 14-bit length holds.
     #[must_use]
     pub fn notify(request_id: PeRequestId, status: PeStatus) -> Self {
         let header = format!("{{\"status\":{}}}", status.code()).into_bytes();
         Self {
-            // `{"status":` and a status code are a few bytes.
-            header_len: U14::masked(header.len() as u16),
+            header_len: U14::from_len(header.len()).expect("a status header is a few bytes"),
             request_id,
             total: ChunkTotal::Known(ChunkNo::FIRST),
             position: ChunkPosition::Number(ChunkNo::FIRST),
             header,
             data: Vec::new(),
-            data_len: U14::masked(0),
+            data_len: U14::MIN,
         }
     }
 
@@ -343,8 +332,8 @@ impl PeChunk {
         out.push(self.request_id.get());
         out.extend(self.header_len.to_le7());
         out.extend(&self.header);
-        out.extend(self.total.to_le7());
-        out.extend(self.position.to_le7());
+        out.extend(U14::from(self.total).to_le7());
+        out.extend(U14::from(self.position).to_le7());
         out.extend(self.data_len.to_le7());
         out.extend(&self.data);
         out
@@ -369,11 +358,9 @@ impl<'a> Cursor<'a> {
     }
 
     /// A 14-bit value of two bytes, least significant first.
-    fn pair(&mut self) -> Result<u16, PeChunkError> {
+    fn pair(&mut self) -> Result<U14, PeChunkError> {
         let two = self.take(2)?;
-        U14::from_le7([two[0], two[1]])
-            .map(U14::get)
-            .ok_or(PeChunkError::NotSevenBit { at: 0 })
+        U14::from_le7([two[0], two[1]]).ok_or(PeChunkError::NotSevenBit { at: 0 })
     }
 }
 

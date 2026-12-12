@@ -29,10 +29,7 @@ fn nak_round_trips() {
     let msg = CiMessage::Nak {
         header: header(),
         to: Muid::new(DST).unwrap(),
-        nak: StatusMessage::new(
-            U7::new(SUB_ID2_DISCOVERY).unwrap(),
-            NakStatus::VersionNotSupported,
-        ),
+        nak: StatusMessage::new(SUB_ID2_DISCOVERY, NakStatus::VersionNotSupported),
     };
     assert_eq!(CiMessage::decode(&msg.encode()), Decoded::Message(msg));
 }
@@ -42,7 +39,7 @@ fn nak_carries_its_version_2_details_and_text() {
     // Table 15's Version-2 trailer: 5 detail bytes, a 2-byte LSB-first
     // length, then that many text bytes. All of it must survive.
     let nak = StatusMessage::new(
-        U7::new(SUB_ID2_DISCOVERY).unwrap(),
+        SUB_ID2_DISCOVERY,
         NakStatus::Busy(TimeoutWait::new(9).unwrap()),
     )
     .details([1, 2, 3, 4, 5].map(|raw| U7::new(raw).unwrap()))
@@ -79,7 +76,7 @@ fn an_empty_pre_1_2_nak_still_decodes() {
     assert!(nak.message.is_empty());
 
     // ...and a v1-length NAK (the three original bytes) too.
-    let nak = StatusMessage::<NakStatus>::decode_body(&[SUB_ID2_DISCOVERY, 0x04, 0x00])
+    let nak = StatusMessage::<NakStatus>::decode_body(&[SUB_ID2_DISCOVERY.get(), 0x04, 0x00])
         .expect("v1 NAK decodes");
     assert_eq!(nak.status, NakStatus::ProfileNotSupported);
     assert!(nak.message.is_empty());

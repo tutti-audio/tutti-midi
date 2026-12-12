@@ -28,12 +28,6 @@ pub const PEER_REPLY_TIMEOUT: Duration = Duration::from_secs(3);
 pub struct TimeoutWait(u8);
 
 impl TimeoutWait {
-    /// The wait in tenths of a second.
-    #[must_use]
-    pub const fn tenths(self) -> u8 {
-        self.get()
-    }
-
     /// The wait.
     #[must_use]
     pub const fn duration(self) -> Duration {
@@ -58,12 +52,6 @@ impl TimeoutWait {
     pub(crate) fn extend(self, wait: &mut Option<Instant>) {
         *wait = wait.and_then(|at| at.checked_add(self.duration()));
     }
-}
-
-/// The deadline `timeout` after `now`; one the clock cannot represent never passes
-/// (`None`).
-pub(crate) fn deadline_after(now: Instant, timeout: Duration) -> Option<Instant> {
-    now.checked_add(timeout)
 }
 
 /// Whether a deadline's time is up at `now`: at the deadline itself, and after. A

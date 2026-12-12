@@ -6,7 +6,7 @@
 //! a chunk arrived, [`PeReassembler::expire`] the time now, and what the spec
 //! says to send comes back as a [`PeSignal`].
 
-use crate::{deadline_after, deadline_passed, sooner};
+use crate::{deadline_passed, sooner};
 use tutti_units::Unit;
 use web_time::Instant;
 
@@ -371,7 +371,7 @@ impl PeReassembler {
             header_len: 0,
             declared: chunk.total(),
             last: ChunkNo::FIRST,
-            wait: deadline_after(now, PE_TIMEOUT),
+            wait: now.checked_add(PE_TIMEOUT),
             flow: if reply_flow == PeFlowControl::On {
                 PeFlowControl::On
             } else {
@@ -444,7 +444,7 @@ impl PeReassembler {
         stream.header_len += chunk.header().len();
         stream.data.extend_from_slice(chunk.data());
         stream.last = number;
-        stream.wait = deadline_after(now, PE_TIMEOUT);
+        stream.wait = now.checked_add(PE_TIMEOUT);
         let acknowledge =
             stream.flow == PeFlowControl::On && (!last || stream.kind == PeMessageKind::GET_REPLY);
         let send = acknowledge.then_some(PeSignal::SendNext {

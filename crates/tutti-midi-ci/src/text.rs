@@ -5,7 +5,7 @@ use std::fmt;
 use std::str::FromStr;
 use std::vec::Vec;
 
-use super::escape::{hex4, is_plain, push_utf16_escapes, utf16_escapes_len};
+use super::escape::{hex4, is_plain, push_utf16_escapes, simple_escape};
 use tutti_ump::BoundedTextError;
 
 /// The human-readable text of an ACK or NAK, held as the text it says and
@@ -86,15 +86,8 @@ impl MessageText {
         let mut chars = text.chars().peekable();
         while let Some(c) = chars.next() {
             match c {
+                '\\' if let_simple(&mut chars, &mut out) => {}
                 '\\' => match chars.peek().copied() {
-                    Some('\\' | '/' | '"') => {
-                        out.extend(chars.next());
-                    }
-                    Some('b') => push_escaped(&mut chars, &mut out, '\u{8}'),
-                    Some('f') => push_escaped(&mut chars, &mut out, '\u{c}'),
-                    Some('n') => push_escaped(&mut chars, &mut out, '\n'),
-                    Some('r') => push_escaped(&mut chars, &mut out, '\r'),
-                    Some('t') => push_escaped(&mut chars, &mut out, '\t'),
                     Some('u') => {
                         chars.next();
                         match read_unit(&mut chars) {
@@ -169,10 +162,19 @@ impl FromStr for MessageText {
     }
 }
 
-/// Takes the escape letter just peeked and pushes what it stands for.
-fn push_escaped(chars: &mut std::iter::Peekable<std::str::Chars<'_>>, out: &mut String, c: char) {
+/// Consumes the one-letter escape that follows a backslash and pushes what it
+/// stands for, or leaves the text alone and answers `false`.
+fn let_simple(chars: &mut std::iter::Peekable<std::str::Chars<'_>>, out: &mut String) -> bool {
+    let Some(c) = chars
+        .peek()
+        .and_then(|letter| u8::try_from(*letter).ok())
+        .and_then(simple_escape)
+    else {
+        return false;
+    };
     chars.next();
     out.push(c);
+    true
 }
 
 /// Four hex digits as a UTF-16 unit, consuming them only when all four are
@@ -189,14 +191,9 @@ fn read_unit(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Option<u16
 }
 
 fn encoded_len(text: &str) -> usize {
-    text.chars()
-        .map(|c| match c {
-            '\\' => 2,
-            '\n' => 1,
-            c if is_plain(c) => 1,
-            c => utf16_escapes_len(c),
-        })
-        .sum()
+    let mut bytes = Vec::new();
+    MessageText(text.to_owned()).encode(&mut bytes);
+    bytes.len()
 }
 
 #[cfg(test)]

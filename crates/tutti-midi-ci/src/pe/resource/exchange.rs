@@ -7,6 +7,7 @@ use std::num::NonZeroU32;
 use web_time::Instant;
 
 use tutti_ump::{Bank, U7};
+use tutti_units::Losses;
 
 use super::super::capabilities::{PeCapabilities, PeCiMessage, SimultaneousRequests};
 use super::super::chunk::{PeRequestId, split_message};
@@ -1216,6 +1217,41 @@ fn serving_a_peer_again_keeps_its_subscriptions() {
     link.resp.forget(peer);
     assert_eq!(link.resp.subscriptions().count(), 0);
     assert!(!link.resp.serves(peer));
+}
+
+// A peer can start Subscriptions without end: the Responder holds a fixed number, answers
+// the next Start 343 (M2-103 Table 15, too many requests) and counts it.
+#[test]
+fn a_start_past_the_subscription_limit_is_refused_and_counted() {
+    let mut link = Link::new(store(), 256);
+    let taken = std::mem::replace(
+        &mut link.resp,
+        ResourceResponder::new(Muid::new(PEER).unwrap(), responder_settings()),
+    );
+    link.resp = taken.max_subscriptions(1);
+    link.resp
+        .accept(Muid::new(OURS).unwrap(), MaxSysexSize::new(256).unwrap());
+    let first = link
+        .init
+        .subscribe(&get(StandardResource::ChannelList), link.now);
+    let _ = link.call(first);
+    assert_eq!(link.resp.subscriptions().count(), 1);
+    assert_eq!(link.resp.losses(), Losses::ZERO);
+    let second = link
+        .init
+        .subscribe(&get(StandardResource::ChannelList), link.now);
+    let call = link.call(second);
+    assert_eq!(link.resp.subscriptions().count(), 1);
+    assert_eq!(link.resp.losses(), Losses::lost(1));
+    assert!(
+        link.events.iter().any(|e| matches!(
+            e,
+            ResourceEvent::SubscribeFailed { call: c, .. } if *c == call
+        )),
+        "{:?}",
+        link.events
+    );
+    assert_eq!(DEFAULT_MAX_SUBSCRIPTIONS, 256);
 }
 
 // M2-103 §11.1, §11.4: Start Subscription gets a `subscribeId` from the Responder, the

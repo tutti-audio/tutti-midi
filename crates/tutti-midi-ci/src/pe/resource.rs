@@ -50,7 +50,8 @@ pub use list::EntryList;
 pub use programs::{PeModeEntry, PeProgramEntry};
 pub use request::{ActionError, RequestRefused, ResourceGet, ResourceSet, ResourceTarget, SetBody};
 pub use server::{
-    PublishError, ResourceResponder, ResponderAction, ResponderEvent, ResponderSettings,
+    DEFAULT_MAX_SUBSCRIPTIONS, PublishError, ResourceResponder, ResponderAction, ResponderEvent,
+    ResponderSettings,
 };
 pub use simple::{
     PeBasicChannelRx, PeBasicChannelTx, PeChannelMode, PeCurrentMode, PeExternalSync, PeLocalOn,

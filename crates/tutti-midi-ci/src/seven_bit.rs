@@ -18,6 +18,8 @@ pub enum ProfileDataError {
     TooLong,
 }
 
+use std::marker::PhantomData;
+
 mod sealed {
     pub trait Sealed {}
 }
@@ -56,7 +58,7 @@ impl LengthField for U28 {
 /// whose format is the target's) or the data of a Profile Specific Data message
 /// (§7.12, [`U28`], at most 2^28 - 1 bytes, whose meaning is the Profile's).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct SevenBitData<L: LengthField>(Vec<u8>, L);
+pub struct SevenBitData<L: LengthField>(Vec<u8>, PhantomData<L>);
 
 impl<L: LengthField> TryFrom<Vec<u8>> for SevenBitData<L> {
     type Error = ProfileDataError;
@@ -68,11 +70,11 @@ impl<L: LengthField> TryFrom<Vec<u8>> for SevenBitData<L> {
     /// [`ProfileDataError`] for a byte with its top bit set, or more than
     /// [`MAX_LEN`](Self::MAX_LEN) bytes.
     fn try_from(bytes: Vec<u8>) -> Result<Self, ProfileDataError> {
-        let len = L::from_len(bytes.len()).ok_or(ProfileDataError::TooLong)?;
+        L::from_len(bytes.len()).ok_or(ProfileDataError::TooLong)?;
         if first_non_seven_bit(&bytes).is_some() {
             return Err(ProfileDataError::NotSevenBit);
         }
-        Ok(Self(bytes, len))
+        Ok(Self(bytes, PhantomData))
     }
 }
 
@@ -88,7 +90,7 @@ impl<L: LengthField> SevenBitData<L> {
 
     /// The length as the wire field that carries it.
     pub(crate) fn wire_len(&self) -> L {
-        self.1
+        L::from_len(self.0.len()).expect("the data was checked to fit the length field")
     }
 
     /// The bytes, by value.
@@ -101,6 +103,6 @@ impl<L: LengthField> SevenBitData<L> {
 impl SevenBitData<U14> {
     /// The four bytes as data: they are 7-bit and fit the length field by type.
     pub(crate) fn of_four(bytes: [U7; 4]) -> Self {
-        Self(bytes.map(U7::get).to_vec(), U14::masked(4))
+        Self(bytes.map(U7::get).to_vec(), PhantomData)
     }
 }

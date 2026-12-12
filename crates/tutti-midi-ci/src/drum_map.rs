@@ -10,7 +10,10 @@
 //! nothing; an application binds it. [`DrumNoteMapLevel::enabled_on`] says
 //! whether a peer has the Profile enabled on a channel.
 
-use tutti_ump::{ControllerNumber, MidiChannel, RegisteredPerNoteController, U7};
+use tutti_ump::sysex::first_non_seven_bit;
+use tutti_ump::{
+    ControlValue, ControllerNumber, MidiChannel, NoteNumber, RegisteredPerNoteController, U7,
+};
 use tutti_units::{Pan, Unit};
 
 use super::{CiDeviceId, InquiryTarget, ProfileId, ProfileState, ProfileTable, StandardProfile};
@@ -176,15 +179,15 @@ instruments! {
 
 impl DrumInstrument {
     /// The lowest Note Number of the map (27).
-    pub const FIRST_NOTE: U7 = U7::new(27).unwrap();
+    pub const FIRST_NOTE: NoteNumber = NoteNumber::new(27).unwrap();
     /// The highest Note Number of the map (88).
-    pub const LAST_NOTE: U7 = U7::new(88).unwrap();
+    pub const LAST_NOTE: NoteNumber = NoteNumber::new(88).unwrap();
 
     /// The instrument on `note`, or `None` for a Note Number outside 27 to 88.
     /// A device may place extra sounds on 0 through 26 and 89 through 127
     /// (M2-125 §4.1); the map does not name them.
     #[must_use]
-    pub const fn of_note(note: U7) -> Option<Self> {
+    pub const fn of_note(note: NoteNumber) -> Option<Self> {
         let n = note.get();
         if n >= Self::FIRST_NOTE.get() && n <= Self::LAST_NOTE.get() {
             Some(INSTRUMENTS[(n - Self::FIRST_NOTE.get()) as usize])
@@ -204,10 +207,10 @@ impl DrumInstrument {
 
     /// The Note Number the instrument plays on.
     #[must_use]
-    pub const fn note(self) -> U7 {
+    pub const fn note(self) -> NoteNumber {
         // The discriminant is at most 61, so the note is at most 88 and
         // `masked` leaves it unchanged.
-        U7::masked(Self::FIRST_NOTE.get() + self as u8)
+        NoteNumber::masked(Self::FIRST_NOTE.get() + self as u8)
     }
 
     /// The name Table 5 gives it.
@@ -303,16 +306,8 @@ impl DrumControl {
     /// for Volume and Reverb Send, the Control Change's (§5.1, §5.2).
     #[must_use]
     pub const fn number(self) -> U7 {
-        U7::masked(match self {
-            Self::Volume => 7,
-            Self::Pan => 10,
-            Self::Timbre => 71,
-            Self::ReleaseTime => 72,
-            Self::AttackTime => 73,
-            Self::Brightness => 74,
-            Self::DecayTime => 75,
-            Self::ReverbSend => 91,
-        })
+        // The Registered Per-Note Controller's index is the number (§6.1).
+        U7::masked(self.per_note().number())
     }
 
     /// The Registered Per-Note Controller that sets it on one Note Number.
@@ -335,8 +330,8 @@ impl DrumControl {
     #[must_use]
     pub const fn channel_cc(self) -> Option<ControllerNumber> {
         match self {
-            Self::Volume => Some(ControllerNumber::masked(7)),
-            Self::ReverbSend => Some(ControllerNumber::masked(91)),
+            Self::Volume => Some(ControllerNumber::VOLUME),
+            Self::ReverbSend => Some(ControllerNumber::REVERB_SEND),
             _ => None,
         }
     }
@@ -345,14 +340,14 @@ impl DrumControl {
     /// §6.1.3 to §6.1.7): Volume `0xC8000000`, the relative sound controls
     /// `0x80000000` (no change). Pan and Reverb Send state none.
     #[must_use]
-    pub const fn default_value(self) -> Option<tutti_ump::ControlValue> {
+    pub const fn default_value(self) -> Option<ControlValue> {
         match self {
-            Self::Volume => Some(tutti_ump::ControlValue::new(0xC800_0000)),
+            Self::Volume => Some(ControlValue::new(0xC800_0000)),
             Self::Timbre
             | Self::ReleaseTime
             | Self::AttackTime
             | Self::Brightness
-            | Self::DecayTime => Some(tutti_ump::ControlValue::new(0x8000_0000)),
+            | Self::DecayTime => Some(ControlValue::CENTER),
             Self::Pan | Self::ReverbSend => None,
         }
     }
@@ -428,7 +423,7 @@ impl DrumFeatures {
     #[must_use]
     pub fn from_data(data: &[u8]) -> Option<Self> {
         let data: &[u8; Self::DATA_LEN] = data.try_into().ok()?;
-        if data[0] > 0b11 || data[9] > 0b0011_1111 || data.iter().any(|b| b & 0x80 != 0) {
+        if data[0] > 0b11 || data[9] > 0b0011_1111 || first_non_seven_bit(data).is_some() {
             return None;
         }
         let sounds = DrumInstrument::all()

@@ -3,8 +3,10 @@
 
 use std::borrow::Cow;
 
-use crate::{deadline_after, deadline_passed};
+use crate::deadline_passed;
 use web_time::Instant;
+
+use tutti_units::Losses;
 
 use super::super::body::{BodyLimit, decode_body, encode_body};
 use super::super::capabilities::{PeCapabilities, PeCiMessage, SimultaneousRequests};
@@ -41,6 +43,10 @@ const MAX_RESENDS: u8 = 3;
 /// The most changes a queued `partial` update holds before it falls back to a `full`
 /// of the data as it is.
 const MAX_QUEUED_CHANGES: usize = 64;
+
+/// How many Subscriptions a Responder holds unless
+/// [`max_subscriptions`](ResourceResponder::max_subscriptions) says otherwise.
+pub const DEFAULT_MAX_SUBSCRIPTIONS: usize = 256;
 
 /// What a Responder holds, fixed for the device.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -220,8 +226,9 @@ struct Deferred {
     received: PeReceived,
     target: ResourceTarget,
     wait: TimeoutWait,
-    /// When to ask the Initiator for more time if the Resource is still busy.
-    renew: Instant,
+    /// When to ask the Initiator for more time if the Resource is still busy;
+    /// `None` when that time is one the clock cannot represent: never.
+    renew: Option<Instant>,
 }
 
 enum Answer {
@@ -274,6 +281,8 @@ pub struct ResourceResponder {
     busy: Vec<(ResourceTarget, TimeoutWait)>,
     deferred: Vec<Deferred>,
     next_sub: u32,
+    max_subscriptions: usize,
+    refused: Losses,
 }
 
 /// The status a request is answered with, and the explanation.
@@ -374,7 +383,26 @@ impl ResourceResponder {
             busy: Vec::new(),
             deferred: Vec::new(),
             next_sub: 1,
+            max_subscriptions: DEFAULT_MAX_SUBSCRIPTIONS,
+            refused: Losses::ZERO,
         }
+    }
+
+    /// Holds at most `max` Subscriptions (a peer sets none of this: each Start
+    /// adds one). A Start past it is answered `343` and counted
+    /// ([`losses`](Self::losses)).
+    #[must_use]
+    pub fn max_subscriptions(mut self, max: usize) -> Self {
+        self.max_subscriptions = max;
+        self
+    }
+
+    /// The Subscription Starts refused because the Responder held
+    /// [`max_subscriptions`](Self::max_subscriptions) already, each
+    /// [lost](Losses::lost) once.
+    #[must_use]
+    pub fn losses(&self) -> Losses {
+        self.refused
     }
 
     /// Gives the device a say over the states Initiators set: it judges each body
@@ -478,7 +506,7 @@ impl ResourceResponder {
             .map(|o| o.wait)
             .chain(self.streams.iter().map(|s| s.wait))
             .flatten()
-            .chain(self.deferred.iter().map(|d| d.renew))
+            .chain(self.deferred.iter().filter_map(|d| d.renew))
             .chain(self.reassembler.next_deadline())
             .min()
     }
@@ -502,9 +530,9 @@ impl ResourceResponder {
         }
         self.streams_timed_out(now, &mut out);
         for at in 0..self.deferred.len() {
-            if self.deferred[at].renew <= now {
+            if deadline_passed(self.deferred[at].renew, now) {
                 let d = &mut self.deferred[at];
-                d.renew = now + d.wait.duration();
+                d.renew = now.checked_add(d.wait.duration());
                 let (peer, id, wait) = (d.received.peer, d.received.request_id, d.wait);
                 let kind = d.received.kind;
                 out.push(self.signal(
@@ -545,7 +573,7 @@ impl ResourceResponder {
     fn resend(&mut self, at: usize, now: Instant, out: &mut Vec<ResponderAction>) {
         let s = &mut self.streams[at];
         s.resends += 1;
-        s.wait = deadline_after(now, PE_TIMEOUT);
+        s.wait = now.checked_add(PE_TIMEOUT);
         let (peer, chunk) = (s.peer, s.chunks[s.sent - 1].clone());
         self.send_chunks(peer, PeMessageKind::GET_REPLY, vec![chunk], out);
     }
@@ -636,7 +664,7 @@ impl ResourceResponder {
                         let next = s.chunks[s.sent].clone();
                         s.sent += 1;
                         s.resends = 0;
-                        s.wait = deadline_after(now, PE_TIMEOUT);
+                        s.wait = now.checked_add(PE_TIMEOUT);
                         self.send_chunks(peer, PeMessageKind::GET_REPLY, vec![next], out);
                     }
                     PeSignal::Resend { .. } => {
@@ -861,7 +889,7 @@ impl ResourceResponder {
                     received,
                     target,
                     wait,
-                    renew: now + wait.duration(),
+                    renew: now.checked_add(wait.duration()),
                 });
             }
             Err((status, why)) => {
@@ -904,7 +932,7 @@ impl ResourceResponder {
                 chunks,
                 sent: 1,
                 resends: 0,
-                wait: deadline_after(now, PE_TIMEOUT),
+                wait: now.checked_add(PE_TIMEOUT),
             });
             self.send_chunks(peer, kind, vec![first], out);
         } else {
@@ -1145,6 +1173,10 @@ impl ResourceResponder {
                     return Ok(Answer::Defer(target, wait));
                 }
                 self.data_of(store, &target)?;
+                if self.subs.len() >= self.max_subscriptions {
+                    self.refused += Losses::lost(1);
+                    return Err(refusal(PeStatus::TooManyRequests, "too many Subscriptions"));
+                }
                 let id = self.new_subscribe_id();
                 self.subs.push(Served {
                     id: id.clone(),
@@ -1484,7 +1516,7 @@ impl ResourceResponder {
             peer,
             id,
             sub: sub.clone(),
-            wait: deadline_after(now, PE_TIMEOUT),
+            wait: now.checked_add(PE_TIMEOUT),
         });
         self.send_chunks(peer, PeMessageKind::SUBSCRIPTION_INQUIRY, chunks, out);
     }

@@ -905,7 +905,6 @@ dependencies = [
 name = "tutti-midi-ci"
 version = "0.1.0"
 dependencies = [
- "assert_no_alloc",
  "bitflags",
  "miniz_oxide",
  "proptest",

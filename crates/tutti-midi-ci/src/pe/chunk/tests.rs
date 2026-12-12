@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::pe::{PeRequest, ResourceName};
+use tutti_ump::U14;
 
 /// The smallest Receivable Maximum SysEx Message Size.
 const SMALLEST: MaxSysexSize = MaxSysexSize::new(128).unwrap();
@@ -58,14 +59,18 @@ fn chunk_numbers_count_from_1_in_14_bits() {
 /// Spec: m2-101/8.3#7, m2-101/8.3#12
 #[test]
 fn zero_is_the_unknown_count_and_the_abandoning_number() {
-    assert_eq!(ChunkTotal::from_wire(0), Some(ChunkTotal::Unknown));
-    assert_eq!(ChunkTotal::Unknown.wire(), 0);
-    assert_eq!(ChunkPosition::from_wire(0), Some(ChunkPosition::Abandoned));
+    assert_eq!(ChunkTotal::from(U14::MIN), ChunkTotal::Unknown);
+    assert_eq!(U14::from(ChunkTotal::Unknown), U14::MIN);
+    assert_eq!(ChunkPosition::from(U14::MIN), ChunkPosition::Abandoned);
+    assert_eq!(U14::from(ChunkPosition::Abandoned), U14::MIN);
     assert_eq!(
-        ChunkTotal::from_wire(6),
-        Some(ChunkTotal::Known(ChunkNo::new(6).unwrap()))
+        ChunkTotal::from(U14::new(6).unwrap()),
+        ChunkTotal::Known(ChunkNo::new(6).unwrap())
     );
-    assert_eq!(ChunkTotal::from_wire(0x4000), None);
+    // No chunk number is zero, and the 14-bit wire value holds every other one.
+    assert_eq!(ChunkNo::try_from(U14::MIN), Err(NoChunkZero));
+    assert_eq!(ChunkNo::try_from(U14::MAX).map(ChunkNo::get), Ok(0x3FFF));
+    assert_eq!(U14::from(ChunkNo::new(0x3FFF).unwrap()), U14::MAX);
 }
 
 // M2-101 §8.3: a message whose SysEx fits the peer's maximum is not broken.

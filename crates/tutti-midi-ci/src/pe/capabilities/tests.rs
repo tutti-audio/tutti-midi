@@ -174,7 +174,7 @@ fn a_get_inquiry_lays_out_table_33() {
 #[test]
 fn each_chunked_message_is_sent_under_its_sub_id2() {
     for sub_id2 in 0x34..=0x39u8 {
-        let kind = PeMessageKind::from_sub_id2(sub_id2).unwrap();
+        let kind = PeMessageKind::from_sub_id2(U7::new(sub_id2).unwrap()).unwrap();
         let chunk = PeChunk::new(
             PeRequestId::new(0).unwrap(),
             ChunkTotal::Known(ChunkNo::FIRST),

@@ -13,19 +13,19 @@ use tutti_units::Unit;
 use super::CI_VERSION;
 
 /// Sub-ID#2: Discovery message (M2-101 §5.5).
-pub const SUB_ID2_DISCOVERY: u8 = 0x70;
+pub const SUB_ID2_DISCOVERY: U7 = U7::new(0x70).unwrap();
 /// Sub-ID#2: Discovery Reply message.
-pub const SUB_ID2_DISCOVERY_REPLY: u8 = 0x71;
+pub const SUB_ID2_DISCOVERY_REPLY: U7 = U7::new(0x71).unwrap();
 /// Sub-ID#2: Invalidate MUID message (M2-101 §5.9).
-pub const SUB_ID2_INVALIDATE_MUID: u8 = 0x7E;
+pub const SUB_ID2_INVALIDATE_MUID: U7 = U7::new(0x7E).unwrap();
 /// Sub-ID#2: Inquiry: Endpoint message (M2-101 §5.7).
-pub const SUB_ID2_ENDPOINT_INQUIRY: u8 = 0x72;
+pub const SUB_ID2_ENDPOINT_INQUIRY: U7 = U7::new(0x72).unwrap();
 /// Sub-ID#2: Reply to Endpoint message (M2-101 §5.8).
-pub const SUB_ID2_ENDPOINT_REPLY: u8 = 0x73;
+pub const SUB_ID2_ENDPOINT_REPLY: U7 = U7::new(0x73).unwrap();
 /// Sub-ID#2: ACK message (M2-101 §5.10).
-pub const SUB_ID2_ACK: u8 = 0x7D;
+pub const SUB_ID2_ACK: U7 = U7::new(0x7D).unwrap();
 /// Sub-ID#2: NAK message (M2-101 §5.11).
-pub const SUB_ID2_NAK: u8 = 0x7F;
+pub const SUB_ID2_NAK: U7 = U7::new(0x7F).unwrap();
 
 bitflags! {
     /// The CI capability categories a device advertises in Discovery
@@ -48,7 +48,7 @@ bitflags! {
 /// The wire value of no Function Block, `0x7F` (M2-101 §5.6.2: used when the
 /// device is not associated with a Function Block, for example on a MIDI 1.0
 /// byte stream). [`ReplyVersion2::function_block`] is `None` for it.
-const NO_FUNCTION_BLOCK_WIRE: u8 = 0x7F;
+pub(crate) const NO_FUNCTION_BLOCK_WIRE: u8 = 0x7F;
 
 /// The Receivable Maximum SysEx Message Size (M2-101 §5.5.3): 28 bits, and at
 /// least 128.
@@ -61,7 +61,7 @@ const NO_FUNCTION_BLOCK_WIRE: u8 = 0x7F;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Unit)]
 #[unit(range(
     what = "a receivable SysEx size (128 to 2^28 - 1)",
-    valid = |raw| raw >= 128 && raw <= 0x0FFF_FFFF
+    valid = |raw| raw >= 128 && raw <= U28::MAX.get()
 ))]
 pub struct MaxSysexSize(u32);
 
@@ -72,7 +72,7 @@ impl MaxSysexSize {
     /// Property Exchange transactions, 512 bytes (§5.5.3).
     pub const INITIATOR_MIN: u32 = 512;
     /// The largest, 28 bits: four 7-bit bytes.
-    pub const MAX: u32 = 0x0FFF_FFFF;
+    pub const MAX: u32 = U28::MAX.get();
 
     /// The four 7-bit wire bytes, least significant first (§5.5.3). The size
     /// is at most 28 bits, so each byte is the 7 bits its place holds.

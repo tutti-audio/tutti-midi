@@ -15,20 +15,20 @@
 //! the one the message or its scope fixes, never the header's.
 
 use bitflags::bitflags;
-use tutti_ump::MidiChannel;
+use tutti_ump::{MidiChannel, U7};
 
 use super::CiDeviceId;
 
 /// Sub-ID#2: Inquiry: Process Inquiry Capabilities (M2-101 §9.2).
-pub const SUB_ID2_PROCESS_CAPABILITIES_INQUIRY: u8 = 0x40;
+pub const SUB_ID2_PROCESS_CAPABILITIES_INQUIRY: U7 = U7::new(0x40).unwrap();
 /// Sub-ID#2: Reply to Process Inquiry Capabilities (§9.3).
-pub const SUB_ID2_PROCESS_CAPABILITIES_REPLY: u8 = 0x41;
+pub const SUB_ID2_PROCESS_CAPABILITIES_REPLY: U7 = U7::new(0x41).unwrap();
 /// Sub-ID#2: Inquiry: MIDI Message Report (§9.5).
-pub const SUB_ID2_MESSAGE_REPORT_INQUIRY: u8 = 0x42;
+pub const SUB_ID2_MESSAGE_REPORT_INQUIRY: U7 = U7::new(0x42).unwrap();
 /// Sub-ID#2: Reply to MIDI Message Report (§9.6).
-pub const SUB_ID2_MESSAGE_REPORT_REPLY: u8 = 0x43;
+pub const SUB_ID2_MESSAGE_REPORT_REPLY: U7 = U7::new(0x43).unwrap();
 /// Sub-ID#2: End of MIDI Message Report (§9.8).
-pub const SUB_ID2_MESSAGE_REPORT_END: u8 = 0x44;
+pub const SUB_ID2_MESSAGE_REPORT_END: U7 = U7::new(0x44).unwrap();
 
 bitflags! {
     /// The Process Inquiry features a Responder supports (Table 42, the Supported

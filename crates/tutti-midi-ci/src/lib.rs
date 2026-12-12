@@ -75,16 +75,15 @@ mod wait;
 pub use action::CiAction;
 pub use articulation::{
     Articulation, ArticulationDetails, ArticulationDetailsError, ArticulationError,
-    ArticulationFeatures, ArticulationLevel, Classification, ColorSound, CoreSound,
-    CustomClassification, CustomSounds, EffectSound, GestureSound, IntervallicTrill, MuteAmount,
-    MuteError, MuteMessage, MuteState, MuteType, NoteArticulation, NoteEnding, NoteOffArticulation,
-    ORCHESTRAL_MUTE_AMOUNT, ORCHESTRAL_MUTE_TYPE, PlayingPosition, ReleaseTime, ReservedMuteType,
-    RunSound, SameNoteSound, ShortSound, Sound, SoundSet, StringAssignment, Stroke, SubclassCounts,
-    VariationCount,
+    ArticulationFeatures, Classification, ColorSound, CoreSound, CustomClassification,
+    CustomSounds, EffectSound, GestureSound, IntervallicTrill, MuteAmount, MuteError, MuteMessage,
+    MuteState, MuteType, NoteArticulation, NoteEnding, NoteOffArticulation, ORCHESTRAL_MUTE_AMOUNT,
+    ORCHESTRAL_MUTE_TYPE, PlayingPosition, ReleaseTime, ReservedMuteType, RunSound, SameNoteSound,
+    ShortSound, Sound, SoundSet, StringAssignment, Stroke, SubclassCounts, VariationCount,
 };
 pub use curve::{send_level, volume_gain};
 pub use default_cc::{CcFunction, CcPart, CcReset, CcValue, DefaultCcLevel, SuggestedCc};
-pub use device::{CiDevice, CiPeer, DISCOVERY_WINDOW};
+pub use device::{CiDevice, CiPeer, DEFAULT_MAX_PEERS, DISCOVERY_WINDOW};
 pub use discovery::{
     CiCategories, DeviceBody, DiscoveryData, MaxSysexSize, ReplyData, ReplyVersion2, SUB_ID2_ACK,
     SUB_ID2_DISCOVERY, SUB_ID2_DISCOVERY_REPLY, SUB_ID2_ENDPOINT_INQUIRY, SUB_ID2_ENDPOINT_REPLY,
@@ -111,33 +110,33 @@ pub use pe::{
     ActionError, Arrival, BodyLimit, BufferLimit, CallError, CallId, CanSet, CcIndex, ChunkNo,
     ChunkPosition, ChunkTotal, ClusterKind, ColumnSource, CommonState, ConfirmIcon, ConfirmType,
     Confirmation, ControllerIndexError, CtrlControl, CtrlKind, CtrlRange, CtrlValueKind,
-    CustomResource, EntryError, EntryList, ExtensionError, GetStateError, InvalidValue,
-    JsonPointer, LinkRole, ListedTwice, MAX_LIST_ENTRIES, MediaType, ModeId, NotAPeMidiMode,
-    OpaqueBody, PE_JSON_MAX_DEPTH, PE_MAX_CHUNK_DATA_LEN, PE_MAX_HEADER_LEN, PE_TIMEOUT,
-    PaginationFault, ParamPath, ParamPathError, PartialError, PartialUpdate, PartialValue,
-    PeAction, PeAllCtrlEntry, PeAnswer, PeBankProgram, PeBasicChannelRx, PeBasicChannelTx,
-    PeBinary, PeBodyError, PeBuffered, PeCacheScope, PeCacheTime, PeCall, PeCapabilities,
-    PeCapabilitiesFailure, PeChCtrlEntry, PeChange, PeChannel, PeChannelEntry, PeChannelMode,
-    PeChunk, PeChunkError, PeCiMessage, PeCluster, PeColumn, PeController, PeCtrl, PeCtrlMapEntry,
-    PeCurrentMode, PeData, PeDataError, PeDataFault, PeDecimal, PeDeviceInfo, PeEncoding,
-    PeEndedBy, PeError, PeExpired, PeExtensions, PeExternalSync, PeExtra, PeExtraError,
-    PeFlowControl, PeGet, PeHeader, PeHeaderError, PeHeaderTooLong, PeHeld, PeInitiator, PeJson,
-    PeJsonError, PeJsonSchema, PeLink, PeLocalOn, PeMessage, PeMessageKind, PeMidiMode,
-    PeModeEntry, PeNotification, PeObject, PeOpaque, PeOutcome, PePage, PeProgramEntry,
-    PeReassembler, PeReassemblyError, PeReassemblyLimits, PeReceived, PeRefused, PeReply,
-    PeRequest, PeRequestId, PeResource, PeResourceList, PeResponse, PeSet, PeSetScope, PeSettings,
-    PeSignal, PeState, PeStateEntry, PeStatus, PeStatusClass, PeStep, PeSubscribed, PeSubscription,
-    PeTerminator, PeText, PeTextError, PeTransaction, PeUnreadable, PeUpdateCommand, PeVersion,
-    Place, Priority, PropertyName, PropertyNameError, PublishError, RefusedAt, RequestRefused,
-    ResIdUse, ResourceAction, ResourceDefaults, ResourceEntry, ResourceEntryBuilder, ResourceEvent,
-    ResourceFailure, ResourceGet, ResourceId, ResourceInitiator, ResourceName, ResourceResponder,
-    ResourceSet, ResourceStore, ResourceTarget, ResponderAction, ResponderEvent, ResponderSettings,
-    RestoreError, RoleName, SUB_ID2_PE_CAPABILITIES_INQUIRY, SUB_ID2_PE_CAPABILITIES_REPLY,
-    SUB_ID2_PE_NOTIFY, SavedState, SelectorAction, SetBody, SignificantBits, SimpleAction,
-    SimultaneousRequests, StandardResource, StateDevice, StateId, StateRev, StateSize, StateStamp,
-    StateVerdict, StepCount, StoreError, StreamLimit, SubscribeId, TypeHint, UnixSeconds,
-    UnlistedText, UnmodelledResource, UntypedResource, UpdateKind, WrongDevice, decode_body,
-    encode_body, mcoded7, split_message,
+    CustomResource, DEFAULT_MAX_SUBSCRIPTIONS, EntryError, EntryList, ExtensionError,
+    GetStateError, InvalidValue, JsonPointer, LinkRole, ListedTwice, MAX_LIST_ENTRIES, MediaType,
+    ModeId, NoChunkZero, NotAPeMidiMode, OpaqueBody, PE_JSON_MAX_DEPTH, PE_MAX_CHUNK_DATA_LEN,
+    PE_MAX_HEADER_LEN, PE_TIMEOUT, PaginationFault, ParamPath, ParamPathError, PartialError,
+    PartialUpdate, PartialValue, PeAction, PeAllCtrlEntry, PeAnswer, PeBankProgram,
+    PeBasicChannelRx, PeBasicChannelTx, PeBinary, PeBodyError, PeBuffered, PeCacheScope,
+    PeCacheTime, PeCall, PeCapabilities, PeCapabilitiesFailure, PeChCtrlEntry, PeChange, PeChannel,
+    PeChannelEntry, PeChannelMode, PeChunk, PeChunkError, PeCiMessage, PeCluster, PeColumn,
+    PeController, PeCtrl, PeCtrlMapEntry, PeCurrentMode, PeData, PeDataError, PeDataFault,
+    PeDecimal, PeDeviceInfo, PeEncoding, PeEndedBy, PeError, PeExpired, PeExtensions,
+    PeExternalSync, PeExtra, PeExtraError, PeFlowControl, PeGet, PeHeader, PeHeaderError,
+    PeHeaderTooLong, PeHeld, PeInitiator, PeJson, PeJsonError, PeJsonSchema, PeLink, PeLocalOn,
+    PeMessage, PeMessageKind, PeMidiMode, PeModeEntry, PeNotification, PeObject, PeOpaque,
+    PeOutcome, PePage, PeProgramEntry, PeReassembler, PeReassemblyError, PeReassemblyLimits,
+    PeReceived, PeRefused, PeReply, PeRequest, PeRequestId, PeResource, PeResourceList, PeResponse,
+    PeSet, PeSetScope, PeSettings, PeSignal, PeState, PeStateEntry, PeStatus, PeStatusClass,
+    PeStep, PeSubscribed, PeSubscription, PeTerminator, PeText, PeTextError, PeTransaction,
+    PeUnreadable, PeUpdateCommand, PeVersion, Place, Priority, PropertyName, PropertyNameError,
+    PublishError, RefusedAt, RequestRefused, ResIdUse, ResourceAction, ResourceDefaults,
+    ResourceEntry, ResourceEntryBuilder, ResourceEvent, ResourceFailure, ResourceGet, ResourceId,
+    ResourceInitiator, ResourceName, ResourceResponder, ResourceSet, ResourceStore, ResourceTarget,
+    ResponderAction, ResponderEvent, ResponderSettings, RestoreError, RoleName,
+    SUB_ID2_PE_CAPABILITIES_INQUIRY, SUB_ID2_PE_CAPABILITIES_REPLY, SUB_ID2_PE_NOTIFY, SavedState,
+    SelectorAction, SetBody, SignificantBits, SimpleAction, SimultaneousRequests, StandardResource,
+    StateDevice, StateId, StateRev, StateSize, StateStamp, StateVerdict, StepCount, StoreError,
+    StreamLimit, SubscribeId, TypeHint, UnixSeconds, UnlistedText, UnmodelledResource,
+    UntypedResource, UpdateKind, WrongDevice, decode_body, encode_body, mcoded7, split_message,
 };
 pub use process::{
     ChannelControllers, DataControl, NotADataControl, NoteData, ProcessFeatures, ReportScope,
@@ -162,7 +161,7 @@ pub use status::{AckStatus, NakStatus, StatusCode, StatusMessage};
 pub use text::MessageText;
 pub use two_state::{SwitchMeaning, TwoState};
 pub use wait::{PEER_REPLY_TIMEOUT, TimeoutWait};
-pub(crate) use wait::{deadline_after, deadline_passed, sooner};
+pub(crate) use wait::{deadline_passed, sooner};
 
 /// Sub-ID#1 identifying a MIDI-CI message (M2-101 §5.2.1).
 pub const CI_SUB_ID_1: u8 = 0x0D;
@@ -177,13 +176,9 @@ pub const CI_SUB_ID_1: u8 = 0x0D;
 pub fn is_property_exchange(payload: &[u8]) -> bool {
     matches!(
         payload,
-        [
-            UNIVERSAL_NON_REAL_TIME,
-            _,
-            CI_SUB_ID_1,
-            SUB_ID2_PE_CAPABILITIES_INQUIRY..=SUB_ID2_PE_NOTIFY,
-            ..
-        ]
+        [UNIVERSAL_NON_REAL_TIME, _, CI_SUB_ID_1, sub_id2, ..]
+            if U7::new(*sub_id2)
+                .is_some_and(|id| (SUB_ID2_PE_CAPABILITIES_INQUIRY..=SUB_ID2_PE_NOTIFY).contains(&id))
     )
 }
 
@@ -194,13 +189,8 @@ pub fn is_property_exchange(payload: &[u8]) -> bool {
 pub fn is_set_profile_on(payload: &[u8]) -> bool {
     matches!(
         payload,
-        [
-            UNIVERSAL_NON_REAL_TIME,
-            _,
-            CI_SUB_ID_1,
-            SUB_ID2_SET_PROFILE_ON,
-            ..
-        ]
+        [UNIVERSAL_NON_REAL_TIME, _, CI_SUB_ID_1, sub_id2, ..]
+            if U7::new(*sub_id2) == Some(SUB_ID2_SET_PROFILE_ON)
     )
 }
 
@@ -317,7 +307,7 @@ pub struct Muid(u32);
 
 impl Muid {
     /// The broadcast value, `0x0FFF_FFFF` (M2-101 §3.3.3).
-    pub(crate) const BROADCAST_RAW: u32 = 0x0FFF_FFFF;
+    pub(crate) const BROADCAST_RAW: u32 = U28::MAX.get();
 
     /// A MUID from a caller's random word: its low 28 bits, or `None` when
     /// they fall in the reserved range or on the broadcast value, so the caller
@@ -325,7 +315,7 @@ impl Muid {
     /// good one (M2-101 Appendix A.1), and whose is the owner's.
     #[must_use]
     pub const fn from_entropy(word: u32) -> Option<Self> {
-        Self::new(word & Self::BROADCAST_RAW)
+        Self::new(word & U28::MAX.get())
     }
 
     /// The four little-endian 7-bit wire bytes.
@@ -355,7 +345,7 @@ pub enum Destination {
 impl Destination {
     fn to_bytes(self) -> [u8; 4] {
         match self {
-            Destination::Broadcast => U28::new(Muid::BROADCAST_RAW).unwrap().to_le7(),
+            Destination::Broadcast => U28::MAX.to_le7(),
             Destination::Muid(muid) => muid.to_bytes(),
         }
     }
@@ -406,7 +396,7 @@ impl CiHeader {
 
     /// Append the preamble bytes to `out`, stamping the given `sub_id2` and
     /// `destination`.
-    fn encode(&self, sub_id2: u8, destination: Destination, out: &mut impl Extend<u8>) {
+    fn encode(&self, sub_id2: U7, destination: Destination, out: &mut impl Extend<u8>) {
         encode_preamble(
             self.device_id,
             sub_id2,
@@ -437,7 +427,7 @@ fn sysex7_packets(
 /// MUID's four bytes and the Destination MUID.
 fn encode_preamble(
     device_id: CiDeviceId,
-    sub_id2: u8,
+    sub_id2: U7,
     version: CiVersion,
     source: [u8; 4],
     destination: Destination,
@@ -447,7 +437,7 @@ fn encode_preamble(
         UNIVERSAL_NON_REAL_TIME,
         device_id.get(),
         CI_SUB_ID_1,
-        sub_id2,
+        sub_id2.get(),
         version.get(),
     ]);
     out.extend(source);
@@ -817,7 +807,7 @@ impl CiMessage {
 
     /// The message's sub-ID#2.
     #[must_use]
-    pub fn sub_id2(&self) -> u8 {
+    pub fn sub_id2(&self) -> U7 {
         match self {
             CiMessage::Discovery { .. } => SUB_ID2_DISCOVERY,
             CiMessage::DiscoveryReply { .. } => SUB_ID2_DISCOVERY_REPLY,
@@ -859,7 +849,8 @@ impl CiMessage {
     }
 
     /// Appends the CI byte payload (what [`encode`](Self::encode) returns) to
-    /// `out`: a `Vec<u8>`, a `VecDeque`, any collection of bytes.
+    /// `out`: a `Vec<u8>`, a `VecDeque`, any collection of bytes. It allocates
+    /// nothing itself: into a collection with the room, no allocation is made.
     pub fn encode_into(&self, out: &mut impl Extend<u8>) {
         self.header()
             .encode(self.sub_id2(), self.destination(), out);
@@ -929,8 +920,9 @@ impl CiMessage {
 
     /// The message as SysEx7 packets on `group` (M2-104 section 7.7), ready to
     /// send on a UMP stream: the payload of [`encode`](Self::encode) cut into a
-    /// `Complete`, or a `Start`, `Continue`s and an `End`. It allocates once,
-    /// for the payload; a MIDI 1.0 byte stream frames
+    /// `Complete`, or a `Start`, `Continue`s and an `End`. It allocates the payload
+    /// and the packets, so a thread that must not allocate calls
+    /// [`encode_into`](Self::encode_into) on a buffer it reserved; a MIDI 1.0 byte stream frames
     /// [`encode`](Self::encode)'s bytes with `tutti_ump::midi1::frame` instead.
     ///
     /// # Errors
@@ -992,12 +984,34 @@ impl CiMessage {
             source,
         };
 
+        let Some(sub_id2) = U7::new(sub_id2) else {
+            return unread(UnreadReason::UnsupportedMessage);
+        };
+
         // The destination each message is defined with (§3.3.3): `Some(to)` is
         // the one device, `None` the Broadcast MUID.
         let unicast = match destination {
             Destination::Muid(muid) => Some(muid),
             Destination::Broadcast => None,
         };
+        // Tables 6, 8, 9, 11 and 12 print the Device ID `7F` for these messages
+        // and nothing else (§5.2.1 defers to each message's table), as the
+        // Process Inquiry Capabilities pair does: another one is malformed.
+        let fixed_to_function_block = matches!(
+            (sub_id2, unicast),
+            (SUB_ID2_DISCOVERY | SUB_ID2_INVALIDATE_MUID, None)
+                | (
+                    SUB_ID2_DISCOVERY_REPLY
+                        | SUB_ID2_ENDPOINT_INQUIRY
+                        | SUB_ID2_ENDPOINT_REPLY
+                        | SUB_ID2_PROCESS_CAPABILITIES_INQUIRY
+                        | SUB_ID2_PROCESS_CAPABILITIES_REPLY,
+                    Some(_)
+                )
+        );
+        if fixed_to_function_block && header.device_id != CiDeviceId::FunctionBlock {
+            return unread(UnreadReason::Malformed);
+        }
         let message = match (sub_id2, unicast) {
             (SUB_ID2_DISCOVERY, None) => {
                 DiscoveryData::decode_body(body).map(|data| CiMessage::Discovery {
@@ -1037,9 +1051,6 @@ impl CiMessage {
                 },
             },
             (SUB_ID2_PROCESS_CAPABILITIES_INQUIRY, Some(to)) => {
-                if header.device_id != CiDeviceId::FunctionBlock {
-                    return unread(UnreadReason::Malformed);
-                }
                 Some(CiMessage::ProcessCapabilitiesInquiry {
                     source: header.source,
                     ci_version: header.ci_version,
@@ -1047,9 +1058,6 @@ impl CiMessage {
                 })
             }
             (SUB_ID2_PROCESS_CAPABILITIES_REPLY, Some(to)) => {
-                if header.device_id != CiDeviceId::FunctionBlock {
-                    return unread(UnreadReason::Malformed);
-                }
                 read::features_body(body).map(|features| CiMessage::ProcessCapabilitiesReply {
                     source: header.source,
                     ci_version: header.ci_version,
@@ -1156,13 +1164,12 @@ impl CiMessage {
                     ))
                 })
             }
-            (0x30 | 0x31 | 0x34..=0x39 | 0x3F, Some(to)) => {
-                PeCiMessage::decode(sub_id2, body).map(|message| CiMessage::PropertyExchange {
+            (id, Some(to)) if PeCiMessage::is_sub_id2(id) => PeCiMessage::decode(sub_id2, body)
+                .map(|message| CiMessage::PropertyExchange {
                     header,
                     to,
                     message,
-                })
-            }
+                }),
             (SUB_ID2_ACK, Some(to)) => StatusMessage::<AckStatus>::decode_body(body)
                 .map(|ack| CiMessage::Ack { header, to, ack }),
             (SUB_ID2_NAK, Some(to)) => StatusMessage::<NakStatus>::decode_body(body)
@@ -1192,13 +1199,12 @@ impl CiMessage {
                 | SUB_ID2_PROFILE_ADDED
                 | SUB_ID2_PROFILE_REMOVED
                 | SUB_ID2_PROFILE_DETAILS_INQUIRY
-                | SUB_ID2_PROFILE_DETAILS_REPLY
-                | 0x30
-                | 0x31
-                | 0x34..=0x39
-                | 0x3F,
+                | SUB_ID2_PROFILE_DETAILS_REPLY,
                 _,
             ) => return unread(UnreadReason::WrongDestination),
+            (id, _) if PeCiMessage::is_sub_id2(id) => {
+                return unread(UnreadReason::WrongDestination);
+            }
             _ => return unread(UnreadReason::UnsupportedMessage),
         };
         match message {
@@ -1311,7 +1317,7 @@ impl Unread {
     /// does not say; this is this crate's rule).
     #[must_use]
     pub fn nak(&self, own: Muid) -> Option<CiMessage> {
-        if matches!(self.sub_id2, SUB_ID2_ACK | SUB_ID2_NAK) {
+        if matches!(U7::new(self.sub_id2), Some(SUB_ID2_ACK | SUB_ID2_NAK)) {
             return None;
         }
         Some(CiMessage::Nak {
@@ -1332,12 +1338,11 @@ impl Unread {
 pub(crate) fn nak_message(
     from: CiHeader,
     to: Muid,
-    original: u8,
+    original: U7,
     status: NakStatus,
     profile: Option<ProfileId>,
 ) -> CiMessage {
-    // A sub-ID#2 is seven bits wherever it was read from.
-    let nak = StatusMessage::new(U7::new(original).unwrap_or_default(), status);
+    let nak = StatusMessage::new(original, status);
     CiMessage::Nak {
         header: from,
         to,

@@ -158,6 +158,47 @@ fn an_inquiry_on_one_channel_is_answered_with_that_channel_only() {
     assert_eq!(replies, [(channel(1), vec![], vec![strings()])]);
 }
 
+/// Spec: m2-102/3.2#1 (Table 13: Level 0x7F is "Highest Possible"; the receiver
+/// enables all the features of the Profile it supports)
+#[test]
+fn a_set_on_at_level_7f_enables_the_highest_level_offered_and_reports_that_one() {
+    let level = |level| ProfileId::from_bytes([0x7E, 1, 2, 3, level]).unwrap();
+    let offer = ProfileOffer::try_from(vec![
+        (channel(3), level(0x01), one()),
+        (channel(3), level(0x03), one()),
+        (channel(3), level(0x02), one()),
+        (channel(3), strings(), one()),
+    ])
+    .unwrap();
+    let mut responder = responder(&offer);
+    let actions = responder.on_message(own(), &set_on(channel(3), 1, level(0x7F)));
+    assert_eq!(
+        reports(&actions),
+        [(
+            ProfileState::Enabled,
+            channel(3),
+            level(0x03),
+            ProfileChannels::new(1).unwrap()
+        )]
+    );
+    // Another Level of the Profile stays disabled.
+    assert_eq!(
+        responder
+            .table
+            .get(channel(3), level(0x02))
+            .map(ProfileEntry::state),
+        Some(ProfileState::Disabled)
+    );
+    // A Profile with no Level offered is refused with the asked Id in the NAK.
+    let missing = ProfileId::from_bytes([0x7E, 5, 2, 3, 0x7F]).unwrap();
+    let actions = responder.on_message(own(), &set_on(channel(3), 1, missing));
+    let [CiMessage::Nak { nak, .. }] = sent(&actions)[..] else {
+        panic!("a NAK");
+    };
+    assert_eq!(nak.status, NakStatus::ProfileNotSupported);
+    assert!(nak.names_profile(missing));
+}
+
 /// Spec: m2-102/2.6#1, m2-102/2.6#2, m2-102/2.7#2
 #[test]
 fn set_on_and_set_off_are_reported_to_everyone_with_the_channels_and_tell_the_app() {

@@ -2,6 +2,7 @@ use super::testing::{SRC, decoded, header, unread};
 use super::*;
 use tutti_ump::ManufacturerId;
 use tutti_ump::stream::DeviceIdentity;
+use tutti_ump::stream::ProductInstanceId;
 use tutti_ump::stream::SoftwareRevision;
 use tutti_units::OutOfRange;
 
@@ -217,13 +218,69 @@ fn a_reserved_device_id_is_refused() {
         assert_eq!(header.device_id, CiDeviceId::FunctionBlock);
         assert_eq!(nak.status, NakStatus::Malformed);
     }
-    for id in (0x00..=0x0F).chain([0x7E, 0x7F]) {
-        let mut bytes = invalidate();
-        bytes[1] = id;
-        let CiMessage::InvalidateMuid { header, .. } = decoded(&bytes) else {
-            panic!("Invalidate MUID")
-        };
-        assert_eq!(header.device_id.get(), id);
+    let mut bytes = invalidate();
+    bytes[1] = 0x7F;
+    let CiMessage::InvalidateMuid { header, .. } = decoded(&bytes) else {
+        panic!("Invalidate MUID")
+    };
+    assert_eq!(header.device_id, CiDeviceId::FunctionBlock);
+}
+
+// §5.2.1 defers a message's Device ID to its table; Tables 6, 8, 9, 11 and 12
+// (Discovery, its Reply, Inquiry: Endpoint, its Reply, Invalidate MUID) list `7F`
+// only, so any other Device ID is a malformed message (NAK 0x41, §5.11).
+#[test]
+fn a_device_id_other_than_the_function_block_is_malformed_where_the_table_lists_only_7f() {
+    let (source, to) = (Muid::new(SRC).unwrap(), Muid::new(9).unwrap());
+    let body = DeviceBody::new(
+        tutti_midi_test_support::device_identity_one_byte_manufacturer(),
+        CiCategories::PROFILE_CONFIGURATION,
+        MaxSysexSize::new(512).unwrap(),
+    );
+    let messages = [
+        CiMessage::Discovery {
+            device_id: CiDeviceId::FunctionBlock,
+            source,
+            data: DiscoveryData::new(body),
+        },
+        CiMessage::DiscoveryReply {
+            device_id: CiDeviceId::FunctionBlock,
+            source,
+            to,
+            data: ReplyData::new(body),
+        },
+        CiMessage::InvalidateMuid {
+            header: header(),
+            target: to,
+        },
+        CiMessage::EndpointInquiry {
+            header: header(),
+            to,
+            status: EndpointStatus::ProductInstanceId,
+        },
+        CiMessage::EndpointReply {
+            header: header(),
+            to,
+            info: EndpointInfo::ProductInstanceId(ProductInstanceId::new("a").unwrap()),
+        },
+    ];
+    for message in messages {
+        let bytes = message.encode();
+        assert_eq!(decoded(&bytes), message);
+        for id in (0x00..=0x0F).chain([0x7E]) {
+            let mut moved = bytes.clone();
+            moved[1] = id;
+            let got = unread(&moved);
+            assert_eq!(
+                got.reason,
+                UnreadReason::Malformed,
+                "{message:?} at {id:#x}"
+            );
+            let CiMessage::Nak { nak, .. } = got.nak(to).unwrap() else {
+                panic!("a NAK")
+            };
+            assert_eq!(nak.status, NakStatus::Malformed);
+        }
     }
 }
 
@@ -310,7 +367,7 @@ fn the_broadcast_rule_is_held_in_both_directions() {
 fn an_unreadable_ack_or_nak_is_not_nakked() {
     for kind in [SUB_ID2_ACK, SUB_ID2_NAK] {
         let mut bytes = invalidate();
-        bytes[3] = kind;
+        bytes[3] = kind.get();
         bytes.truncate(13); // a unicast body is missing: malformed
         bytes[9..13].copy_from_slice(&Muid::new(7).unwrap().to_bytes());
         bytes.extend_from_slice(&[0x01, 0x00, 0x00, 0, 0, 0, 0, 0, 0x05, 0x00]); // ml 5, no text

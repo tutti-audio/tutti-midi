@@ -14,12 +14,12 @@ use super::chunk::PeChunk;
 use super::flow::PeMessageKind;
 
 /// Sub-ID#2: Inquiry: Property Exchange Capabilities (M2-101 §8.5).
-pub const SUB_ID2_PE_CAPABILITIES_INQUIRY: u8 = 0x30;
+pub const SUB_ID2_PE_CAPABILITIES_INQUIRY: U7 = U7::new(0x30).unwrap();
 /// Sub-ID#2: Reply to Property Exchange Capabilities (M2-101 §8.6).
-pub const SUB_ID2_PE_CAPABILITIES_REPLY: u8 = 0x31;
+pub const SUB_ID2_PE_CAPABILITIES_REPLY: U7 = U7::new(0x31).unwrap();
 /// Sub-ID#2: Notify (M2-101 §8.13, Table 39): superseded by ACK and NAK, and
 /// still read (M2-103 §12).
-pub const SUB_ID2_PE_NOTIFY: u8 = 0x3F;
+pub const SUB_ID2_PE_NOTIFY: U7 = U7::new(0x3F).unwrap();
 
 /// The Number of Simultaneous Property Exchange Requests Supported: 1 to 127.
 ///
@@ -150,7 +150,7 @@ pub enum PeCiMessage {
 impl PeCiMessage {
     /// The sub-ID#2.
     #[must_use]
-    pub const fn sub_id2(&self) -> u8 {
+    pub const fn sub_id2(&self) -> U7 {
         match self {
             Self::CapabilitiesInquiry(_) => SUB_ID2_PE_CAPABILITIES_INQUIRY,
             Self::CapabilitiesReply(_) => SUB_ID2_PE_CAPABILITIES_REPLY,
@@ -168,9 +168,15 @@ impl PeCiMessage {
         }
     }
 
+    /// Whether `sub_id2` is a Property Exchange message's: `0x30`, `0x31`,
+    /// `0x34` to `0x39` or `0x3F` (M2-101 Appendix E).
+    pub(crate) fn is_sub_id2(sub_id2: U7) -> bool {
+        matches!(sub_id2.get(), 0x30 | 0x31 | 0x34..=0x39 | 0x3F)
+    }
+
     /// The message of sub-ID#2 `sub_id2` (`0x30`, `0x31`, `0x34` to `0x39` or `0x3F`) with
     /// body `body`, or `None` when the body is malformed.
-    pub(crate) fn decode(sub_id2: u8, body: &[u8]) -> Option<Self> {
+    pub(crate) fn decode(sub_id2: U7, body: &[u8]) -> Option<Self> {
         match sub_id2 {
             SUB_ID2_PE_CAPABILITIES_INQUIRY => {
                 PeCapabilities::decode_body(body).map(Self::CapabilitiesInquiry)

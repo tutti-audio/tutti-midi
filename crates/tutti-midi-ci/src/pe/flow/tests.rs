@@ -212,11 +212,12 @@ fn the_kinds_are_the_sub_ids_of_section_8() {
             true,
         ),
     ] {
+        let sub = U7::new(sub).unwrap();
         assert_eq!(PeMessageKind::from_sub_id2(sub), Some(kind));
         assert_eq!(kind.sub_id2(), sub);
         assert_eq!(kind.transaction, transaction);
         assert_eq!(kind.reply, reply);
     }
-    assert_eq!(PeMessageKind::from_sub_id2(0x3F), None);
-    assert_eq!(PeMessageKind::from_sub_id2(0x30), None);
+    assert_eq!(PeMessageKind::from_sub_id2(U7::new(0x3F).unwrap()), None);
+    assert_eq!(PeMessageKind::from_sub_id2(U7::new(0x30).unwrap()), None);
 }

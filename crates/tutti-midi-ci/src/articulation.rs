@@ -1,10 +1,10 @@
 //! The Note On Orchestral Articulation Profile (M2-123) in MIDI-CI.
 //!
 //! The Profile is a Single Channel Profile (M2-123 §3.1) with one Level
-//! (§3.2.2): [`ArticulationLevel`] is its Profile Id and says whether a peer has
-//! it enabled on a channel. While it is enabled a Note On's attribute is an
-//! articulation, which [`NoteArticulation`] types;
-//! [`ArticulationLevel::read`] reads it only then, because the Profile defines
+//! (§3.2.2), [`ProfileId::ARTICULATION`]; [`NoteArticulation::enabled_on`] says
+//! whether a peer has it enabled on a channel. While it is enabled a Note On's
+//! attribute is an articulation, which [`NoteArticulation`] types;
+//! [`NoteArticulation::read`] reads it only then, because the Profile defines
 //! nothing for a channel it is not enabled on and the receiver chooses the
 //! articulation itself (§5.1).
 //!
@@ -34,35 +34,18 @@ pub use orchestral::{
 
 use super::{
     CiDeviceId, InquiryTarget, ProfileDataError, ProfileId, ProfileState, ProfileTable,
-    SevenBitData, StandardProfile,
+    SevenBitData,
 };
 
-/// The Level of the Profile (M2-123 §3.2.2): `0x01`, with `0x02` to `0x7F`
-/// reserved.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum ArticulationLevel {
-    /// Level `0x01`.
-    One,
-}
-
-impl ArticulationLevel {
-    /// The Profile Id (M2-123 §3.2, Table 4): Bank `0x21`, Number `0x01`,
-    /// Version `0x01`, Level `0x01`.
+impl NoteArticulation {
+    /// Whether the Profile ([`ProfileId::ARTICULATION`], M2-123 §3.2: Level
+    /// `0x01`, the one Level §3.2.2 defines) is enabled on `channel` in `table`.
+    /// The Profile works per channel (§3.1), so only a channel address counts.
     #[must_use]
-    pub const fn profile(self) -> ProfileId {
-        ProfileId::Standard(StandardProfile::ARTICULATION)
-    }
-
-    /// The Level of the Profile enabled on `channel` in `table`, or `None` when
-    /// it is not. The Profile works per channel (§3.1), so only a channel
-    /// address counts.
-    #[must_use]
-    pub fn enabled_on(table: &ProfileTable, channel: MidiChannel) -> Option<Self> {
-        let level = Self::One;
+    pub fn enabled_on(table: &ProfileTable, channel: MidiChannel) -> bool {
         table
-            .get(CiDeviceId::Channel(channel), level.profile())
+            .get(CiDeviceId::Channel(channel), ProfileId::ARTICULATION)
             .is_some_and(|entry| entry.state() == ProfileState::Enabled)
-            .then_some(level)
     }
 
     /// The articulation of a Note On received on `channel`.
@@ -84,8 +67,8 @@ impl ArticulationLevel {
         table: &ProfileTable,
         channel: MidiChannel,
         note_on: &Voice2,
-    ) -> Option<Result<NoteArticulation, ArticulationError>> {
-        Self::enabled_on(table, channel).map(|_| NoteArticulation::try_from(note_on))
+    ) -> Option<Result<Self, ArticulationError>> {
+        Self::enabled_on(table, channel).then(|| Self::try_from(note_on))
     }
 }
 

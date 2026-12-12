@@ -35,27 +35,27 @@ use super::{
 };
 
 /// Profile Inquiry, Sub-ID#2 `0x20` (§7.2).
-pub const SUB_ID2_PROFILE_INQUIRY: u8 = 0x20;
+pub const SUB_ID2_PROFILE_INQUIRY: U7 = U7::new(0x20).unwrap();
 /// Reply to Profile Inquiry (§7.3).
-pub const SUB_ID2_PROFILE_REPLY: u8 = 0x21;
+pub const SUB_ID2_PROFILE_REPLY: U7 = U7::new(0x21).unwrap();
 /// Set Profile On (§7.8).
-pub const SUB_ID2_SET_PROFILE_ON: u8 = 0x22;
+pub const SUB_ID2_SET_PROFILE_ON: U7 = U7::new(0x22).unwrap();
 /// Set Profile Off (§7.9).
-pub const SUB_ID2_SET_PROFILE_OFF: u8 = 0x23;
+pub const SUB_ID2_SET_PROFILE_OFF: U7 = U7::new(0x23).unwrap();
 /// Profile Enabled Report (§7.10).
-pub const SUB_ID2_PROFILE_ENABLED: u8 = 0x24;
+pub const SUB_ID2_PROFILE_ENABLED: U7 = U7::new(0x24).unwrap();
 /// Profile Disabled Report (§7.11).
-pub const SUB_ID2_PROFILE_DISABLED: u8 = 0x25;
+pub const SUB_ID2_PROFILE_DISABLED: U7 = U7::new(0x25).unwrap();
 /// Profile Added Report (§7.4).
-pub const SUB_ID2_PROFILE_ADDED: u8 = 0x26;
+pub const SUB_ID2_PROFILE_ADDED: U7 = U7::new(0x26).unwrap();
 /// Profile Removed Report (§7.5).
-pub const SUB_ID2_PROFILE_REMOVED: u8 = 0x27;
+pub const SUB_ID2_PROFILE_REMOVED: U7 = U7::new(0x27).unwrap();
 /// Profile Details Inquiry (§7.6).
-pub const SUB_ID2_PROFILE_DETAILS_INQUIRY: u8 = 0x28;
+pub const SUB_ID2_PROFILE_DETAILS_INQUIRY: U7 = U7::new(0x28).unwrap();
 /// Reply to Profile Details Inquiry (§7.7).
-pub const SUB_ID2_PROFILE_DETAILS_REPLY: u8 = 0x29;
+pub const SUB_ID2_PROFILE_DETAILS_REPLY: U7 = U7::new(0x29).unwrap();
 /// Profile Specific Data (§7.12).
-pub const SUB_ID2_PROFILE_SPECIFIC_DATA: u8 = 0x2F;
+pub const SUB_ID2_PROFILE_SPECIFIC_DATA: U7 = U7::new(0x2F).unwrap();
 
 /// The first Profile Id byte of a Standard Defined Profile (§7.3.1).
 const STANDARD_BYTE: u8 = 0x7E;
@@ -152,6 +152,22 @@ impl StandardProfile {
     pub const fn level(self) -> U7 {
         self.level
     }
+
+    /// The Level a Set Profile On names to ask for the highest one the receiver
+    /// offers: `0x7F`, "Highest Possible" (M2-102 §3.2, Table 13).
+    pub const HIGHEST_LEVEL: U7 = U7::new(0x7F).unwrap();
+
+    /// This Profile asking for the highest Level ([`HIGHEST_LEVEL`](Self::HIGHEST_LEVEL)).
+    #[must_use]
+    pub const fn at_highest_level(self) -> Self {
+        Self::new(self.bank, self.number, self.version, Self::HIGHEST_LEVEL)
+    }
+
+    /// Whether this names the highest Level the receiver offers, not one Level.
+    #[must_use]
+    pub const fn asks_highest_level(self) -> bool {
+        self.level.get() == Self::HIGHEST_LEVEL.get()
+    }
 }
 
 /// A manufacturer's own Profile (M2-101 §7.3.1, Table 19): its System Exclusive
@@ -215,6 +231,22 @@ impl ProfileId {
     /// The Rotary Speaker Profile ([`StandardProfile::ROTARY_SPEAKER`]).
     pub const ROTARY_SPEAKER: Self = Self::Standard(StandardProfile::ROTARY_SPEAKER);
 
+    /// Whether a Set Profile On naming `self` is met by `other`: `other` is
+    /// `self`, or `self` asks for the highest Level (Level `0x7F`, M2-102 Table
+    /// 13) and `other` is a Level of the same Standard Defined Profile (bank,
+    /// number and version).
+    #[must_use]
+    pub fn is_met_by(self, other: Self) -> bool {
+        match (self, other) {
+            (Self::Standard(asked), Self::Standard(level)) if asked.asks_highest_level() => {
+                asked.bank == level.bank
+                    && asked.number == level.number
+                    && asked.version == level.version
+            }
+            _ => self == other,
+        }
+    }
+
     /// The five wire bytes.
     #[must_use]
     pub fn to_bytes(self) -> [u8; 5] {
@@ -273,15 +305,19 @@ impl ProfileChannels {
     pub const fn is_by_address(self) -> bool {
         self.get() == 0
     }
+}
 
-    pub(crate) const fn from_wire(raw: U14) -> Self {
-        Self::new(raw.get()).unwrap()
+impl From<U14> for ProfileChannels {
+    /// The field's 14 bits are every count.
+    fn from(wire: U14) -> Self {
+        Self::new(wire.get()).unwrap()
     }
+}
 
-    /// The two 7-bit wire bytes, least significant first.
-    pub(crate) const fn to_le7(self) -> [u8; 2] {
-        // The range holds 14 bits, so nothing is masked off.
-        U14::masked(self.get()).to_le7()
+impl From<ProfileChannels> for U14 {
+    fn from(channels: ProfileChannels) -> Self {
+        // The range is 14 bits: nothing is masked off.
+        U14::masked(channels.get())
     }
 }
 
@@ -504,9 +540,8 @@ impl ChannelsDetail {
     /// The data of a reply to [`InquiryTarget::NUMBER_OF_CHANNELS`]: length 4.
     #[must_use]
     pub fn to_data(self) -> SevenBitData<U14> {
-        let [a, b] = self.in_use.to_le7();
-        let [c, d] = self.max.to_le7();
-        SevenBitData::of_four([a, b, c, d].map(U7::masked))
+        let (in_use, max) = (U14::from(self.in_use), U14::from(self.max));
+        SevenBitData::of_four([in_use.lsb(), in_use.msb(), max.lsb(), max.msb()])
     }
 }
 
@@ -519,12 +554,10 @@ impl SevenBitData<U14> {
             return None;
         };
         // The bytes are 7-bit: `SevenBitData::<U14>::try_from` refused any other.
-        let count = |lsb: u8, msb: u8| {
-            ProfileChannels::from_wire(U14::from_halves(U7::masked(msb), U7::masked(lsb)))
-        };
+        let count = |lsb: u8, msb: u8| U14::from_le7([lsb, msb]).map(ProfileChannels::from);
         Some(ChannelsDetail {
-            in_use: count(a, b),
-            max: count(c, d),
+            in_use: count(a, b)?,
+            max: count(c, d)?,
         })
     }
 }
@@ -712,7 +745,7 @@ impl ProfileFormat {
     pub(super) fn encode_body(self, profile: ProfileId, out: &mut impl Extend<u8>) {
         out.extend(profile.to_bytes());
         if let Some(channels) = self.channels() {
-            out.extend(channels.to_le7());
+            out.extend(U14::from(channels).to_le7());
         }
     }
 }
@@ -785,7 +818,7 @@ impl TryFrom<&[u8]> for ProfileOnRequest {
         let Some((preamble, body)) = read::preamble(bytes) else {
             return Err(NotSetProfileOn::NotThatMessage);
         };
-        if preamble.sub_id2 != SUB_ID2_SET_PROFILE_ON {
+        if U7::new(preamble.sub_id2) != Some(SUB_ID2_SET_PROFILE_ON) {
             return Err(NotSetProfileOn::NotThatMessage);
         }
         CiVersion::new(preamble.version).ok_or(NotSetProfileOn::Version(preamble.version))?;

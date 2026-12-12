@@ -34,27 +34,27 @@ const PLAYING_POSITION: u8 = 12;
 /// [`NORMAL`](Self::NORMAL); the value runs from [`BRIDGE`](Self::BRIDGE) to
 /// [`NUT`](Self::NUT).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct PlayingPosition(u32);
+pub struct PlayingPosition(ControlValue);
 
 impl PlayingPosition {
     /// `0x00000000`: at the bridge for a bowed or plucked instrument, at the
     /// center for drums and cymbals.
-    pub const BRIDGE: Self = Self(0x0000_0000);
+    pub const BRIDGE: Self = Self(ControlValue::MIN);
     /// `0x80000000`, the default: the normal playing position.
-    pub const NORMAL: Self = Self(0x8000_0000);
+    pub const NORMAL: Self = Self(ControlValue::CENTER);
     /// `0xFFFFFFFF`: at the nut for a bowed or plucked instrument, at the rim
     /// for drums and cymbals.
-    pub const NUT: Self = Self(0xFFFF_FFFF);
+    pub const NUT: Self = Self(ControlValue::MAX);
 
     /// A position from its 32-bit value; every value is one.
     #[must_use]
-    pub const fn new(raw: u32) -> Self {
-        Self(raw)
+    pub const fn new(value: ControlValue) -> Self {
+        Self(value)
     }
 
     /// The 32-bit value.
     #[must_use]
-    pub const fn get(self) -> u32 {
+    pub const fn get(self) -> ControlValue {
         self.0
     }
 
@@ -65,7 +65,7 @@ impl PlayingPosition {
         Voice2::RegisteredPerNote {
             note,
             controller: Field::<RegisteredPerNoteController>::from_raw(PLAYING_POSITION),
-            value: ControlValue::new(self.0),
+            value: self.0,
         }
     }
 
@@ -78,7 +78,7 @@ impl PlayingPosition {
                 note,
                 controller: Field::Reserved(controller),
                 value,
-            } if controller.get() == PLAYING_POSITION => Some((*note, Self(value.get()))),
+            } if controller.get() == PLAYING_POSITION => Some((*note, Self(*value))),
             _ => None,
         }
     }
@@ -153,8 +153,8 @@ pub struct ReservedMuteType(u32);
 impl ReservedMuteType {
     /// The refused 32-bit value.
     #[must_use]
-    pub const fn value(self) -> u32 {
-        self.0
+    pub const fn value(self) -> ControlValue {
+        ControlValue::new(self.0)
     }
 }
 
@@ -228,12 +228,12 @@ impl MuteType {
     /// The first value of the subrange: what a sender writes, since every value
     /// of a subrange means the same.
     #[must_use]
-    pub const fn value(self) -> u32 {
-        (self.subrange() as u32) << 27
+    pub const fn value(self) -> ControlValue {
+        ControlValue::new((self.subrange() as u32) << 27)
     }
 }
 
-impl TryFrom<u32> for MuteType {
+impl TryFrom<ControlValue> for MuteType {
     type Error = ReservedMuteType;
 
     /// The Mute Type of a 32-bit value.
@@ -241,8 +241,8 @@ impl TryFrom<u32> for MuteType {
     /// # Errors
     ///
     /// [`ReservedMuteType`] for a value in a reserved subrange.
-    fn try_from(value: u32) -> Result<Self, ReservedMuteType> {
-        Ok(match value >> 27 {
+    fn try_from(value: ControlValue) -> Result<Self, ReservedMuteType> {
+        Ok(match value.get() >> 27 {
             0 => Self::NoMute,
             1 => Self::Straight,
             2 => Self::Practice,
@@ -265,7 +265,7 @@ impl TryFrom<u32> for MuteType {
             29 => Self::Manufacturer4,
             30 => Self::Manufacturer5,
             31 => Self::Manufacturer6,
-            _ => return Err(ReservedMuteType(value)),
+            _ => return Err(ReservedMuteType(value.get())),
         })
     }
 }
@@ -274,23 +274,23 @@ impl TryFrom<u32> for MuteType {
 /// from fully open to fully closed (M2-123 §8.1.2, Figure 4). A mute with one
 /// position of use is [`CLOSED`](Self::CLOSED).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct MuteAmount(u32);
+pub struct MuteAmount(ControlValue);
 
 impl MuteAmount {
     /// `0x00000000`: fully open, off.
-    pub const OPEN: Self = Self(0x0000_0000);
+    pub const OPEN: Self = Self(ControlValue::MIN);
     /// `0xFFFFFFFF`: fully closed, muted or dampened. The default.
-    pub const CLOSED: Self = Self(0xFFFF_FFFF);
+    pub const CLOSED: Self = Self(ControlValue::MAX);
 
     /// An amount from its 32-bit value; every value is one.
     #[must_use]
-    pub const fn new(raw: u32) -> Self {
-        Self(raw)
+    pub const fn new(value: ControlValue) -> Self {
+        Self(value)
     }
 
     /// The 32-bit value.
     #[must_use]
-    pub const fn get(self) -> u32 {
+    pub const fn get(self) -> ControlValue {
         self.0
     }
 }
@@ -320,7 +320,7 @@ impl MuteMessage {
         };
         Voice2::Registered {
             controller: rc,
-            value: ControlValue::new(value),
+            value,
         }
     }
 }
@@ -344,11 +344,11 @@ impl TryFrom<&Voice2> for MuteMessage {
             return Err(MuteError::NotAMuteMessage);
         }
         match controller.index() {
-            i if i == ORCHESTRAL_MUTE_TYPE.index() => match MuteType::try_from(value.get()) {
+            i if i == ORCHESTRAL_MUTE_TYPE.index() => match MuteType::try_from(*value) {
                 Ok(kind) => Ok(Self::Type(kind)),
                 Err(error) => Err(MuteError::Reserved(error)),
             },
-            i if i == ORCHESTRAL_MUTE_AMOUNT.index() => Ok(Self::Amount(MuteAmount(value.get()))),
+            i if i == ORCHESTRAL_MUTE_AMOUNT.index() => Ok(Self::Amount(MuteAmount(*value))),
             _ => Err(MuteError::NotAMuteMessage),
         }
     }

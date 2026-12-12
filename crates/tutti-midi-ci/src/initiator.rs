@@ -65,7 +65,7 @@
 //! An inquiry waits [`PEER_REPLY_TIMEOUT`] for its reply.
 
 use crate::{AckStatus, NakStatus};
-use crate::{deadline_after, deadline_passed, sooner};
+use crate::{deadline_passed, sooner};
 use std::collections::{BTreeMap, BTreeSet};
 use std::vec::Vec;
 use web_time::Instant;
@@ -76,7 +76,7 @@ use super::handshake::Handshake;
 use super::link::Link;
 
 use tutti_midi_protocol::{MpeChannels, MpeOverlap, MpeZoneSet, MpeZoneSpan};
-use tutti_ump::{U14, U28};
+use tutti_ump::{U7, U14, U28};
 
 use super::{
     CiDeviceId, CiHeader, CiMessage, Decoded, Destination, InquiryTarget, Muid, PEER_REPLY_TIMEOUT,
@@ -130,7 +130,7 @@ impl ProfileRequest {
         }
     }
 
-    fn sub_id2(&self) -> u8 {
+    fn sub_id2(&self) -> U7 {
         match self {
             Self::SetOn { .. } => SUB_ID2_SET_PROFILE_ON,
             Self::SetOff { .. } => SUB_ID2_SET_PROFILE_OFF,
@@ -677,7 +677,9 @@ impl ProfileInitiator {
             });
         }
         let at = self.pending.iter().position(|p| {
-            p.request.is_set() && p.request.address() == address && p.request.profile() == profile
+            p.request.is_set()
+                && p.request.address() == address
+                && p.request.profile().is_met_by(profile)
         });
         if let Some(at) = at {
             let pending = self.pending.remove(at);
@@ -694,7 +696,7 @@ impl ProfileInitiator {
     /// A Timeout Wait: the time asked is added to the deadline of the transaction it
     /// names.
     fn on_wait(&mut self, address: CiDeviceId, ack: &StatusMessage<AckStatus>, wait: TimeoutWait) {
-        let original = ack.original_sub_id2.get();
+        let original = ack.original_sub_id2;
         if original == SUB_ID2_PROFILE_INQUIRY {
             if address == CiDeviceId::FunctionBlock
                 && let Some(pending) = self.inquiry.wait_mut()
@@ -718,7 +720,7 @@ impl ProfileInitiator {
         nak: &StatusMessage<NakStatus>,
         actions: &mut Vec<ProfileAction>,
     ) {
-        let original = nak.original_sub_id2.get();
+        let original = nak.original_sub_id2;
         if original == SUB_ID2_PROFILE_INQUIRY {
             if self.inquiry.refuse() {
                 actions.push(ProfileAction::InquiryRefused(nak.clone()));
@@ -754,7 +756,7 @@ impl ProfileInitiator {
         }
         self.pending.push(InFlight {
             request,
-            wait: deadline_after(now, PEER_REPLY_TIMEOUT),
+            wait: now.checked_add(PEER_REPLY_TIMEOUT),
         });
         Ok(())
     }

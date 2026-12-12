@@ -7,7 +7,7 @@
 //! here sends.
 
 use std::time::Duration;
-use tutti_ump::U7;
+use tutti_ump::{U7, U14};
 
 use super::chunk::{ChunkNo, PeRequestId};
 use crate::{AckStatus, NakStatus, StatusMessage, TimeoutWait};
@@ -30,21 +30,25 @@ pub enum PeTransaction {
     Subscription,
 }
 
+const GET_INQUIRY: U7 = U7::new(0x34).unwrap();
+const SET_INQUIRY: U7 = U7::new(0x36).unwrap();
+const SUBSCRIPTION_INQUIRY: U7 = U7::new(0x38).unwrap();
+
 impl PeTransaction {
     /// The sub-ID#2 of the transaction's inquiry.
     #[must_use]
-    pub const fn inquiry_sub_id2(self) -> u8 {
+    pub const fn inquiry_sub_id2(self) -> U7 {
         match self {
-            Self::Get => 0x34,
-            Self::Set => 0x36,
-            Self::Subscription => 0x38,
+            Self::Get => GET_INQUIRY,
+            Self::Set => SET_INQUIRY,
+            Self::Subscription => SUBSCRIPTION_INQUIRY,
         }
     }
 
     /// The transaction an inquiry's sub-ID#2 names.
     #[must_use]
-    pub const fn from_inquiry_sub_id2(sub_id2: u8) -> Option<Self> {
-        match sub_id2 {
+    pub const fn from_inquiry_sub_id2(sub_id2: U7) -> Option<Self> {
+        match sub_id2.get() {
             0x34 => Some(Self::Get),
             0x36 => Some(Self::Set),
             0x38 => Some(Self::Subscription),
@@ -86,8 +90,8 @@ impl PeMessageKind {
 
     /// The kind a sub-ID#2 names, or `None` for any other.
     #[must_use]
-    pub const fn from_sub_id2(sub_id2: u8) -> Option<Self> {
-        match sub_id2 {
+    pub const fn from_sub_id2(sub_id2: U7) -> Option<Self> {
+        match sub_id2.get() {
             0x34 => Some(Self::GET_INQUIRY),
             0x35 => Some(Self::GET_REPLY),
             0x36 => Some(Self::SET_INQUIRY),
@@ -100,8 +104,9 @@ impl PeMessageKind {
 
     /// The sub-ID#2.
     #[must_use]
-    pub const fn sub_id2(self) -> u8 {
-        self.transaction.inquiry_sub_id2() + self.reply as u8
+    pub const fn sub_id2(self) -> U7 {
+        // A reply is the inquiry's number plus one (Appendix E).
+        U7::masked(self.transaction.inquiry_sub_id2().get() + self.reply as u8)
     }
 }
 
@@ -183,10 +188,6 @@ pub enum PeAnswer {
     Nak(StatusMessage<NakStatus>),
 }
 
-fn u7(raw: u8) -> U7 {
-    U7::new(raw).unwrap_or(U7::new(0).unwrap())
-}
-
 impl PeSignal {
     /// The Request ID of the transaction it is about.
     #[must_use]
@@ -205,10 +206,16 @@ impl PeSignal {
     /// The ACK or NAK that says it, for a message of `transaction`.
     #[must_use]
     pub fn answer(self, transaction: PeTransaction) -> PeAnswer {
-        let sub_id2 = u7(transaction.inquiry_sub_id2());
+        let sub_id2 = transaction.inquiry_sub_id2();
         let detail = |chunk: Option<ChunkNo>| {
-            let [lo, hi] = chunk.map_or([0, 0], ChunkNo::to_le7);
-            [self.request_id().get(), lo, hi, 0, 0].map(u7)
+            let chunk = chunk.map_or(U14::MIN, U14::from);
+            [
+                U7::from(self.request_id()),
+                chunk.lsb(),
+                chunk.msb(),
+                U7::MIN,
+                U7::MIN,
+            ]
         };
         let ack = |status: AckStatus, chunk| {
             PeAnswer::Ack(StatusMessage::new(sub_id2, status).details(detail(chunk)))
@@ -231,7 +238,7 @@ impl PeSignal {
     /// ACK that is not one of Property Exchange's.
     #[must_use]
     pub fn from_ack(ack: &StatusMessage<AckStatus>) -> Option<(PeTransaction, Self)> {
-        let transaction = PeTransaction::from_inquiry_sub_id2(ack.original_sub_id2.get())?;
+        let transaction = PeTransaction::from_inquiry_sub_id2(ack.original_sub_id2)?;
         let (request_id, chunk) = ack.pe_request()?;
         let signal = match ack.status {
             AckStatus::TimeoutWait(wait) => Self::TimeoutWait {
@@ -252,7 +259,7 @@ impl PeSignal {
     /// NAK that is not one of Property Exchange's.
     #[must_use]
     pub fn from_nak(nak: &StatusMessage<NakStatus>) -> Option<(PeTransaction, Self)> {
-        let transaction = PeTransaction::from_inquiry_sub_id2(nak.original_sub_id2.get())?;
+        let transaction = PeTransaction::from_inquiry_sub_id2(nak.original_sub_id2)?;
         let (request_id, chunk) = nak.pe_request()?;
         let signal = match nak.status {
             NakStatus::ResendLastChunk => Self::Resend {

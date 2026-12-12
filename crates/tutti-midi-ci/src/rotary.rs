@@ -139,12 +139,12 @@ impl RotaryControl {
     /// The value Reset All Controllers sets it to (§3.2.3.1, Table 5, Table 6).
     #[must_use]
     pub const fn default_value(self) -> ControlValue {
-        ControlValue::new(match self {
-            Self::Speed | Self::Brake | Self::Overdrive => 0x0000_0000,
-            Self::Effect => 0xFFFF_FFFF,
-            Self::HornLevel | Self::WooferLevel => 0xC800_0000,
-            _ => 0x8000_0000,
-        })
+        match self {
+            Self::Speed | Self::Brake | Self::Overdrive => ControlValue::MIN,
+            Self::Effect => ControlValue::MAX,
+            Self::HornLevel | Self::WooferLevel => ControlValue::new(0xC800_0000),
+            _ => ControlValue::CENTER,
+        }
     }
 }
 

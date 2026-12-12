@@ -34,24 +34,9 @@ pub enum PeTextError {
         /// The characters the type allows.
         allowed: &'static str,
     },
-}
-
-impl From<BoundedTextError> for PeTextError {
-    fn from(error: BoundedTextError) -> Self {
-        match error {
-            BoundedTextError::TooShort { .. } => Self::Empty,
-            BoundedTextError::TooLong { max } => Self::TooLong { max },
-            BoundedTextError::Nul => Self::Character {
-                allowed: "text without a NUL",
-            },
-            BoundedTextError::Bom => Self::Character {
-                allowed: "text without a leading byte order mark",
-            },
-            _ => Self::Character {
-                allowed: "text the bounded text type accepts",
-            },
-        }
-    }
+    /// The bounded text type the Property Exchange text is held in refuses it.
+    #[error(transparent)]
+    Bounded(#[from] BoundedTextError),
 }
 
 /// Why a text is not a [`PropertyName`].
@@ -309,6 +294,10 @@ mod tests {
         Err(PeTextError::TooLong { max })
     }
 
+    fn refused(cause: BoundedTextError) -> Result<(), PeTextError> {
+        Err(PeTextError::Bounded(cause))
+    }
+
     /// A type of 1 to `max` bytes of `a`: exactly `max` is held, one more is
     /// too long, nothing is empty, and a two-byte character across `max` is
     /// refused for its character (these alphabets are ASCII), never split.
@@ -319,9 +308,13 @@ mod tests {
         assert!(T::try_from("a".repeat(max).as_str()).is_ok());
         assert_eq!(
             T::try_from("a".repeat(max + 1).as_str()).map(drop),
-            too_long(max)
+            refused(BoundedTextError::TooLong { max })
         );
-        assert_eq!(T::try_from("").map(drop), Err(PeTextError::Empty));
+        // The type's own check (an empty body) or the inline text's.
+        assert!(matches!(
+            T::try_from("").map(drop),
+            Err(PeTextError::Empty | PeTextError::Bounded(BoundedTextError::TooShort { min: 1 }))
+        ));
         let straddling = format!("{}é", "a".repeat(max - 1));
         assert_eq!(straddling.len(), max + 1);
         assert!(matches!(
@@ -348,7 +341,7 @@ mod tests {
         assert!(ResourceName::new(&format!("X-{}", "a".repeat(34))).is_some());
         assert_eq!(
             ResourceName::try_from(format!("X-{}", "a".repeat(35))).map(drop),
-            too_long(36)
+            refused(BoundedTextError::TooLong { max: 36 })
         );
         assert_eq!(
             ResourceName::try_from("X-").map(drop),
@@ -410,12 +403,16 @@ mod tests {
         assert!(PropertyName::new(&"a".repeat(20)).is_some());
         assert_eq!(
             PropertyName::try_from("a".repeat(21)).map(drop),
-            Err(text(PeTextError::TooLong { max: 20 }))
+            Err(text(PeTextError::Bounded(BoundedTextError::TooLong {
+                max: 20
+            })))
         );
         assert!(PropertyName::new(&format!("x-{}", "a".repeat(18))).is_some());
         assert_eq!(
             PropertyName::try_from(format!("x-{}", "a".repeat(19))).map(drop),
-            Err(text(PeTextError::TooLong { max: 20 }))
+            Err(text(PeTextError::Bounded(BoundedTextError::TooLong {
+                max: 20
+            })))
         );
         let straddling = format!("{}é", "a".repeat(19));
         assert!(matches!(
@@ -496,25 +493,24 @@ mod tests {
         );
     }
 
-    /// A NUL or a length the inline text refuses reads as the type's own refusal.
+    /// The refusal of the inline text is carried whole, whatever its cause.
     #[test]
-    fn a_text_refusal_reads_as_a_pe_refusal() {
-        assert_eq!(
-            PeTextError::from(BoundedTextError::TooShort { min: 1 }),
-            PeTextError::Empty
-        );
-        assert_eq!(
-            PeTextError::from(BoundedTextError::TooLong { max: 9 }),
-            PeTextError::TooLong { max: 9 }
-        );
-        assert!(matches!(
-            PeTextError::from(BoundedTextError::Nul),
-            PeTextError::Character { .. }
-        ));
-        assert!(matches!(
-            PeTextError::from(BoundedTextError::Bom),
-            PeTextError::Character { .. }
-        ));
+    fn a_text_refusal_is_carried_with_its_cause() {
+        for cause in [
+            BoundedTextError::TooShort { min: 1 },
+            BoundedTextError::TooLong { max: 9 },
+            BoundedTextError::Nul,
+            BoundedTextError::Bom,
+        ] {
+            let error = PeTextError::from(cause);
+            assert_eq!(error, PeTextError::Bounded(cause));
+            assert_eq!(
+                std::error::Error::source(&error).map(ToString::to_string),
+                None,
+                "transparent: the cause is the message"
+            );
+            assert_eq!(error.to_string(), cause.to_string());
+        }
     }
 
     /// M2-103 §6.1.6: the data is JSON when the type and subtype are

@@ -21,7 +21,9 @@
 //!   (§5.5.4: one MIDI Out). The round's window is [`DISCOVERY_WINDOW`] (§5.5.5);
 //!   [`CiAction::WindowClosed`] is signalled once when it ends.
 //! - Replies (§5.6): a Reply to Discovery addressed to the device records its peer
-//!   ([`CiAction::Found`]). Replies for another MUID are not the device's.
+//!   ([`CiAction::Found`]). Replies for another MUID are not the device's. The table
+//!   holds at most [`CiDevice::max_peers`] peers: a Reply past it is refused and
+//!   counted ([`CiDevice::losses`]).
 //! - Collision among replies (§5.9.2): a second reply with the same source MUID in a
 //!   round means two Responders share a MUID; the device sends an Invalidate MUID for it
 //!   and forgets it ([`CiAction::Lost`] if it had been found). Replies are counted for
@@ -65,9 +67,9 @@
 //!   MIDI Message Report supported (§9.3, Table 42). An Inquiry: MIDI Message Report is not
 //!   answered here: the device holds no MIDI state, so it is the caller's to report, and
 //!   [`CiAction::ReportAsked`] hands it the asker, the Message Data Control and the scope.
-//!   A Channel Device ID is never refused as not in use (§9.5): an inquiry reaches the device
-//!   on the Group it runs on, which is the first Group of its Function Block, so every Channel the
-//!   Device ID can name is one of the block's. A device that does not declare the category NAKs
+//!   The device holds no map of the Channels in use on its Function Block, so whether a Channel
+//!   Device ID names one in use (§9.5: otherwise the Responder shall NAK it) is the caller's to
+//!   say: [`CiDevice::refuse_report`] is the NAK, Status `0x03`. A device that does not declare the category NAKs
 //!   both inquiries with Status `0x01`, message not supported. A Reply or an End is the
 //!   Initiator's to read ([`ProcessInitiator`](super::ProcessInitiator)) and is ignored here.
 //! - Endpoint Inquiry as Initiator (§5.7): once, for each found peer that declared
@@ -75,8 +77,9 @@
 //!   ([`CiAction::Updated`]); a NAK from it leaves it `None`. No retry and no timeout:
 //!   §5.7 and §5.8 give none, the id is a convenience (Appendix A.1.1), and a peer
 //!   that never answers is just one with no id.
-//! - Endpoint Inquiry as Responder (§5.8): the device has no UMP Endpoint Product
-//!   Instance Id to report, so it NAKs (§5.8: a device that cannot provide the
+//! - Endpoint Inquiry as Responder (§5.8): a device given the Product Instance Id
+//!   of its UMP Endpoint ([`CiDevice::product_instance_id`]) replies with it
+//!   (§5.8.3.1); one given none NAKs (§5.8: a device that cannot provide the
 //!   requested information replies with a NAK), status `0x00`.
 //!
 //! Every new MUID is drawn from the `entropy` the caller gave, redrawn while it is
@@ -89,21 +92,28 @@ use std::vec::Vec;
 use web_time::Instant;
 
 use tutti_midi_protocol::MpeZoneSet;
+use tutti_ump::U7;
 use tutti_ump::stream::DeviceIdentity;
+use tutti_units::Losses;
 
 use super::{
     CI_VERSION, CiCategories, CiDeviceId, CiHeader, CiMessage, Decoded, Destination, DeviceBody,
     DiscoveryData, EndpointInfo, EndpointStatus, MaxSysexSize, Muid, NakStatus, PeCiMessage,
-    PeMessageKind, ProcessFeatures, ProfileOffer, ReplyData, SUB_ID2_ENDPOINT_INQUIRY, nak_message,
+    PeMessageKind, ProcessFeatures, ProfileOffer, ReplyData, ReportScope, SUB_ID2_ENDPOINT_INQUIRY,
+    SUB_ID2_MESSAGE_REPORT_INQUIRY, nak_message,
 };
 use crate::action::CiAction;
+use crate::deadline_passed;
 use crate::profile_responder::ProfileResponder;
-use tutti_ump::stream::FunctionBlockId;
 
 use tutti_ump::stream::ProductInstanceId;
 
 /// How long a Discovery waits for its replies: at least 3 seconds (§5.5.5).
 pub const DISCOVERY_WINDOW: Duration = Duration::from_secs(3);
+
+/// How many peers a [`CiDevice`] holds unless [`max_peers`](CiDevice::max_peers)
+/// says otherwise.
+pub const DEFAULT_MAX_PEERS: usize = 256;
 
 /// What Discovery told about a peer, and what was learned since.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -121,12 +131,6 @@ impl CiPeer {
         &self.data
     }
 
-    /// The Function Block the peer represents, `None` for none (`0x7F`).
-    #[must_use]
-    pub fn function_block(&self) -> Option<FunctionBlockId> {
-        self.data.function_block()
-    }
-
     /// Its Endpoint's Product Instance Id, once an Endpoint Inquiry was answered.
     #[must_use]
     pub fn product_instance_id(&self) -> Option<&ProductInstanceId> {
@@ -136,7 +140,8 @@ impl CiPeer {
 
 #[derive(Clone, Debug)]
 struct Round {
-    window_end: Instant,
+    /// `None`: the window ends at a time the clock cannot represent, never.
+    window_end: Option<Instant>,
     closed: bool,
     /// Every source of a Reply to Discovery addressed to us this round, found
     /// or in collision.
@@ -149,6 +154,9 @@ pub struct CiDevice<R> {
     own: DeviceBody,
     entropy: R,
     peers: BTreeMap<Muid, CiPeer>,
+    max_peers: usize,
+    refused: Losses,
+    instance_id: Option<ProductInstanceId>,
     round: Round,
     profiles: ProfileResponder,
 }
@@ -184,8 +192,11 @@ impl<R: FnMut() -> u32> CiDevice<R> {
             own: DeviceBody::new(identity, categories, max_sysex_size),
             entropy,
             peers: BTreeMap::new(),
+            max_peers: DEFAULT_MAX_PEERS,
+            refused: Losses::ZERO,
+            instance_id: None,
             round: Round {
-                window_end: now,
+                window_end: Some(now),
                 closed: true,
                 replied: BTreeSet::new(),
             },
@@ -194,6 +205,47 @@ impl<R: FnMut() -> u32> CiDevice<R> {
         let mut actions = Vec::new();
         device.start_round(now, &mut actions);
         (device, actions)
+    }
+
+    /// Holds at most `max` peers (and takes at most `max` Replies a round): a
+    /// Reply past it is refused and counted ([`losses`](Self::losses)).
+    /// [`DEFAULT_MAX_PEERS`] unless set.
+    #[must_use]
+    pub fn max_peers(mut self, max: usize) -> Self {
+        self.max_peers = max;
+        self
+    }
+
+    /// The Product Instance Id of the UMP Endpoint the device belongs to, which
+    /// it answers an Inquiry: Endpoint with (§5.8.3.1: it shall match the one the
+    /// Endpoint's Product Instance Id Notification carries). Without it the
+    /// Inquiry is NAK'd.
+    #[must_use]
+    pub fn product_instance_id(mut self, id: ProductInstanceId) -> Self {
+        self.instance_id = Some(id);
+        self
+    }
+
+    /// The Replies to Discovery refused because the device held
+    /// [`max_peers`](Self::max_peers) already, each [lost](Losses::lost) once.
+    #[must_use]
+    pub fn losses(&self) -> Losses {
+        self.refused
+    }
+
+    /// The NAK that answers a [`CiAction::ReportAsked`] for a Channel the caller
+    /// does not use on the device's Function Block (M2-101 §9.5: Status `0x03`,
+    /// Table 16), on the Device ID of `scope`, from `peer`'s Inquiry: MIDI Message
+    /// Report.
+    #[must_use]
+    pub fn refuse_report(&self, peer: Muid, scope: ReportScope) -> CiMessage {
+        nak_message(
+            self.header_on(scope.address()),
+            peer,
+            SUB_ID2_MESSAGE_REPORT_INQUIRY,
+            NakStatus::NotInUse,
+            None,
+        )
     }
 
     /// The device's MUID.
@@ -232,13 +284,17 @@ impl<R: FnMut() -> u32> CiDevice<R> {
     /// round's window, or `None` once it has closed.
     #[must_use]
     pub fn deadline(&self) -> Option<Instant> {
-        (!self.round.closed).then_some(self.round.window_end)
+        if self.round.closed {
+            None
+        } else {
+            self.round.window_end
+        }
     }
 
     /// Time has passed: closes the window once [`DISCOVERY_WINDOW`] is over.
     /// Calling it early is harmless.
     pub fn on_timeout(&mut self, now: Instant) -> Vec<CiAction> {
-        if !self.round.closed && now >= self.round.window_end {
+        if !self.round.closed && deadline_passed(self.round.window_end, now) {
             self.round.closed = true;
             return vec![CiAction::WindowClosed];
         }
@@ -302,14 +358,23 @@ impl<R: FnMut() -> u32> CiDevice<R> {
                     actions.push(CiAction::Lost(*target));
                 }
             }
-            CiMessage::EndpointInquiry { header, to, .. } => {
+            CiMessage::EndpointInquiry { header, to, status } => {
                 if *to == self.muid {
-                    actions.push(self.nak(
-                        CiDeviceId::FunctionBlock,
-                        header.source,
-                        SUB_ID2_ENDPOINT_INQUIRY,
-                        NakStatus::Nak,
-                    ));
+                    actions.push(match (status, self.instance_id) {
+                        (EndpointStatus::ProductInstanceId, Some(id)) => {
+                            CiAction::Send(CiMessage::EndpointReply {
+                                header: self.header(),
+                                to: header.source,
+                                info: EndpointInfo::ProductInstanceId(id),
+                            })
+                        }
+                        _ => self.nak(
+                            CiDeviceId::FunctionBlock,
+                            header.source,
+                            SUB_ID2_ENDPOINT_INQUIRY,
+                            NakStatus::Nak,
+                        ),
+                    });
                 }
             }
             CiMessage::EndpointReply { header, to, info } => {
@@ -325,7 +390,7 @@ impl<R: FnMut() -> u32> CiDevice<R> {
             // A NAK of the Endpoint Inquiry ends it: the peer has no id to give.
             CiMessage::Nak { header, to, nak } => {
                 if *to == self.muid
-                    && nak.original_sub_id2.get() == SUB_ID2_ENDPOINT_INQUIRY
+                    && nak.original_sub_id2 == SUB_ID2_ENDPOINT_INQUIRY
                     && let Some(peer) = self.peers.get_mut(&header.source)
                 {
                     peer.asked = false;
@@ -425,6 +490,12 @@ impl<R: FnMut() -> u32> CiDevice<R> {
     }
 
     fn on_reply(&mut self, source: Muid, data: ReplyData, actions: &mut Vec<CiAction>) {
+        // `replied` holds every source of the round, found or in collision, so
+        // bounding it bounds the peers too.
+        if self.round.replied.len() >= self.max_peers && !self.round.replied.contains(&source) {
+            self.refused += Losses::lost(1);
+            return;
+        }
         if !self.round.replied.insert(source) {
             // §5.9.2: a second reply with the same MUID.
             actions.push(CiAction::Send(CiMessage::InvalidateMuid {
@@ -485,7 +556,7 @@ impl<R: FnMut() -> u32> CiDevice<R> {
 
     fn start_round(&mut self, now: Instant, actions: &mut Vec<CiAction>) {
         self.round = Round {
-            window_end: now + DISCOVERY_WINDOW,
+            window_end: now.checked_add(DISCOVERY_WINDOW),
             closed: false,
             replied: BTreeSet::new(),
         };
@@ -551,7 +622,7 @@ impl<R: FnMut() -> u32> CiDevice<R> {
     }
 
     /// A NAK of `original` to `to`, on `address`.
-    fn nak(&self, address: CiDeviceId, to: Muid, original: u8, status: NakStatus) -> CiAction {
+    fn nak(&self, address: CiDeviceId, to: Muid, original: U7, status: NakStatus) -> CiAction {
         CiAction::Send(nak_message(
             self.header_on(address),
             to,

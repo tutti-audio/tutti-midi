@@ -25,9 +25,20 @@ pub(crate) fn push_utf16_escapes(out: &mut String, c: char) {
     }
 }
 
-/// How many bytes [`push_utf16_escapes`] writes for `c`.
-pub(crate) fn utf16_escapes_len(c: char) -> usize {
-    6 * c.len_utf16()
+/// The character a one-letter JSON escape stands for: `"`, `\`, `/`, `b`, `f`,
+/// `n`, `r` and `t` (M2-101 §5.10.4, M2-103 §6.1.1, RFC 8259 §7).
+pub(crate) fn simple_escape(letter: u8) -> Option<char> {
+    Some(match letter {
+        b'"' => '"',
+        b'\\' => '\\',
+        b'/' => '/',
+        b'b' => '\u{8}',
+        b'f' => '\u{c}',
+        b'n' => '\n',
+        b'r' => '\r',
+        b't' => '\t',
+        _ => return None,
+    })
 }
 
 /// Four ASCII hex digits, either case, as the UTF-16 unit they spell.
@@ -62,8 +73,26 @@ mod tests {
     #[test]
     fn a_character_past_the_bmp_is_a_surrogate_pair_of_two_escapes() {
         assert_eq!(escaped('\u{1d11e}'), "\\ud834\\udd1e");
-        assert_eq!(utf16_escapes_len('\u{1d11e}'), 12);
-        assert_eq!(utf16_escapes_len('\u{266a}'), 6);
+    }
+
+    // RFC 8259 §7, which both specs adopt: eight letters stand for a character.
+    #[test]
+    fn the_eight_json_escape_letters_stand_for_their_characters() {
+        let table = [
+            (b'"', '"'),
+            (b'\\', '\\'),
+            (b'/', '/'),
+            (b'b', '\u{8}'),
+            (b'f', '\u{c}'),
+            (b'n', '\n'),
+            (b'r', '\r'),
+            (b't', '\t'),
+        ];
+        for (letter, c) in table {
+            assert_eq!(simple_escape(letter), Some(c));
+        }
+        assert_eq!(simple_escape(b'u'), None);
+        assert_eq!(simple_escape(b'x'), None);
     }
 
     // The specs write the escapes in both cases (`残`, `ノ`).

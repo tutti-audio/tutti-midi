@@ -1,7 +1,7 @@
 //! The Property Data a Get got, kept for the `cacheTime` of its reply
 //! (M2-103 §7.4.3). Every method takes the `now` it is asked at.
 
-use crate::{deadline_after, deadline_passed, sooner};
+use crate::{deadline_passed, sooner};
 use web_time::Instant;
 
 use super::super::header::{PeCacheTime, PePage};
@@ -102,7 +102,7 @@ impl GetCache {
     ) {
         let keeping = time.as_secs() > 0 && began_at == self.drops;
         let life = keeping.then(|| {
-            let own = deadline_after(now, time.into());
+            let own = now.checked_add(time.into());
             if self.scope == PeCacheScope::PerResource {
                 // The entry's time held, this request's own reply included, as the
                 // retain below has not yet dropped it: the reply may not outlive it.

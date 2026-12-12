@@ -64,7 +64,7 @@
 //! A chunk that could not be read never reaches the machine, and its request times
 //! out.
 
-use crate::{deadline_after, deadline_passed, sooner};
+use crate::{deadline_passed, sooner};
 use web_time::Instant;
 
 use super::body::{BodyLimit, PeBodyError, decode_body, encode_body};
@@ -571,7 +571,7 @@ impl PeInitiator {
         self.pending.push(InFlight {
             id,
             work,
-            wait: deadline_after(now, PE_TIMEOUT),
+            wait: now.checked_add(PE_TIMEOUT),
         });
         Ok((id, actions))
     }
@@ -687,7 +687,7 @@ impl PeInitiator {
             if *resends < MAX_RESENDS {
                 *resends += 1;
                 let chunk = chunks[*sent - 1].clone();
-                self.pending[at].wait = deadline_after(now, PE_TIMEOUT);
+                self.pending[at].wait = now.checked_add(PE_TIMEOUT);
                 let action = self.send_chunk(PeMessageKind::SET_INQUIRY, chunk);
                 actions.push(action);
             } else {
@@ -732,7 +732,7 @@ impl PeInitiator {
                 }
             }
             CiMessage::Nak { nak, .. } => {
-                if nak.original_sub_id2.get() == SUB_ID2_PE_CAPABILITIES_INQUIRY {
+                if nak.original_sub_id2 == SUB_ID2_PE_CAPABILITIES_INQUIRY {
                     if self.phase.refuse() {
                         actions.push(PeAction::CapabilitiesFailed(
                             PeCapabilitiesFailure::Refused(nak.clone()),
@@ -832,7 +832,7 @@ impl PeInitiator {
                 }
                 actions.extend(send.map(|s| self.signal_action(kind.transaction, s)));
                 if let Some(at) = self.find(id, kind) {
-                    self.pending[at].wait = deadline_after(now, PE_TIMEOUT);
+                    self.pending[at].wait = now.checked_add(PE_TIMEOUT);
                 }
             }
             Ok(PeStep::Complete { message, send }) => {
@@ -1112,7 +1112,7 @@ impl PeInitiator {
         let chunk = chunks[*sent].clone();
         *sent += 1;
         *resends = 0;
-        self.pending[at].wait = deadline_after(now, PE_TIMEOUT);
+        self.pending[at].wait = now.checked_add(PE_TIMEOUT);
         let action = self.send_chunk(PeMessageKind::SET_INQUIRY, chunk);
         actions.push(action);
     }
@@ -1140,7 +1140,7 @@ impl PeInitiator {
         }
         *resends += 1;
         let chunk = chunks[*sent - 1].clone();
-        self.pending[at].wait = deadline_after(now, PE_TIMEOUT);
+        self.pending[at].wait = now.checked_add(PE_TIMEOUT);
         let action = self.send_chunk(PeMessageKind::SET_INQUIRY, chunk);
         actions.push(action);
     }

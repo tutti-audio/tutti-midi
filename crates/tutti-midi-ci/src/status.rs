@@ -183,7 +183,7 @@ impl AckStatus {
     #[must_use]
     pub const fn data(self) -> U7 {
         match self {
-            Self::TimeoutWait(wait) => U7::masked(wait.tenths()),
+            Self::TimeoutWait(wait) => U7::masked(wait.get()),
             Self::Ack | Self::FlowControlNextChunks => U7::masked(0x00),
             Self::Other { data, .. } => data,
         }
@@ -286,7 +286,7 @@ impl NakStatus {
     pub const fn data(self) -> U7 {
         match self {
             Self::Terminate(PeTerminator::Initiator) => U7::masked(0x01),
-            Self::Busy(wait) => U7::masked(wait.tenths()),
+            Self::Busy(wait) => U7::masked(wait.get()),
             Self::Other { data, .. } => data,
             _ => U7::masked(0x00),
         }

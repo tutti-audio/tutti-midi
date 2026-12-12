@@ -62,15 +62,15 @@ fn table_19_mute_type_subranges() {
     for (first, last, expected) in TABLE_19 {
         let middle = first + (last - first) / 2;
         for value in [first, middle, last] {
-            match (MuteType::try_from(value), expected) {
+            match (MuteType::try_from(ControlValue::new(value)), expected) {
                 (Ok(got), Ok(want)) => assert_eq!(got, want, "{value:#010x}"),
-                (Err(reserved), Err(())) => assert_eq!(reserved.value(), value),
+                (Err(reserved), Err(())) => assert_eq!(reserved.value().get(), value),
                 (got, want) => panic!("{value:#010x}: {got:?} against {want:?}"),
             }
         }
         // A sender writes the first value of the subrange.
         if let Ok(kind) = expected {
-            assert_eq!(kind.value(), first);
+            assert_eq!(kind.value().get(), first);
         }
     }
     assert_eq!(MuteType::ALL.len(), 22);
@@ -110,7 +110,7 @@ fn a_reserved_mute_type_is_refused_and_a_mute_amount_is_any_value() {
         let Err(MuteError::Reserved(reserved)) = MuteMessage::try_from(&voice) else {
             panic!("{value:#010x} is reserved")
         };
-        assert_eq!(reserved.value(), value);
+        assert_eq!(reserved.value().get(), value);
     }
     let amount = Voice2::Registered {
         controller: ORCHESTRAL_MUTE_AMOUNT,
@@ -118,7 +118,9 @@ fn a_reserved_mute_type_is_refused_and_a_mute_amount_is_any_value() {
     };
     assert_eq!(
         MuteMessage::try_from(&amount),
-        Ok(MuteMessage::Amount(MuteAmount::new(0x1234_5678)))
+        Ok(MuteMessage::Amount(MuteAmount::new(ControlValue::new(
+            0x1234_5678
+        ))))
     );
 }
 
@@ -149,16 +151,24 @@ fn another_registered_controller_is_not_a_mute_message() {
 #[test]
 fn selecting_a_mute_type_closes_the_amount() {
     let start = MuteState::default();
-    assert_eq!((start.mute_type, start.amount.get()), (NoMute, 0xFFFF_FFFF));
+    assert_eq!(
+        (start.mute_type, start.amount.get().get()),
+        (NoMute, 0xFFFF_FFFF)
+    );
     let open = start.apply(MuteMessage::Amount(MuteAmount::OPEN));
-    assert_eq!((open.mute_type, open.amount.get()), (NoMute, 0));
+    assert_eq!((open.mute_type, open.amount.get().get()), (NoMute, 0));
     let plunger = open.apply(MuteMessage::Type(Plunger));
     assert_eq!(
-        (plunger.mute_type, plunger.amount.get()),
+        (plunger.mute_type, plunger.amount.get().get()),
         (Plunger, 0xFFFF_FFFF)
     );
-    let half = plunger.apply(MuteMessage::Amount(MuteAmount::new(0x8000_0000)));
-    assert_eq!((half.mute_type, half.amount.get()), (Plunger, 0x8000_0000));
+    let half = plunger.apply(MuteMessage::Amount(MuteAmount::new(ControlValue::new(
+        0x8000_0000,
+    ))));
+    assert_eq!(
+        (half.mute_type, half.amount.get().get()),
+        (Plunger, 0x8000_0000)
+    );
     // Selecting the same type again closes it again.
     assert_eq!(half.apply(MuteMessage::Type(Plunger)), plunger);
 }
@@ -166,9 +176,9 @@ fn selecting_a_mute_type_closes_the_amount() {
 /// M2-123 §8.2, Table 20.
 #[test]
 fn table_20_playing_position_anchors() {
-    assert_eq!(PlayingPosition::BRIDGE.get(), 0x0000_0000);
-    assert_eq!(PlayingPosition::NORMAL.get(), 0x8000_0000);
-    assert_eq!(PlayingPosition::NUT.get(), 0xFFFF_FFFF);
+    assert_eq!(PlayingPosition::BRIDGE.get().get(), 0x0000_0000);
+    assert_eq!(PlayingPosition::NORMAL.get().get(), 0x8000_0000);
+    assert_eq!(PlayingPosition::NUT.get().get(), 0xFFFF_FFFF);
     assert_eq!(PlayingPosition::default(), PlayingPosition::NORMAL);
     // M2-104 Table 22 lists no controller 12: it is M2-123's, read as reserved.
     assert!(RegisteredPerNoteController::try_from(0x0C).is_err());

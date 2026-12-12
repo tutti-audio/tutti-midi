@@ -50,7 +50,7 @@ fn discovery_round_trips() {
         data: sample_discovery(),
     };
     let bytes = msg.encode();
-    assert_eq!(bytes[3], SUB_ID2_DISCOVERY);
+    assert_eq!(bytes[3], SUB_ID2_DISCOVERY.get());
     assert_eq!(bytes.len(), 13 + 17);
     assert_eq!(decoded(&bytes), msg);
 }
@@ -231,7 +231,7 @@ fn a_discovery_reply_round_trips() {
         data: sample_reply(),
     };
     let bytes = msg.encode();
-    assert_eq!(bytes[3], SUB_ID2_DISCOVERY_REPLY);
+    assert_eq!(bytes[3], SUB_ID2_DISCOVERY_REPLY.get());
     match decoded(&bytes) {
         CiMessage::DiscoveryReply { to, data, .. } => {
             assert_eq!(to, Muid::new(DST).unwrap());

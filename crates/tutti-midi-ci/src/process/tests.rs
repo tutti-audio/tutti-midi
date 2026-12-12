@@ -334,11 +334,11 @@ fn a_process_inquiry_message_to_the_broadcast_muid_is_not_read() {
 
 #[test]
 fn the_sub_id2s_are_those_of_appendix_d_category_4() {
-    assert_eq!(SUB_ID2_PROCESS_CAPABILITIES_INQUIRY, 0x40);
-    assert_eq!(SUB_ID2_PROCESS_CAPABILITIES_REPLY, 0x41);
-    assert_eq!(SUB_ID2_MESSAGE_REPORT_INQUIRY, 0x42);
-    assert_eq!(SUB_ID2_MESSAGE_REPORT_REPLY, 0x43);
-    assert_eq!(SUB_ID2_MESSAGE_REPORT_END, 0x44);
+    assert_eq!(SUB_ID2_PROCESS_CAPABILITIES_INQUIRY.get(), 0x40);
+    assert_eq!(SUB_ID2_PROCESS_CAPABILITIES_REPLY.get(), 0x41);
+    assert_eq!(SUB_ID2_MESSAGE_REPORT_INQUIRY.get(), 0x42);
+    assert_eq!(SUB_ID2_MESSAGE_REPORT_REPLY.get(), 0x43);
+    assert_eq!(SUB_ID2_MESSAGE_REPORT_END.get(), 0x44);
     // Sub-ID#2 0x45 is reserved.
     assert_eq!(
         unread(&preamble(0x7F, 0x45, to_dst())).reason,

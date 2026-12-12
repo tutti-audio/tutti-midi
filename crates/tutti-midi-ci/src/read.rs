@@ -55,10 +55,9 @@ use super::{
     ReportScope, SevenBitData,
 };
 
-type Res<T> = winnow::ModalResult<T, ContextError>;
+use super::discovery::NO_FUNCTION_BLOCK_WIRE;
 
-/// The wire value of no Function Block (M2-101 §5.6.2).
-const NO_FUNCTION_BLOCK_WIRE: u8 = 0x7F;
+type Res<T> = winnow::ModalResult<T, ContextError>;
 
 /// The fixed fields of a message as the wire gives them, before any is checked:
 /// what an [`Unread`](super::Unread) keeps.
@@ -290,7 +289,7 @@ fn profile_id(input: &mut &[u8]) -> Res<ProfileId> {
 
 /// A count of Channels, a 14-bit field.
 fn channels(input: &mut &[u8]) -> Res<ProfileChannels> {
-    u14.map(ProfileChannels::from_wire).parse_next(input)
+    u14.map(ProfileChannels::from).parse_next(input)
 }
 
 /// A count of Profile Ids and that many.

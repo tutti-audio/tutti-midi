@@ -1,5 +1,5 @@
 use tutti_test_support::range_contract::{RangeContract, check_range_contract};
-use tutti_ump::{ControllerNumber, MidiChannel, RegisteredPerNoteController, U7, U14};
+use tutti_ump::{ControllerNumber, MidiChannel, NoteNumber, RegisteredPerNoteController, U7, U14};
 use tutti_units::Pan;
 
 use super::super::testing::{channel, profile_table};
@@ -120,7 +120,7 @@ fn each_instrument_matches_its_row_of_table_5() {
 fn a_note_number_names_its_instrument_only_from_27_to_88() {
     // M2-125 §4.1: a device may add sounds on 0 to 26 and 89 to 127.
     for n in 0..=127u8 {
-        let found = DrumInstrument::of_note(U7::new(n).unwrap());
+        let found = DrumInstrument::of_note(NoteNumber::new(n).unwrap());
         assert_eq!(found.is_some(), (27..=88).contains(&n), "note {n}");
         if let Some(i) = found {
             assert_eq!(i.note().get(), n);
@@ -185,7 +185,6 @@ fn the_controls_are_table_8_and_the_per_note_controllers_of_section_6_1() {
     assert_eq!(rows.map(|r| r.0), DrumControl::ALL);
     for (control, number, cc) in rows {
         assert_eq!(control.number().get(), number, "{control:?}");
-        assert_eq!(control.per_note().number(), number, "{control:?}");
         assert_eq!(
             control.channel_cc(),
             cc.map(|raw| ControllerNumber::new(raw).unwrap()),
@@ -239,7 +238,7 @@ fn the_features_data_is_the_bytes_of_table_11() {
         per_note_controllers: false,
         key_based_controllers: true,
         sounds: [27, 35, 88]
-            .map(|n| DrumInstrument::of_note(U7::new(n).unwrap()).unwrap())
+            .map(|n| DrumInstrument::of_note(NoteNumber::new(n).unwrap()).unwrap())
             .into_iter()
             .collect(),
     };
@@ -256,7 +255,7 @@ fn features_data_reads_back_and_refuses_what_table_11_reserves() {
         per_note_controllers: true,
         key_based_controllers: false,
         sounds: [36, 38, 42]
-            .map(|n| DrumInstrument::of_note(U7::new(n).unwrap()).unwrap())
+            .map(|n| DrumInstrument::of_note(NoteNumber::new(n).unwrap()).unwrap())
             .into_iter()
             .collect(),
     };

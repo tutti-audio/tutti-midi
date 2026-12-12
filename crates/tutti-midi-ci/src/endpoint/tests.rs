@@ -30,7 +30,7 @@ fn the_inquiry_is_table_9_byte_for_byte() {
     want.push(0x00);
     assert_eq!(inquiry().encode(), want);
     assert_eq!(CiMessage::decode(&want), Decoded::Message(inquiry()));
-    assert_eq!(SUB_ID2_ENDPOINT_INQUIRY, 0x72);
+    assert_eq!(SUB_ID2_ENDPOINT_INQUIRY.get(), 0x72);
 }
 
 #[test]
@@ -43,7 +43,7 @@ fn the_reply_is_table_11_byte_for_byte() {
     want.extend(*b"A-7");
     assert_eq!(reply("A-7").encode(), want);
     assert_eq!(CiMessage::decode(&want), Decoded::Message(reply("A-7")));
-    assert_eq!(SUB_ID2_ENDPOINT_REPLY, 0x73);
+    assert_eq!(SUB_ID2_ENDPOINT_REPLY.get(), 0x73);
 }
 
 /// Spec: m2-101/5.8.3.1#5
@@ -107,7 +107,7 @@ fn a_reserved_status_is_unread_in_both_messages_and_nakked_generic() {
             panic!("a NAK");
         };
         assert_eq!(nak.status, NakStatus::Nak);
-        assert_eq!(nak.original_sub_id2.get(), message.sub_id2());
+        assert_eq!(nak.original_sub_id2, message.sub_id2());
     }
 }
 

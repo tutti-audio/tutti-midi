@@ -14,8 +14,10 @@ use super::*;
 use crate::{PeStatus, ReplyVersion2};
 use tutti_ump::ManufacturerId;
 use tutti_ump::U7;
+use tutti_ump::stream::FunctionBlockId;
 use tutti_ump::stream::SoftwareRevision;
 use tutti_ump::{U14, U28};
+use tutti_units::Losses;
 
 fn identity() -> DeviceIdentity {
     DeviceIdentity {
@@ -153,7 +155,7 @@ fn a_reply_to_our_discovery_finds_the_peer() {
     let actions = device.on_message(&reply(PEER, OURS, None), now);
     assert_eq!(actions, vec![CiAction::Found(Muid::new(PEER).unwrap())]);
     let peer = device.peer(Muid::new(PEER).unwrap()).expect("found");
-    assert_eq!(peer.function_block(), None);
+    assert_eq!(peer.discovery().function_block(), None);
     assert_eq!(peer.discovery().body.identity, identity());
     assert_eq!(peer.product_instance_id(), None);
 }
@@ -459,7 +461,7 @@ fn a_nak_of_the_endpoint_inquiry_leaves_the_id_unknown() {
     let nak = Decoded::Message(CiMessage::Nak {
         header: CiHeader::new(Muid::new(PEER).unwrap()),
         to: Muid::new(OURS).unwrap(),
-        nak: StatusMessage::new(U7::new(SUB_ID2_ENDPOINT_INQUIRY).unwrap(), NakStatus::Nak),
+        nak: StatusMessage::new(SUB_ID2_ENDPOINT_INQUIRY, NakStatus::Nak),
     });
     assert!(device.on_message(&nak, now).is_empty(), "never answered");
     // The inquiry is over: a reply after the NAK is not the answer to one.
@@ -510,6 +512,75 @@ fn an_endpoint_inquiry_to_us_is_nakked_for_we_have_no_id_to_give() {
     assert_eq!(nak.original_sub_id2, U7::new(0x72).unwrap());
     assert_eq!(nak.status, NakStatus::Nak);
     assert!(device.on_message(&inquiry(OTHER), now).is_empty());
+}
+
+/// Spec: m2-101/5.8#1, m2-101/5.8.3.1#1
+#[test]
+fn an_endpoint_inquiry_to_us_is_answered_with_the_id_the_device_was_given() {
+    let (device, _, now) = device([OURS]);
+    let mut device = device.product_instance_id(ProductInstanceId::new("rack-7").unwrap());
+    let inquiry = |to| {
+        Decoded::Message(CiMessage::EndpointInquiry {
+            header: CiHeader::new(Muid::new(PEER).unwrap()),
+            to: Muid::new(to).unwrap(),
+            status: EndpointStatus::ProductInstanceId,
+        })
+    };
+    let actions = device.on_message(&inquiry(OURS), now);
+    let [CiMessage::EndpointReply { header, to, info }] = sent(&actions)[..] else {
+        panic!("a Reply to Endpoint, got {actions:?}");
+    };
+    assert_eq!(header.source, Muid::new(OURS).unwrap());
+    assert_eq!(header.device_id, CiDeviceId::FunctionBlock);
+    assert_eq!(*to, Muid::new(PEER).unwrap());
+    assert_eq!(
+        *info,
+        EndpointInfo::ProductInstanceId(ProductInstanceId::new("rack-7").unwrap())
+    );
+    // Information Data is the id's ASCII bytes after a 2-byte length (Table 11).
+    let bytes = sent(&actions)[0].encode();
+    assert_eq!(bytes[3], 0x73);
+    assert_eq!(
+        &bytes[13..],
+        [0x00, 0x06, 0x00, b'r', b'a', b'c', b'k', b'-', b'7']
+    );
+    assert!(device.on_message(&inquiry(OTHER), now).is_empty());
+}
+
+/// Spec: m2-101/9.5#1 (the Responder shall NAK a Channel not in use, Status 0x03)
+#[test]
+fn a_report_for_a_channel_not_in_use_is_refused_with_status_3_on_that_channel() {
+    let (device, _, _) = device([OURS]);
+    let peer = Muid::new(PEER).unwrap();
+    let scope = ReportScope::none(crate::testing::channel(4));
+    let CiMessage::Nak { header, to, nak } = device.refuse_report(peer, scope) else {
+        panic!("a NAK");
+    };
+    assert_eq!(header.device_id, crate::testing::channel(4));
+    assert_eq!(header.source, Muid::new(OURS).unwrap());
+    assert_eq!(to, peer);
+    assert_eq!(nak.original_sub_id2.get(), 0x42);
+    assert_eq!(nak.status.code().get(), 0x03);
+}
+
+#[test]
+fn replies_past_the_peer_limit_are_refused_and_counted() {
+    let (device, _, now) = device([OURS]);
+    let mut device = device.max_peers(2);
+    for from in [0x100, 0x101] {
+        let actions = device.on_message(&reply(from, OURS, None), now);
+        assert_eq!(actions, [CiAction::Found(Muid::new(from).unwrap())]);
+    }
+    assert_eq!(device.losses(), Losses::ZERO);
+    for from in [0x102, 0x103] {
+        assert!(device.on_message(&reply(from, OURS, None), now).is_empty());
+    }
+    assert_eq!(device.peers().count(), 2);
+    assert_eq!(device.losses(), Losses::lost(2));
+    // A second Reply of a peer already held is still a collision (§5.9.2).
+    let actions = device.on_message(&reply(0x100, OURS, None), now);
+    assert!(actions.contains(&CiAction::Lost(Muid::new(0x100).unwrap())));
+    assert_eq!(DEFAULT_MAX_PEERS, 256);
 }
 
 #[test]
@@ -838,7 +909,7 @@ fn a_device_not_declaring_process_inquiry_nakks_both_inquiries_0x01() {
             panic!("one NAK, got {actions:?}");
         };
         assert_eq!(*to, Muid::new(PEER).unwrap());
-        assert_eq!(nak.original_sub_id2, U7::new(original).unwrap());
+        assert_eq!(nak.original_sub_id2, original);
         assert_eq!(nak.status, NakStatus::MessageNotSupported);
     }
 }
