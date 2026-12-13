@@ -3,12 +3,6 @@
 version = 4
 
 [[package]]
-name = "adler2"
-version = "2.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
-
-[[package]]
 name = "aho-corasick"
 version = "1.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -440,15 +434,6 @@ name = "memchr"
 version = "2.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
-
-[[package]]
-name = "miniz_oxide"
-version = "0.9.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b63fbc4a50860e98e7b2aa7804ded1db5cbc3aff9193adaff57a6931bf7c4b4c"
-dependencies = [
- "adler2",
-]
 
 [[package]]
 name = "mio"
@@ -902,23 +887,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tutti-midi-ci"
-version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=52a606bc699e86e181229aa9c4fe8d4874b8565b#52a606bc699e86e181229aa9c4fe8d4874b8565b"
-dependencies = [
- "bitflags",
- "miniz_oxide",
- "serde",
- "thiserror",
- "tutti-midi-derive",
- "tutti-midi-set",
- "tutti-ump",
- "tutti-units",
- "web-time",
- "winnow",
-]
-
-[[package]]
 name = "tutti-midi-derive"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=52a606bc699e86e181229aa9c4fe8d4874b8565b#52a606bc699e86e181229aa9c4fe8d4874b8565b"
@@ -937,8 +905,6 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
- "tutti-midi-ci",
- "tutti-midi-profiles",
  "tutti-midi-state",
  "tutti-midi-sysex",
  "tutti-midi-test-support",
@@ -986,20 +952,6 @@ dependencies = [
  "tutti-ump",
  "tutti-units",
  "web-time",
-]
-
-[[package]]
-name = "tutti-midi-profiles"
-version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=52a606bc699e86e181229aa9c4fe8d4874b8565b#52a606bc699e86e181229aa9c4fe8d4874b8565b"
-dependencies = [
- "thiserror",
- "tutti-midi-ci",
- "tutti-midi-derive",
- "tutti-midi-set",
- "tutti-midi-sysex",
- "tutti-ump",
- "tutti-units",
 ]
 
 [[package]]

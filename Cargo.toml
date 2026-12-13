@@ -40,8 +40,6 @@ tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "52a
 tutti-midi-set = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "52a606bc699e86e181229aa9c4fe8d4874b8565b", version = "0.1.0" }
 tutti-midi-sysex = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "52a606bc699e86e181229aa9c4fe8d4874b8565b", version = "0.1.0" }
 tutti-midi-mpe = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "52a606bc699e86e181229aa9c4fe8d4874b8565b", version = "0.1.0" }
-tutti-midi-ci = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "52a606bc699e86e181229aa9c4fe8d4874b8565b", version = "0.1.0" }
-tutti-midi-profiles = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "52a606bc699e86e181229aa9c4fe8d4874b8565b", version = "0.1.0" }
 tutti-midi-network = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "52a606bc699e86e181229aa9c4fe8d4874b8565b", version = "0.1.0" }
 tutti-midi-test-support = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "52a606bc699e86e181229aa9c4fe8d4874b8565b" }
 tutti-midi-state = { path = "crates/tutti-midi-state", version = "0.1.0" }

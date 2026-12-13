@@ -4,11 +4,6 @@
 //! A state machine answers with an action enum whose `Wait` variant means nothing to send; the
 //! time it wants to be called again is its `deadline()`.
 //!
-//! What a peer declares about itself becomes values the rest of tutti shares:
-//! [`Dialect::of`] reads an [`Endpoint`](tutti_ump::stream::Endpoint) and a `tutti_midi_ci::ProfileTable` and says
-//! what to send to a Function Block (MIDI 1.0 or MIDI 2.0 channel voice, and the MPE
-//! zones enabled on it). The MIDI-CI codec and state machines are `tutti-midi-ci`.
-//!
 //! A backend reports what the OS says as an [`OsChange`]; [`DeviceTable::apply`]
 //! returns the [`DeviceEvent`] that change causes, or `None` when it alters
 //! nothing. The table holds no OS handle, thread or clock, so every transition
@@ -65,7 +60,6 @@
 #![forbid(unsafe_code)]
 
 mod deadline;
-mod dialect;
 mod endpoint;
 mod endpoint_discovery;
 mod id;
@@ -76,7 +70,6 @@ mod table;
 #[cfg(test)]
 mod testing;
 
-pub use dialect::{ChannelVoice, Dialect, DialectError, Expression};
 pub use endpoint::{
     MidiIdentity, inferred_block, initial_protocol, local_endpoint, midi1_device, received_block,
 };
