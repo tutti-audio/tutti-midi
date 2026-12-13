@@ -29,7 +29,6 @@ const LANES: usize = ADDRESSES;
 pub struct KeyBitset {
     /// The notes of each Group and Channel, in lane order.
     lanes: [MidiSet<NoteNumber>; LANES],
-    len: u32,
 }
 
 impl Default for KeyBitset {
@@ -44,40 +43,34 @@ impl KeyBitset {
     pub const fn new() -> Self {
         Self {
             lanes: [MidiSet::EMPTY; LANES],
-            len: 0,
         }
     }
 
     /// Adds `key`; whether it was not there.
     pub fn insert(&mut self, key: NoteKey) -> bool {
-        let added = self.lanes[key.lane()].insert(key.note());
-        self.len += u32::from(added);
-        added
+        self.lanes[key.lane()].insert(key.note())
     }
 
     /// Removes `key`; whether it was there.
     pub fn remove(&mut self, key: NoteKey) -> bool {
-        let removed = self.lanes[key.lane()].remove(key.note());
-        self.len -= u32::from(removed);
-        removed
+        self.lanes[key.lane()].remove(key.note())
     }
 
-    /// How many keys are in the set.
+    /// How many keys are in the set: a count of the lanes' bits, 512 words.
     #[must_use]
-    pub const fn len(&self) -> usize {
-        self.len as usize
+    pub fn len(&self) -> usize {
+        self.lanes.iter().map(|lane| lane.len()).sum()
     }
 
     /// Whether no key is in the set.
     #[must_use]
-    pub const fn is_empty(&self) -> bool {
-        self.len == 0
+    pub fn is_empty(&self) -> bool {
+        self.lanes.iter().all(|lane| lane.is_empty())
     }
 
     /// Empties the set.
     pub fn clear(&mut self) {
         self.lanes.fill(MidiSet::EMPTY);
-        self.len = 0;
     }
 
     /// Adds every key of `other`.
@@ -85,7 +78,6 @@ impl KeyBitset {
         for (a, b) in self.lanes.iter_mut().zip(&other.lanes) {
             *a |= *b;
         }
-        self.len = self.lanes.iter().map(|lane| lane.len() as u32).sum();
     }
 
     /// The keys, in key order.

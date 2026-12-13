@@ -3,7 +3,6 @@
 crates/tutti-midi-state/src/address_index.rs 2 the (group, channel) lane index of an address: 16 channels per group
 crates/tutti-midi-state/src/group_channel_index.rs 4 the dense group-channel index and its lane byte
 crates/tutti-midi-state/src/note/held/controllers.rs 9 the held-controller bit lanes: a low-byte and a high-byte bit per controller
-crates/tutti-midi-state/src/note/held/keys.rs 1 a held-key count widened to u32
 crates/tutti-midi-state/src/note/id.rs 3 the note id: channel * 128 + note
 crates/tutti-midi-state/src/note/key.rs 5 the note key: lane << 7 | note number
 crates/tutti-midi-state/src/time.rs 3 a time-signature and MIDI-beat narrowing to the MIDI-CI/SMF field widths
