@@ -62,3 +62,28 @@ fn a_union_counts_the_keys_both_hold_once() {
     a.clear();
     assert!(a.is_empty());
 }
+
+/// **`len` follows every change**: it equals the keys the iterator yields after
+/// each insert, remove, union and clear.
+#[test]
+fn the_cached_length_equals_the_keys_iterated() {
+    let (mut a, mut b) = (KeyBitset::new(), KeyBitset::new());
+    let check = |set: &KeyBitset| {
+        assert_eq!(set.len(), set.iter().count());
+        assert_eq!(set.iter().len(), set.len());
+    };
+    for (index, note) in [(0, 0), (0, 1), (40, 7), (255, 127), (40, 7)] {
+        a.insert(key(index, note));
+        check(&a);
+    }
+    for (index, note) in [(0, 1), (3, 3), (40, 7)] {
+        b.insert(key(index, note));
+    }
+    a.union_with(&b);
+    check(&a);
+    a.remove(key(0, 0));
+    a.remove(key(0, 0));
+    check(&a);
+    a.clear();
+    check(&a);
+}

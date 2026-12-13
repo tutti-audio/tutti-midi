@@ -3,7 +3,7 @@
 
 use alloc::boxed::Box;
 
-use crate::NoteKeyEvent;
+use crate::{NoteKey, NoteKeyEvent};
 use tutti_ump::{MidiGroup, Ump};
 
 mod controllers;
@@ -11,6 +11,21 @@ mod keys;
 
 pub use controllers::HeldControllers;
 pub use keys::{KeyBitset, KeyBitsetIter};
+
+/// A receiver refused a release: what it took stays ended, the rest stays held.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, thiserror::Error)]
+#[error("a release was refused after {taken} were taken")]
+#[non_exhaustive]
+pub struct ReleaseError {
+    /// How many messages the receiver took before it refused one.
+    pub taken: usize,
+}
+
+impl ReleaseError {
+    pub(crate) const fn new(taken: usize) -> Self {
+        Self { taken }
+    }
+}
 
 /// What a source has started and not ended: the notes down and the controllers
 /// (the hold pedals and the pitch bend) off their normal position. Whoever sits
@@ -48,7 +63,7 @@ pub use keys::{KeyBitset, KeyBitsetIter};
 /// let mut held = Held::new();
 /// held.observe(Ump([0x2090_3c64, 0, 0, 0])); // Note On, group 0, channel 0, key 60
 /// let mut offs = Vec::new();
-/// assert!(held.release(None, |ump| { offs.push(ump); true }));
+/// held.release(None, |ump| { offs.push(ump); true }).unwrap();
 /// assert_eq!(offs, [Ump([0x4080_3c00, 0, 0, 0])]); // a MIDI 2.0 Note Off
 /// assert!(held.is_empty());
 /// ```
@@ -80,21 +95,16 @@ impl Held {
         &self.keys
     }
 
-    /// The notes down, for a caller that walks and ends them itself.
-    pub fn keys_mut(&mut self) -> &mut KeyBitset {
-        &mut self.keys
+    /// Forgets `key` without sending its Note Off: the source's note is gone by
+    /// some other way (a device reset on its Group). Whether it was held.
+    pub fn forget_key(&mut self, key: NoteKey) -> bool {
+        self.keys.remove(key)
     }
 
     /// The controllers off their normal position.
     #[must_use]
     pub fn controllers(&self) -> &HeldControllers {
         &self.controllers
-    }
-
-    /// The controllers off their normal position, for a caller that releases them
-    /// itself.
-    pub fn controllers_mut(&mut self) -> &mut HeldControllers {
-        &mut self.controllers
     }
 
     /// Whether nothing is held.
@@ -121,17 +131,19 @@ impl Held {
     /// Anything else changes nothing.
     #[inline]
     pub fn observe(&mut self, ump: impl Into<Ump>) {
-        let ump = ump.into();
-        match NoteKeyEvent::try_from(&ump).ok() {
-            Some(NoteKeyEvent::On(key)) => {
+        let Ok(message) = ump.into().decode() else {
+            return;
+        };
+        match NoteKeyEvent::try_from(&message) {
+            Ok(NoteKeyEvent::On(key)) => {
                 self.keys.insert(key);
             }
-            Some(NoteKeyEvent::Off(key)) => {
+            Ok(NoteKeyEvent::Off(key)) => {
                 self.keys.remove(key);
             }
-            Some(NoteKeyEvent::Sustain { .. }) | None => {}
+            Ok(NoteKeyEvent::Sustain { .. }) | Err(_) => {}
         }
-        self.controllers.observe(ump);
+        self.controllers.fold(message);
     }
 
     /// Hands `accept` the message that ends each thing held (all of `group`'s
@@ -139,12 +151,17 @@ impl Held {
     /// then each controller's return, and forgets what `accept` takes
     /// (`true`). Stops at the first it refuses (`false`), which stays held with
     /// everything after it, so a receiver with no room now is asked again.
-    /// Returns whether everything in scope was taken. Allocates nothing.
+    /// Allocates nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`ReleaseError`] when `accept` refused one, with how many it took first.
     pub fn release(
         &mut self,
         group: Option<MidiGroup>,
         mut accept: impl FnMut(Ump) -> bool,
-    ) -> bool {
+    ) -> Result<(), ReleaseError> {
+        let mut taken = 0;
         let mut next = self.keys.first();
         while let Some(key) = next {
             next = self.keys.next_after(key);
@@ -152,11 +169,14 @@ impl Held {
                 continue;
             }
             if !accept(key.note_off()) {
-                return false;
+                return Err(ReleaseError::new(taken));
             }
             self.keys.remove(key);
+            taken += 1;
         }
-        self.controllers.release_while(group, accept)
+        self.controllers
+            .release(group, accept)
+            .map_err(|refused| ReleaseError::new(taken + refused.taken))
     }
 }
 

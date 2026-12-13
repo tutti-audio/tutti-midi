@@ -50,13 +50,15 @@ mod note_key;
 mod per_note_management;
 mod spans;
 mod sysex8_stream_ids;
+#[cfg(test)]
+mod testing;
 mod time;
 
 pub use address_index::{address_from_index, address_index};
 pub use channel_state::{ChannelEffect, ChannelMode, ChannelState, MonoChannels, StateValue};
 pub use channel_voice::channel_voice;
 pub use group_channel_index::GroupChannelIndex;
-pub use held::{Held, HeldControllers, KeyBitset, KeyBitsetIter};
+pub use held::{Held, HeldControllers, KeyBitset, KeyBitsetIter, ReleaseError};
 pub use identity::{name_truncated, random_instance_id};
 pub use mpe_mode::MpeMode;
 pub use note_id::NoteId;

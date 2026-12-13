@@ -1,14 +1,15 @@
 //! The held-key event of a packet, and the closing packets that read back as the
 //! events they close.
 
+use crate::support::at;
 use proptest::prelude::*;
 use tutti_midi_state::{
     NoteKey, NoteKeyEvent, NoteKeyEventError, address_from_index, address_index,
     is_panic_controller, must_arrive,
 };
 use tutti_ump::{
-    Address, ControlValue, ControllerNumber, Message, MidiChannel, MidiGroup, NoteNumber,
-    NoteVelocity, Protocol, U7, Ump, Voice1, Voice2,
+    Address, ControlValue, ControllerNumber, Message, NoteNumber, NoteVelocity, Protocol, U7, Ump,
+    Voice1, Voice2,
 };
 
 proptest! {
@@ -40,10 +41,7 @@ proptest! {
 
 #[test]
 fn a_key_carries_its_fields() {
-    let address = Address {
-        group: MidiGroup::new(1).unwrap(),
-        channel: MidiChannel::new(0xf).unwrap(),
-    };
+    let address = at(1, 0xf);
     let key = NoteKey::new(address, NoteNumber::new(0x45).unwrap());
     assert_eq!(
         (key.address(), key.note()),
@@ -75,10 +73,7 @@ fn the_midi2_pedal_reads_index_and_value_as_decode_does() {
     let sustain = |down| {
         Ok(NoteKeyEvent::Sustain {
             protocol: Protocol::Midi2,
-            address: Address {
-                group: MidiGroup::new(3).unwrap(),
-                channel: MidiChannel::new(3).unwrap(),
-            },
+            address: at(3, 3),
             down,
         })
     };
@@ -86,7 +81,10 @@ fn the_midi2_pedal_reads_index_and_value_as_decode_does() {
     assert_eq!(pedal(0x43b3_4000, 0x7fff_ffff), sustain(false));
     assert_eq!(pedal(0x43b3_4000, 0), sustain(false));
     // Controller 65 is not the pedal.
-    assert_eq!(pedal(0x43b3_4100, 0xffff_ffff), Err(NoteKeyEventError));
+    assert!(matches!(
+        pedal(0x43b3_4100, 0xffff_ffff),
+        Err(NoteKeyEventError { .. })
+    ));
 }
 
 /// **M2-104 D.3.1 and the MIDI 1.0 pedal**: a MIDI 1.0 Note On at velocity 0 is an
@@ -94,10 +92,7 @@ fn the_midi2_pedal_reads_index_and_value_as_decode_does() {
 /// is no note or pedal is no key event.
 #[test]
 fn a_note_on_at_velocity_zero_is_an_off_in_midi1_only_and_a_pedal_is_down_from_64() {
-    let address = Address {
-        group: MidiGroup::new(1).unwrap(),
-        channel: MidiChannel::new(2).unwrap(),
-    };
+    let address = at(1, 2);
     let key = NoteKey::new(address, NoteNumber::new(60).unwrap());
     let event = |message: Message| NoteKeyEvent::try_from(&Ump::from(message));
     let m1 = |voice| event(Message::midi1(address, voice));
@@ -132,14 +127,14 @@ fn a_note_on_at_velocity_zero_is_an_off_in_midi1_only_and_a_pedal_is_down_from_6
     };
     assert_eq!(pedal(63), sustain(false));
     assert_eq!(pedal(64), sustain(true));
-    assert_eq!(
+    assert!(matches!(
         m1(Voice1::PitchBend(tutti_ump::U14::CENTER)),
-        Err(NoteKeyEventError)
-    );
-    assert_eq!(
+        Err(NoteKeyEventError { .. })
+    ));
+    assert!(matches!(
         event(Message::System(address.group, tutti_ump::System::Start)),
-        Err(NoteKeyEventError)
-    );
+        Err(NoteKeyEventError { .. })
+    ));
 }
 
 fn control_change(protocol: Protocol, address: Address, controller: u8) -> Ump {
@@ -167,10 +162,7 @@ fn panic_controllers_are_120_and_123_to_127_in_either_protocol() {
     for protocol in [Protocol::Midi1, Protocol::Midi2] {
         for group in [0, 7, 15] {
             for channel in [0, 3, 15] {
-                let address = Address {
-                    group: MidiGroup::new(group).unwrap(),
-                    channel: MidiChannel::new(channel).unwrap(),
-                };
+                let address = at(group, channel);
                 for cc in 0..=127 {
                     assert_eq!(
                         is_panic_controller(&control_change(protocol, address, cc)),
@@ -181,10 +173,7 @@ fn panic_controllers_are_120_and_123_to_127_in_either_protocol() {
             }
         }
     }
-    let address = Address {
-        group: MidiGroup::new(0).unwrap(),
-        channel: MidiChannel::new(0).unwrap(),
-    };
+    let address = at(0, 0);
     let key = |n: u8| NoteNumber::new(n).unwrap();
     let packets = [
         Message::midi1(address, Voice1::note_on(key(120), U7::new(64).unwrap())),
@@ -201,10 +190,7 @@ fn panic_controllers_are_120_and_123_to_127_in_either_protocol() {
 /// note-on and Mod Wheel (CC 1) may be lost.
 #[test]
 fn only_note_offs_and_panics_must_arrive() {
-    let address = Address {
-        group: MidiGroup::new(0).unwrap(),
-        channel: MidiChannel::new(0).unwrap(),
-    };
+    let address = at(0, 0);
     let note = NoteNumber::new(60).unwrap();
     let velocity = U7::new(64).unwrap();
     assert!(must_arrive(&Ump::from(Message::midi1(

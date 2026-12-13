@@ -1,26 +1,9 @@
 //! The controllers a source leaves off their normal position against RP-015's Response to
 //! Reset All Controllers.
 
+use crate::support::{at, cc1};
 use tutti_midi_state::HeldControllers;
-use tutti_ump::{
-    Address, BendValue, ControlValue, ControllerNumber, Message, MidiChannel, MidiGroup, U7, U14,
-    Ump, Voice1, Voice2,
-};
-
-fn address(channel: u8) -> Address {
-    Address {
-        group: MidiGroup::MIN,
-        channel: MidiChannel::new(channel).unwrap(),
-    }
-}
-
-fn cc1(channel: u8, controller: ControllerNumber, value: u8) -> Ump {
-    Message::midi1(
-        address(channel),
-        Voice1::control_change(controller, U7::new(value).unwrap()),
-    )
-    .into()
-}
+use tutti_ump::{BendValue, ControlValue, ControllerNumber, Message, U7, U14, Ump, Voice1, Voice2};
 
 /// The controller numbers and values the held set hands out to bring each back.
 fn releases(held: &HeldControllers) -> Vec<Message> {
@@ -47,7 +30,7 @@ fn reset_all_controllers_returns_the_pedals_and_the_bend_of_its_channel() {
         held.observe(cc1(1, controller, 127));
     }
     held.observe(Ump::from(Message::midi1(
-        address(0),
+        at(0, 0),
         Voice1::PitchBend(U14::new(0).unwrap()),
     )));
     assert_eq!(held.len(), 11);
@@ -56,21 +39,21 @@ fn reset_all_controllers_returns_the_pedals_and_the_bend_of_its_channel() {
     assert_eq!(held.len(), 5);
     assert!(releases(&held).iter().all(|m| matches!(
         m,
-        Message::Midi1(a, _) if *a == address(1)
+        Message::Midi1(a, _) if *a == at(0, 1)
     )));
     // A MIDI 2.0 Reset All Controllers does the same on its own lane.
     let mut held = HeldControllers::new();
     held.observe(Ump::from(Message::midi2(
-        address(2),
+        at(0, 2),
         Voice2::control_change(ControllerNumber::PORTAMENTO_SWITCH, ControlValue::MAX),
     )));
     held.observe(Ump::from(Message::midi2(
-        address(2),
+        at(0, 2),
         Voice2::PitchBend(BendValue::MIN),
     )));
     assert_eq!(held.len(), 2);
     held.observe(Ump::from(Message::midi2(
-        address(2),
+        at(0, 2),
         Voice2::control_change(ControllerNumber::RESET_ALL, ControlValue::MIN),
     )));
     assert!(held.is_empty());
@@ -89,12 +72,12 @@ fn reset_all_controllers_releases_hold_2_in_both_protocols() {
 
     let mut held = HeldControllers::new();
     held.observe(Ump::from(Message::midi2(
-        address(3),
+        at(0, 3),
         Voice2::control_change(ControllerNumber::HOLD_2, ControlValue::MAX),
     )));
     assert_eq!(held.len(), 1);
     held.observe(Ump::from(Message::midi2(
-        address(3),
+        at(0, 3),
         Voice2::control_change(ControllerNumber::RESET_ALL, ControlValue::MIN),
     )));
     assert!(held.is_empty());
@@ -118,7 +101,7 @@ fn every_pedal_of_the_list_is_held_from_64_and_closed_at_0() {
         assert_eq!(
             releases(&held),
             [Message::midi1(
-                address(0),
+                at(0, 0),
                 Voice1::control_change(controller, U7::MIN)
             )]
         );

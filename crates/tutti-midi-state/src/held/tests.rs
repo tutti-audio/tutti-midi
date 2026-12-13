@@ -1,5 +1,6 @@
 use super::*;
 use crate::NoteKey;
+use crate::testing::at;
 use tutti_ump::{
     Address, BendValue, ControlValue, ControllerNumber, Message, MidiChannel, NoteNumber,
     NoteVelocity, U7, U14, Voice1, Voice2,
@@ -30,22 +31,19 @@ fn off(group: MidiGroup, channel: u8, note: u8) -> Ump {
 
 fn drain(held: &mut Held, group: Option<MidiGroup>) -> Vec<Ump> {
     let mut out = Vec::new();
-    assert!(held.release(group, |u| {
+    held.release(group, |u| {
         out.push(u);
         true
-    }));
+    })
+    .unwrap();
     out
 }
 
 /// Whether nothing is held: a release that is refused its first message
 /// keeps everything, so it only probes.
 fn is_empty(held: &mut Held) -> bool {
-    let mut any = false;
-    held.release(None, |_| {
-        any = true;
-        false
-    });
-    !any
+    let probe = held.release(None, |_| false);
+    probe.is_ok()
 }
 
 /// **A release ends exactly what was started**: two keys down and one up,
@@ -119,11 +117,13 @@ fn a_refused_release_stays_held_for_the_next() {
         held.observe(on(G0, 0, n));
     }
     let mut taken = 0;
-    let done = held.release(None, |_| {
-        taken += 1;
-        taken < 2
-    });
-    assert!(!done);
+    let refused = held
+        .release(None, |_| {
+            taken += 1;
+            taken < 2
+        })
+        .unwrap_err();
+    assert_eq!(refused, ReleaseError::new(1));
     assert_eq!(taken, 2);
     assert_eq!(drain(&mut held, None), [off(G0, 0, 61), off(G0, 0, 62)]);
 }
@@ -138,10 +138,7 @@ fn a_refused_release_stays_held_for_the_next() {
 /// centre (0x2000 in MIDI 1.0, 0x80000000 in MIDI 2.0), as these words.
 #[test]
 fn a_release_frees_every_pedal_and_centres_the_bend_message_by_message() {
-    let address = Address {
-        group: MidiGroup::new(3).unwrap(),
-        channel: MidiChannel::new(6).unwrap(),
-    };
+    let address = at(3, 6);
     let mut held = Held::new();
     for cc in [64, 66, 67, 69] {
         let cc = ControllerNumber::new(cc).unwrap();
@@ -244,7 +241,7 @@ fn a_refused_release_is_owed_until_paid_and_a_new_value_forgets_it() {
         );
     }
     let mut offered = Vec::new();
-    held.release_all(|_, owed| {
+    held.release_each(|_, owed| {
         offered.push(owed);
         offered.len() < 2
     });
@@ -252,10 +249,13 @@ fn a_refused_release_is_owed_until_paid_and_a_new_value_forgets_it() {
     assert!(held.has_owed_releases());
     assert_eq!(held.releases().count(), 2);
     let mut taken = 0;
-    held.release_owed(|_| {
-        taken += 1;
-        taken < 2
-    });
+    let refused = held
+        .release_owed(|_| {
+            taken += 1;
+            taken < 2
+        })
+        .unwrap_err();
+    assert_eq!(refused, ReleaseError::new(1));
     assert_eq!(held.releases().count(), 1);
     assert!(held.has_owed_releases());
     held.observe(
@@ -265,9 +265,50 @@ fn a_refused_release_is_owed_until_paid_and_a_new_value_forgets_it() {
         )
         .into(),
     );
-    held.release_owed(|_| unreachable!("nothing is owed now"));
+    held.release_owed(|_| unreachable!("nothing is owed now"))
+        .unwrap();
     assert!(held.is_empty());
     assert!(!held.has_owed_releases());
+}
+
+/// **A key forgotten sends nothing and is no longer held**: the release after
+/// it ends only the key that remains.
+#[test]
+fn a_forgotten_key_is_not_released() {
+    let mut held = Held::new();
+    held.observe(on(G0, 0, 60));
+    held.observe(on(G0, 0, 61));
+    let key = NoteKey::new(at(0, 0), NoteNumber::new(60).unwrap());
+    assert!(held.forget_key(key));
+    assert!(!held.forget_key(key));
+    assert_eq!(drain(&mut held, None), [off(G0, 0, 61)]);
+}
+
+/// **A refusal reports what was taken across keys and controllers**: two keys
+/// and a pedal held, the third message refused, the error says two were taken.
+#[test]
+fn a_release_error_counts_what_keys_and_controllers_took() {
+    let mut held = Held::new();
+    held.observe(on(G0, 0, 60));
+    held.observe(on(G0, 0, 61));
+    held.observe(Message::midi1(
+        at(0, 0),
+        Voice1::control_change(ControllerNumber::SUSTAIN, U7::new(127).unwrap()),
+    ));
+    let mut seen = 0;
+    let refused = held
+        .release(None, |_| {
+            seen += 1;
+            seen <= 2
+        })
+        .unwrap_err();
+    assert_eq!(refused, ReleaseError::new(2));
+    assert_eq!(
+        refused.to_string(),
+        "a release was refused after 2 were taken"
+    );
+    assert_eq!(held.controllers().releases().count(), 1);
+    assert!(held.keys().is_empty());
 }
 
 /// **Debug prints counts**, not the tables.

@@ -1,6 +1,7 @@
 //! The held-note and Per-Note Management state allocate nothing once built (their documented
 //! guarantee), run under `assert_no_alloc`, which aborts the test on an allocation.
 
+use crate::support::cc1;
 use assert_no_alloc::assert_no_alloc;
 use tutti_midi_state::{Held, PerNoteManager, PerNotePolicy};
 use tutti_ump::{
@@ -17,14 +18,6 @@ fn note(number: u8) -> NoteNumber {
     NoteNumber::new(number).unwrap()
 }
 
-fn cc1(controller: ControllerNumber, value: u8) -> Ump {
-    Message::midi1(
-        A,
-        Voice1::control_change(controller, U7::new(value).unwrap()),
-    )
-    .into()
-}
-
 /// Every key and controller observed is released once: two keys (one in each protocol), the
 /// sustain, portamento, Hold 2 and the off-centre bend of MIDI 1.0, and the sostenuto of MIDI 2.0
 /// (Control Changes 64 to 69 of the MIDI 1.0 Detailed Specification are the switch controllers).
@@ -34,9 +27,9 @@ fn observing_and_releasing_held_state_allocates_nothing() {
     let input: [Ump; 7] = [
         Message::midi1(A, Voice1::note_on(note(60), U7::new(100).unwrap())).into(),
         Message::midi2(A, Voice2::note_on(note(61), NoteVelocity::MAX)).into(),
-        cc1(ControllerNumber::SUSTAIN, 127),
-        cc1(ControllerNumber::PORTAMENTO_SWITCH, 127),
-        cc1(ControllerNumber::HOLD_2, 64),
+        cc1(0, ControllerNumber::SUSTAIN, 127),
+        cc1(0, ControllerNumber::PORTAMENTO_SWITCH, 127),
+        cc1(0, ControllerNumber::HOLD_2, 64),
         Message::midi1(A, Voice1::PitchBend(U14::new(0).unwrap())).into(),
         Message::midi2(
             A,
@@ -53,7 +46,7 @@ fn observing_and_releasing_held_state_allocates_nothing() {
             released += 1;
             true
         });
-        assert!(all);
+        assert_eq!(all, Ok(()));
     });
     assert_eq!(released, 7);
     assert!(held.is_empty());

@@ -1,10 +1,10 @@
 use super::*;
 use tutti_ump::{Address, MidiChannel, Voice1, U7, Message};
 
-/// **A union holds what either held, once each**, and `pop` takes the
-/// lowest first.
+/// **A union holds what either held, once each**, and a release hands
+/// out the lowest first.
 #[test]
-fn a_union_holds_each_controller_once_and_pop_takes_the_first() {
+fn a_union_holds_each_controller_once_and_release_takes_the_lowest_first() {
     let address = Address::from(MidiChannel::new(0).unwrap());
     let down = |cc: u8| {
         Ump::from(Message::midi1(
@@ -18,9 +18,10 @@ fn a_union_holds_each_controller_once_and_pop_takes_the_first() {
     b.observe(down(64));
     a.union_with(&b);
     assert_eq!(a.releases().count(), 2);
-    let first = a.pop().unwrap();
-    assert_eq!(first, Ump([0x2000_0000 | 0x00b0_4000, 0, 0, 0]));
+    let mut first = None;
+    a.release(None, |ump| first.replace(ump).is_none()).unwrap_err();
+    assert_eq!(first, Some(Ump([0x2000_0000 | 0x00b0_4000, 0, 0, 0])));
     assert_eq!(a.releases().count(), 1);
     a.clear();
-    assert_eq!(a.pop(), None);
+    a.release(None, |_| unreachable!("nothing is held")).unwrap();
 }

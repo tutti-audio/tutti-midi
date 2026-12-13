@@ -1,6 +1,6 @@
 //! The controllers a source leaves off their normal position, per [`GroupChannelIndex`].
 
-use crate::{GroupChannelIndex, note_key::switch_is_on};
+use crate::{GroupChannelIndex, ReleaseError, note_key::switch_is_on};
 use tutti_ump::{
     BendValue, ControlValue, ControllerNumber, Message, MidiGroup, Protocol, U7, U14, Ump, Voice1,
     Voice2,
@@ -32,7 +32,7 @@ const HELD: u16 = 0x3f;
 /// messages: 0 to 63 off, 64 to 127 on; MIDI 2.0 the upper half of the 32-bit
 /// range) or a bend off centre is held, and back at its normal position it is
 /// let go. The message that returns each one to normal is what
-/// [`releases`](Self::releases), [`release_while`](Self::release_while) and the other
+/// [`releases`](Self::releases), [`release`](Self::release) and the other
 /// releases hand out. A per-note controller (MIDI 2.0) ends with its note
 /// (M2-104 section 7.4), so none is tracked.
 ///
@@ -100,7 +100,7 @@ impl HeldControllers {
         self.len == 0
     }
 
-    /// Whether some release is owed ([`release_all`](Self::release_all) was refused).
+    /// Whether some release is owed ([`release_each`](Self::release_each) was refused).
     #[must_use]
     pub const fn has_owed_releases(&self) -> bool {
         self.owed
@@ -127,8 +127,16 @@ impl HeldControllers {
     /// release still owed. Anything else changes nothing.
     #[inline]
     pub fn observe(&mut self, ump: Ump) {
-        let (protocol, address, bit, off_normal) = match ump.decode() {
-            Ok(Message::Midi1(a, Voice1::ControlChange { controller, value })) => {
+        if let Ok(message) = ump.decode() {
+            self.fold(message);
+        }
+    }
+
+    /// [`observe`](Self::observe) for a packet already decoded.
+    #[inline]
+    pub(crate) fn fold(&mut self, message: Message) {
+        let (protocol, address, bit, off_normal) = match message {
+            Message::Midi1(a, Voice1::ControlChange { controller, value }) => {
                 if controller == ControllerNumber::RESET_ALL {
                     self.reset_lane(GroupChannelIndex::at(Protocol::Midi1, a));
                     return;
@@ -138,10 +146,8 @@ impl HeldControllers {
                 };
                 (Protocol::Midi1, a, bit, switch_is_on(value))
             }
-            Ok(Message::Midi1(a, Voice1::PitchBend(b))) => {
-                (Protocol::Midi1, a, BEND, b != U14::CENTER)
-            }
-            Ok(Message::Midi2(a, Voice2::ControlChange { controller, value })) => {
+            Message::Midi1(a, Voice1::PitchBend(b)) => (Protocol::Midi1, a, BEND, b != U14::CENTER),
+            Message::Midi2(a, Voice2::ControlChange { controller, value }) => {
                 if controller == ControllerNumber::RESET_ALL {
                     self.reset_lane(GroupChannelIndex::at(Protocol::Midi2, a));
                     return;
@@ -151,7 +157,7 @@ impl HeldControllers {
                 };
                 (Protocol::Midi2, a, bit, switch_is_on(value))
             }
-            Ok(Message::Midi2(a, Voice2::PitchBend(v))) => {
+            Message::Midi2(a, Voice2::PitchBend(v)) => {
                 (Protocol::Midi2, a, BEND, v != BendValue::CENTER)
             }
             _ => return,
@@ -226,14 +232,6 @@ impl HeldControllers {
         self.held().map(|(lane, bit)| Self::reset(lane, bit))
     }
 
-    /// The message that returns the first held controller to normal, forgotten
-    /// as it is taken; `None` once nothing is held.
-    pub fn pop(&mut self) -> Option<Ump> {
-        let (lane, bit) = self.held().next()?;
-        self.forget(lane, bit);
-        Some(Self::reset(lane, bit))
-    }
-
     fn forget(&mut self, lane: GroupChannelIndex, bit: u8) {
         let state = &mut self.lanes[lane.index()];
         self.len -= u32::from(*state >> bit & 1);
@@ -244,15 +242,20 @@ impl HeldControllers {
     /// (all of `group`'s, or every Group's for `None`) to its normal position,
     /// in lane and bit order, and forgets the ones it takes (`true`). Stops at
     /// the first `accept` refuses (`false`): that one and the rest stay held.
-    /// Returns whether every controller in scope was taken. Allocates nothing.
-    pub fn release_while(
+    /// Allocates nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`ReleaseError`] when `accept` refused one, with how many it took first.
+    pub fn release(
         &mut self,
         group: Option<MidiGroup>,
         mut accept: impl FnMut(Ump) -> bool,
-    ) -> bool {
+    ) -> Result<(), ReleaseError> {
         if self.len == 0 {
-            return true;
+            return Ok(());
         }
+        let mut taken = 0;
         for lane in GroupChannelIndex::all() {
             if group.is_some_and(|g| lane.address().group != g) {
                 continue;
@@ -262,12 +265,13 @@ impl HeldControllers {
                     continue;
                 }
                 if !accept(Self::reset(lane, bit)) {
-                    return false;
+                    return Err(ReleaseError::new(taken));
                 }
                 self.forget(lane, bit);
+                taken += 1;
             }
         }
-        true
+        Ok(())
     }
 
     /// Hands `send` the message that returns each held controller to its normal
@@ -275,7 +279,7 @@ impl HeldControllers {
     /// `true` forgets it, `false` leaves it held and owed to
     /// [`release_owed`](Self::release_owed). `send` is called for every held controller, so it
     /// can count the ones it did not try. Allocates nothing.
-    pub fn release_all(&mut self, mut send: impl FnMut(Ump, bool) -> bool) {
+    pub fn release_each(&mut self, mut send: impl FnMut(Ump, bool) -> bool) {
         if self.len == 0 {
             return;
         }
@@ -298,10 +302,15 @@ impl HeldControllers {
     /// Hands `send` the message of each owed release, in lane and bit order, and
     /// forgets the ones it takes (`true`). Stops at the first it refuses
     /// (`false`): that one and the rest stay owed. Allocates nothing.
-    pub fn release_owed(&mut self, mut send: impl FnMut(Ump) -> bool) {
+    ///
+    /// # Errors
+    ///
+    /// [`ReleaseError`] when `send` refused one, with how many it took first.
+    pub fn release_owed(&mut self, mut send: impl FnMut(Ump) -> bool) -> Result<(), ReleaseError> {
         if !self.owed {
-            return;
+            return Ok(());
         }
+        let mut taken = 0;
         let mut left = false;
         for lane in GroupChannelIndex::all() {
             for bit in 0..=BEND {
@@ -312,10 +321,16 @@ impl HeldControllers {
                     left = true;
                 } else {
                     self.forget(lane, bit);
+                    taken += 1;
                 }
             }
         }
         self.owed = left;
+        if left {
+            Err(ReleaseError::new(taken))
+        } else {
+            Ok(())
+        }
     }
 }
 
