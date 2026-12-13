@@ -4,12 +4,11 @@
 
 use crate::rt_alloc::in_block;
 use crate::support::{at, cc1};
-use tutti_midi_state::{Held, HeldControllers, NoteKey, PerNoteManager, PerNotePolicy};
+use tutti_midi_state::{Held, HeldControllers, NoteKey};
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_midi1::controller::ControllerNumber;
 use tutti_midi1::{U7, U14, channel_voice};
 use tutti_ump::channel_voice::{BendValue, ControlValue, NoteVelocity};
-use tutti_ump::midi2::PerNoteManagement;
 use tutti_ump::{Address, Message, MidiGroup, Ump, midi2};
 
 const A: Address = at(0, 0);
@@ -181,34 +180,4 @@ fn folding_and_releasing_held_controllers_allocates_nothing() {
     assert!(sent_each > 0);
     assert_eq!(sent_each, sent_owed);
     assert!(held.is_empty());
-}
-
-/// M2-104 Appendix C.2: a sender with the `WhenAttached` policy owes Per-Note Management when
-/// a note begins on a key whose controllers were touched since its strike; with `EveryNote`
-/// (C.3) before every note, the first included.
-/// Spec: m2-104/c.2#1, m2-104/c.3#1
-#[test]
-fn per_note_management_allocates_nothing() {
-    let detach = PerNoteManagement::Detach;
-    let mut attached = PerNoteManager::new(PerNotePolicy::WhenAttached(detach));
-    let mut every = PerNoteManager::new(PerNotePolicy::EveryNote(detach));
-    let on = |number| midi2::ChannelVoice::note_on(note(number), NoteVelocity::MAX);
-    let off = |number| midi2::ChannelVoice::note_off(note(number), NoteVelocity::MIN);
-    let bend = midi2::ChannelVoice::PerNotePitchBend {
-        note: note(60),
-        value: BendValue::CENTER,
-    };
-    let (mut owed_attached, mut owed_every) = (0, 0);
-    in_block(|| {
-        for message in [on(60), bend, off(60), on(60)] {
-            owed_attached += usize::from(attached.before(A, &message).is_some());
-        }
-        for message in [on(60), off(60), on(61)] {
-            owed_every += usize::from(every.before(A, &message).is_some());
-        }
-        attached.clear();
-    });
-    // Only the second Note On of key 60 follows a controller.
-    assert_eq!(owed_attached, 1);
-    assert_eq!(owed_every, 2);
 }

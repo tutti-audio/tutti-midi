@@ -1,7 +1,7 @@
 #![doc = include_str!("../README.md")]
 //! What an instrument and an edge read and write on top of `tutti-ump`: the
-//! protocol-neutral reading of a packet, the channel state, the held keys and controllers and the
-//! Per-Note Management policy. The Universal System Exclusive messages and MIDI Time Code are
+//! protocol-neutral reading of a packet, the channel state and the held keys and controllers.
+//! The Universal System Exclusive messages and MIDI Time Code are
 //! `tutti-universal-sysex`'s, the MPE zone layout and pitch bend sensitivity `tutti-mpe`'s and the
 //! MIDI-CI MPE Profile's zones and channel counts `tutti-midi-ci-profiles`'; [`MpeMode`] is the
 //! session's choice among them.
@@ -46,6 +46,6 @@ pub use channel::{
 pub use channel_voice::channel_voice;
 pub use mpe_mode::MpeMode;
 pub use note::{
-    Held, HeldControllers, KeyBitset, KeyBitsetIter, NoteId, NoteKey, NoteKeyEvent, PerNoteManager,
-    PerNotePolicy, ReleaseError, is_panic_controller, must_arrive,
+    Held, HeldControllers, KeyBitset, KeyBitsetIter, NoteId, NoteKey, NoteKeyEvent, ReleaseError,
+    is_panic_controller, must_arrive,
 };
