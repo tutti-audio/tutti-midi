@@ -4,56 +4,51 @@
 //!
 //! The client sends a UMP, the host's thread echoes it, and the client reads it back. A round trip
 //! is timed from the `with` call that sends to the stream yielding the echo, so it includes the
-//! socket loops' wake-ups and the wakers. A datagram is counted where an endpoint hands it out
-//! for sending, on both links.
+//! socket loops' wake-ups and the wakers. A datagram is counted where a relay between the two
+//! sockets forwards it, one way or the other.
 
 use futures_lite::{StreamExt, future::block_on};
-use std::net::SocketAddr;
+use std::net::{SocketAddr, UdpSocket};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
-use tutti_network_midi::{Client, Credentials, EndpointIdentity, Event, Host, Transmit};
+use tutti_network_midi::{Client, Credentials, EndpointIdentity, Event, Host};
 use tutti_network_midi_udp::{NetworkLink, OsNonceSource, Role};
 use tutti_ump::Ump;
 use tutti_ump::stream::{EndpointName, ProductInstanceId};
-use tutti_units::Losses;
 
 #[path = "../tests/network/figures.rs"]
 mod figures;
 use figures::{client, host_config};
 
-/// An endpoint that counts the datagrams it hands out.
-struct Counted<E> {
-    inner: E,
-    datagrams: Arc<AtomicU64>,
-}
-
-impl<E: Role> Role for Counted<E> {
-    fn on_message(&mut self, from: SocketAddr, datagram: &[u8], now: web_time::Instant) {
-        self.inner.on_message(from, datagram, now);
-    }
-    fn on_timeout(&mut self, now: web_time::Instant) {
-        self.inner.on_timeout(now);
-    }
-    fn poll_transmit(&mut self) -> Option<Transmit> {
-        let transmit = self.inner.poll_transmit();
-        if transmit.is_some() {
-            self.datagrams.fetch_add(1, Ordering::Relaxed);
+/// A relay between a client and a host that counts every datagram it forwards: the client sends
+/// to the returned front address, and the host sees the datagrams come from the returned back
+/// address, which is where it replies to.
+fn relay(host: SocketAddr, datagrams: Arc<AtomicU64>) -> (SocketAddr, SocketAddr) {
+    let front = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let back = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let (front_addr, back_addr) = (front.local_addr().unwrap(), back.local_addr().unwrap());
+    let client = Arc::new(std::sync::OnceLock::new());
+    let (front_in, back_out) = (front.try_clone().unwrap(), back.try_clone().unwrap());
+    let (to_host, seen) = (datagrams.clone(), client.clone());
+    std::thread::spawn(move || {
+        let mut buffer = [0u8; 2048];
+        while let Ok((len, from)) = front_in.recv_from(&mut buffer) {
+            let _ = seen.set(from);
+            to_host.fetch_add(1, Ordering::Relaxed);
+            let _ = back_out.send_to(&buffer[..len], host);
         }
-        transmit
-    }
-    fn poll_event(&mut self) -> Option<Event> {
-        self.inner.poll_event()
-    }
-    fn dropped(&self) -> Losses {
-        self.inner.dropped()
-    }
-    fn deadline(&self) -> Option<web_time::Instant> {
-        self.inner.deadline()
-    }
-    fn close_all(&mut self, now: web_time::Instant) {
-        self.inner.close_all(now);
-    }
+    });
+    std::thread::spawn(move || {
+        let mut buffer = [0u8; 2048];
+        while let Ok((len, _)) = back.recv_from(&mut buffer) {
+            if let Some(&client) = client.get() {
+                datagrams.fetch_add(1, Ordering::Relaxed);
+                let _ = front.send_to(&buffer[..len], client);
+            }
+        }
+    });
+    (front_addr, back_addr)
 }
 
 fn identity(name: &str, id: &str) -> EndpointIdentity {
@@ -84,36 +79,29 @@ fn next_ump<E: Role + Send + 'static>(link: &NetworkLink<E>) -> Option<Ump> {
 
 /// A Host and a Client with an established Session, the Host echoing every UMP.
 struct Pair {
-    client: NetworkLink<Counted<Client>>,
-    host_datagrams: Arc<AtomicU64>,
-    client_datagrams: Arc<AtomicU64>,
+    client: NetworkLink<Client>,
+    datagrams: Arc<AtomicU64>,
     echo: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Pair {
     fn new() -> Self {
-        let host_datagrams = Arc::new(AtomicU64::new(0));
-        let client_datagrams = Arc::new(AtomicU64::new(0));
-        let host = Counted {
-            inner: Host::new(host_config(identity("Studio", "HOST-1")), OsNonceSource),
-            datagrams: host_datagrams.clone(),
-        };
-        let (host, host_loop) = NetworkLink::bind("127.0.0.1:0", host).unwrap();
+        let datagrams = Arc::new(AtomicU64::new(0));
+        let host = Host::new(host_config(identity("Studio", "HOST-1")), OsNonceSource);
+        let (host, host_loop) =
+            NetworkLink::host(UdpSocket::bind("127.0.0.1:0").unwrap(), host).unwrap();
         std::thread::spawn(move || host_loop.run());
-        let host_addr = host.local_addr().unwrap();
-        let client = Counted {
-            inner: client(
-                identity("Laptop", "CLIENT-1"),
-                Credentials::none(),
-                host_addr,
-                web_time::Instant::now(),
-            ),
-            datagrams: client_datagrams.clone(),
-        };
-        let (client, client_loop) = NetworkLink::bind("127.0.0.1:0", client).unwrap();
+        let (front, client_addr) = relay(host.local_addr().unwrap(), datagrams.clone());
+        let client = client(
+            identity("Laptop", "CLIENT-1"),
+            Credentials::none(),
+            front,
+            web_time::Instant::now(),
+        );
+        let (client, client_loop) =
+            NetworkLink::connect(UdpSocket::bind("127.0.0.1:0").unwrap(), client).unwrap();
         std::thread::spawn(move || client_loop.run());
-        let client_addr = client.local_addr().unwrap();
-        client.with(|c, now| c.inner.connect(now));
+        client.with(|c, now| c.connect(now));
         let mut events = client.events();
         while !matches!(block_on(events.next()), Some(Event::Established { .. })) {}
         drop(events);
@@ -122,7 +110,7 @@ impl Pair {
             while let Some(packet) = next_ump(&host) {
                 // The client's Bye may land first, with echoes still in flight.
                 if host
-                    .with(|h, now| h.inner.send(now, client_addr, &[packet]))
+                    .with(|h, now| h.send(now, client_addr, &[packet]))
                     .is_err()
                 {
                     break;
@@ -131,28 +119,23 @@ impl Pair {
         });
         Self {
             client,
-            host_datagrams,
-            client_datagrams,
+            datagrams,
             echo: Some(echo),
         }
     }
 
     fn datagrams(&self) -> u64 {
-        self.host_datagrams.load(Ordering::Relaxed) + self.client_datagrams.load(Ordering::Relaxed)
+        self.datagrams.load(Ordering::Relaxed)
     }
 
     fn send(&self, packet: Ump) {
-        self.client
-            .with(|c, now| c.inner.send(now, &[packet]))
-            .unwrap();
+        self.client.with(|c, now| c.send(now, &[packet])).unwrap();
     }
 
     /// Ends the Session; the echo thread leaves on the Bye.
     fn finish(mut self) {
-        self.client.with(|c, now| {
-            c.inner
-                .close(now, tutti_network_midi::ByeReason::UserTerminated)
-        });
+        self.client
+            .with(|c, now| c.close(now, tutti_network_midi::ByeReason::UserTerminated));
         if let Some(echo) = self.echo.take() {
             let _ = echo.join();
         }

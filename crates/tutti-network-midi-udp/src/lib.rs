@@ -5,20 +5,19 @@
 //! - [`NetworkLink`] runs a [`Role`] over a
 //!   `std::net::UdpSocket`, fed by the [`LinkLoop`] the application runs on a thread it picks; its
 //!   events are a `Stream`.
-//! - [`Advertisement`] and [`Browser`] publish and find Hosts by mDNS.
+//! - [`mdns::Advertisement`] and [`mdns::Browser`] publish and find Hosts by mDNS (M2-124 section 4).
 //! - [`OsNonceSource`] is the [`NonceSource`](tutti_network_midi::NonceSource) of a
 //!   [`Host`](tutti_network_midi::Host) that issues random nonces.
 
 #![forbid(unsafe_code)]
 
-mod mdns;
+pub mod mdns;
 mod nonce;
 mod outbox;
 mod role;
 mod udp;
 mod wakers;
 
-pub use mdns::{Advertisement, Browser, FoundHost, HostEvent, MdnsError, PendingHosts};
 pub use nonce::OsNonceSource;
 pub use role::Role;
 pub use udp::{LinkError, LinkLoop, NetworkEvents, NetworkLink, PendingEvents};

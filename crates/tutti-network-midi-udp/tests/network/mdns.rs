@@ -4,7 +4,7 @@ use mdns_sd::{ResolvedService, ServiceInfo, TxtProperty};
 use tutti_network_midi::{
     DiscoveryError, KEY_ENDPOINT_NAME, KEY_PRODUCT_INSTANCE_ID, SERVICE_TYPE,
 };
-use tutti_network_midi_udp::{Advertisement, FoundHost, MdnsError};
+use tutti_network_midi_udp::mdns::{Advertisement, FoundHost, MdnsError};
 use tutti_ump::unicode::BoundedTextError;
 
 use crate::sim::identity;
@@ -15,7 +15,7 @@ fn advertising_an_identity_whose_instance_name_passes_63_octets_is_refused_befor
     // The id (42 octets at most), a dash and the name: 42 + 1 + 21 = 64 octets is one past the label.
     let id = "i".repeat(42);
     assert!(matches!(
-        Advertisement::start(&identity(&"n".repeat(21), &id), "host", &[], 5004),
+        Advertisement::new(&identity(&"n".repeat(21), &id), "host", &[], 5004),
         Err(MdnsError::InstanceName(BoundedTextError::TooLong {
             max: 63
         }))

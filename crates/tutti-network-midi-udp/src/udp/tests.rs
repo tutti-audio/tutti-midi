@@ -29,3 +29,5 @@ fn a_wait_whose_set_failed_is_set_again() {
     timeout.forget();
     assert!(timeout.needs(wait));
 }
+
+mod roles;

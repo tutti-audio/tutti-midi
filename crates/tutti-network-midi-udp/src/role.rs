@@ -9,8 +9,9 @@ use web_time::Instant;
 /// What the socket loop drives: a [`Client`] or a [`Host`], whose machines take a datagram, the
 /// time, and answer with datagrams to send and events to read.
 ///
-/// [`Client`] and [`Host`], the two roles of M2-124 §3, implement it.
-pub trait Role {
+/// [`Client`] and [`Host`], the two roles of M2-124 §3, implement it, and nothing else can: the
+/// trait is sealed.
+pub trait Role: sealed::Sealed {
     /// Feeds one datagram `from` a peer, received at `now`.
     fn on_message(&mut self, from: SocketAddr, datagram: &[u8], now: Instant);
     /// Handles time having passed up to `now`.
@@ -25,6 +26,13 @@ pub trait Role {
     fn deadline(&self) -> Option<Instant>;
     /// Ends every Session with a Bye.
     fn close_all(&mut self, now: Instant);
+}
+
+/// The private supertrait that keeps the roles to the crate's own.
+pub(crate) mod sealed {
+    pub trait Sealed {}
+    impl Sealed for super::Client {}
+    impl Sealed for super::Host {}
 }
 
 impl Role for Client {

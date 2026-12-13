@@ -1,12 +1,10 @@
 //! Links over real UDP sockets on the loopback interface.
 
-use std::collections::VecDeque;
 use std::time::Duration;
 
 use crate::block_on::block_on_within;
 use futures_lite::StreamExt;
 use tutti_ump::reserved::Field;
-use tutti_units::Losses;
 use web_time::Instant;
 
 use tutti_network_midi::{
@@ -26,13 +24,6 @@ fn run_on_thread<E: Role + Send + 'static>(
     socket_loop: LinkLoop<E>,
 ) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || socket_loop.run())
-}
-
-/// Binds a link over `endpoint` on loopback and runs its loop on a thread.
-fn linked<E: Role + Send + 'static>(endpoint: E) -> NetworkLink<E> {
-    let (link, socket_loop) = NetworkLink::bind("127.0.0.1:0", endpoint).unwrap();
-    run_on_thread(socket_loop);
-    link
 }
 
 /// The next event of `link` that `want` takes, skipping the others.
@@ -59,14 +50,17 @@ fn established<E: Role + Send + 'static>(link: &NetworkLink<E>) -> EndpointIdent
 }
 
 fn host(config: HostConfig) -> NetworkLink<Host> {
-    linked(Host::new(config, OsNonceSource))
+    let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let (link, socket_loop) = NetworkLink::host(socket, Host::new(config, OsNonceSource)).unwrap();
+    run_on_thread(socket_loop);
+    link
 }
 
 /// A Client link that has invited the Host at `host`.
 fn client(identity: EndpointIdentity, host: std::net::SocketAddr) -> NetworkLink<Client> {
     let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     let client = crate::figures::client(identity, Credentials::none(), host, Instant::now());
-    let (link, socket_loop) = NetworkLink::new(socket, client).unwrap();
+    let (link, socket_loop) = NetworkLink::connect(socket, client).unwrap();
     run_on_thread(socket_loop);
     link.with(|c, now| c.connect(now));
     link
@@ -248,46 +242,6 @@ fn a_second_session_to_one_host_runs_from_a_different_client_port() {
     assert_eq!(taken.kind(), std::io::ErrorKind::AddrInUse);
 }
 
-/// A [`Role`] whose `on_message` panics: its socket task ends.
-#[derive(Debug)]
-struct Panics;
-
-impl Role for Panics {
-    fn on_message(&mut self, _: std::net::SocketAddr, _: &[u8], _: Instant) {
-        panic!("the endpoint refuses every datagram");
-    }
-    fn on_timeout(&mut self, _: Instant) {}
-    fn poll_transmit(&mut self) -> Option<tutti_network_midi::Transmit> {
-        None
-    }
-    fn poll_event(&mut self) -> Option<Event> {
-        None
-    }
-    fn dropped(&self) -> Losses {
-        Losses::ZERO
-    }
-    fn deadline(&self) -> Option<Instant> {
-        None
-    }
-    fn close_all(&mut self, _: Instant) {}
-}
-
-/// A stream whose link's socket task has ended yields `None`, and `None`
-/// again, with the cause in `error`.
-#[test]
-fn a_stream_whose_task_ended_yields_none_and_keeps_yielding_none() {
-    let link = linked(Panics);
-    assert!(link.error().is_none(), "the task is running");
-    std::net::UdpSocket::bind("127.0.0.1:0")
-        .unwrap()
-        .send_to(b"x", link.local_addr().unwrap())
-        .unwrap();
-    let mut events = link.events();
-    assert_eq!(block_on_within(events.next(), HANG_GUARD), Some(None));
-    assert_eq!(block_on_within(events.next(), HANG_GUARD), Some(None));
-    assert!(link.error().is_some());
-}
-
 /// `pending` takes what is queued and returns without waiting: an idle link
 /// has nothing, and what a Session queued is taken once.
 #[test]
@@ -309,50 +263,6 @@ fn pending_takes_only_what_is_queued_and_does_not_wait() {
     }
     assert!(matches!(&got[..], [Event::Ump { packet, .. }] if *packet == note_on(60)));
     assert_eq!(host.pending().count(), 0, "a taken event is not read again");
-}
-
-/// A [`Role`] that yields `owed` events, one per `poll_event`, and reports `lost` as
-/// its losses.
-#[derive(Debug, Default)]
-struct Flood {
-    owed: usize,
-    lost: u64,
-}
-
-impl Role for Flood {
-    fn on_message(&mut self, _: std::net::SocketAddr, _: &[u8], _: Instant) {}
-    fn on_timeout(&mut self, _: Instant) {}
-    fn poll_transmit(&mut self) -> Option<tutti_network_midi::Transmit> {
-        None
-    }
-    fn poll_event(&mut self) -> Option<Event> {
-        self.owed = self.owed.checked_sub(1)?;
-        Some(Event::Reset {
-            peer: "127.0.0.1:9".parse().unwrap(),
-        })
-    }
-    fn dropped(&self) -> Losses {
-        Losses::lost(self.lost)
-    }
-    fn deadline(&self) -> Option<Instant> {
-        None
-    }
-    fn close_all(&mut self, _: Instant) {}
-}
-
-/// The link keeps no queue of its own: every event the endpoint yields is read, however many,
-/// and the losses are the endpoint's alone (the cap that drops an event is the endpoint's,
-/// given at its construction).
-#[test]
-fn the_link_adds_no_cap_and_no_losses_to_the_endpoints() {
-    let link = linked(Flood::default());
-    let events = 2 * MAX_QUEUED_EVENTS.get().get();
-    link.with(|flood, _| {
-        flood.owed = events;
-        flood.lost = 7;
-    });
-    assert_eq!(link.pending().count(), events);
-    assert_eq!(link.dropped(), Losses::lost(7));
 }
 
 /// Dropping a Client's link sends its Bye: the Host sees the Session end
@@ -399,105 +309,6 @@ fn dropping_a_host_link_ends_every_session_at_its_clients() {
     }
 }
 
-/// A [`Role`] that reports each datagram it is given as a `Reset`
-/// from the sender, and wants the clock at once when told to.
-#[derive(Debug, Default)]
-struct Echo {
-    due: Option<Instant>,
-    heard: VecDeque<Event>,
-}
-
-impl Role for Echo {
-    fn on_message(&mut self, from: std::net::SocketAddr, _: &[u8], _: Instant) {
-        self.heard.push_back(Event::Reset { peer: from });
-    }
-    fn on_timeout(&mut self, _: Instant) {
-        self.due = None;
-    }
-    fn poll_transmit(&mut self) -> Option<tutti_network_midi::Transmit> {
-        None
-    }
-    fn poll_event(&mut self) -> Option<Event> {
-        self.heard.pop_front()
-    }
-    fn dropped(&self) -> Losses {
-        Losses::ZERO
-    }
-    fn deadline(&self) -> Option<Instant> {
-        self.due
-    }
-    fn close_all(&mut self, _: Instant) {}
-}
-
-/// A zero-length datagram from another port reaches the endpoint; the link's
-/// own poke, which a deadline set through `with` sends, does not.
-#[test]
-fn a_zero_length_datagram_from_another_port_reaches_the_endpoint_but_the_pokes_do_not() {
-    let link = linked(Echo::default());
-    let to = link.local_addr().unwrap();
-    let other = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
-    let other_addr = other.local_addr().unwrap();
-    let from_other = |event: &Event| match event {
-        Event::Reset { peer } => Some(*peer),
-        _ => None,
-    };
-
-    other.send_to(&[], to).unwrap();
-    assert_eq!(next_event(&link, from_other), other_addr);
-
-    // The poke goes out inside `with`, before the next datagram is sent, and
-    // loopback keeps their order: were the poke fed to the endpoint, its
-    // event would come first.
-    link.with(|echo, now| echo.due = Some(now));
-    other.send_to(b"x", to).unwrap();
-    assert_eq!(next_event(&link, from_other), other_addr);
-}
-
-/// A [`Role`] that reports a `Reset` when its deadline passes.
-#[derive(Debug, Default)]
-struct Alarm {
-    due: Option<Instant>,
-    rang: VecDeque<Event>,
-}
-
-impl Role for Alarm {
-    fn on_message(&mut self, _: std::net::SocketAddr, _: &[u8], _: Instant) {}
-    fn on_timeout(&mut self, now: Instant) {
-        if self.due.is_some_and(|due| due <= now) {
-            self.due = None;
-            self.rang.push_back(Event::Reset {
-                peer: "127.0.0.1:9".parse().unwrap(),
-            });
-        }
-    }
-    fn poll_transmit(&mut self) -> Option<tutti_network_midi::Transmit> {
-        None
-    }
-    fn poll_event(&mut self) -> Option<Event> {
-        self.rang.pop_front()
-    }
-    fn dropped(&self) -> Losses {
-        Losses::ZERO
-    }
-    fn deadline(&self) -> Option<Instant> {
-        self.due
-    }
-    fn close_all(&mut self, _: Instant) {}
-}
-
-/// An event an endpoint raises when its deadline passes, with no datagram, wakes the stream that
-/// waits for it.
-#[test]
-fn a_deadline_that_passes_wakes_the_waiting_stream() {
-    let link = linked(Alarm::default());
-    link.with(|alarm, now| alarm.due = Some(now + Duration::from_millis(30)));
-    let peer = next_event(&link, |e| match e {
-        Event::Reset { peer } => Some(*peer),
-        _ => None,
-    });
-    assert_eq!(peer, "127.0.0.1:9".parse().unwrap());
-}
-
 /// Closing a link says Bye to its peer and ends its Session: the peer sees the Bye
 /// from the closing end, and a send after the close finds no Session established.
 /// Closing again changes nothing.
@@ -530,7 +341,11 @@ fn close_says_bye_and_a_send_after_it_fails() {
 /// Dropping the link ends `run`: the loop returns, and its handle joins.
 #[test]
 fn the_loop_returns_once_its_link_is_dropped() {
-    let (link, socket_loop) = NetworkLink::bind("127.0.0.1:0", Echo::default()).unwrap();
+    let (link, socket_loop) = NetworkLink::host(
+        std::net::UdpSocket::bind("127.0.0.1:0").unwrap(),
+        Host::new(host_config(identity("Studio", "HOST-1")), OsNonceSource),
+    )
+    .unwrap();
     let runner = run_on_thread(socket_loop);
     drop(link);
     let (done_tx, done_rx) = std::sync::mpsc::channel();
@@ -547,93 +362,14 @@ fn the_loop_returns_once_its_link_is_dropped() {
 /// A loop dropped without running ends the link's stream with a cause.
 #[test]
 fn a_loop_dropped_unrun_ends_the_stream() {
-    let (link, socket_loop) = NetworkLink::bind("127.0.0.1:0", Echo::default()).unwrap();
+    let (link, socket_loop) = NetworkLink::host(
+        std::net::UdpSocket::bind("127.0.0.1:0").unwrap(),
+        Host::new(host_config(identity("Studio", "HOST-1")), OsNonceSource),
+    )
+    .unwrap();
     assert!(link.error().is_none());
     drop(socket_loop);
     let mut events = link.events();
     assert_eq!(block_on_within(events.next(), HANG_GUARD), Some(None));
     assert!(link.error().is_some());
-}
-
-/// A [`Role`] that queues numbered datagrams for one peer, the number counted under
-/// the link's lock.
-#[derive(Debug)]
-struct Numbered {
-    to: std::net::SocketAddr,
-    next: u32,
-    queued: VecDeque<tutti_network_midi::Transmit>,
-}
-
-impl Numbered {
-    fn queue(&mut self, count: u32) {
-        for _ in 0..count {
-            self.queued.push_back(tutti_network_midi::Transmit {
-                to: self.to,
-                datagram: self.next.to_be_bytes().to_vec(),
-            });
-            self.next += 1;
-        }
-    }
-}
-
-impl Role for Numbered {
-    fn on_message(&mut self, _: std::net::SocketAddr, _: &[u8], _: Instant) {}
-    fn on_timeout(&mut self, _: Instant) {}
-    fn poll_transmit(&mut self) -> Option<tutti_network_midi::Transmit> {
-        self.queued.pop_front()
-    }
-    fn poll_event(&mut self) -> Option<Event> {
-        None
-    }
-    fn dropped(&self) -> Losses {
-        Losses::ZERO
-    }
-    fn deadline(&self) -> Option<Instant> {
-        None
-    }
-    fn close_all(&mut self, _: Instant) {}
-}
-
-/// Datagrams queued by calls of several threads reach the socket in the order the endpoint queued
-/// them, though each call sends after the link's lock is released. Loopback may drop a datagram
-/// from a full receive buffer, never reorder one from a single socket, so what arrives is
-/// strictly increasing.
-#[test]
-fn datagrams_queued_by_concurrent_calls_are_sent_in_the_order_they_were_queued() {
-    const THREADS: u32 = 4;
-    const CALLS: u32 = 300;
-    let receiver = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
-    let endpoint = Numbered {
-        to: receiver.local_addr().unwrap(),
-        next: 0,
-        queued: VecDeque::new(),
-    };
-    let link = std::sync::Arc::new(linked(endpoint));
-    let senders: Vec<_> = (0..THREADS)
-        .map(|thread| {
-            let link = link.clone();
-            std::thread::spawn(move || {
-                for call in 0..CALLS {
-                    // One to three datagrams a call, so calls differ in size.
-                    link.with(|e, _| e.queue(1 + (call + thread) % 3));
-                }
-            })
-        })
-        .collect();
-    for sender in senders {
-        sender.join().unwrap();
-    }
-    // Every call has returned, so every datagram it sent is already in the receive buffer.
-    receiver.set_nonblocking(true).unwrap();
-    let mut previous = None;
-    let mut received = 0;
-    let mut buffer = [0; 16];
-    while let Ok(len) = receiver.recv(&mut buffer) {
-        let number = u32::from_be_bytes(buffer[..len].try_into().unwrap());
-        assert!(previous < Some(number), "{number} after {previous:?}");
-        previous = Some(number);
-        received += 1;
-    }
-    assert!(received > 0);
-    assert_eq!(link.refused_sends(), Losses::ZERO);
 }

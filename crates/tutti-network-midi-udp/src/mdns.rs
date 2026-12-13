@@ -91,7 +91,7 @@ impl Advertisement {
     /// [`MdnsError::InstanceName`] when the identity's service instance
     /// name is longer than a DNS label, and
     /// [`MdnsError::Mdns`] when the daemon cannot start or publish.
-    pub fn start(
+    pub fn new(
         identity: &EndpointIdentity,
         hostname: &str,
         addresses: &[IpAddr],
@@ -197,7 +197,7 @@ impl Browser {
     /// # Errors
     ///
     /// [`MdnsError::Mdns`] when the daemon cannot start.
-    pub fn start() -> Result<Self, MdnsError> {
+    pub fn new() -> Result<Self, MdnsError> {
         let daemon = ServiceDaemon::new()?;
         let events = daemon.browse(SERVICE_TYPE)?;
         let stream = Box::pin(events.clone().into_stream());

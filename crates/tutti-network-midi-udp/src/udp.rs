@@ -3,7 +3,7 @@
 
 use futures_core::Stream;
 use std::io;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, Waker};
@@ -14,7 +14,7 @@ use web_time::Instant;
 use crate::Role;
 use crate::outbox::Outbox;
 use crate::wakers::{WakeBuffer, WakerId, WakerSet};
-use tutti_network_midi::Event;
+use tutti_network_midi::{Client, Event, Host};
 
 /// The size past which a UDP packet should not go (M2-124 section 5.1.1).
 const MAX_DATAGRAM_BYTES: usize = 1400;
@@ -171,6 +171,32 @@ impl<E: Role + Send + 'static> core::fmt::Debug for NetworkLink<E> {
     }
 }
 
+impl NetworkLink<Client> {
+    /// A Client's link over `socket`, the one source address the Host sees, and the
+    /// [`LinkLoop`] that feeds it. Nothing runs until the application calls [`LinkLoop::run`];
+    /// the Client invites the Host it was built for when told to
+    /// ([`with`](Self::with), then `Client::connect`).
+    ///
+    /// # Errors
+    ///
+    /// The error from duplicating the socket.
+    pub fn connect(socket: UdpSocket, client: Client) -> io::Result<(Self, LinkLoop<Client>)> {
+        Self::over(socket, client)
+    }
+}
+
+impl NetworkLink<Host> {
+    /// A Host's link over `socket`, the port it listens on and sends from (M2-124 3.2), and the
+    /// [`LinkLoop`] that feeds it. Nothing runs until the application calls [`LinkLoop::run`].
+    ///
+    /// # Errors
+    ///
+    /// The error from duplicating the socket.
+    pub fn host(socket: UdpSocket, host: Host) -> io::Result<(Self, LinkLoop<Host>)> {
+        Self::over(socket, host)
+    }
+}
+
 impl<E: Role + Send + 'static> NetworkLink<E> {
     /// A link over `socket`, which is the one source address the peer sees: a
     /// Host's listening port, a Client's own, and the [`LinkLoop`] that feeds
@@ -179,7 +205,7 @@ impl<E: Role + Send + 'static> NetworkLink<E> {
     /// # Errors
     ///
     /// The error from duplicating the socket.
-    pub fn new(socket: UdpSocket, endpoint: E) -> io::Result<(Self, LinkLoop<E>)> {
+    fn over(socket: UdpSocket, endpoint: E) -> io::Result<(Self, LinkLoop<E>)> {
         let task_socket = socket.try_clone()?;
         let shared = Arc::new(Shared {
             state: Mutex::new(State {
@@ -205,15 +231,6 @@ impl<E: Role + Send + 'static> NetworkLink<E> {
                 socket: task_socket,
             },
         ))
-    }
-
-    /// A link over a new socket bound to `addr`; see [`new`](Self::new).
-    ///
-    /// # Errors
-    ///
-    /// The error from binding, or from [`new`](Self::new).
-    pub fn bind(addr: impl ToSocketAddrs, endpoint: E) -> io::Result<(Self, LinkLoop<E>)> {
-        Self::new(UdpSocket::bind(addr)?, endpoint)
     }
 
     /// The address the socket is bound to.
@@ -382,7 +399,7 @@ impl<E> Drop for Ending<E> {
 
 /// The socket loop of a [`NetworkLink`]: it reads datagrams for the endpoint,
 /// keeps its clock and sends what it queues, until the link stops it or the
-/// socket fails. [`NetworkLink::new`] returns it; nothing happens until
+/// socket fails. [`NetworkLink::connect`] or [`NetworkLink::host`] returns it; nothing happens until
 /// [`run`](Self::run).
 ///
 /// Dropping it unrun ends the link's stream, as a loop that returned does.
