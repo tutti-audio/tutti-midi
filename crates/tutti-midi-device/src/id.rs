@@ -12,26 +12,26 @@ use tutti_ump::stream::ProductInstanceId;
 /// has since given to another device opens that device, so a holder watches for
 /// the `Removed` that retires it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct EndpointId(u64);
+pub struct PortHandle(u64);
 
-impl EndpointId {
-    /// Mint a handle from a backend's own identifier. CoreMIDI stores a
+impl From<u64> for PortHandle {
+    /// A handle from a backend's own identifier. CoreMIDI stores a
     /// `MIDIUniqueID`; ALSA packs `(client << 32) | port`.
-    #[must_use]
-    pub fn from_raw(raw: u64) -> Self {
+    fn from(raw: u64) -> Self {
         Self(raw)
     }
+}
 
+impl From<PortHandle> for u64 {
     /// The backend's identifier. Meaningful only to the backend that minted it.
-    #[must_use]
-    pub fn raw(self) -> u64 {
-        self.0
+    fn from(handle: PortHandle) -> Self {
+        handle.0
     }
 }
 
 /// What an OS endpoint is known by across restarts: the UMP Product Instance Id,
 /// CoreMIDI's unique id, ALSA client and port names, a WinMM port with its
-/// direction, or a Web MIDI port's id. [`EndpointId`] is the OS's live handle to the same
+/// direction, or a Web MIDI port's id. [`PortHandle`] is the OS's live handle to the same
 /// endpoint.
 ///
 /// With the `serde` feature the document names the variant, so renaming one
@@ -39,7 +39,7 @@ impl EndpointId {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
-pub enum OsEndpointIdentity {
+pub enum OsPortIdentity {
     /// The UMP Product Instance Id: the device's own, the same across restarts
     /// and across ports.
     Product(ProductInstanceId),
@@ -56,10 +56,10 @@ pub enum OsEndpointIdentity {
     /// A Windows Multimedia (WinMM) input port. The direction is part of the
     /// identity because an input and an output of one unit share what names
     /// the device.
-    WinMmInput(WinMmDevice),
+    WinMmInput(WinMmPort),
     /// A Windows Multimedia (WinMM) output port; see
     /// [`WinMmInput`](Self::WinMmInput).
-    WinMmOutput(WinMmDevice),
+    WinMmOutput(WinMmPort),
     /// A Windows MIDI Services endpoint, by the service's endpoint device id: the device
     /// interface path, which survives a replug. One id names both directions of the endpoint.
     MidiServices(String),
@@ -69,7 +69,7 @@ pub enum OsEndpointIdentity {
     WebMidi(String),
 }
 
-impl OsEndpointIdentity {
+impl OsPortIdentity {
     /// An ALSA device known by its client and port name.
     #[must_use]
     pub fn alsa(client: impl Into<String>, port: impl Into<String>) -> Self {
@@ -88,23 +88,23 @@ impl OsEndpointIdentity {
             | Self::CoreMidi(_)
             | Self::MidiServices(_)
             | Self::WebMidi(_)
-            | Self::WinMmInput(WinMmDevice::Interface(_))
-            | Self::WinMmOutput(WinMmDevice::Interface(_)) => true,
+            | Self::WinMmInput(WinMmPort::Interface(_))
+            | Self::WinMmOutput(WinMmPort::Interface(_)) => true,
             Self::Alsa { .. }
-            | Self::WinMmInput(WinMmDevice::Named { .. })
-            | Self::WinMmOutput(WinMmDevice::Named { .. }) => false,
+            | Self::WinMmInput(WinMmPort::Named { .. })
+            | Self::WinMmOutput(WinMmPort::Named { .. }) => false,
         }
     }
 
     /// A WinMM input port.
     #[must_use]
-    pub fn winmm_input(device: WinMmDevice) -> Self {
+    pub fn winmm_input(device: WinMmPort) -> Self {
         Self::WinMmInput(device)
     }
 
     /// A WinMM output port.
     #[must_use]
-    pub fn winmm_output(device: WinMmDevice) -> Self {
+    pub fn winmm_output(device: WinMmPort) -> Self {
         Self::WinMmOutput(device)
     }
 }
@@ -118,7 +118,7 @@ impl OsEndpointIdentity {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
-pub enum WinMmDevice {
+pub enum WinMmPort {
     /// The device interface path the driver reports.
     Interface(String),
     /// The product name and ids, for a driver that reports no path.
@@ -132,7 +132,7 @@ pub enum WinMmDevice {
     },
 }
 
-impl fmt::Display for WinMmDevice {
+impl fmt::Display for WinMmPort {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Interface(path) => f.write_str(path),
@@ -145,7 +145,7 @@ impl fmt::Display for WinMmDevice {
     }
 }
 
-/// A device's id: its [`OsEndpointIdentity`] and an ordinal that tells apart devices the
+/// A device's id: its [`OsPortIdentity`] and an ordinal that tells apart devices the
 /// OS names alike.
 ///
 /// Two identical keyboards share an identity; the table gives the first to
@@ -165,22 +165,22 @@ impl fmt::Display for WinMmDevice {
 /// The serde form is the plain derive. The fields are private, but there is no
 /// raw to refuse: any identity string and any `u32` ordinal is an id the table
 /// could have minted, so `new` has no check for a `try_from` to share. The
-/// document names the `OsEndpointIdentity` variants, so renaming one breaks saved files.
+/// document names the `OsPortIdentity` variants, so renaming one breaks saved files.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct MidiDeviceId {
-    identity: OsEndpointIdentity,
+pub struct DeviceId {
+    identity: OsPortIdentity,
     ordinal: u32,
 }
 
-impl MidiDeviceId {
-    pub(crate) fn new(identity: OsEndpointIdentity, ordinal: u32) -> Self {
+impl DeviceId {
+    pub(crate) fn new(identity: OsPortIdentity, ordinal: u32) -> Self {
         Self { identity, ordinal }
     }
 
     /// What the OS knows the device by.
     #[must_use]
-    pub fn identity(&self) -> &OsEndpointIdentity {
+    pub fn identity(&self) -> &OsPortIdentity {
         &self.identity
     }
 
@@ -191,16 +191,16 @@ impl MidiDeviceId {
     }
 }
 
-impl fmt::Display for MidiDeviceId {
+impl fmt::Display for DeviceId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.identity {
-            OsEndpointIdentity::Product(id) => write!(f, "product:{id}")?,
-            OsEndpointIdentity::CoreMidi(id) => write!(f, "coremidi:{id}")?,
-            OsEndpointIdentity::Alsa { client, port } => write!(f, "alsa:{client}/{port}")?,
-            OsEndpointIdentity::WinMmInput(device) => write!(f, "winmm-in:{device}")?,
-            OsEndpointIdentity::WinMmOutput(device) => write!(f, "winmm-out:{device}")?,
-            OsEndpointIdentity::MidiServices(id) => write!(f, "midi-services:{id}")?,
-            OsEndpointIdentity::WebMidi(id) => write!(f, "web-midi:{id}")?,
+            OsPortIdentity::Product(id) => write!(f, "product:{id}")?,
+            OsPortIdentity::CoreMidi(id) => write!(f, "coremidi:{id}")?,
+            OsPortIdentity::Alsa { client, port } => write!(f, "alsa:{client}/{port}")?,
+            OsPortIdentity::WinMmInput(device) => write!(f, "winmm-in:{device}")?,
+            OsPortIdentity::WinMmOutput(device) => write!(f, "winmm-out:{device}")?,
+            OsPortIdentity::MidiServices(id) => write!(f, "midi-services:{id}")?,
+            OsPortIdentity::WebMidi(id) => write!(f, "web-midi:{id}")?,
         }
         write!(f, "#{}", self.ordinal)
     }
@@ -246,7 +246,7 @@ impl PortDirection {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct DeviceInfo {
     /// How to open it.
-    pub id: MidiDeviceId,
+    pub id: DeviceId,
     /// The name to show, as the OS reports it.
     pub name: String,
     /// Which way MIDI flows.

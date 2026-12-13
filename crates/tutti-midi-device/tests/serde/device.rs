@@ -1,15 +1,15 @@
 use tutti_midi_device::{
-    DeviceEvent, DeviceInfo, DeviceTable, EndpointId, OsChange, OsDevice, OsEndpointIdentity,
-    PortDirection, Resolved, WinMmDevice,
+    DeviceEvent, DeviceInfo, DeviceTable, OsChange, OsDevice, OsPortIdentity, PortDirection,
+    PortHandle, Resolved, WinMmPort,
 };
 use tutti_ump::stream::ProductInstanceId;
 
-fn listed(identity: OsEndpointIdentity, count: u64) -> (DeviceTable, Vec<DeviceInfo>) {
+fn listed(identity: OsPortIdentity, count: u64) -> (DeviceTable, Vec<DeviceInfo>) {
     let mut table = DeviceTable::default();
     let infos = (0..count)
         .map(|n| {
             let Some(DeviceEvent::Added(info)) = table.apply(OsChange::Present(OsDevice {
-                handle: EndpointId::from_raw(n),
+                handle: PortHandle::from(n),
                 identity: identity.clone(),
                 name: "Keys".into(),
                 direction: PortDirection::Input,
@@ -29,15 +29,15 @@ fn round_trip(info: &DeviceInfo) -> DeviceInfo {
 #[test]
 fn a_device_round_trips() {
     for identity in [
-        OsEndpointIdentity::Product(ProductInstanceId::new("abc").unwrap()),
-        OsEndpointIdentity::CoreMidi(-7),
-        OsEndpointIdentity::alsa("Keystep", "MIDI 1"),
-        OsEndpointIdentity::winmm_input(WinMmDevice::Named {
+        OsPortIdentity::Product(ProductInstanceId::new("abc").unwrap()),
+        OsPortIdentity::CoreMidi(-7),
+        OsPortIdentity::alsa("Keystep", "MIDI 1"),
+        OsPortIdentity::winmm_input(WinMmPort::Named {
             name: "Keystep".into(),
             manufacturer: 0x41,
             product: 7,
         }),
-        OsEndpointIdentity::winmm_output(WinMmDevice::Interface("path".into())),
+        OsPortIdentity::winmm_output(WinMmPort::Interface("path".into())),
     ] {
         let (_, infos) = listed(identity, 3);
         for info in infos {
@@ -50,11 +50,11 @@ fn a_device_round_trips() {
 fn the_document_names_each_identity_and_the_ordinal() {
     let pinned = [
         (
-            OsEndpointIdentity::alsa("Keystep", "MIDI 1"),
+            OsPortIdentity::alsa("Keystep", "MIDI 1"),
             r#"{"identity":{"Alsa":{"client":"Keystep","port":"MIDI 1"}},"ordinal":1}"#,
         ),
         (
-            OsEndpointIdentity::winmm_input(WinMmDevice::Named {
+            OsPortIdentity::winmm_input(WinMmPort::Named {
                 name: "K".into(),
                 manufacturer: 1,
                 product: 2,
@@ -62,15 +62,15 @@ fn the_document_names_each_identity_and_the_ordinal() {
             r#"{"identity":{"WinMmInput":{"Named":{"name":"K","manufacturer":1,"product":2}}},"ordinal":1}"#,
         ),
         (
-            OsEndpointIdentity::winmm_output(WinMmDevice::Interface("p".into())),
+            OsPortIdentity::winmm_output(WinMmPort::Interface("p".into())),
             r#"{"identity":{"WinMmOutput":{"Interface":"p"}},"ordinal":1}"#,
         ),
         (
-            OsEndpointIdentity::Product(ProductInstanceId::new("abc").unwrap()),
+            OsPortIdentity::Product(ProductInstanceId::new("abc").unwrap()),
             r#"{"identity":{"Product":"abc"},"ordinal":1}"#,
         ),
         (
-            OsEndpointIdentity::CoreMidi(-7),
+            OsPortIdentity::CoreMidi(-7),
             r#"{"identity":{"CoreMidi":-7},"ordinal":1}"#,
         ),
     ];
@@ -82,7 +82,7 @@ fn the_document_names_each_identity_and_the_ordinal() {
 
 #[test]
 fn the_document_names_the_direction() {
-    let (_, infos) = listed(OsEndpointIdentity::CoreMidi(1), 1);
+    let (_, infos) = listed(OsPortIdentity::CoreMidi(1), 1);
     assert_eq!(
         serde_json::to_string(&infos[0]).unwrap(),
         r#"{"id":{"identity":{"CoreMidi":1},"ordinal":0},"name":"Keys","direction":"Input"}"#
@@ -93,19 +93,19 @@ fn the_document_names_the_direction() {
 /// exact answer.
 #[test]
 fn a_restored_device_binds_only_when_exact() {
-    let (table, infos) = listed(OsEndpointIdentity::CoreMidi(1), 1);
+    let (table, infos) = listed(OsPortIdentity::CoreMidi(1), 1);
     assert_eq!(
         table.resolve(&round_trip(&infos[0])),
         Resolved::Exact(infos[0].clone())
     );
 
-    let (named, infos) = listed(OsEndpointIdentity::alsa("Keystep", "MIDI 1"), 1);
+    let (named, infos) = listed(OsPortIdentity::alsa("Keystep", "MIDI 1"), 1);
     assert_eq!(
         named.resolve(&round_trip(&infos[0])),
         Resolved::SameName(infos[0].clone())
     );
 
-    let (twins, infos) = listed(OsEndpointIdentity::alsa("Keystep", "MIDI 1"), 2);
+    let (twins, infos) = listed(OsPortIdentity::alsa("Keystep", "MIDI 1"), 2);
     assert!(matches!(
         twins.resolve(&round_trip(&infos[0])),
         Resolved::Ambiguous(c) if c.len() == 2

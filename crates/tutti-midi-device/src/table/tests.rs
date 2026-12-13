@@ -5,14 +5,14 @@ use proptest::prelude::*;
 use super::*;
 use tutti_ump::stream::ProductInstanceId;
 
-fn handle(n: u64) -> EndpointId {
-    EndpointId::from_raw(n)
+fn handle(n: u64) -> PortHandle {
+    PortHandle::from(n)
 }
 
 fn dev(n: u64, client: &str, port: &str, direction: PortDirection) -> OsDevice {
     OsDevice {
         handle: handle(n),
-        identity: OsEndpointIdentity::alsa(client, port),
+        identity: OsPortIdentity::alsa(client, port),
         name: format!("{client}: {port}"),
         direction,
     }
@@ -160,7 +160,7 @@ fn a_product_id_is_shared_by_ports_of_one_device() {
     let mut table = DeviceTable::default();
     let port = |n| OsDevice {
         handle: handle(n),
-        identity: OsEndpointIdentity::Product(ProductInstanceId::new("sn-0042").unwrap()),
+        identity: OsPortIdentity::Product(ProductInstanceId::new("sn-0042").unwrap()),
         name: format!("Port {n}"),
         direction: PortDirection::Duplex,
     };
@@ -198,7 +198,7 @@ fn change() -> impl Strategy<Value = OsChange> {
     let present = (0u64..5, 0usize..2, 0usize..2, 0usize..3).prop_map(|(h, who, label, dir)| {
         OsChange::Present(OsDevice {
             handle: handle(h),
-            identity: OsEndpointIdentity::alsa(["A", "B"][who], "P"),
+            identity: OsPortIdentity::alsa(["A", "B"][who], "P"),
             name: ["one", "two"][label].to_string(),
             direction: [
                 PortDirection::Input,
@@ -216,9 +216,9 @@ fn change() -> impl Strategy<Value = OsChange> {
 fn drive(
     table: &mut DeviceTable,
     changes: Vec<OsChange>,
-    mut each: impl FnMut(Option<DeviceEvent>, &DeviceTable, &HashMap<EndpointId, OsDevice>),
-) -> HashMap<EndpointId, OsDevice> {
-    let mut os: HashMap<EndpointId, OsDevice> = HashMap::new();
+    mut each: impl FnMut(Option<DeviceEvent>, &DeviceTable, &HashMap<PortHandle, OsDevice>),
+) -> HashMap<PortHandle, OsDevice> {
+    let mut os: HashMap<PortHandle, OsDevice> = HashMap::new();
     for change in changes {
         let change = match change {
             OsChange::Present(mut d) => {
@@ -242,7 +242,7 @@ fn drive(
 proptest! {
     #[test]
     fn added_and_removed_alternate_per_id(changes in prop::collection::vec(change(), 0..60)) {
-        let mut listed: BTreeMap<MidiDeviceId, DeviceInfo> = BTreeMap::new();
+        let mut listed: BTreeMap<DeviceId, DeviceInfo> = BTreeMap::new();
         let mut table = DeviceTable::default();
         drive(&mut table, changes, |event, _, _| match event {
             Some(DeviceEvent::Added(info)) => {

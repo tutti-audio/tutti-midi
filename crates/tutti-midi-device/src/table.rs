@@ -3,15 +3,15 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use crate::id::{DeviceInfo, EndpointId, MidiDeviceId, OsEndpointIdentity, PortDirection};
+use crate::id::{DeviceId, DeviceInfo, OsPortIdentity, PortDirection, PortHandle};
 
 /// One device as a backend sees it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OsDevice {
     /// The OS's handle, the key a later [`OsChange::Gone`] names it by.
-    pub handle: EndpointId,
+    pub handle: PortHandle,
     /// What the OS knows it by. Fixed for as long as the handle is present.
-    pub identity: OsEndpointIdentity,
+    pub identity: OsPortIdentity,
     /// The name to show.
     pub name: String,
     /// Which way MIDI flows.
@@ -25,7 +25,7 @@ pub enum OsChange {
     /// re-enumeration finds it, and when its name or direction changes.
     Present(OsDevice),
     /// The device with this handle is gone.
-    Gone(EndpointId),
+    Gone(PortHandle),
 }
 
 /// What a change did to the list.
@@ -120,7 +120,7 @@ fn serves(now: PortDirection, saved: PortDirection) -> bool {
 
 #[derive(Debug)]
 struct Entry {
-    handle: EndpointId,
+    handle: PortHandle,
     info: DeviceInfo,
 }
 
@@ -131,8 +131,8 @@ struct Entry {
 /// per presence: its id is listed until its handle is [`Gone`](OsChange::Gone).
 #[derive(Debug, Default)]
 pub struct DeviceTable {
-    devices: BTreeMap<MidiDeviceId, Entry>,
-    by_handle: HashMap<EndpointId, MidiDeviceId>,
+    devices: BTreeMap<DeviceId, Entry>,
+    by_handle: HashMap<PortHandle, DeviceId>,
 }
 
 impl DeviceTable {
@@ -163,7 +163,7 @@ impl DeviceTable {
 
         // The first ordinal no listed device holds.
         let id = (0..)
-            .map(|ordinal| MidiDeviceId::new(device.identity.clone(), ordinal))
+            .map(|ordinal| DeviceId::new(device.identity.clone(), ordinal))
             .find(|id| !self.devices.contains_key(id))?;
         let info = DeviceInfo {
             id: id.clone(),
@@ -181,7 +181,7 @@ impl DeviceTable {
         Some(DeviceEvent::Added(info))
     }
 
-    fn gone(&mut self, handle: EndpointId) -> Option<DeviceEvent> {
+    fn gone(&mut self, handle: PortHandle) -> Option<DeviceEvent> {
         let id = self.by_handle.remove(&handle)?;
         let entry = self.devices.remove(&id)?;
         Some(DeviceEvent::Removed(entry.info))
@@ -194,14 +194,14 @@ impl DeviceTable {
 
     /// The device with this id, if present.
     #[must_use]
-    pub fn get(&self, id: &MidiDeviceId) -> Option<&DeviceInfo> {
+    pub fn get(&self, id: &DeviceId) -> Option<&DeviceInfo> {
         self.devices.get(id).map(|e| &e.info)
     }
 
     /// What `saved`, a device listed in an earlier run, names now.
     ///
     /// An ordinal tells alike devices apart within one run only (see
-    /// [`MidiDeviceId`]), so it is trusted only as 0, and only where nothing else
+    /// [`DeviceId`]), so it is trusted only as 0, and only where nothing else
     /// answers to the identity.
     ///
     /// - A CoreMIDI identity names one endpoint: `Exact` when it is present.
@@ -224,14 +224,14 @@ impl DeviceTable {
         let identity = saved.id.identity();
         let alike: Vec<DeviceInfo> = self
             .devices
-            .range(MidiDeviceId::new(identity.clone(), 0)..)
+            .range(DeviceId::new(identity.clone(), 0)..)
             .take_while(|(id, _)| id.identity() == identity)
             .map(|(_, entry)| entry.info.clone())
             .collect();
         match (identity, alike.as_slice()) {
             (_, []) => Resolved::Missing,
-            (OsEndpointIdentity::CoreMidi(_), [only]) => Resolved::Exact(only.clone()),
-            (OsEndpointIdentity::Product(_), _) => {
+            (OsPortIdentity::CoreMidi(_), [only]) => Resolved::Exact(only.clone()),
+            (OsPortIdentity::Product(_), _) => {
                 let port: Vec<DeviceInfo> = alike
                     .iter()
                     .filter(|d| d.name == saved.name && d.direction == saved.direction)
@@ -256,7 +256,7 @@ impl DeviceTable {
 
     /// The OS handle to open `id` by, if it is present.
     #[must_use]
-    pub fn handle(&self, id: &MidiDeviceId) -> Option<EndpointId> {
+    pub fn handle(&self, id: &DeviceId) -> Option<PortHandle> {
         self.devices.get(id).map(|e| e.handle)
     }
 }

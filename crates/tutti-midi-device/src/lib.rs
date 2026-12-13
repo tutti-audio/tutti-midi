@@ -11,13 +11,13 @@
 //!
 //! ```
 //! use tutti_midi_device::{
-//!     DeviceEvent, DeviceTable, PortDirection, EndpointId, OsEndpointIdentity, OsChange, OsDevice,
+//!     DeviceEvent, DeviceTable, PortDirection, PortHandle, OsPortIdentity, OsChange, OsDevice,
 //! };
 //!
 //! let mut table = DeviceTable::default();
 //! let keys = OsDevice {
-//!     handle: EndpointId::from_raw(1),
-//!     identity: OsEndpointIdentity::alsa("Keystep", "Keystep MIDI 1"),
+//!     handle: PortHandle::from(1),
+//!     identity: OsPortIdentity::alsa("Keystep", "Keystep MIDI 1"),
 //!     name: "Keystep: Keystep MIDI 1".into(),
 //!     direction: PortDirection::Input,
 //! };
@@ -28,7 +28,7 @@
 //! // The same report again changes nothing.
 //! assert_eq!(table.apply(OsChange::Present(keys)), None);
 //! assert!(matches!(
-//!     table.apply(OsChange::Gone(EndpointId::from_raw(1))),
+//!     table.apply(OsChange::Gone(PortHandle::from(1))),
 //!     Some(DeviceEvent::Removed(_))
 //! ));
 //! ```
@@ -78,9 +78,7 @@ pub use endpoint::{
 pub use endpoint_discovery::{
     DiscoveryAction, DiscoveryEnding, EndpointDiscovery, MAX_ATTEMPTS, NAME_GRACE, STEP_TIMEOUT,
 };
-pub use id::{
-    DeviceInfo, EndpointId, MidiDeviceId, OsEndpointIdentity, PortDirection, WinMmDevice,
-};
+pub use id::{DeviceId, DeviceInfo, OsPortIdentity, PortDirection, PortHandle, WinMmPort};
 pub use inquiry::{INQUIRY_ATTEMPTS, INQUIRY_TIMEOUT, IdentityInquiry, InquiryAction};
 pub use jr::{ClockHeard, JrLock, JrReceiver, JrTime, Unmapped};
 pub use learned::{Learned, Match, SavedDevice};

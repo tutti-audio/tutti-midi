@@ -1,6 +1,6 @@
 //! A saved device reads back as the device it was, and the document's shape is
 //! the one apps persist: renaming a variant or a field breaks saved files, so
-//! the text is pinned for every `OsEndpointIdentity`. Run with `--features serde`.
+//! the text is pinned for every `OsPortIdentity`. Run with `--features serde`.
 #![cfg(feature = "serde")]
 
 /// A test wraps what must not allocate in `assert_no_alloc`, which aborts on an allocation.

@@ -1,7 +1,7 @@
 //! `resolve`: a saved device against the devices present now.
 
 use super::*;
-use crate::WinMmDevice;
+use crate::WinMmPort;
 
 // Every case below is derived from the rule in `resolve`'s doc, not from a recorded run.
 
@@ -16,7 +16,7 @@ fn ordinals(candidates: &[DeviceInfo]) -> Vec<u32> {
 fn port(n: u64, unit: &str, name: &str, direction: PortDirection) -> OsDevice {
     OsDevice {
         handle: handle(n),
-        identity: OsEndpointIdentity::Product(ProductInstanceId::new(unit).unwrap()),
+        identity: OsPortIdentity::Product(ProductInstanceId::new(unit).unwrap()),
         name: name.into(),
         direction,
     }
@@ -25,7 +25,7 @@ fn port(n: u64, unit: &str, name: &str, direction: PortDirection) -> OsDevice {
 fn coremidi(n: u64, unique: i32, name: &str) -> OsDevice {
     OsDevice {
         handle: handle(n),
-        identity: OsEndpointIdentity::CoreMidi(unique),
+        identity: OsPortIdentity::CoreMidi(unique),
         name: name.into(),
         direction: PortDirection::Input,
     }
@@ -63,8 +63,8 @@ fn a_saved_ordinal_above_zero_is_ambiguous_even_with_one_device_present() {
     );
 }
 
-fn named(name: &str) -> WinMmDevice {
-    WinMmDevice::Named {
+fn named(name: &str) -> WinMmPort {
+    WinMmPort::Named {
         name: name.to_owned(),
         manufacturer: 1,
         product: 2,
@@ -82,11 +82,11 @@ fn a_winmm_interface_path_resolves_exactly_and_a_name_only_by_name() {
         name: "USB MIDI".into(),
         direction: PortDirection::Input,
     };
-    let path = OsEndpointIdentity::winmm_input(WinMmDevice::Interface("\\\\?\\usb#vid_1".into()));
+    let path = OsPortIdentity::winmm_input(WinMmPort::Interface("\\\\?\\usb#vid_1".into()));
     let by_path = added(table.apply(OsChange::Present(on(1, path))));
     let by_name = added(table.apply(OsChange::Present(on(
         2,
-        OsEndpointIdentity::winmm_input(named("Other")),
+        OsPortIdentity::winmm_input(named("Other")),
     ))));
     assert_eq!(table.resolve(&by_path), Resolved::Exact(by_path.clone()));
     assert_eq!(table.resolve(&by_name), Resolved::SameName(by_name.clone()));
@@ -99,7 +99,7 @@ fn a_midi_services_endpoint_resolves_exactly_by_its_device_id() {
     let mut table = DeviceTable::default();
     let on = |n, id: &str, direction| OsDevice {
         handle: handle(n),
-        identity: OsEndpointIdentity::MidiServices(id.into()),
+        identity: OsPortIdentity::MidiServices(id.into()),
         name: "Loopback".into(),
         direction,
     };
@@ -125,7 +125,7 @@ fn a_web_midi_port_resolves_exactly_by_its_port_id() {
     let mut table = DeviceTable::default();
     let on = |n, id: &str, direction| OsDevice {
         handle: handle(n),
-        identity: OsEndpointIdentity::WebMidi(id.into()),
+        identity: OsPortIdentity::WebMidi(id.into()),
         name: "Keystep".into(),
         direction,
     };
@@ -149,12 +149,12 @@ fn a_winmm_input_and_output_of_one_unit_are_both_ordinal_zero() {
     };
     let input = added(table.apply(OsChange::Present(on(
         1,
-        OsEndpointIdentity::winmm_input(named("USB MIDI")),
+        OsPortIdentity::winmm_input(named("USB MIDI")),
         PortDirection::Input,
     ))));
     let output = added(table.apply(OsChange::Present(on(
         2,
-        OsEndpointIdentity::winmm_output(named("USB MIDI")),
+        OsPortIdentity::winmm_output(named("USB MIDI")),
         PortDirection::Output,
     ))));
     assert_eq!((input.id.ordinal(), output.id.ordinal()), (0, 0));
@@ -167,7 +167,7 @@ fn a_winmm_input_and_output_of_one_unit_are_both_ordinal_zero() {
 fn nothing_alike_is_missing() {
     let mut table = DeviceTable::default();
     let info = DeviceInfo {
-        id: MidiDeviceId::new(OsEndpointIdentity::alsa("Keystep", "MIDI 1"), 0),
+        id: DeviceId::new(OsPortIdentity::alsa("Keystep", "MIDI 1"), 0),
         name: "Keystep: MIDI 1".into(),
         direction: PortDirection::Input,
     };

@@ -3,8 +3,6 @@
 tutti-midi-device JrLock pending
 tutti-midi-device JrReceiver pending
 tutti-midi-device JrTime pending
-tutti-midi-device MidiDeviceId pending
-tutti-midi-device MidiIdentity pending
 tutti-network-midi-udp NetworkEvents pending
 tutti-network-midi-udp NetworkLink pending
 tutti-midi-state MpeMode pending
