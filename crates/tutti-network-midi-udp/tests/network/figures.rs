@@ -3,7 +3,6 @@
 //! interval so the idle declarations of a short test are seen.
 
 use std::time::Duration;
-use tutti_network_midi::authentication::Admission;
 use tutti_network_midi_udp::Builder;
 
 /// The recovery figures of a link: two forward error correction repeats (M2-124 7.2.2's
@@ -13,7 +12,6 @@ use tutti_network_midi_udp::Builder;
 #[must_use]
 pub(crate) fn builder() -> Builder {
     Builder::new()
-        .admission(Admission::Open)
         .fec(Some(2))
         .retransmit_buffer(Some(256))
         .retransmit_request_limit(Some(5))

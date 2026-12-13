@@ -11,7 +11,7 @@ use std::num::{NonZeroU16, NonZeroUsize};
 
 use tutti_network_midi::{Client, EndpointIdentity, Event, Host, SessionConfig, bye, session};
 
-use tutti_network_midi::authentication::{Admission, Credentials};
+use tutti_network_midi::authentication::Credentials;
 
 use tutti_network_midi::config::{
     EventCapacity, IdleIntervalLimit, PendingTimeout, PingInterval, PingTimeout, RepeatTimeout,
@@ -74,7 +74,7 @@ fn host_with(builder: Builder, identity: EndpointIdentity) -> NetworkLink<Host> 
 
 /// A Host link on loopback that accepts every Invitation.
 fn host(identity: EndpointIdentity) -> NetworkLink<Host> {
-    host_with(builder(), identity)
+    host_with(builder().admit_all(), identity)
 }
 
 /// A Client link that has invited the Host at `host`.
@@ -108,10 +108,7 @@ pub(crate) fn session_config() -> SessionConfig {
 /// Spec: m2-124/6.4#1, m2-124/6.5#1, m2-124/6.16#1, m2-124/2.2#1, m2-124/3.3#1
 #[test]
 fn a_session_runs_over_two_links_from_invitation_to_bye() {
-    let host = host_with(
-        builder().admission(Admission::Invitation),
-        identity("Studio", "HOST-1"),
-    );
+    let host = host_with(builder(), identity("Studio", "HOST-1"));
     let client = client(identity("Laptop", "CLIENT-1"), host.local_addr().unwrap());
     let client_addr = seen_as(&client);
 
@@ -172,6 +169,50 @@ fn a_session_runs_over_two_links_from_invitation_to_bye() {
     });
     assert_eq!(ended_by, EndedBy::Local);
     assert_eq!(client.with(|c, _| c.state()).unwrap(), session::State::Idle);
+}
+
+/// A Client holding the secret a Host demands is admitted without the application's answer.
+/// Spec: m2-124/6.9#1
+#[test]
+fn a_client_with_the_shared_secret_authenticates_against_a_host_that_demands_it() {
+    let host = host_with(
+        builder().shared_secret("1234"),
+        identity("Studio", "HOST-1"),
+    );
+    let (link, socket_loop) = builder()
+        .secret("1234")
+        .connect(host.local_addr().unwrap(), identity("Laptop", "CLIENT-1"))
+        .unwrap();
+    run_on_thread(socket_loop);
+    assert_eq!(established(&host), identity("Laptop", "CLIENT-1"));
+    assert_eq!(established(&link), identity("Studio", "HOST-1"));
+}
+
+/// Spec: m2-124/6.10#1
+#[test]
+fn a_client_with_a_user_authenticates_against_a_host_that_lists_it() {
+    let host = host_with(
+        builder().users([("grace", "hopper"), ("ada", "lovelace")]),
+        identity("Studio", "HOST-1"),
+    );
+    let (link, socket_loop) = builder()
+        .user("ada", "lovelace")
+        .connect(host.local_addr().unwrap(), identity("Laptop", "CLIENT-1"))
+        .unwrap();
+    run_on_thread(socket_loop);
+    assert_eq!(established(&host), identity("Laptop", "CLIENT-1"));
+    assert_eq!(established(&link), identity("Studio", "HOST-1"));
+}
+
+/// `admit_all` admits an Invitation with no `accept`: the Session is established at both ends
+/// though the application never answers an Invitation event.
+/// Spec: m2-124/6.4#1
+#[test]
+fn admit_all_establishes_a_session_with_no_answer_from_the_application() {
+    let host = host_with(builder().admit_all(), identity("Studio", "HOST-1"));
+    let client = client(identity("Laptop", "CLIENT-1"), host.local_addr().unwrap());
+    assert_eq!(established(&client), identity("Studio", "HOST-1"));
+    assert_eq!(host.with(|h, _| h.session_count()).unwrap(), 1);
 }
 
 /// A device that serves a Client and is a Client of another Host at once,
@@ -400,6 +441,7 @@ fn close_says_bye_and_a_send_after_it_fails() {
 #[test]
 fn the_loop_returns_ok_once_its_link_is_dropped() {
     let (link, socket_loop) = builder()
+        .admit_all()
         .host("127.0.0.1:0", identity("Studio", "HOST-1"))
         .unwrap();
     let runner = run_on_thread(socket_loop);
@@ -423,10 +465,7 @@ fn joined<T: Send + 'static>(runner: std::thread::JoinHandle<T>) -> T {
 /// Spec: m2-124/6.16#1
 #[test]
 fn close_sends_a_bye_to_every_session_of_a_host_a_pending_one_included() {
-    let host = host_with(
-        builder().admission(Admission::Invitation),
-        identity("Studio", "HOST-1"),
-    );
+    let host = host_with(builder(), identity("Studio", "HOST-1"));
     let accepted = client(identity("Laptop", "CLIENT-1"), host.local_addr().unwrap());
     let peer = next_event(&host, |e| match e {
         Event::Invitation { peer, .. } => Some(*peer),
@@ -622,7 +661,10 @@ fn a_host_that_declines_an_invitation_tells_the_client_the_user_did_not_accept()
 /// Spec: m2-124/8#4
 #[test]
 fn a_max_sessions_override_turns_the_second_client_away() {
-    let host = host_with(builder().max_sessions(1), identity("Studio", "HOST-1"));
+    let host = host_with(
+        builder().admit_all().max_sessions(1),
+        identity("Studio", "HOST-1"),
+    );
     let address = host.local_addr().unwrap();
     let first = client(identity("Laptop", "CLIENT-1"), address);
     established(&first);

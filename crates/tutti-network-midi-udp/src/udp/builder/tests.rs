@@ -1,7 +1,6 @@
 use super::*;
 use std::error::Error;
 use std::num::{NonZeroU16, NonZeroUsize};
-use tutti_network_midi::authentication::Credentials;
 use tutti_units::OutOfRange;
 
 const MS: fn(u64) -> Duration = Duration::from_millis;
@@ -46,8 +45,8 @@ fn a_new_builder_holds_the_documented_defaults() {
 #[test]
 fn the_defaults_leave_admission_with_the_application_and_hold_no_secret() {
     let builder = Builder::new();
-    assert_eq!(builder.admission, Admission::Invitation);
-    assert_eq!(builder.credentials, Credentials::default());
+    assert_eq!(builder.admission().unwrap(), Admission::Invitation);
+    assert_eq!(builder.credentials().unwrap(), Credentials::default());
 }
 
 #[test]
@@ -99,25 +98,116 @@ fn none_turns_error_recovery_off_again() {
 
 #[test]
 fn each_other_method_sets_its_own_figure() {
-    let secret = Credentials::default().secret("1234");
     let builder = Builder::new()
         .event_capacity(7)
-        .credentials(secret.clone())
-        .admission(Admission::SharedSecret("1234".into()))
+        .secret("1234")
+        .shared_secret("5678")
         .max_sessions(3)
         .max_auth_failures(2)
         .auth_failure_delay(MS(250))
         .longest_wait(MS(40))
         .shortest_wait(MS(5));
     assert_eq!(builder.events().unwrap(), EventCapacity::new(7).unwrap());
-    assert_eq!(builder.credentials, secret);
-    assert_eq!(builder.admission, Admission::SharedSecret("1234".into()));
+    assert_eq!(
+        builder.credentials().unwrap(),
+        Credentials::default().secret("1234")
+    );
+    assert_eq!(
+        builder.admission().unwrap(),
+        Admission::SharedSecret("5678".into())
+    );
     assert_eq!(builder.max_sessions, 3);
     assert_eq!(builder.max_auth_failures, 2);
     assert_eq!(builder.auth_failure_delay, MS(250));
     assert_eq!(
         (builder.waits.longest, builder.waits.shortest),
         (MS(40), MS(5))
+    );
+}
+
+/// `admit_all`, `shared_secret` and `users` each replace the others: the last one called wins.
+#[test]
+fn the_last_admission_called_wins() {
+    let user = "ada".parse::<Username>().unwrap();
+    let users = Admission::Users([(user, "pw".to_owned())].into());
+    let builder = Builder::new().shared_secret("1").users([("ada", "pw")]);
+    assert_eq!(builder.admission().unwrap(), users);
+    let builder = builder.admit_all();
+    assert_eq!(builder.admission().unwrap(), Admission::Open);
+    let builder = builder.shared_secret("2");
+    assert_eq!(
+        builder.admission().unwrap(),
+        Admission::SharedSecret("2".into())
+    );
+}
+
+#[test]
+fn a_user_and_a_secret_are_both_held_by_a_client() {
+    let credentials = Builder::new()
+        .secret("1234")
+        .user("ada", "pw")
+        .credentials()
+        .unwrap();
+    assert_eq!(
+        credentials,
+        Credentials::default()
+            .secret("1234")
+            .user("ada".parse::<Username>().unwrap(), "pw")
+    );
+}
+
+/// A username is checked where the link is made: the error names the setting and why, and
+/// keeps the text type's error as its source.
+#[test]
+fn a_bad_username_fails_where_the_link_is_made_naming_its_setting() {
+    let too_long = "u".repeat(989);
+    let identity = identity("Laptop", "CLIENT-1");
+    let cases = [
+        (
+            "user",
+            Builder::new().user(&too_long, "pw"),
+            "longer than 988 bytes",
+        ),
+        ("user", Builder::new().user("", "pw"), "empty"),
+        ("user", Builder::new().user("a\0b", "pw"), "NUL"),
+        (
+            "users",
+            Builder::new().users([("ada", "pw"), (too_long.as_str(), "pw")]),
+            "longer than 988 bytes",
+        ),
+    ];
+    for (setting, builder, why) in cases {
+        let error = if setting == "user" {
+            builder.connect("127.0.0.1:9", identity).unwrap_err()
+        } else {
+            builder.host("127.0.0.1:0", identity).unwrap_err()
+        };
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        let message = error.to_string();
+        assert!(message.starts_with(&format!("{setting}: ")), "{message}");
+        assert!(message.contains(why), "{message}");
+        assert!(error.get_ref().unwrap().source().is_some(), "{message}");
+    }
+    // The longest username is accepted.
+    let longest = "u".repeat(988);
+    assert!(
+        Builder::new()
+            .user(&longest, "pw")
+            .connect("127.0.0.1:9", identity)
+            .is_ok()
+    );
+}
+
+/// A username is not checked by a role that does not use it.
+#[test]
+fn a_username_a_role_does_not_use_is_not_checked() {
+    let too_long = "u".repeat(989);
+    let identity = identity("Studio", "HOST-1");
+    assert!(
+        Builder::new()
+            .user(&too_long, "pw")
+            .host("127.0.0.1:0", identity)
+            .is_ok()
     );
 }
 
@@ -377,10 +467,5 @@ fn a_default_host_binds_its_address_and_holds_no_session() {
 }
 
 fn identity(name: &str, id: &str) -> EndpointIdentity {
-    use tutti_ump::stream::{EndpointName, ProductInstanceId};
-    EndpointIdentity::new(
-        EndpointName::new(name).unwrap(),
-        ProductInstanceId::new(id).unwrap(),
-    )
-    .unwrap()
+    EndpointIdentity::new(name, id).unwrap()
 }

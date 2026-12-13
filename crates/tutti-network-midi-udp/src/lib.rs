@@ -10,13 +10,8 @@
 //! use tutti_network_midi::{EndpointIdentity, Event};
 //! use tutti_network_midi_udp::NetworkLink;
 //! use tutti_ump::Ump;
-//! use tutti_ump::stream::{EndpointName, ProductInstanceId};
 //!
-//! # let identity = EndpointIdentity::new(
-//! #     EndpointName::new("Laptop").unwrap(),
-//! #     ProductInstanceId::new("LAPTOP-1").unwrap(),
-//! # )
-//! # .unwrap();
+//! let identity = EndpointIdentity::new("Laptop", "LAPTOP-1")?;
 //! let (link, link_loop) = NetworkLink::connect("192.168.1.20:5673", identity)?;
 //! let runner = std::thread::spawn(move || link_loop.run());
 //!
@@ -47,24 +42,37 @@
 //! use std::net::UdpSocket;
 //! use tutti_network_midi::EndpointIdentity;
 //! use tutti_network_midi_udp::Builder;
-//! use tutti_ump::stream::{EndpointName, ProductInstanceId};
 //!
-//! # let identity = EndpointIdentity::new(
-//! #     EndpointName::new("Laptop").unwrap(),
-//! #     ProductInstanceId::new("LAPTOP-1").unwrap(),
-//! # )
-//! # .unwrap();
+//! let identity = EndpointIdentity::new("Laptop", "LAPTOP-1")?;
 //! let (link, link_loop) = Builder::new()
 //!     .fec(Some(2))
 //!     .socket(UdpSocket::bind("0.0.0.0:0")?)
 //!     .connect("192.168.1.20:5673", identity)?;
 //! # drop((link, link_loop));
-//! # Ok::<(), std::io::Error>(())
+//! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
 //! A Host is made with [`NetworkLink::host`]. It reports each Invitation as an
 //! [`Event::Invitation`](tutti_network_midi::Event::Invitation), which the application answers with
-//! [`accept`](NetworkLink::accept) or [`reject`](NetworkLink::reject).
+//! [`accept`](NetworkLink::accept) or [`reject`](NetworkLink::reject). A [`Builder`] can instead
+//! make it admit every Client ([`admit_all`](Builder::admit_all)), or those that know a shared
+//! secret or have a user ([`shared_secret`](Builder::shared_secret), [`users`](Builder::users)); the
+//! Client gives the same with [`secret`](Builder::secret) and [`user`](Builder::user), all as
+//! plain strings:
+//!
+//! ```no_run
+//! use tutti_network_midi::EndpointIdentity;
+//! use tutti_network_midi_udp::Builder;
+//!
+//! let (host, host_loop) = Builder::new()
+//!     .users([("ada", "lovelace"), ("grace", "hopper")])
+//!     .host("0.0.0.0:5673", EndpointIdentity::new("Studio", "HOST-1")?)?;
+//! let (client, client_loop) = Builder::new()
+//!     .user("ada", "lovelace")
+//!     .connect("192.168.1.20:5673", EndpointIdentity::new("Laptop", "LAPTOP-1")?)?;
+//! # drop((host, host_loop, client, client_loop));
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
 //!
 //! # Time
 //!

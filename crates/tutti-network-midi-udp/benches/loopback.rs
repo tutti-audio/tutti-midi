@@ -14,7 +14,6 @@ use std::time::{Duration, Instant};
 use tutti_network_midi::{Client, EndpointIdentity, Event};
 use tutti_network_midi_udp::{NetworkLink, Role};
 use tutti_ump::Ump;
-use tutti_ump::stream::{EndpointName, ProductInstanceId};
 
 #[path = "../tests/network/figures.rs"]
 mod figures;
@@ -51,11 +50,7 @@ fn relay(host: SocketAddr, udp_packets: Arc<AtomicU64>) -> (SocketAddr, SocketAd
 }
 
 fn identity(name: &str, id: &str) -> EndpointIdentity {
-    EndpointIdentity::new(
-        EndpointName::new(name).unwrap(),
-        ProductInstanceId::new(id).unwrap(),
-    )
-    .unwrap()
+    EndpointIdentity::new(name, id).unwrap()
 }
 
 fn note_on(note: u8) -> Ump {
@@ -85,6 +80,7 @@ impl Pair {
     fn new() -> Self {
         let udp_packets = Arc::new(AtomicU64::new(0));
         let (host, host_loop) = builder()
+            .admit_all()
             .host("127.0.0.1:0", identity("Studio", "HOST-1"))
             .unwrap();
         std::thread::spawn(move || host_loop.run());

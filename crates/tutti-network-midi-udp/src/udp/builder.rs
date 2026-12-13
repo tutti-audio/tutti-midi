@@ -5,13 +5,14 @@ use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::num::TryFromIntError;
 use std::time::Duration;
-use tutti_network_midi::authentication::{Admission, Credentials};
+use tutti_network_midi::authentication::{Admission, Credentials, Username};
 use tutti_network_midi::config::{
     AuthFailureDelay, AuthThrottle, EventCapacity, IdleIntervalLimit, PendingTimeout, PingInterval,
     PingTimeout, RepeatDelay, RepeatTimeout, RetransmitRequestDelay,
 };
 use tutti_network_midi::ump_data::{Fec, IdleInterval, RetransmitBuffer, RetransmitRequestLimit};
 use tutti_network_midi::{Client, EndpointIdentity, Host, HostConfig, SessionConfig};
+use tutti_ump::unicode::BoundedTextError;
 use tutti_units::{OutOfRange, RangeChecked};
 
 use super::{Clock, LinkLoop, NetworkLink, Waits};
@@ -27,7 +28,7 @@ const fn ms(millis: u64) -> Duration {
 #[error("{setting}: {rule}")]
 struct Refused {
     setting: &'static str,
-    rule: &'static str,
+    rule: String,
     #[source]
     source: Box<dyn Error + Send + Sync>,
 }
@@ -44,11 +45,42 @@ where
             io::ErrorKind::InvalidInput,
             Refused {
                 setting,
-                rule: T::RANGE,
+                rule: T::RANGE.to_owned(),
                 source: Box::new(source),
             },
         )
     })
+}
+
+/// `text` as the [`Username`] of `setting`, or an [`InvalidInput`](io::ErrorKind::InvalidInput)
+/// error that names the setting and keeps the text type's error as its source.
+fn username(setting: &'static str, text: &str) -> io::Result<Username> {
+    text.parse().map_err(|source: BoundedTextError| {
+        let rule = match source {
+            BoundedTextError::TooLong { max } => format!("username longer than {max} bytes"),
+            BoundedTextError::TooShort { .. } => "username is empty".to_owned(),
+            BoundedTextError::Nul => "username holds a NUL".to_owned(),
+            BoundedTextError::Bom => "username starts with a byte order mark".to_owned(),
+            _ => "username is not valid".to_owned(),
+        };
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            Refused {
+                setting,
+                rule,
+                source: Box::new(source),
+            },
+        )
+    })
+}
+
+/// How a Host decides whether an Invitation becomes a Session, as the strings the application gave.
+#[derive(Debug)]
+enum Admit {
+    Invitation,
+    All,
+    SharedSecret(String),
+    Users(Vec<(String, String)>),
 }
 
 /// `raw` as the `NonZero` type `N` of `setting`, or an
@@ -63,7 +95,7 @@ where
             io::ErrorKind::InvalidInput,
             Refused {
                 setting,
-                rule: "at least 1",
+                rule: "at least 1".to_owned(),
                 source: Box::new(source),
             },
         )
@@ -88,7 +120,16 @@ where
 /// [`connect`](Self::connect) or [`host`](Self::host): a timer outside the range of its type
 /// (1 ms to 1 h, or the limit its method names) or a count of zero fails there with an
 /// [`InvalidInput`](io::ErrorKind::InvalidInput) error whose message names the setting and its
-/// range, and whose [`source`](Error::source) is the type's own error.
+/// range, and whose [`source`](Error::source) is the type's own error. A secret, a username and a
+/// password are given as `&str`; a username that is empty, holds a NUL or a leading Byte Order Mark,
+/// or is longer than 988 bytes fails the same way.
+///
+/// A setting that does not apply to the link's role is ignored: [`secret`](Self::secret) and
+/// [`user`](Self::user) are for [`connect`](Self::connect), and
+/// [`admit_all`](Self::admit_all), [`shared_secret`](Self::shared_secret),
+/// [`users`](Self::users), [`max_sessions`](Self::max_sessions),
+/// [`max_auth_failures`](Self::max_auth_failures) and
+/// [`auth_failure_delay`](Self::auth_failure_delay) for [`host`](Self::host).
 ///
 /// # Examples
 ///
@@ -99,13 +140,8 @@ where
 /// use std::time::Duration;
 /// use tutti_network_midi::EndpointIdentity;
 /// use tutti_network_midi_udp::Builder;
-/// use tutti_ump::stream::{EndpointName, ProductInstanceId};
 ///
-/// # let identity = EndpointIdentity::new(
-/// #     EndpointName::new("Laptop").unwrap(),
-/// #     ProductInstanceId::new("LAPTOP-1").unwrap(),
-/// # )
-/// # .unwrap();
+/// let identity = EndpointIdentity::new("Laptop", "LAPTOP-1")?;
 /// let (link, link_loop) = Builder::new()
 ///     .fec(Some(2))
 ///     .retransmit_buffer(Some(512))
@@ -113,7 +149,23 @@ where
 ///     .longest_wait(Duration::from_millis(50))
 ///     .connect("192.168.1.20:5673", identity)?;
 /// # drop((link, link_loop));
-/// # Ok::<(), std::io::Error>(())
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+///
+/// A Host that admits the Clients that know a shared secret, and a Client that knows it:
+///
+/// ```no_run
+/// use tutti_network_midi::EndpointIdentity;
+/// use tutti_network_midi_udp::Builder;
+///
+/// let (host, host_loop) = Builder::new()
+///     .shared_secret("1234")
+///     .host("0.0.0.0:5673", EndpointIdentity::new("Studio", "HOST-1")?)?;
+/// let (client, client_loop) = Builder::new()
+///     .secret("1234")
+///     .connect("192.168.1.20:5673", EndpointIdentity::new("Laptop", "LAPTOP-1")?)?;
+/// # drop((host, host_loop, client, client_loop));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug)]
 pub struct Builder {
@@ -131,8 +183,9 @@ pub struct Builder {
     retransmit_buffer: Option<usize>,
     retransmit_request_limit: Option<u8>,
     event_capacity: usize,
-    credentials: Credentials,
-    admission: Admission,
+    secret: Option<String>,
+    user: Option<(String, String)>,
+    admit: Admit,
     max_sessions: usize,
     max_auth_failures: u8,
     auth_failure_delay: Duration,
@@ -165,8 +218,9 @@ impl Builder {
             retransmit_buffer: None,
             retransmit_request_limit: None,
             event_capacity: 4096,
-            credentials: Credentials::default(),
-            admission: Admission::Invitation,
+            secret: None,
+            user: None,
+            admit: Admit::Invitation,
             max_sessions: 16,
             max_auth_failures: 5,
             auth_failure_delay: ms(100),
@@ -322,27 +376,68 @@ impl Builder {
         self
     }
 
-    /// Sets the secrets a Client answers a challenge with (M2-124 sections 6.7 to 6.10). Only
-    /// [`connect`](Self::connect) uses it.
+    /// Sets the shared secret a Client answers a challenge with (M2-124 sections 6.7 to 6.9). Only
+    /// [`connect`](Self::connect) uses it; a Host ignores it.
     ///
-    /// The default is [`Credentials::default`]: the Client holds no secret and cannot answer a
-    /// challenge.
+    /// It can be combined with [`user`](Self::user): the Client then answers whichever challenge
+    /// the Host sends. By default the Client holds no secret and cannot answer a challenge.
     #[must_use]
-    pub fn credentials(mut self, credentials: Credentials) -> Self {
-        self.credentials = credentials;
+    pub fn secret(mut self, secret: &str) -> Self {
+        self.secret = Some(secret.to_owned());
         self
     }
 
-    /// Sets how a Host decides whether an Invitation becomes a Session. Only
-    /// [`host`](Self::host) uses it.
+    /// Sets the username and password a Client answers a user authentication challenge with
+    /// (M2-124 section 6.10). Only [`connect`](Self::connect) uses it; a Host ignores it.
     ///
-    /// The default is [`Admission::Invitation`]: every Invitation is reported as an
-    /// [`Event::Invitation`](tutti_network_midi::Event::Invitation) that the application answers
-    /// with [`accept`](NetworkLink::accept) or [`reject`](NetworkLink::reject), so no Client
-    /// is admitted by default. M2-124 section 6.4 leaves the decision to the Host.
+    /// A username that is empty, holds a NUL or a leading Byte Order Mark, or is longer than 988
+    /// bytes is refused where the link is made. By default the Client holds no user.
     #[must_use]
-    pub fn admission(mut self, admission: Admission) -> Self {
-        self.admission = admission;
+    pub fn user(mut self, username: &str, password: &str) -> Self {
+        self.user = Some((username.to_owned(), password.to_owned()));
+        self
+    }
+
+    /// Makes a Host admit every Client that invites it, with no authentication and no answer from
+    /// the application. Only [`host`](Self::host) uses it; a Client ignores it.
+    ///
+    /// [`admit_all`](Self::admit_all), [`shared_secret`](Self::shared_secret) and
+    /// [`users`](Self::users) each replace the others: the last one called wins. When none is
+    /// called, every Invitation is reported as an
+    /// [`Event::Invitation`](tutti_network_midi::Event::Invitation) that the application answers
+    /// with [`accept`](NetworkLink::accept) or [`reject`](NetworkLink::reject), so no Client is
+    /// admitted by default. M2-124 section 6.4 leaves the decision to the Host.
+    #[must_use]
+    pub fn admit_all(mut self) -> Self {
+        self.admit = Admit::All;
+        self
+    }
+
+    /// Makes a Host admit the Clients that answer an authentication challenge with `secret`
+    /// (M2-124 sections 6.7 to 6.9). Only [`host`](Self::host) uses it; a Client ignores it.
+    ///
+    /// The last of [`admit_all`](Self::admit_all), this and [`users`](Self::users) wins.
+    #[must_use]
+    pub fn shared_secret(mut self, secret: &str) -> Self {
+        self.admit = Admit::SharedSecret(secret.to_owned());
+        self
+    }
+
+    /// Makes a Host admit the Clients that answer a user authentication challenge with one of
+    /// these `(username, password)` pairs (M2-124 section 6.10). Only [`host`](Self::host) uses
+    /// it; a Client ignores it.
+    ///
+    /// A username that is empty, holds a NUL or a leading Byte Order Mark, or is longer than 988
+    /// bytes is refused where the link is made. The last of [`admit_all`](Self::admit_all),
+    /// [`shared_secret`](Self::shared_secret) and this wins.
+    #[must_use]
+    pub fn users<'a>(mut self, users: impl IntoIterator<Item = (&'a str, &'a str)>) -> Self {
+        self.admit = Admit::Users(
+            users
+                .into_iter()
+                .map(|(username, password)| (username.to_owned(), password.to_owned()))
+                .collect(),
+        );
         self
     }
 
@@ -430,6 +525,7 @@ impl Builder {
     ) -> io::Result<(NetworkLink<Client>, LinkLoop<Client>)> {
         let session = self.session()?;
         let events = self.events()?;
+        let credentials = self.credentials()?;
         self.check()?;
         let host_addr = host_addr.to_socket_addrs()?.next().ok_or_else(no_address)?;
         let socket = match self.socket {
@@ -439,7 +535,7 @@ impl Builder {
         let clock = Clock::new();
         let client = Client::new(
             identity,
-            self.credentials,
+            credentials,
             session,
             host_addr,
             events,
@@ -477,6 +573,7 @@ impl Builder {
             non_zero("max_auth_failures", self.max_auth_failures)?,
             checked::<AuthFailureDelay>("auth_failure_delay", self.auth_failure_delay)?,
         );
+        let admission = self.admission()?;
         self.check()?;
         let socket = match self.socket {
             Some(socket) => socket,
@@ -484,7 +581,7 @@ impl Builder {
         };
         let config = HostConfig::new(
             identity,
-            self.admission,
+            admission,
             max_sessions,
             events,
             session,
@@ -535,6 +632,34 @@ impl Builder {
 
     fn events(&self) -> io::Result<EventCapacity> {
         checked("event_capacity", self.event_capacity)
+    }
+
+    /// The Client's secrets, the username checked.
+    fn credentials(&self) -> io::Result<Credentials> {
+        let mut credentials = Credentials::default();
+        if let Some(secret) = &self.secret {
+            credentials = credentials.secret(secret.as_str());
+        }
+        if let Some((name, password)) = &self.user {
+            credentials = credentials.user(username("user", name)?, password.as_str());
+        }
+        Ok(credentials)
+    }
+
+    /// The Host's admission, each username checked.
+    fn admission(&self) -> io::Result<Admission> {
+        Ok(match &self.admit {
+            Admit::Invitation => Admission::Invitation,
+            Admit::All => Admission::Open,
+            Admit::SharedSecret(secret) => Admission::SharedSecret(secret.as_str().into()),
+            Admit::Users(users) => Admission::Users(
+                users
+                    .iter()
+                    .map(|(name, password)| Ok((username("users", name)?, password.clone())))
+                    .collect::<io::Result<Vec<_>>>()?
+                    .into(),
+            ),
+        })
     }
 
     /// Refuses figures the loop cannot run with.

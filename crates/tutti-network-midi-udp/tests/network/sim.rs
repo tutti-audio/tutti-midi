@@ -2,14 +2,9 @@
 
 use tutti_network_midi::EndpointIdentity;
 use tutti_ump::Ump;
-use tutti_ump::stream::{EndpointName, ProductInstanceId};
 
 pub(crate) fn identity(name: &str, id: &str) -> EndpointIdentity {
-    EndpointIdentity::new(
-        EndpointName::new(name).unwrap(),
-        ProductInstanceId::new(id).unwrap(),
-    )
-    .unwrap()
+    EndpointIdentity::new(name, id).unwrap()
 }
 
 pub(crate) fn note_on(note: u8) -> Ump {

@@ -232,7 +232,8 @@ impl NetworkLink<Host> {
     /// Every Invitation is reported as an [`Event::Invitation`] that waits for the application:
     /// answer it with [`accept`](Self::accept) or [`reject`](Self::reject). A Host that
     /// admits every Client, or checks a password, is a [`Builder`] with
-    /// [`admission`](Builder::admission); this default leaves each decision to the application.
+    /// [`admit_all`](Builder::admit_all), [`shared_secret`](Builder::shared_secret) or
+    /// [`users`](Builder::users); this default leaves each decision to the application.
     /// The nonces of authentication come from the operating system ([`OsNonceSource`]). Every
     /// other figure is the default of a [`Builder`]; use [`Builder::host`] to choose one.
     ///

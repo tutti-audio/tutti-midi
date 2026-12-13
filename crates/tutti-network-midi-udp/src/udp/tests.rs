@@ -271,13 +271,8 @@ fn a_send_the_socket_cannot_make_is_a_socket_error() {
     use tutti_network_midi::authentication::{Admission, Credentials};
     use tutti_network_midi::config::{AuthFailureDelay, AuthThrottle, EventCapacity};
     use tutti_network_midi::{EndpointIdentity, Host, HostConfig};
-    use tutti_ump::stream::{EndpointName, ProductInstanceId};
 
-    let identity = EndpointIdentity::new(
-        EndpointName::new("Laptop").unwrap(),
-        ProductInstanceId::new("CLIENT-1").unwrap(),
-    )
-    .unwrap();
+    let identity = EndpointIdentity::new("Laptop", "CLIENT-1").unwrap();
     let host_addr: SocketAddr = "[::1]:9".parse().unwrap();
     let events = EventCapacity::new(16).unwrap();
     let new_client = |now| {
@@ -336,12 +331,7 @@ fn a_send_the_socket_cannot_make_is_a_socket_error() {
 /// A send before any Session is open is the endpoint's refusal, whichever role sends.
 #[test]
 fn a_send_with_no_session_is_an_endpoint_error() {
-    use tutti_ump::stream::{EndpointName, ProductInstanceId};
-    let identity = tutti_network_midi::EndpointIdentity::new(
-        EndpointName::new("Studio").unwrap(),
-        ProductInstanceId::new("HOST-1").unwrap(),
-    )
-    .unwrap();
+    let identity = tutti_network_midi::EndpointIdentity::new("Studio", "HOST-1").unwrap();
     let note = tutti_ump::Ump::masked([0x4090_3C00, 0x8000_0000, 0, 0]);
     let (host, _loop) = NetworkLink::host("127.0.0.1:0", identity).unwrap();
     let peer = "127.0.0.1:9".parse().unwrap();
