@@ -18,6 +18,14 @@ jobs:
       - uses: actions/checkout@v4
       - run: .github/scripts/check-bitwork.sh
 
+  # Modules are the namespace: a public type carries no family prefix. A kept spec term or a name
+  # still pending its round is a row of .github/prefix-allow.txt, and the list only shrinks.
+  prefixes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: .github/scripts/check-prefixes.sh
+
   check:
     runs-on: ubuntu-latest
     steps:

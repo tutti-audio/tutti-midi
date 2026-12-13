@@ -1,0 +1,10 @@
+# Public types that carry a family prefix (check-prefixes.sh). `crate Name reason`: a spec citation keeps
+# a name that is the spec's own term; `pending` waits on its crate's round and only leaves this list.
+tutti-midi-device JrLock pending
+tutti-midi-device JrReceiver pending
+tutti-midi-device JrTime pending
+tutti-midi-device MidiDeviceId pending
+tutti-midi-device MidiIdentity pending
+tutti-midi-network-udp NetworkEvents pending
+tutti-midi-network-udp NetworkLink pending
+tutti-midi-state MpeMode pending
