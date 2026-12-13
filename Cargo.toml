@@ -31,16 +31,16 @@ missing_panics_doc = "warn"
 debug_assert_with_mut_call = "warn"
 
 [workspace.dependencies]
-tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "1f5d682cfe13cae4962b73d5739c7e87c8972106", version = "0.1.0", default-features = false }
-tutti-music = { git = "https://github.com/tutti-audio/tutti-units", rev = "1f5d682cfe13cae4962b73d5739c7e87c8972106", version = "0.1.0", default-features = false }
-tutti-test-support = { git = "https://github.com/tutti-audio/tutti-units", rev = "1f5d682cfe13cae4962b73d5739c7e87c8972106" }
+tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "967f0a554d66ece2ef1725c6b61c56d893c2608f", version = "0.1.0", default-features = false }
+tutti-music = { git = "https://github.com/tutti-audio/tutti-units", rev = "967f0a554d66ece2ef1725c6b61c56d893c2608f", version = "0.1.0", default-features = false }
+tutti-test-support = { git = "https://github.com/tutti-audio/tutti-units", rev = "967f0a554d66ece2ef1725c6b61c56d893c2608f" }
 # The MIDI specification crates, pinned by revision of their repository until they are on crates.io.
-tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "2ea68daa2c533cb1ab88274103dcd315333954ee", version = "0.1.0", default-features = false }
-tutti-midi1 = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "2ea68daa2c533cb1ab88274103dcd315333954ee", version = "0.1.0", default-features = false }
-tutti-midi-set = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "2ea68daa2c533cb1ab88274103dcd315333954ee", version = "0.1.0" }
-tutti-mpe = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "2ea68daa2c533cb1ab88274103dcd315333954ee", version = "0.1.0" }
-tutti-network-midi = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "2ea68daa2c533cb1ab88274103dcd315333954ee", version = "0.1.0" }
-tutti-midi-testing = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "2ea68daa2c533cb1ab88274103dcd315333954ee" }
+tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "c7a2fa2f603527cad8a16efc8aa699d254c091b0", version = "0.1.0", default-features = false }
+tutti-midi1 = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "c7a2fa2f603527cad8a16efc8aa699d254c091b0", version = "0.1.0", default-features = false }
+tutti-midi-set = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "c7a2fa2f603527cad8a16efc8aa699d254c091b0", version = "0.1.0" }
+tutti-mpe = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "c7a2fa2f603527cad8a16efc8aa699d254c091b0", version = "0.1.0" }
+tutti-network-midi = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "c7a2fa2f603527cad8a16efc8aa699d254c091b0", version = "0.1.0" }
+tutti-midi-testing = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "c7a2fa2f603527cad8a16efc8aa699d254c091b0" }
 # Pinned to the revision of the tutti-rt repository the other tutti crates resolve to; not on crates.io yet.
 tutti-rt-scope = { git = "https://github.com/tutti-audio/tutti-rt", rev = "e171a49205c8e6baa01b6cf001bcd1dcbaf64c2b", version = "0.1.0" }
 web-time = "1.1"
