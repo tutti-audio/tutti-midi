@@ -29,6 +29,11 @@ tutti-ump = { workspace = true, default-features = false }
 futures-lite = { workspace = true }
 tutti-midi-test-support = { workspace = true }
 
+# Prints its figures: run with `cargo bench -p tutti-midi-network-udp`.
+[[bench]]
+name = "loopback"
+harness = false
+
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
