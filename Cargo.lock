@@ -905,13 +905,11 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
- "tutti-midi-state",
  "tutti-midi-testing",
  "tutti-midi1",
  "tutti-test-support",
  "tutti-ump",
  "tutti-units",
- "tutti-universal-sysex",
  "web-time",
 ]
 
@@ -1086,22 +1084,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
-]
-
-[[package]]
-name = "tutti-universal-sysex"
-version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=55072250ad47193360d3fa4bb6b846c0e0562a3b#55072250ad47193360d3fa4bb6b846c0e0562a3b"
-dependencies = [
- "bytemuck",
- "thiserror",
- "tutti-midi-derive",
- "tutti-midi-set",
- "tutti-midi1",
- "tutti-music",
- "tutti-ump",
- "tutti-units",
- "winnow",
 ]
 
 [[package]]

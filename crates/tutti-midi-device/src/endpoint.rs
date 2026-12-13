@@ -125,9 +125,7 @@ fn read_block(
     ))
 }
 
-mod peer;
-
-pub(crate) use peer::{declared_capabilities, midi1_fallback, peer_endpoint, settle_protocol};
+pub mod peer;
 
 #[cfg(test)]
 mod tests;

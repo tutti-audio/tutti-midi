@@ -34,50 +34,22 @@
 //! ```
 
 //! The UMP [`Endpoint`](tutti_ump::discovery::Endpoint) is `tutti-ump`'s: what it declares and
-//! answers ([`Endpoint::respond`](tutti_ump::discovery::Endpoint::respond)). This crate holds
-//! what tutti decides about one ([`local_builder`], [`midi1_device`]) and [`EndpointDiscovery`], the discoverer's steps over received
-//! messages and time as a value (M2-104 §7.1, M2-100 Table 4).
-//!
-//! ```
-//! use std::time::Duration;
-//! use web_time::Instant;
-//! use tutti_midi_device::{DiscoveryAction, EndpointDiscovery, DiscoveryEnding, STEP_TIMEOUT};
-//!
-//! let start = Instant::now();
-//! let mut out = Vec::new();
-//! let mut connection = EndpointDiscovery::new(start, &mut out);
-//! // `out` is one `DiscoveryAction::Send(discovery)`. A peer that never answers is sent the
-//! // discovery again after each `STEP_TIMEOUT`, and is a MIDI 1.0 device after the third.
-//! let first = std::mem::take(&mut out);
-//! connection.on_timeout(start + STEP_TIMEOUT, &mut out);
-//! assert_eq!(out, first);
-//! out.clear();
-//! connection.on_timeout(start + 2 * STEP_TIMEOUT, &mut out);
-//! out.clear();
-//! connection.on_timeout(start + 3 * STEP_TIMEOUT + Duration::from_millis(1), &mut out);
-//! assert_eq!(out, [DiscoveryAction::Ended(DiscoveryEnding::Midi1Fallback)]);
-//! ```
-//!
+//! answers ([`Endpoint::respond`](tutti_ump::discovery::Endpoint::respond)), and the
+//! [`Initiator`](tutti_ump::discovery::Initiator) that asks a peer what it is. This crate holds
+//! what tutti decides about one ([`endpoint::local_builder`], [`endpoint::midi1_device`]) and how
+//! it reads what an initiator heard ([`endpoint::peer::read`]).
+
 #![forbid(unsafe_code)]
 
-mod deadline;
-mod endpoint;
-mod endpoint_discovery;
+pub mod endpoint;
 mod id;
-mod inquiry;
 pub mod jr;
 mod learned;
 mod table;
 #[cfg(test)]
 mod testing;
 
-pub use endpoint::{local_builder, midi1_device};
-pub use endpoint_discovery::{
-    DISCOVERY_ATTEMPTS, DiscoveryAction, DiscoveryEnding, EndpointDiscovery, NAME_GRACE,
-    STEP_TIMEOUT,
-};
 pub use id::{DeviceId, DeviceInfo, OsPortIdentity, PortDirection, PortHandle, WinMmPort};
-pub use inquiry::{DeviceInquiry, InquiryAction};
 pub use jr::JrReceiver;
 pub use learned::{Learned, Match, SavedDevice};
 pub use table::{BindPolicy, DeviceEvent, DeviceTable, OsChange, OsDevice, Resolved};
