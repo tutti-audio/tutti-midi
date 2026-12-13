@@ -13,10 +13,14 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use tutti_network_midi::{Client, Credentials, EndpointIdentity, Event, Host, Transmit};
-use tutti_network_midi_udp::{NetworkLink, OsNonceSource, Role, client, host_config};
+use tutti_network_midi_udp::{NetworkLink, OsNonceSource, Role};
 use tutti_ump::Ump;
 use tutti_ump::stream::{EndpointName, ProductInstanceId};
 use tutti_units::Losses;
+
+#[path = "../tests/network/figures.rs"]
+mod figures;
+use figures::{client, host_config};
 
 /// An endpoint that counts the datagrams it hands out.
 struct Counted<E> {

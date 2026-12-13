@@ -13,10 +13,9 @@ use tutti_network_midi::{
     Admission, ByeReason, Client, Credentials, EndedBy, EndpointIdentity, Event, Host, HostConfig,
     SessionState,
 };
-use tutti_network_midi_udp::{
-    LinkLoop, MAX_QUEUED_EVENTS, NetworkLink, OsNonceSource, Role, host_config, session_config,
-};
+use tutti_network_midi_udp::{LinkLoop, NetworkLink, OsNonceSource, Role};
 
+use crate::figures::{MAX_QUEUED_EVENTS, host_config, session_config};
 use crate::sim::{identity, note_on};
 
 /// A hang guard: a wait that ends in time never reaches it.
@@ -66,8 +65,7 @@ fn host(config: HostConfig) -> NetworkLink<Host> {
 /// A Client link that has invited the Host at `host`.
 fn client(identity: EndpointIdentity, host: std::net::SocketAddr) -> NetworkLink<Client> {
     let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
-    let client =
-        tutti_network_midi_udp::client(identity, Credentials::none(), host, Instant::now());
+    let client = crate::figures::client(identity, Credentials::none(), host, Instant::now());
     let (link, socket_loop) = NetworkLink::new(socket, client).unwrap();
     run_on_thread(socket_loop);
     link.with(|c, now| c.connect(now));

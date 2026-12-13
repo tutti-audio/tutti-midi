@@ -1,7 +1,6 @@
-//! The figures a link's endpoints run with when an application has no reason to choose others.
-//!
-//! `tutti-midi-network` has no defaults: M2-124 gives a few bounds and leaves the rest to the
-//! application. These are this crate's choices, the policy of an application that opens a link.
+//! The figures the tests and the bench run their endpoints with. M2-124 gives a few bounds and
+//! leaves the rest to the application, so the crate has no defaults and every endpoint is built
+//! from figures its caller chose; these are the caller's.
 
 use std::num::{NonZeroU8, NonZeroU16, NonZeroUsize};
 use std::time::Duration;
@@ -13,11 +12,12 @@ use tutti_network_midi::{
 use web_time::Instant;
 
 /// How many Clients a Host serves at once.
-pub const MAX_SESSIONS: NonZeroUsize = NonZeroUsize::new(16).unwrap();
+pub(crate) const MAX_SESSIONS: NonZeroUsize = NonZeroUsize::new(16).unwrap();
 
 /// How many events an endpoint holds for the application; one that finds the queue full is
 /// counted in the endpoint's losses.
-pub const MAX_QUEUED_EVENTS: EventCapacity = EventCapacity::new(NonZeroUsize::new(4096).unwrap());
+pub(crate) const MAX_QUEUED_EVENTS: EventCapacity =
+    EventCapacity::new(NonZeroUsize::new(4096).unwrap());
 
 /// The session figures: two forward error correction repeats (M2-124 7.2.2's recommendation),
 /// 256 commands kept for Retransmit Requests, up to five requests for a gap, a first Zero Length
@@ -30,7 +30,7 @@ pub const MAX_QUEUED_EVENTS: EventCapacity = EventCapacity::new(NonZeroUsize::ne
 ///
 /// Never: every figure is within its type's range.
 #[must_use]
-pub fn session_config() -> SessionConfig {
+pub(crate) fn session_config() -> SessionConfig {
     SessionConfig::new(
         Some(Fec::new(NonZeroU8::new(2).unwrap())),
         Some(Retransmit::new(NonZeroUsize::new(256).unwrap())),
@@ -55,7 +55,7 @@ pub fn session_config() -> SessionConfig {
 ///
 /// Never: every figure is within its type's range.
 #[must_use]
-pub fn auth_throttle() -> AuthThrottle {
+pub(crate) fn auth_throttle() -> AuthThrottle {
     AuthThrottle::new(
         NonZeroU8::new(5).unwrap(),
         AuthDelay::new(Duration::from_millis(100)).expect("within 1 ms to 1 h"),
@@ -69,7 +69,7 @@ pub fn auth_throttle() -> AuthThrottle {
 ///
 /// Never: every figure is within its type's range.
 #[must_use]
-pub fn host_config(identity: EndpointIdentity) -> HostConfig {
+pub(crate) fn host_config(identity: EndpointIdentity) -> HostConfig {
     HostConfig::new(
         identity,
         MAX_SESSIONS,
@@ -86,7 +86,7 @@ pub fn host_config(identity: EndpointIdentity) -> HostConfig {
 ///
 /// Never: every figure is within its type's range.
 #[must_use]
-pub fn client(
+pub(crate) fn client(
     identity: EndpointIdentity,
     credentials: Credentials,
     host: std::net::SocketAddr,
