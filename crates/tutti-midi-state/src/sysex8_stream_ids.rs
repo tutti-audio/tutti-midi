@@ -266,20 +266,14 @@ impl Iterator for Sysex8Packets<'_> {
 }
 
 impl Sysex8Packets<'_> {
-    /// Ends the message with a closing packet: `close` of the packets of an empty payload on the
-    /// same Group and Stream ID.
-    fn end_with(&mut self, close: fn(sysex8::Packets<'static>) -> Ump) -> Ump {
-        self.ended = true;
-        close(sysex8::Packets::new(self.group, self.stream.id, &[]))
-    }
-
     /// End the message with the abort of section 7.8.1: an End with all data
     /// bytes zero and `# of bytes` `0xF`, for "the previous data is an
     /// incomplete message, or the resulting quality of previous data is
     /// unknown". The Stream ID is free again. Written after the packets
     /// yielded so far.
     pub fn abort(mut self) -> Ump {
-        self.end_with(sysex8::Packets::abort)
+        self.ended = true;
+        self.packets.clone().abort()
     }
 
     /// End the message early (section 7.8.1): an End with all data bytes zero
@@ -288,7 +282,8 @@ impl Sysex8Packets<'_> {
     /// further data is included. The Stream ID is free again. Written after
     /// the packets yielded so far.
     pub fn end_early(mut self) -> Ump {
-        self.end_with(sysex8::Packets::end_early)
+        self.ended = true;
+        self.packets.clone().end_early()
     }
 }
 
