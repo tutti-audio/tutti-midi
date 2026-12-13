@@ -35,8 +35,7 @@
 
 //! The UMP [`Endpoint`](tutti_ump::discovery::Endpoint) is `tutti-ump`'s: what it declares and
 //! answers ([`Endpoint::respond`](tutti_ump::discovery::Endpoint::respond)). This crate holds
-//! what tutti decides about one ([`local_endpoint`], [`midi1_device`], [`initial_protocol`],
-//! [`received_block`]) and [`EndpointDiscovery`], the discoverer's steps over received
+//! what tutti decides about one ([`local_builder`], [`midi1_device`]) and [`EndpointDiscovery`], the discoverer's steps over received
 //! messages and time as a value (M2-104 §7.1, M2-100 Table 4).
 //!
 //! ```
@@ -72,15 +71,13 @@ mod table;
 #[cfg(test)]
 mod testing;
 
-pub use endpoint::{
-    inferred_block, initial_protocol, local_endpoint, midi1_device, received_block,
-};
+pub use endpoint::{local_builder, midi1_device};
 pub use endpoint_discovery::{
     DISCOVERY_ATTEMPTS, DiscoveryAction, DiscoveryEnding, EndpointDiscovery, NAME_GRACE,
     STEP_TIMEOUT,
 };
 pub use id::{DeviceId, DeviceInfo, OsPortIdentity, PortDirection, PortHandle, WinMmPort};
-pub use inquiry::{DeviceInquiry, INQUIRY_ATTEMPTS, INQUIRY_TIMEOUT, InquiryAction};
+pub use inquiry::{DeviceInquiry, InquiryAction};
 pub use jr::JrReceiver;
 pub use learned::{Learned, Match, SavedDevice};
 pub use table::{BindPolicy, DeviceEvent, DeviceTable, OsChange, OsDevice, Resolved};

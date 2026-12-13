@@ -11,6 +11,18 @@ use crate::testing::{answers, block};
 use tutti_midi_state::Sysex8StreamIds;
 use tutti_ump::stream::EndpointName;
 
+/// What a receiver reads of a reported block, its `name` display text cut and cleaned.
+fn received_block(
+    info: &function_block::Info,
+    name: Option<&str>,
+) -> Option<(function_block::Id, function_block::Block)> {
+    read_block(
+        info,
+        name.and_then(|name| BlockName::truncated(name).ok()),
+        false,
+    )
+}
+
 fn info_filter() -> DiscoveryFilter {
     DiscoveryFilter {
         endpoint_info: true,
@@ -67,7 +79,7 @@ fn a_midi1_device_has_one_inferred_block() {
 /// Spec: m2-104/7.1.8#5
 #[test]
 fn a_local_endpoint_declares_one_static_block_over_its_groups() {
-    let mut e = local_endpoint(
+    let mut e = local_builder(
         discovery::Capabilities::new(discovery::Protocols::Both),
         function_block::GroupSpan::new(4).unwrap(),
         None,
@@ -106,7 +118,7 @@ fn a_local_endpoint_declares_one_static_block_over_its_groups() {
 #[test]
 fn a_local_endpoint_declares_the_midi_ci_version_it_runs() {
     let ci = CiVersion::new(2).unwrap();
-    let e = local_endpoint(
+    let e = local_builder(
         discovery::Capabilities::new(discovery::Protocols::Midi2),
         function_block::GroupSpan::new(1).unwrap(),
         Some(ci),

@@ -60,7 +60,7 @@ pub(super) fn built(builder: discovery::Builder) -> discovery::Endpoint {
 /// (settled by [`settle_protocol`]).
 ///
 /// What the Endpoint model refuses is repaired, as a receiver reads a peer: a Function
-/// Block as [`received_block`](super::received_block) says, with a static peer's inactive block read active;
+/// Block as [`read_block`] says, with a static peer's inactive block read active;
 /// capabilities that do not include what is in use are widened to it (the link is the
 /// truth); and a block that is missing or cannot be read is an inactive placeholder, which
 /// leaves the Endpoint no longer static, since a hole in a static set is not one.

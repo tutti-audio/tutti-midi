@@ -14,7 +14,7 @@
 //! gives the [`DeviceIdentity`]).
 //!
 //! M1 gives no timeout, so the two figures are ours: a request that gets no
-//! reply within [`INQUIRY_TIMEOUT`] is sent again, up to [`INQUIRY_ATTEMPTS`]
+//! reply within `INQUIRY_TIMEOUT` is sent again, up to `INQUIRY_ATTEMPTS`
 //! sends in all, and then the device is one that does not answer, which is an
 //! ordinary MIDI 1.0 device and not an error (a device that does not implement
 //! Device Inquiry simply never replies).
@@ -36,11 +36,11 @@ use crate::deadline::Retry;
 /// How long a request waits for its reply before it is sent again. One second
 /// is ours: a reply is 15 bytes, under 5 ms on a 31.25 kbaud DIN cable, so a
 /// device that has not answered in a second is not going to.
-pub const INQUIRY_TIMEOUT: Duration = Duration::from_secs(1);
+pub(crate) const INQUIRY_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// How many times the request is sent in all, the first included: the request
 /// and at most one retry.
-pub const INQUIRY_ATTEMPTS: u8 = 2;
+pub(crate) const INQUIRY_ATTEMPTS: u8 = 2;
 
 /// What the driver does next.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,8 +122,8 @@ impl DeviceInquiry {
         }
     }
 
-    /// Time has passed: sends the request again once [`INQUIRY_TIMEOUT`] has
-    /// gone by since the last send, or gives up after [`INQUIRY_ATTEMPTS`]; the action is
+    /// Time has passed: sends the request again once `INQUIRY_TIMEOUT` has
+    /// gone by since the last send, or gives up after `INQUIRY_ATTEMPTS`; the action is
     /// in `out`. Calling it early is harmless.
     pub fn on_timeout(&mut self, now: Instant, out: &mut impl Extend<InquiryAction>) {
         let Phase::Asking(mut retry) = self.phase else {

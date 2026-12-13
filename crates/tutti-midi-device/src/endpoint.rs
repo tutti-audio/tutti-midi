@@ -3,10 +3,10 @@
 //!
 //! The spec names no initial Protocol, no Endpoint for a MIDI 1.0 device, and says nothing
 //! of a peer that declares what it should not. This module is those choices: the Endpoint
-//! an application presents ([`local_endpoint`]), the one a MIDI 1.0 device is inferred to
-//! be ([`midi1_device`], [`inferred_block`]), the Protocol a new Endpoint starts in
-//! ([`initial_protocol`]) and how a Function Block a device or an OS reports is read when
-//! it does not hold together ([`received_block`]).
+//! an application presents ([`local_builder`]), the one a MIDI 1.0 device is inferred to
+//! be ([`midi1_device`], `inferred_block`), the Protocol a new Endpoint starts in
+//! (`initial_protocol`) and how a Function Block a device or an OS reports is read when
+//! it does not hold together.
 
 use tutti_ump::MidiGroup;
 use tutti_ump::function_block::CiVersion;
@@ -17,7 +17,7 @@ use tutti_ump::{discovery, function_block};
 /// The Protocol an Endpoint of `capabilities` starts in: MIDI 1.0 when it supports it,
 /// else MIDI 2.0. The spec names no initial Protocol; this is ours.
 #[must_use]
-pub const fn initial_protocol(capabilities: discovery::Capabilities) -> Protocol {
+pub(crate) const fn initial_protocol(capabilities: discovery::Capabilities) -> Protocol {
     if capabilities.protocols().contains(Protocol::Midi1) {
         Protocol::Midi1
     } else {
@@ -26,11 +26,11 @@ pub const fn initial_protocol(capabilities: discovery::Capabilities) -> Protocol
 }
 
 /// The builder of the Endpoint a MIDI application presents for a port over `groups` from
-/// Group 1: it supports `capabilities`, starts in [`initial_protocol`] with JR Timestamps
+/// Group 1: it supports `capabilities`, starts in `initial_protocol` with JR Timestamps
 /// off, and has one static, active, bidirectional Function Block, number 0, over those
 /// Groups. The block declares the MIDI-CI Message Version/Format `ci` runs on it (M2-104
 /// §7.1.8: `None` is "none or unknown"). The application adds its identity and names.
-pub fn local_endpoint(
+pub fn local_builder(
     capabilities: discovery::Capabilities,
     groups: function_block::GroupSpan,
     ci: Option<CiVersion>,
@@ -53,7 +53,7 @@ pub fn local_endpoint(
 ///
 /// Never: a bidirectional block has every UI hint.
 #[must_use]
-pub const fn inferred_block() -> function_block::Block {
+pub(crate) const fn inferred_block() -> function_block::Block {
     let port = function_block::Builder::midi1_port(
         function_block::Direction::Bidirectional,
         MidiGroup::MIN,
@@ -67,7 +67,7 @@ pub const fn inferred_block() -> function_block::Block {
 }
 
 /// A MIDI 1.0 device: no Stream messages exist for it, so it is an Endpoint in the MIDI 1.0
-/// Protocol, static, with the one [`inferred_block`].
+/// Protocol, static, with the one `inferred_block`.
 #[must_use]
 pub fn midi1_device(name: Option<EndpointName>) -> discovery::Endpoint {
     let builder = discovery::Endpoint::builder(
@@ -84,26 +84,12 @@ pub fn midi1_device(name: Option<EndpointName>) -> discovery::Endpoint {
 }
 
 /// The Function Block `info` describes, with the number it is declared under, read as a
-/// receiver reads what a device or an OS reports (§7.1.8), not as a caller who builds one:
+/// receiver reads what a device reports (§7.1.8), not as a caller who builds one:
 /// `None` when a field the wire kept is out of range (a number above 31, a Group span off
 /// the end) or the direction is reserved. A UI hint the direction rules out is read as
 /// unknown, a reserved MIDI 1.0 value, or a port over several Groups, as not a port: the
-/// block is still usable as MIDI 2.0. A `name` is display text: one over [`BlockName`]'s 91
-/// bytes is cut, and one with a NUL or a Byte Order Mark is dropped, the block kept.
-/// `<(function_block::Id, function_block::Block)>::try_from` refuses all of it.
-#[must_use]
-pub fn received_block(
-    info: &function_block::Info,
-    name: Option<&str>,
-) -> Option<(function_block::Id, function_block::Block)> {
-    read_block(
-        info,
-        name.and_then(|name| BlockName::truncated(name).ok()),
-        false,
-    )
-}
-
-/// The block `info` describes, repaired as [`received_block`] says. A block of a peer
+/// block is still usable as MIDI 2.0. `<(function_block::Id, function_block::Block)>::try_from`
+/// refuses all of it. A block of a peer
 /// that declared its blocks static is read active whatever it says: §7.1.8 gives such an
 /// Endpoint no inactive Function Block.
 fn read_block(
