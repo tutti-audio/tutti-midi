@@ -93,9 +93,8 @@ pub fn midi1_device(name: Option<EndpointName>) -> Endpoint {
         Some(name) => builder.name(name),
         None => builder,
     };
-    builder
-        .blocks(FunctionBlockCount::ONE, |_| inferred_block())
-        .build_widening()
+    let builder = builder.blocks(FunctionBlockCount::ONE, |_| inferred_block());
+    peer::built(builder)
 }
 
 /// The Function Block `info` describes, with the number it is declared under, read as a
