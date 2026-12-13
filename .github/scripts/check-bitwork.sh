@@ -23,8 +23,23 @@ sites() {
                 sub(/\/\/.*/, "", s)           # line comments
                 return s
             }
-            /^#\[cfg\(test\)\]/ { pending = 1; next }
-            pending { pending = 0; if ($0 ~ /^(pub(\([a-z]+\))? )?mod /) exit }
+            # A test module is skipped: `mod tests;` is its own file, an inline `mod tests { .. }`
+            # is skipped to its closing brace. The rest of the file is still read.
+            skip {
+                depth += gsub(/\{/, "{") - gsub(/\}/, "}")
+                if (depth <= 0) skip = 0
+                next
+            }
+            /^[ \t]*#\[cfg\(test\)\]/ { pending = 1; next }
+            pending {
+                pending = 0
+                if ($0 ~ /^[ \t]*(pub(\([a-z]+\))? )?mod [A-Za-z_0-9]+[ \t]*;/) next
+                if ($0 ~ /^[ \t]*(pub(\([a-z]+\))? )?mod /) {
+                    depth = gsub(/\{/, "{") - gsub(/\}/, "}")
+                    skip = depth > 0
+                    next
+                }
+            }
             {
                 line = strip($0)
                 if (line ~ /^[ \t]*(\*|\/\*)/) next
