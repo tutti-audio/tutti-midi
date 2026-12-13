@@ -1,5 +1,6 @@
 use super::*;
-use tutti_ump::{Address, MidiChannel, Voice1, U7, Message};
+use tutti_ump::{Address, Message};
+use tutti_midi1::{MidiChannel, U7, channel_voice};
 
 /// **A union holds what either held, once each**, and a release hands
 /// out the lowest first.
@@ -9,7 +10,7 @@ fn a_union_holds_each_controller_once_and_release_takes_the_lowest_first() {
     let down = |cc: u8| {
         Ump::from(Message::midi1(
             address,
-            Voice1::control_change(ControllerNumber::new(cc).unwrap(), U7::new(127).unwrap()),
+            channel_voice::ChannelVoice::control_change(ControllerNumber::new(cc).unwrap(), U7::new(127).unwrap()),
         ))
     };
     let (mut a, mut b) = (HeldControllers::new(), HeldControllers::new());
@@ -20,7 +21,7 @@ fn a_union_holds_each_controller_once_and_release_takes_the_lowest_first() {
     assert_eq!(a.releases().count(), 2);
     let mut first = None;
     a.release(None, |ump| first.replace(ump).is_none()).unwrap_err();
-    assert_eq!(first, Some(Ump([0x2000_0000 | 0x00b0_4000, 0, 0, 0])));
+    assert_eq!(first, Some(Ump::masked([0x2000_0000 | 0x00b0_4000, 0, 0, 0])));
     assert_eq!(a.releases().count(), 1);
     a.clear();
     a.release(None, |_| unreachable!("nothing is held")).unwrap();

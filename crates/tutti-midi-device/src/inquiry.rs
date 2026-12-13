@@ -4,13 +4,13 @@
 //! A MIDI 1.0 port with no Function Blocks has no UMP Stream to ask what it is
 //! (M2-104 Appendix I), so the Endpoint Discovery of an [`EndpointDiscovery`](crate::EndpointDiscovery)
 //! has nobody to answer it. What a device of that kind can say about itself is
-//! its Identity Reply: `tutti_midi_sysex` writes the request
-//! ([`Universal::IdentityRequest`]) and reads the reply ([`Universal::IdentityReply`]).
+//! its Identity Reply: `tutti_universal_sysex` writes the request
+//! ([`general_information::Message::IdentityRequest`]) and reads the reply ([`general_information::Message::IdentityReply`]).
 //!
 //! An [`IdentityInquiry`] is the pure state machine over the reply and time,
 //! shaped as `EndpointDiscovery` is: every step returns an [`InquiryAction`], and time
 //! comes in as an [`Instant`] value. It sends nothing and reads no clock. The
-//! reply itself is read by whoever owns the wire (`tutti_midi_sysex::read`
+//! reply itself is read by whoever owns the wire (`tutti_universal_sysex::read`
 //! gives the [`DeviceIdentity`]).
 //!
 //! M1 gives no timeout, so the two figures are ours: a request that gets no
@@ -25,10 +25,11 @@ use web_time::Instant;
 
 use tutti_ump::{MidiGroup, Ump};
 
-use tutti_ump::stream::DeviceIdentity;
+use tutti_midi1::identity::DeviceIdentity;
 
-use tutti_midi_sysex::{Addressed, Recipient, Universal};
-use tutti_ump::sysex::{Sysex7Packets, Sysex7Part};
+use tutti_ump::sysex7;
+use tutti_universal_sysex::universal::{NonRealTime, Universal};
+use tutti_universal_sysex::{Addressed, Recipient, general_information};
 
 use crate::deadline::Retry;
 
@@ -81,11 +82,13 @@ impl IdentityInquiry {
     pub fn new(group: MidiGroup, now: Instant) -> (Self, InquiryAction) {
         let payload = Addressed {
             destination: Recipient::AllCall,
-            message: Universal::IdentityRequest,
+            message: Universal::NonRealTime(NonRealTime::GeneralInformation(
+                general_information::Message::IdentityRequest,
+            )),
         }
         .payload();
         // A part is at least one packet, and four bytes fit in one (at most six do).
-        let request = Sysex7Packets::part(group, &payload, Sysex7Part::Only)
+        let request = sysex7::Packets::part(group, &payload, sysex7::SysEx7Part::Only)
             .next()
             .expect("a SysEx7 part is at least one packet");
         let inquiry = Self {

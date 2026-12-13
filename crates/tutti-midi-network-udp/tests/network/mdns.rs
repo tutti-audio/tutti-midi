@@ -1,11 +1,11 @@
 //! Publishing a Host over mDNS.
 
 use mdns_sd::{ResolvedService, ServiceInfo, TxtProperty};
-use tutti_midi_network::{
+use tutti_midi_network_udp::{Advertisement, FoundHost, MdnsError};
+use tutti_network_midi::{
     DiscoveryError, KEY_ENDPOINT_NAME, KEY_PRODUCT_INSTANCE_ID, SERVICE_TYPE,
 };
-use tutti_midi_network_udp::{Advertisement, FoundHost, MdnsError};
-use tutti_ump::BoundedTextError;
+use tutti_ump::unicode::BoundedTextError;
 
 use crate::sim::identity;
 

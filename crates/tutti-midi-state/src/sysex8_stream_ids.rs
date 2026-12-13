@@ -4,10 +4,9 @@
 use core::cell::Cell;
 use core::iter::FusedIterator;
 
-use tutti_midi_set::MidiSet;
-use tutti_ump::sysex as ump;
-use tutti_ump::sysex::{Sysex8StreamCount, Sysex8StreamId};
-use tutti_ump::{Data128, Message, MidiGroup, Ump};
+use tutti_midi_set::Set;
+use tutti_ump::sysex8::{self, MaxStreams, StreamId};
+use tutti_ump::{Message, MidiGroup, Ump};
 
 /// The Stream IDs of a SysEx 8 receiver (section 7.8, "Stream id") and which
 /// of them are in use: the only source of a [`Sysex8Stream`], so the only
@@ -36,16 +35,16 @@ use tutti_ump::{Data128, Message, MidiGroup, Ump};
 ///
 /// ```
 /// use tutti_midi_state::Sysex8StreamIds;
-/// use tutti_ump::{Data128, Message};
-/// use tutti_ump::sysex::Sysex8StreamCount;
+/// use tutti_ump::Message;
+/// use tutti_ump::sysex8::MaxStreams;
 ///
-/// let ids = Sysex8StreamIds::new(Sysex8StreamCount::new(2));
+/// let ids = Sysex8StreamIds::new(MaxStreams::new(2));
 /// let first = ids.open().unwrap();
 /// let second = ids.open().unwrap();
 /// assert!(ids.open().is_none());
 /// let wire = |s: tutti_midi_state::Sysex8Stream<'_>| {
 ///     let ump = s.packets(tutti_ump::MidiGroup::new(0).unwrap(), &[1]).next().unwrap();
-///     let Ok(Message::Data128(_, Data128::Sysex8(p))) = ump.decode() else { unreachable!() };
+///     let Ok(Message::SysEx8(_, p)) = ump.decode() else { unreachable!() };
 ///     p.stream_id()
 /// };
 /// assert_eq!((wire(first).get(), wire(second).get()), (0, 1));
@@ -65,23 +64,23 @@ use tutti_ump::{Data128, Message, MidiGroup, Ump};
 #[derive(Debug)]
 pub struct Sysex8StreamIds {
     /// The streams the receiver takes.
-    count: Sysex8StreamCount,
+    count: MaxStreams,
     /// The Stream IDs in use.
-    used: Cell<MidiSet<Sysex8StreamId>>,
+    used: Cell<Set<StreamId>>,
     /// The Group of the unfinished message of each Stream ID that is owed an
     /// abort; the ID stays in use until [`take_abort`](Self::take_abort).
     owed: Cell<[Option<MidiGroup>; STREAM_COUNT_MAX]>,
 }
 
 /// The most streams a receiver declares: a Function Block's SysEx 8 stream count is a byte
-/// ([`Sysex8StreamCount`]), and its Stream IDs are the numbers below it.
+/// ([`MaxStreams`]), and its Stream IDs are the numbers below it.
 const STREAM_COUNT_MAX: usize = u8::MAX as usize;
 
 impl Default for Sysex8StreamIds {
     /// The Stream IDs of a receiver whose Function Block Info has not been
     /// discovered: one stream, ID 0.
     fn default() -> Self {
-        Self::new(Sysex8StreamCount::new(1))
+        Self::new(MaxStreams::new(1))
     }
 }
 
@@ -90,10 +89,10 @@ impl Sysex8StreamIds {
     /// SysEx 8 streams in its Function Block Info: `0` takes none, `1` takes
     /// one, `N` takes `N`.
     #[must_use]
-    pub const fn new(max_streams: Sysex8StreamCount) -> Self {
+    pub const fn new(max_streams: MaxStreams) -> Self {
         Self {
             count: max_streams,
-            used: Cell::new(MidiSet::EMPTY),
+            used: Cell::new(Set::EMPTY),
             owed: Cell::new([None; STREAM_COUNT_MAX]),
         }
     }
@@ -101,7 +100,7 @@ impl Sysex8StreamIds {
     /// How many streams the receiver takes; the Stream IDs are `0` to one
     /// less.
     #[must_use]
-    pub const fn count(&self) -> Sysex8StreamCount {
+    pub const fn count(&self) -> MaxStreams {
         self.count
     }
 
@@ -110,7 +109,7 @@ impl Sysex8StreamIds {
     pub fn open(&self) -> Option<Sysex8Stream<'_>> {
         let used = self.used.get();
         let id = (0..self.count.get())
-            .map(Sysex8StreamId::new)
+            .map(StreamId::new)
             .find(|&id| !used.contains(id))?;
         self.set(id, true);
         Some(Sysex8Stream {
@@ -131,17 +130,14 @@ impl Sysex8StreamIds {
         let mut owed = self.owed.get();
         let id = (0..self.count.get())
             .find(|&i| owed[usize::from(i)].is_some())
-            .map(Sysex8StreamId::new)?;
+            .map(StreamId::new)?;
         let group = owed[usize::from(id.get())].take()?;
         self.owed.set(owed);
         self.set(id, false);
-        Some(Ump::from(Message::Data128(
-            group,
-            Data128::Sysex8Abort { stream_id: id },
-        )))
+        Some(Ump::from(Message::SysEx8(group, sysex8::Packet::abort(id))))
     }
 
-    fn set(&self, id: Sysex8StreamId, on: bool) {
+    fn set(&self, id: StreamId, on: bool) {
         let mut used = self.used.get();
         if on {
             used.insert(id);
@@ -157,7 +153,7 @@ impl Sysex8StreamIds {
 /// its allocator, and [`packets`](Self::packets) consumes it.
 ///
 /// ```compile_fail,E0382
-/// use tutti_ump::{MidiGroup};
+/// use tutti_ump::MidiGroup;
 /// use tutti_midi_state::Sysex8StreamIds;
 ///
 /// let ids = Sysex8StreamIds::default();
@@ -186,7 +182,7 @@ impl Sysex8StreamIds {
 #[derive(Debug)]
 pub struct Sysex8Stream<'a> {
     ids: &'a Sysex8StreamIds,
-    id: Sysex8StreamId,
+    id: StreamId,
     /// Set by an unfinished message: the ID is owed an abort, not free.
     keep: bool,
 }
@@ -204,7 +200,7 @@ impl<'a> Sysex8Stream<'a> {
     /// `payload` (the bytes after the Stream ID) as the packets of one
     /// message of this stream on `group`: see [`Sysex8Packets`].
     pub fn packets(self, group: MidiGroup, payload: &'a [u8]) -> Sysex8Packets<'a> {
-        let packets = ump::Sysex8Packets::new(group, self.id, payload);
+        let packets = sysex8::Packets::new(group, self.id, payload);
         Sysex8Packets {
             stream: self,
             group,
@@ -222,7 +218,7 @@ impl<'a> Sysex8Stream<'a> {
 /// `Complete` that holds the Stream ID alone, `# of bytes` 1). A longer one is
 /// a `Start`, any number of `Continue`, then an `End`, each carrying 13 bytes
 /// but the last, which carries one to 13. The packets carry no timing and
-/// nothing is allocated. [`Sysex8Assembler`](tutti_ump::sysex::Sysex8Assembler) is the inverse.
+/// nothing is allocated. [`sysex8::Assembler`] is the inverse.
 ///
 /// The Stream ID is in use until the iterator is dropped having written every
 /// packet, or [`abort`](Self::abort) or [`end_early`](Self::end_early) ends
@@ -232,22 +228,23 @@ impl<'a> Sysex8Stream<'a> {
 ///
 /// ```
 /// use tutti_midi_state::Sysex8StreamIds;
-/// use tutti_ump::{Data128, Message, MidiGroup, Form};
+/// use tutti_ump::{Message, MidiGroup};
+/// use tutti_ump::sysex7::Form;
 ///
 /// let ids = Sysex8StreamIds::default();
 /// let mut packets = ids.open().unwrap().packets(MidiGroup::MIN, &[0xFF; 14]);
 /// assert_eq!(packets.len(), 2);
-/// let Ok(Message::Data128(_, Data128::Sysex8(first))) = packets.next().unwrap().decode() else {
+/// let Ok(Message::SysEx8(_, first)) = packets.next().unwrap().decode() else {
 ///     unreachable!()
 /// };
-/// assert_eq!(first.status(), Form::Start);
+/// assert_eq!(first.form(), Form::Start);
 /// ```
 #[derive(Debug)]
 #[must_use = "packets are written by iterating; an unfinished message keeps its Stream ID"]
 pub struct Sysex8Packets<'a> {
     stream: Sysex8Stream<'a>,
     group: MidiGroup,
-    packets: ump::Sysex8Packets<'a>,
+    packets: sysex8::Packets<'a>,
     /// Whether a packet has been yielded.
     started: bool,
     /// Whether the message was ended by [`abort`](Self::abort) or [`end_early`](Self::end_early).
@@ -271,9 +268,9 @@ impl Iterator for Sysex8Packets<'_> {
 impl Sysex8Packets<'_> {
     /// Ends the message with a closing packet: `close` of the packets of an empty payload on the
     /// same Group and Stream ID.
-    fn end_with(&mut self, close: fn(ump::Sysex8Packets<'static>) -> Ump) -> Ump {
+    fn end_with(&mut self, close: fn(sysex8::Packets<'static>) -> Ump) -> Ump {
         self.ended = true;
-        close(ump::Sysex8Packets::new(self.group, self.stream.id, &[]))
+        close(sysex8::Packets::new(self.group, self.stream.id, &[]))
     }
 
     /// End the message with the abort of section 7.8.1: an End with all data
@@ -282,7 +279,7 @@ impl Sysex8Packets<'_> {
     /// unknown". The Stream ID is free again. Written after the packets
     /// yielded so far.
     pub fn abort(mut self) -> Ump {
-        self.end_with(ump::Sysex8Packets::abort)
+        self.end_with(sysex8::Packets::abort)
     }
 
     /// End the message early (section 7.8.1): an End with all data bytes zero
@@ -291,7 +288,7 @@ impl Sysex8Packets<'_> {
     /// further data is included. The Stream ID is free again. Written after
     /// the packets yielded so far.
     pub fn end_early(mut self) -> Ump {
-        self.end_with(ump::Sysex8Packets::end_early)
+        self.end_with(sysex8::Packets::end_early)
     }
 }
 

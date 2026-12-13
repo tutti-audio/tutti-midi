@@ -3,14 +3,16 @@
 
 use serde_json::json;
 use tutti_midi_device::MidiIdentity;
-use tutti_ump::stream::{DeviceIdentity, EndpointName, ProductInstanceId, SoftwareRevision};
-use tutti_ump::{ManufacturerId, U7};
+use tutti_midi1::U7;
+use tutti_midi1::identity::{DeviceIdentity, SoftwareRevision};
+use tutti_midi1::sysex::ManufacturerId;
+use tutti_ump::stream::{EndpointName, ProductInstanceId};
 
 fn identity() -> MidiIdentity {
     let u = |byte| U7::new(byte).unwrap();
     MidiIdentity {
         device: DeviceIdentity {
-            manufacturer: ManufacturerId::new(0x0042).unwrap(),
+            manufacturer: ManufacturerId::new([0x00, 0x00, 0x42]).unwrap(),
             family: [u(1), u(0)],
             model: [u(7), u(0)],
             revision: SoftwareRevision::from([u(1), u(2), u(3), u(4)]),

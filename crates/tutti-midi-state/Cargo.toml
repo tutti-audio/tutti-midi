@@ -17,14 +17,15 @@ workspace = true
 [features]
 default = []
 # serde for the values a project saves: the per-note policies.
-serde = ["dep:serde", "tutti-ump/serde", "tutti-midi-mpe/serde"]
+serde = ["dep:serde", "tutti-ump/serde", "tutti-midi1/serde", "tutti-mpe/serde"]
 
 [dependencies]
-tutti-midi-mpe = { workspace = true }
+tutti-mpe = { workspace = true }
 tutti-midi-set = { workspace = true }
 tutti-units = { workspace = true }
 tutti-music = { workspace = true }
 tutti-ump = { workspace = true }
+tutti-midi1 = { workspace = true }
 serde = { version = "1.0.200", optional = true, default-features = false, features = ["derive", "alloc"] }
 thiserror = { workspace = true }
 
@@ -33,7 +34,7 @@ serde_json = "1.0.100"
 proptest = "1.9.0"
 tutti-midi-state = { path = ".", features = ["serde"] }
 tutti-test-support = { workspace = true }
-tutti-midi-test-support = { workspace = true }
+tutti-midi-testing = { workspace = true }
 tutti-rt-scope = { workspace = true }
 
 [package.metadata.docs.rs]

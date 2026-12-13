@@ -1,6 +1,6 @@
 use super::*;
 
-use tutti_midi_test_support::device_identity_one_byte_manufacturer as identity;
+use tutti_midi_testing::device_identity_one_byte_manufacturer as identity;
 
 /// M1 p.40: the request is `F0 7E 7F 06 01 F7`. As SysEx7 UMP (M2-104 §7.7) the
 /// payload `7E 7F 06 01` is one complete packet of four bytes: type 3, the

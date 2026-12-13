@@ -3,14 +3,14 @@
 //! write.
 
 use tutti_midi_state::{Sysex8Packets, Sysex8StreamIds};
-use tutti_ump::sysex::Sysex8StreamCount;
+use tutti_ump::sysex8::MaxStreams;
 use tutti_ump::{MidiGroup, Ump};
 
 const G0: MidiGroup = MidiGroup::new(0).unwrap();
 
 /// The Stream ID in the first word of a packet (Figure 85, byte 3).
 fn wire_id(ump: Ump) -> u8 {
-    ((ump.0[0] >> 8) & 0xFF) as u8
+    ((ump.words()[0] >> 8) & 0xFF) as u8
 }
 
 /// The first packet of `payload` on a freshly opened stream of `ids`, the
@@ -27,9 +27,9 @@ fn start<'a>(ids: &'a Sysex8StreamIds, payload: &'a [u8]) -> Option<(Ump, Sysex8
 fn a_one_stream_device_uses_stream_id_0() {
     for ids in [
         Sysex8StreamIds::default(),
-        Sysex8StreamIds::new(Sysex8StreamCount::new(1)),
+        Sysex8StreamIds::new(MaxStreams::new(1)),
     ] {
-        assert_eq!(ids.count(), Sysex8StreamCount::new(1));
+        assert_eq!(ids.count(), MaxStreams::new(1));
         for ump in ids.open().unwrap().packets(G0, &[0x80; 40]) {
             assert_eq!(wire_id(ump), 0);
         }
@@ -54,7 +54,7 @@ fn without_discovery_a_second_concurrent_stream_is_refused() {
 /// Spec: m2-104/7.8#7
 #[test]
 fn n_streams_use_only_stream_ids_0_to_n_minus_1() {
-    let ids = Sysex8StreamIds::new(Sysex8StreamCount::new(3));
+    let ids = Sysex8StreamIds::new(MaxStreams::new(3));
     let open: Vec<_> = (0..3).map(|_| start(&ids, &[0x80; 40]).unwrap()).collect();
     assert_eq!(
         open.iter().map(|(u, _)| wire_id(*u)).collect::<Vec<_>>(),
@@ -65,7 +65,7 @@ fn n_streams_use_only_stream_ids_0_to_n_minus_1() {
     let (_, middle) = open.remove(1);
     drop(middle.collect::<Vec<_>>());
     assert_eq!(wire_id(start(&ids, &[1]).unwrap().0), 1);
-    let all = Sysex8StreamIds::new(Sysex8StreamCount::new(255));
+    let all = Sysex8StreamIds::new(MaxStreams::new(255));
     let streams: Vec<_> = std::iter::from_fn(|| all.open()).collect();
     assert_eq!(streams.len(), 255);
 }
@@ -74,11 +74,7 @@ fn n_streams_use_only_stream_ids_0_to_n_minus_1() {
 /// takes no System Exclusive 8, so it hands out no stream.
 #[test]
 fn a_receiver_declaring_zero_streams_gets_none() {
-    assert!(
-        Sysex8StreamIds::new(Sysex8StreamCount::new(0))
-            .open()
-            .is_none()
-    );
+    assert!(Sysex8StreamIds::new(MaxStreams::new(0)).open().is_none());
 }
 
 /// Section 7.8.1: the abort is an End with `# of bytes` 0xF and zero data on
@@ -86,10 +82,10 @@ fn a_receiver_declaring_zero_streams_gets_none() {
 /// Spec: m2-104/7.8.1#1
 #[test]
 fn an_abort_ends_the_message_and_frees_its_id() {
-    let ids = Sysex8StreamIds::new(Sysex8StreamCount::new(2));
+    let ids = Sysex8StreamIds::new(MaxStreams::new(2));
     let (_, _held) = start(&ids, &[0x80; 40]).unwrap();
     let (_, packets) = start(&ids, &[0x80; 40]).unwrap();
-    assert_eq!(packets.abort(), Ump([0x503F_0100, 0, 0, 0]));
+    assert_eq!(packets.abort(), Ump::masked([0x503F_0100, 0, 0, 0]));
     assert_eq!(wire_id(start(&ids, &[1]).unwrap().0), 1);
 }
 
@@ -99,14 +95,14 @@ fn an_abort_ends_the_message_and_frees_its_id() {
 /// Spec: m2-104/7.8.1#1
 #[test]
 fn an_unfinished_message_keeps_its_id_until_its_abort_is_taken() {
-    let ids = Sysex8StreamIds::new(Sysex8StreamCount::new(2));
+    let ids = Sysex8StreamIds::new(MaxStreams::new(2));
     let g5 = MidiGroup::new(5).unwrap();
     let mut packets = ids.open().unwrap().packets(g5, &[0x80; 40]);
     packets.next().unwrap();
     drop(packets);
     // ID 0 is owed an abort: the next open is ID 1.
     assert_eq!(wire_id(start(&ids, &[1]).unwrap().0), 1);
-    assert_eq!(ids.take_abort(), Some(Ump([0x553F_0000, 0, 0, 0])));
+    assert_eq!(ids.take_abort(), Some(Ump::masked([0x553F_0000, 0, 0, 0])));
     assert_eq!(ids.take_abort(), None);
     assert_eq!(wire_id(start(&ids, &[1]).unwrap().0), 0);
 }
@@ -129,8 +125,8 @@ fn an_unused_stream_frees_its_id() {
 fn an_early_end_is_an_end_of_one_or_f_bytes_and_frees_the_id() {
     let ids = Sysex8StreamIds::default();
     let (_, packets) = start(&ids, &[0x80; 40]).unwrap();
-    assert_eq!(packets.end_early(), Ump([0x5031_0000, 0, 0, 0]));
+    assert_eq!(packets.end_early(), Ump::masked([0x5031_0000, 0, 0, 0]));
     let (_, packets) = start(&ids, &[0x80; 40]).unwrap();
-    assert_eq!(packets.abort(), Ump([0x503F_0000, 0, 0, 0]));
+    assert_eq!(packets.abort(), Ump::masked([0x503F_0000, 0, 0, 0]));
     assert!(ids.open().is_some());
 }

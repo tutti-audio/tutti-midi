@@ -3,13 +3,14 @@
 
 use crate::rt_alloc::in_block;
 use tutti_midi_state::{Continuation, spans};
-use tutti_ump::sysex::Sysex7Packet;
-use tutti_ump::{Form, Message, MidiGroup, Ump};
+use tutti_ump::sysex7::Form;
+use tutti_ump::sysex7::Packet;
+use tutti_ump::{Message, MidiGroup, Ump};
 
 fn sysex7(status: Form) -> Ump {
-    Ump::from(Message::Sysex7(
+    Ump::from(Message::SysEx7(
         MidiGroup::MIN,
-        Sysex7Packet::new(status, &[1, 2]).unwrap(),
+        Packet::new(status, &[1, 2]).unwrap(),
     ))
 }
 
@@ -19,7 +20,7 @@ fn sysex7(status: Form) -> Ump {
 /// Spec: m2-104/7.7.1#1
 #[test]
 fn cutting_a_batch_into_spans_allocates_nothing() {
-    let note = Ump([0x4090_3C00, 0x8000_0000, 0, 0]);
+    let note = Ump::masked([0x4090_3C00, 0x8000_0000, 0, 0]);
     let batch = [
         (sysex7(Form::Start), Continuation::Starts),
         (sysex7(Form::End), Continuation::Starts),

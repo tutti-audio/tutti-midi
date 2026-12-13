@@ -5,10 +5,12 @@
 use crate::rt_alloc::in_block;
 use crate::support::{at, cc1};
 use tutti_midi_state::{Held, HeldControllers, NoteKey, PerNoteManager, PerNotePolicy};
-use tutti_ump::{
-    Address, BendValue, ControlValue, ControllerNumber, Message, MidiGroup, NoteNumber,
-    NoteVelocity, PerNoteManagement, U7, U14, Ump, Voice1, Voice2,
-};
+use tutti_midi1::channel_voice::NoteNumber;
+use tutti_midi1::controller::ControllerNumber;
+use tutti_midi1::{U7, U14, channel_voice};
+use tutti_ump::channel_voice::{BendValue, ControlValue, NoteVelocity};
+use tutti_ump::midi2::PerNoteManagement;
+use tutti_ump::{Address, Message, MidiGroup, Ump, midi2};
 
 const A: Address = at(0, 0);
 
@@ -19,13 +21,17 @@ fn note(number: u8) -> NoteNumber {
 fn note_on1(address: Address, number: u8) -> Ump {
     Message::midi1(
         address,
-        Voice1::note_on(note(number), U7::new(100).unwrap()),
+        channel_voice::ChannelVoice::note_on(note(number), U7::new(100).unwrap()),
     )
     .into()
 }
 
 fn note_off2(address: Address, number: u8) -> Ump {
-    Message::midi2(address, Voice2::note_off(note(number), NoteVelocity::MIN)).into()
+    Message::midi2(
+        address,
+        midi2::ChannelVoice::note_off(note(number), NoteVelocity::MIN),
+    )
+    .into()
 }
 
 /// Every key and controller observed is released once: two keys (one in each protocol), the
@@ -35,15 +41,23 @@ fn note_off2(address: Address, number: u8) -> Ump {
 fn observing_and_releasing_held_state_allocates_nothing() {
     let mut held = Held::new();
     let input: [Ump; 7] = [
-        Message::midi1(A, Voice1::note_on(note(60), U7::new(100).unwrap())).into(),
-        Message::midi2(A, Voice2::note_on(note(61), NoteVelocity::MAX)).into(),
+        Message::midi1(
+            A,
+            channel_voice::ChannelVoice::note_on(note(60), U7::new(100).unwrap()),
+        )
+        .into(),
+        Message::midi2(A, midi2::ChannelVoice::note_on(note(61), NoteVelocity::MAX)).into(),
         cc1(0, ControllerNumber::SUSTAIN, 127),
         cc1(0, ControllerNumber::PORTAMENTO_SWITCH, 127),
         cc1(0, ControllerNumber::HOLD_2, 64),
-        Message::midi1(A, Voice1::PitchBend(U14::new(0).unwrap())).into(),
+        Message::midi1(
+            A,
+            channel_voice::ChannelVoice::PitchBend(U14::new(0).unwrap()),
+        )
+        .into(),
         Message::midi2(
             A,
-            Voice2::control_change(ControllerNumber::SOSTENUTO, ControlValue::MAX),
+            midi2::ChannelVoice::control_change(ControllerNumber::SOSTENUTO, ControlValue::MAX),
         )
         .into(),
     ];
@@ -68,7 +82,11 @@ fn observing_and_releasing_held_state_allocates_nothing() {
 #[test]
 fn note_on_and_off_across_every_key_allocates_nothing() {
     let mut held = Held::new();
-    let silent: Ump = Message::midi1(A, Voice1::note_on(note(0), U7::new(0).unwrap())).into();
+    let silent: Ump = Message::midi1(
+        A,
+        channel_voice::ChannelVoice::note_on(note(0), U7::new(0).unwrap()),
+    )
+    .into();
     in_block(|| {
         for group in 0..16 {
             for channel in 0..16 {
@@ -134,7 +152,7 @@ fn folding_and_releasing_held_controllers_allocates_nothing() {
     let mut held = HeldControllers::new();
     let mut other = HeldControllers::new();
     other.observe(cc1(3, ControllerNumber::SOFT_PEDAL, 127));
-    let bend: Ump = Message::midi2(at(2, 5), Voice2::PitchBend(BendValue::MIN)).into();
+    let bend: Ump = Message::midi2(at(2, 5), midi2::ChannelVoice::PitchBend(BendValue::MIN)).into();
     let (mut sent_each, mut sent_owed) = (0, 0);
     in_block(|| {
         for channel in 0..16 {
@@ -174,9 +192,9 @@ fn per_note_management_allocates_nothing() {
     let detach = PerNoteManagement::Detach;
     let mut attached = PerNoteManager::new(PerNotePolicy::WhenAttached(detach));
     let mut every = PerNoteManager::new(PerNotePolicy::EveryNote(detach));
-    let on = |number| Voice2::note_on(note(number), NoteVelocity::MAX);
-    let off = |number| Voice2::note_off(note(number), NoteVelocity::MIN);
-    let bend = Voice2::PerNotePitchBend {
+    let on = |number| midi2::ChannelVoice::note_on(note(number), NoteVelocity::MAX);
+    let off = |number| midi2::ChannelVoice::note_off(note(number), NoteVelocity::MIN);
+    let bend = midi2::ChannelVoice::PerNotePitchBend {
         note: note(60),
         value: BendValue::CENTER,
     };

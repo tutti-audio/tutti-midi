@@ -6,18 +6,26 @@ use crate::rt_alloc::in_block;
 use tutti_midi_state::{
     ChannelEffect, ChannelState, GroupChannelIndex, StateValue, address_from_index, address_index,
 };
-use tutti_ump::{
-    Address, BendValue, ControlValue, ControllerNumber, MidiChannel, MidiGroup, NoteNumber, Rpn,
-    U7, Voice1, Voice2,
-};
+use tutti_midi1::channel_voice::NoteNumber;
+use tutti_midi1::controller::{ControllerNumber, Rpn};
+use tutti_midi1::{MidiChannel, U7, channel_voice};
+use tutti_ump::channel_voice::{BendValue, ControlValue};
+use tutti_ump::{Address, MidiGroup, midi2};
 
 /// Reading a message of either protocol as a channel effect builds no table: a value
 /// controller, a mode message, Reset All Controllers and the messages that are no state.
 /// Spec: m1/mode-messages-as-all-notes-off
 #[test]
 fn reading_a_message_as_a_channel_effect_allocates_nothing() {
-    let cc1 = |n| Voice1::control_change(ControllerNumber::new(n).unwrap(), U7::new(1).unwrap());
-    let cc2 = |n| Voice2::control_change(ControllerNumber::new(n).unwrap(), ControlValue::MAX);
+    let cc1 = |n| {
+        channel_voice::ChannelVoice::control_change(
+            ControllerNumber::new(n).unwrap(),
+            U7::new(1).unwrap(),
+        )
+    };
+    let cc2 = |n| {
+        midi2::ChannelVoice::control_change(ControllerNumber::new(n).unwrap(), ControlValue::MAX)
+    };
     let key = NoteNumber::new(60).unwrap();
     let rpn = Rpn::new(U7::new(0).unwrap(), U7::new(0).unwrap());
     let mut effects = Vec::with_capacity(12);
@@ -31,17 +39,19 @@ fn reading_a_message_as_a_channel_effect_allocates_nothing() {
         effects.push(ChannelEffect::of_midi1(cc1(123)));
         effects.push(ChannelEffect::of_midi2(cc2(7)));
         effects.push(ChannelEffect::of_midi2(cc2(121)));
-        effects.push(ChannelEffect::of_midi2(Voice2::PitchBend(
+        effects.push(ChannelEffect::of_midi2(midi2::ChannelVoice::PitchBend(
             BendValue::CENTER,
         )));
-        effects.push(ChannelEffect::of_midi2(Voice2::Registered {
+        effects.push(ChannelEffect::of_midi2(midi2::ChannelVoice::Registered {
             controller: rpn,
             value: ControlValue::MIN,
         }));
-        effects.push(ChannelEffect::of_midi1(Voice1::PolyPressure {
-            note: key,
-            pressure: U7::new(1).unwrap(),
-        }));
+        effects.push(ChannelEffect::of_midi1(
+            channel_voice::ChannelVoice::PolyPressure {
+                note: key,
+                pressure: U7::new(1).unwrap(),
+            },
+        ));
     });
     let bend = Some(ChannelEffect::Sets(ChannelState::Bend));
     assert_eq!(
@@ -67,14 +77,14 @@ fn resetting_every_state_of_reset_all_controllers_allocates_nothing() {
     in_block(|| {
         for state in ChannelState::RESET_ALL_CONTROLLERS {
             if let Some(value) = state.reset_value() {
-                values.push((value, Voice2::from(value)));
+                values.push((value, midi2::ChannelVoice::from(value)));
             }
         }
     });
     assert_eq!(values.len(), ChannelState::RESET_ALL_CONTROLLERS.len());
     assert!(values.contains(&(
         StateValue::Bend(BendValue::CENTER),
-        Voice2::PitchBend(BendValue::CENTER)
+        midi2::ChannelVoice::PitchBend(BendValue::CENTER)
     )));
 }
 

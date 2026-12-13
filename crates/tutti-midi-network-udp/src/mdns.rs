@@ -12,11 +12,11 @@ use std::task::{Context, Poll};
 use futures_core::Stream;
 
 use mdns_sd::{ResolvedService, ServiceDaemon, ServiceEvent, ServiceInfo};
-use tutti_midi_network::{
+use tutti_network_midi::{
     DiscoveryError, EndpointIdentity, HostnameError, SERVICE_TTL, SERVICE_TYPE, instance_name,
     local_hostname, read_txt, txt_properties,
 };
-use tutti_ump::BoundedTextError;
+use tutti_ump::unicode::BoundedTextError;
 
 /// Why finding or publishing a Host over mDNS fails.
 #[derive(Debug, thiserror::Error)]

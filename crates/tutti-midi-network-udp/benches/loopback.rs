@@ -12,10 +12,8 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
-use tutti_midi_network::{
-    Client, Credentials, EndpointIdentity, Event, Host, NetworkEndpoint, Transmit,
-};
-use tutti_midi_network_udp::{NetworkLink, OsNonceSource, client, host_config};
+use tutti_midi_network_udp::{NetworkLink, OsNonceSource, Role, client, host_config};
+use tutti_network_midi::{Client, Credentials, EndpointIdentity, Event, Host, Transmit};
 use tutti_ump::Ump;
 use tutti_ump::stream::{EndpointName, ProductInstanceId};
 use tutti_units::Losses;
@@ -26,7 +24,7 @@ struct Counted<E> {
     datagrams: Arc<AtomicU64>,
 }
 
-impl<E: NetworkEndpoint> NetworkEndpoint for Counted<E> {
+impl<E: Role> Role for Counted<E> {
     fn on_message(&mut self, from: SocketAddr, datagram: &[u8], now: web_time::Instant) {
         self.inner.on_message(from, datagram, now);
     }
@@ -63,11 +61,11 @@ fn identity(name: &str, id: &str) -> EndpointIdentity {
 }
 
 fn note_on(note: u8) -> Ump {
-    Ump([0x4090_0000 | (u32::from(note) << 8), 0x8000_0000, 0, 0])
+    Ump::masked([0x4090_0000 | (u32::from(note) << 8), 0x8000_0000, 0, 0])
 }
 
 /// The next UMP of `link`, skipping the other events; `None` once the stream ends.
-fn next_ump<E: NetworkEndpoint + Send + 'static>(link: &NetworkLink<E>) -> Option<Ump> {
+fn next_ump<E: Role + Send + 'static>(link: &NetworkLink<E>) -> Option<Ump> {
     let mut events = link.events();
     block_on(async {
         loop {
@@ -149,7 +147,7 @@ impl Pair {
     fn finish(mut self) {
         self.client.with(|c, now| {
             c.inner
-                .close(now, tutti_midi_network::ByeReason::UserTerminated)
+                .close(now, tutti_network_midi::ByeReason::UserTerminated)
         });
         if let Some(echo) = self.echo.take() {
             let _ = echo.join();

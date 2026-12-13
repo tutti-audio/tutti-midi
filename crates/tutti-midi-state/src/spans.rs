@@ -1,10 +1,12 @@
 //! Where one message ends in a batch of packets: the cut a sink may make.
 //!
-//! The wire's framing of a message of several packets is `tutti_ump::message_len`'s (M2-104
+//! The wire's framing of a message of several packets is `tutti_ump::assembler::message_len`'s (M2-104
 //! §7.7.1 and the assemblers'). This module adds the one fact that is policy: a sender may mark
 //! the packets of one event it made of several, so that a cut does not fall between them.
 
-use tutti_ump::{Ump, message_len};
+use tutti_ump::Ump;
+
+use tutti_ump::assembler::message_len;
 
 /// Whether a packet is a message of its own or goes with the packet before it.
 ///
@@ -42,17 +44,18 @@ fn len_with_continuation<T>(
 /// one before it ([`Continuation`]); `|_| Continuation::Starts` for items that never do. A message of several
 /// packets whose last the batch never reaches ends where the batch does.
 ///
-/// The framing is `tutti_ump::message_len`'s.
+/// The framing is `tutti_ump::assembler::message_len`'s.
 ///
 /// ```
 /// use tutti_midi_state::{Continuation, spans};
-/// use tutti_ump::{Form, Message, Ump};
-/// use tutti_ump::sysex::{Sysex7Packet};
+/// use tutti_ump::sysex7::Form;
+/// use tutti_ump::{Message, Ump};
+/// use tutti_ump::sysex7::Packet;
 ///
 /// let packet = |status, data: &[u8]| {
-///     Ump::from(Message::Sysex7(
+///     Ump::from(Message::SysEx7(
 ///         tutti_ump::MidiGroup::MIN,
-///         Sysex7Packet::new(status, data).unwrap(),
+///         Packet::new(status, data).unwrap(),
 ///     ))
 /// };
 /// let batch = [

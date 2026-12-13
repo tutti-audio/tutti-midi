@@ -1,4 +1,4 @@
-//! [`NetworkLink`]: a [`NetworkEndpoint`] over a `std::net::UdpSocket`, fed by a
+//! [`NetworkLink`]: a [`Role`] over a `std::net::UdpSocket`, fed by a
 //! [`LinkLoop`] the application runs on a thread of its choice.
 
 use futures_core::Stream;
@@ -11,9 +11,13 @@ use std::time::Duration;
 use tutti_units::Losses;
 use web_time::Instant;
 
+use crate::Role;
 use crate::outbox::Outbox;
 use crate::wakers::{WakeBuffer, WakerId, WakerSet};
-use tutti_midi_network::{Event, MAX_DATAGRAM_BYTES, NetworkEndpoint};
+use tutti_network_midi::Event;
+
+/// The size past which a UDP packet should not go (M2-124 section 5.1.1).
+const MAX_DATAGRAM_BYTES: usize = 1400;
 
 /// The longest the socket loop blocks in one read: when the endpoint has no
 /// deadline of its own, and the bound on how late a stop is seen.
@@ -74,7 +78,7 @@ struct State<E> {
     armed: Instant,
 }
 
-impl<E: NetworkEndpoint> State<E> {
+impl<E: Role> State<E> {
     /// Ends the link for good after `error` came from the socket: the stream
     /// ends and the loop stops at its next turn. The caller takes the wakers
     /// ([`Shared::wakers`]) and wakes them once it holds no lock.
@@ -121,10 +125,10 @@ impl<E> Shared<E> {
     /// state lock is released.
     fn outgoing(&self, state: &mut State<E>) -> MutexGuard<'_, Outbox>
     where
-        E: NetworkEndpoint,
+        E: Role,
     {
         let mut outbox = self.outbox.lock().unwrap_or_else(PoisonError::into_inner);
-        outbox.take_from(&mut state.endpoint);
+        outbox.take_from(|| state.endpoint.poll_transmit());
         outbox
     }
 }
@@ -134,7 +138,7 @@ fn send_all(outbox: &mut Outbox, socket: &UdpSocket) -> io::Result<()> {
     outbox.send(|transmit| socket.send_to(&transmit.datagram, transmit.to).map(drop))
 }
 
-/// A [`NetworkEndpoint`] running over a UDP socket: a socket loop reads
+/// A [`Role`] running over a UDP socket: a socket loop reads
 /// datagrams, keeps the endpoint's clock and sends what the endpoint queues,
 /// and the application reads the endpoint's [`Event`]s from [`events`](Self::events).
 ///
@@ -151,15 +155,15 @@ fn send_all(outbox: &mut Outbox, socket: &UdpSocket) -> io::Result<()> {
 /// Dropping the link stops the loop: [`LinkLoop::run`] leaves its read within
 /// 100 ms of the drop (at once when the poke it is sent lands) and returns,
 /// closing its socket handle. Dropping the link first sends a Bye
-/// ([`NetworkEndpoint::close_all`]) to every Session it holds.
-pub struct NetworkLink<E: NetworkEndpoint + Send + 'static> {
+/// ([`Role::close_all`]) to every Session it holds.
+pub struct NetworkLink<E: Role + Send + 'static> {
     shared: Arc<Shared<E>>,
     /// The caller's handle: it sends what [`with`](Self::with) queued and
     /// pokes the loop. The loop reads through its own clone.
     socket: UdpSocket,
 }
 
-impl<E: NetworkEndpoint + Send + 'static> core::fmt::Debug for NetworkLink<E> {
+impl<E: Role + Send + 'static> core::fmt::Debug for NetworkLink<E> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("NetworkLink")
             .field("local_addr", &self.socket.local_addr())
@@ -167,7 +171,7 @@ impl<E: NetworkEndpoint + Send + 'static> core::fmt::Debug for NetworkLink<E> {
     }
 }
 
-impl<E: NetworkEndpoint + Send + 'static> NetworkLink<E> {
+impl<E: Role + Send + 'static> NetworkLink<E> {
     /// A link over `socket`, which is the one source address the peer sees: a
     /// Host's listening port, a Client's own, and the [`LinkLoop`] that feeds
     /// it. Nothing runs until the application calls [`LinkLoop::run`].
@@ -281,7 +285,7 @@ impl<E: NetworkEndpoint + Send + 'static> NetworkLink<E> {
     }
 
     /// The events dropped before the application read them
-    /// ([`NetworkEndpoint::dropped`]).
+    /// ([`Role::dropped`]).
     #[must_use]
     pub fn dropped(&self) -> Losses {
         self.shared.state().endpoint.dropped()
@@ -300,7 +304,7 @@ impl<E: NetworkEndpoint + Send + 'static> NetworkLink<E> {
             .sends_failed()
     }
 
-    /// Ends the link: a Bye ([`NetworkEndpoint::close_all`]) to every Session, then
+    /// Ends the link: a Bye ([`Role::close_all`]) to every Session, then
     /// the socket loop is told to stop, which it does within 100 ms (at once when
     /// the poke it is sent lands). Nothing waits for it. The stream ends once the
     /// loop has, and a send after this finds no Session established.
@@ -334,7 +338,7 @@ impl<E: NetworkEndpoint + Send + 'static> NetworkLink<E> {
     }
 }
 
-impl<E: NetworkEndpoint + Send + 'static> Drop for NetworkLink<E> {
+impl<E: Role + Send + 'static> Drop for NetworkLink<E> {
     fn drop(&mut self) {
         self.close();
     }
@@ -383,18 +387,18 @@ impl<E> Drop for Ending<E> {
 ///
 /// Dropping it unrun ends the link's stream, as a loop that returned does.
 #[must_use = "the link is fed only while its loop runs"]
-pub struct LinkLoop<E: NetworkEndpoint + Send + 'static> {
+pub struct LinkLoop<E: Role + Send + 'static> {
     ending: Ending<E>,
     socket: UdpSocket,
 }
 
-impl<E: NetworkEndpoint + Send + 'static> core::fmt::Debug for LinkLoop<E> {
+impl<E: Role + Send + 'static> core::fmt::Debug for LinkLoop<E> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("LinkLoop").finish_non_exhaustive()
     }
 }
 
-impl<E: NetworkEndpoint + Send + 'static> LinkLoop<E> {
+impl<E: Role + Send + 'static> LinkLoop<E> {
     /// Feeds the link until it is closed or dropped, or the socket fails, then
     /// returns. It blocks in a read of at most 100 ms at a time, so the
     /// application runs it on a thread of its own. However it ends (a panic in
@@ -428,7 +432,7 @@ impl ReadTimeout {
     }
 }
 
-fn serve<E: NetworkEndpoint>(shared: &Shared<E>, socket: &UdpSocket) -> io::Result<()> {
+fn serve<E: Role>(shared: &Shared<E>, socket: &UdpSocket) -> io::Result<()> {
     let local = socket.local_addr()?;
     // Room for the largest datagram: a longer one is cut and its trailing
     // commands refused, never read past the buffer.
@@ -511,20 +515,20 @@ fn serve<E: NetworkEndpoint>(shared: &Shared<E>, socket: &UdpSocket) -> io::Resu
 ///
 /// Several streams of one link share the endpoint's queue: each event goes to one of them.
 #[must_use = "a stream does nothing until it is polled"]
-pub struct NetworkEvents<'a, E: NetworkEndpoint + Send + 'static> {
+pub struct NetworkEvents<'a, E: Role + Send + 'static> {
     link: &'a NetworkLink<E>,
     /// The id of the waker this registered, until it is woken, resolved or
     /// dropped.
     id: Option<WakerId>,
 }
 
-impl<E: NetworkEndpoint + Send + 'static> core::fmt::Debug for NetworkEvents<'_, E> {
+impl<E: Role + Send + 'static> core::fmt::Debug for NetworkEvents<'_, E> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("NetworkEvents").finish_non_exhaustive()
     }
 }
 
-impl<E: NetworkEndpoint + Send + 'static> Stream for NetworkEvents<'_, E> {
+impl<E: Role + Send + 'static> Stream for NetworkEvents<'_, E> {
     type Item = Event;
 
     fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Event>> {
@@ -548,7 +552,7 @@ impl<E: NetworkEndpoint + Send + 'static> Stream for NetworkEvents<'_, E> {
     }
 }
 
-impl<E: NetworkEndpoint + Send + 'static> Drop for NetworkEvents<'_, E> {
+impl<E: Role + Send + 'static> Drop for NetworkEvents<'_, E> {
     fn drop(&mut self) {
         if let Some(id) = self.id {
             let old = self.link.shared.state().wakers.forget(id);
@@ -559,17 +563,17 @@ impl<E: NetworkEndpoint + Send + 'static> Drop for NetworkEvents<'_, E> {
 
 /// The events of a [`NetworkLink`] queued now, taken as they are read:
 /// [`NetworkLink::pending`].
-pub struct PendingEvents<'a, E: NetworkEndpoint + Send + 'static> {
+pub struct PendingEvents<'a, E: Role + Send + 'static> {
     link: &'a NetworkLink<E>,
 }
 
-impl<E: NetworkEndpoint + Send + 'static> core::fmt::Debug for PendingEvents<'_, E> {
+impl<E: Role + Send + 'static> core::fmt::Debug for PendingEvents<'_, E> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("PendingEvents").finish_non_exhaustive()
     }
 }
 
-impl<E: NetworkEndpoint + Send + 'static> Iterator for PendingEvents<'_, E> {
+impl<E: Role + Send + 'static> Iterator for PendingEvents<'_, E> {
     type Item = Event;
 
     fn next(&mut self) -> Option<Event> {

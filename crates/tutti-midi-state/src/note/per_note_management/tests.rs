@@ -1,7 +1,10 @@
-use tutti_ump::{
-    Address, Attribute, BendValue, ControlValue, Field, NoteNumber, NoteVelocity,
-    PerNoteManagement, RegisteredPerNoteController, Voice2,
-};
+use tutti_midi1::channel_voice::NoteNumber;
+use tutti_ump::channel_voice::{BendValue, ControlValue, NoteVelocity};
+use tutti_ump::midi2::Attribute;
+use tutti_ump::midi2::PerNoteManagement;
+use tutti_ump::midi2::RegisteredPerNoteController;
+use tutti_ump::reserved::Field;
+use tutti_ump::{Address, midi2};
 
 use super::*;
 use crate::testing::at;
@@ -12,24 +15,24 @@ fn n(note: u8) -> NoteNumber {
     NoteNumber::new(note).unwrap()
 }
 
-fn on(note: u8) -> Voice2 {
-    Voice2::NoteOn {
+fn on(note: u8) -> midi2::ChannelVoice {
+    midi2::ChannelVoice::NoteOn {
         note: n(note),
         velocity: NoteVelocity::MAX,
         attribute: Attribute::None,
     }
 }
 
-fn off(note: u8) -> Voice2 {
-    Voice2::NoteOff {
+fn off(note: u8) -> midi2::ChannelVoice {
+    midi2::ChannelVoice::NoteOff {
         note: n(note),
         velocity: NoteVelocity::MIN,
         attribute: Attribute::None,
     }
 }
 
-fn pan(note: u8) -> Voice2 {
-    Voice2::RegisteredPerNote {
+fn pan(note: u8) -> midi2::ChannelVoice {
+    midi2::ChannelVoice::RegisteredPerNote {
         note: n(note),
         controller: Field::Value(RegisteredPerNoteController::Pan),
         value: ControlValue::MAX,
@@ -45,14 +48,14 @@ fn rotating(choice: PerNoteManagement) -> PerNoteManager {
 }
 
 /// What a sender sends for `script`, the management owed put in.
-fn send(m: &mut PerNoteManager, script: &[Voice2]) -> Vec<Voice2> {
+fn send(m: &mut PerNoteManager, script: &[midi2::ChannelVoice]) -> Vec<midi2::ChannelVoice> {
     script
         .iter()
         .flat_map(|&v| m.before(A, &v).into_iter().chain([v]))
         .collect()
 }
 
-fn management(note: u8, management: PerNoteManagement) -> Voice2 {
+fn management(note: u8, management: PerNoteManagement) -> midi2::ChannelVoice {
     management.voice(n(note))
 }
 
@@ -128,7 +131,7 @@ fn management_is_owed_once_per_strike() {
     );
     let managements = sent
         .iter()
-        .filter(|v| matches!(v, Voice2::PerNoteManagement { .. }))
+        .filter(|v| matches!(v, midi2::ChannelVoice::PerNoteManagement { .. }))
         .count();
     assert_eq!(managements, 1);
 }
@@ -175,16 +178,16 @@ fn a_management_the_sender_sends_detaches_the_key() {
 fn every_per_note_controller_message_touches_the_key() {
     // Appendix C names Poly Aftertouch and the Registered, Assignable and Pitch Bend ones.
     let touches = [
-        Voice2::PolyPressure {
+        midi2::ChannelVoice::PolyPressure {
             note: n(9),
             value: ControlValue::MAX,
         },
-        Voice2::AssignablePerNote {
+        midi2::ChannelVoice::AssignablePerNote {
             note: n(9),
             controller: 3,
             value: ControlValue::MAX,
         },
-        Voice2::PerNotePitchBend {
+        midi2::ChannelVoice::PerNotePitchBend {
             note: n(9),
             value: BendValue::CENTER,
         },
@@ -206,7 +209,7 @@ fn a_message_that_is_not_per_note_owes_nothing_and_changes_nothing() {
     m.before(A, &on(60));
     m.before(A, &pan(60));
     assert_eq!(
-        m.before(A, &Voice2::ChannelPressure(ControlValue::MAX)),
+        m.before(A, &midi2::ChannelVoice::ChannelPressure(ControlValue::MAX)),
         None
     );
     assert_eq!(
@@ -267,7 +270,7 @@ fn every_note_is_managed_once_and_a_sounding_notes_controllers_owe_nothing() {
     let sent = send(&mut m, &[pan(7), pan(7), on(7), pan(7), pan(7)]);
     let owed = sent
         .iter()
-        .filter(|v| matches!(v, Voice2::PerNoteManagement { .. }))
+        .filter(|v| matches!(v, midi2::ChannelVoice::PerNoteManagement { .. }))
         .count();
     assert_eq!(owed, 1);
 }

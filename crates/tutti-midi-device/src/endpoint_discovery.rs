@@ -8,13 +8,13 @@
 //!
 //! 1. **Endpoint Discovery** (Table 4 step 2): ask for everything, and read Endpoint
 //!    Info, Device Identity, Endpoint Name, Product Instance Id and the Stream
-//!    Configuration Notification with an [`EndpointReader`].
+//!    Configuration Notification with an [`discovery::Reader`].
 //! 2. **Select Protocol** (step 3): if the Notification does not match what is
 //!    wanted, narrowed to what the Endpoint supports, send a Stream
 //!    Configuration Request and wait for the Notification, which is then the
 //!    truth (§7.1.6.1 step 3: the peer may refuse any part).
 //! 3. **Function Blocks** (step 4): ask for every block's Info and Name. The
-//!    [`Endpoint`] is built when the steps end, since its Function Block count is fixed
+//!    [`discovery::Endpoint`] is built when the steps end, since its Function Block count is fixed
 //!    when it is built (§7.1.2).
 //!
 //! A step that gets no answer within [`STEP_TIMEOUT`] is sent again, up to
@@ -28,11 +28,11 @@ use std::time::Duration;
 
 use web_time::Instant;
 
-use tutti_ump::stream::{
-    BlockFilter, BlockSelect, DiscoveryFilter, Endpoint, EndpointReader, FunctionBlockId, Stream,
-    StreamConfig, UmpVersion,
-};
-use tutti_ump::{Field, Message, Protocol, Ump};
+use tutti_ump::reserved::Field;
+use tutti_ump::stream::Protocol;
+use tutti_ump::stream::{BlockFilter, BlockSelect, DiscoveryFilter, Stream, UmpVersion};
+use tutti_ump::{Message, Ump};
+use tutti_ump::{discovery, function_block, stream};
 use tutti_units::Losses;
 
 use crate::deadline::Retry;
@@ -92,7 +92,7 @@ enum Phase {
     /// Waiting for Endpoint Info and the Stream Configuration Notification.
     Discover,
     /// Waiting for the Notification that answers a Stream Configuration Request.
-    Request(StreamConfig),
+    Request(stream::Configuration),
     /// Waiting for the Info of every Function Block.
     Infos,
     /// Every Info is in, since `since`, which starts the [`NAME_GRACE`] for the Names.
@@ -105,17 +105,17 @@ enum Phase {
 /// The discovering side of one UMP Endpoint.
 ///
 /// Named for Endpoint Discovery (M2-104 §7.1.1), the process whose end result is a
-/// described [`Endpoint`]: the Stream Configuration exchange of step 3 is part of
+/// described [`discovery::Endpoint`]: the Stream Configuration exchange of step 3 is part of
 /// that discovery, not a process of its own that leaves anything else behind.
 #[derive(Clone, Debug)]
 pub struct EndpointDiscovery {
-    wanted: StreamConfig,
+    wanted: stream::Configuration,
     phase: Phase,
     retry: Retry,
-    reader: EndpointReader,
+    reader: discovery::Reader,
     /// The configuration in use as the peer last said, or as [`adopt`](Self::adopt) took it.
-    active: StreamConfig,
-    endpoint: Option<Endpoint>,
+    active: stream::Configuration,
+    endpoint: Option<discovery::Endpoint>,
 }
 
 impl EndpointDiscovery {
@@ -124,7 +124,7 @@ impl EndpointDiscovery {
     #[must_use]
     pub fn new(now: Instant) -> (Self, DiscoveryAction) {
         Self::with_wanted(
-            StreamConfig {
+            stream::Configuration {
                 protocol: Field::Value(Protocol::Midi2),
                 rx_jr: true,
                 tx_jr: true,
@@ -138,13 +138,13 @@ impl EndpointDiscovery {
     /// the peer sending them. Each part the peer does not support is dropped
     /// from the request, and a reserved Protocol asks for MIDI 2.0.
     #[must_use]
-    pub fn with_wanted(wanted: StreamConfig, now: Instant) -> (Self, DiscoveryAction) {
+    pub fn with_wanted(wanted: stream::Configuration, now: Instant) -> (Self, DiscoveryAction) {
         let connection = Self {
             wanted,
             phase: Phase::Discover,
             retry: Retry::first(now, STEP_TIMEOUT),
-            reader: EndpointReader::new(),
-            active: StreamConfig::MIDI1,
+            reader: discovery::Reader::new(),
+            active: stream::Configuration::MIDI1,
             endpoint: None,
         };
         let first = DiscoveryAction::Send(connection.packet_for_step());
@@ -154,7 +154,7 @@ impl EndpointDiscovery {
     /// The Endpoint the discovery learned: `None` until it [ends](Self::ending), since an
     /// Endpoint's Function Block count is fixed when it is built.
     #[must_use]
-    pub const fn endpoint(&self) -> Option<&Endpoint> {
+    pub const fn endpoint(&self) -> Option<&discovery::Endpoint> {
         self.endpoint.as_ref()
     }
 
@@ -191,7 +191,7 @@ impl EndpointDiscovery {
     /// that the owner granted: the peer's Notification that follows reads as
     /// no change. After a [`Midi1Fallback`](DiscoveryEnding::Midi1Fallback)
     /// ending the peer is a MIDI 1.0 device and the Endpoint stays so.
-    pub fn adopt(&mut self, active: StreamConfig) {
+    pub fn adopt(&mut self, active: stream::Configuration) {
         self.active = active;
         if self.ending() == Some(DiscoveryEnding::Negotiated) {
             self.endpoint = peer_endpoint(&self.reader, self.active);
@@ -258,7 +258,7 @@ impl EndpointDiscovery {
     }
 
     /// Reads a Stream Configuration Notification: it is the configuration in use.
-    fn hear_configuration(&mut self, config: StreamConfig) {
+    fn hear_configuration(&mut self, config: stream::Configuration) {
         self.active = settle_protocol(config);
         self.reader
             .push(Stream::StreamConfigurationNotification(config));
@@ -268,8 +268,8 @@ impl EndpointDiscovery {
         match stream {
             Stream::EndpointInfo(_)
             | Stream::DeviceIdentity(_)
-            | Stream::EndpointName(..)
-            | Stream::ProductInstanceId(..) => {
+            | Stream::EndpointName(_)
+            | Stream::ProductInstanceId(_) => {
                 self.reader.push(stream);
             }
             Stream::StreamConfigurationNotification(config) => self.hear_configuration(config),
@@ -298,7 +298,7 @@ impl EndpointDiscovery {
 
     fn blocks(&mut self, stream: Stream, now: Instant) -> DiscoveryAction {
         match stream {
-            Stream::FunctionBlockInfo(_) | Stream::FunctionBlockName { .. } => {
+            Stream::FunctionBlockInfo(_) | Stream::FunctionBlockName(_) => {
                 self.reader.push(stream);
             }
             Stream::StreamConfigurationNotification(config) => self.hear_configuration(config),
@@ -329,8 +329,11 @@ impl EndpointDiscovery {
             Stream::StreamConfigurationNotification(config) => {
                 self.hear_configuration(config);
             }
-            Stream::FunctionBlockInfo(_) | Stream::FunctionBlockName { .. }
-                if !self.endpoint.as_ref().is_some_and(Endpoint::is_static) =>
+            Stream::FunctionBlockInfo(_) | Stream::FunctionBlockName(_)
+                if !self
+                    .endpoint
+                    .as_ref()
+                    .is_some_and(discovery::Endpoint::static_blocks) =>
             {
                 self.reader.push(stream);
             }
@@ -345,13 +348,13 @@ impl EndpointDiscovery {
     }
 
     /// The numbers of the Function Blocks the Endpoint Info declared.
-    fn declared(&self) -> impl Iterator<Item = FunctionBlockId> {
+    fn declared(&self) -> impl Iterator<Item = function_block::Id> {
         let count = self
             .reader
             .info()
             .and_then(|info| info.function_blocks.value())
             .map_or(0, |count| count.get());
-        (0..count).filter_map(FunctionBlockId::new)
+        (0..count).filter_map(function_block::Id::new)
     }
 
     fn end(&mut self, ending: DiscoveryEnding) -> DiscoveryAction {
@@ -371,14 +374,18 @@ impl EndpointDiscovery {
     fn packet_for_step(&self) -> Ump {
         let stream = match self.phase {
             Phase::Request(wanted) => Stream::StreamConfigurationRequest(wanted),
-            Phase::Infos | Phase::Names { .. } => Stream::FunctionBlockDiscovery {
-                block: Field::Value(BlockSelect::All),
-                filter: BlockFilter::ALL,
-            },
-            Phase::Discover | Phase::Done(_) => Stream::EndpointDiscovery {
-                version: UmpVersion::V1_1,
-                filter: DiscoveryFilter::ALL,
-            },
+            Phase::Infos | Phase::Names { .. } => {
+                Stream::FunctionBlockDiscovery(stream::BlockDiscovery {
+                    block: Field::Value(BlockSelect::All),
+                    filter: BlockFilter::ALL,
+                })
+            }
+            Phase::Discover | Phase::Done(_) => {
+                Stream::EndpointDiscovery(stream::EndpointDiscovery {
+                    version: UmpVersion::V1_1,
+                    filter: DiscoveryFilter::ALL,
+                })
+            }
         };
         Ump::from(Message::Stream(stream))
     }

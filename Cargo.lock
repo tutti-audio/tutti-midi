@@ -889,7 +889,7 @@ dependencies = [
 [[package]]
 name = "tutti-midi-derive"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=52a606bc699e86e181229aa9c4fe8d4874b8565b#52a606bc699e86e181229aa9c4fe8d4874b8565b"
+source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=a86be3187ebc5a16d6e148064eb42bd10a3177b6#a86be3187ebc5a16d6e148064eb42bd10a3177b6"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -906,36 +906,12 @@ dependencies = [
  "serde_json",
  "thiserror",
  "tutti-midi-state",
- "tutti-midi-sysex",
- "tutti-midi-test-support",
+ "tutti-midi-testing",
+ "tutti-midi1",
  "tutti-test-support",
  "tutti-ump",
  "tutti-units",
- "web-time",
-]
-
-[[package]]
-name = "tutti-midi-mpe"
-version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=52a606bc699e86e181229aa9c4fe8d4874b8565b#52a606bc699e86e181229aa9c4fe8d4874b8565b"
-dependencies = [
- "serde",
- "thiserror",
- "tutti-ump",
- "tutti-units",
-]
-
-[[package]]
-name = "tutti-midi-network"
-version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=52a606bc699e86e181229aa9c4fe8d4874b8565b#52a606bc699e86e181229aa9c4fe8d4874b8565b"
-dependencies = [
- "bitflags",
- "sha2",
- "thiserror",
- "tutti-midi-derive",
- "tutti-ump",
- "tutti-units",
+ "tutti-universal-sysex",
  "web-time",
 ]
 
@@ -948,7 +924,7 @@ dependencies = [
  "getrandom",
  "mdns-sd",
  "thiserror",
- "tutti-midi-network",
+ "tutti-network-midi",
  "tutti-ump",
  "tutti-units",
  "web-time",
@@ -957,8 +933,9 @@ dependencies = [
 [[package]]
 name = "tutti-midi-set"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=52a606bc699e86e181229aa9c4fe8d4874b8565b#52a606bc699e86e181229aa9c4fe8d4874b8565b"
+source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=a86be3187ebc5a16d6e148064eb42bd10a3177b6#a86be3187ebc5a16d6e148064eb42bd10a3177b6"
 dependencies = [
+ "tutti-midi1",
  "tutti-ump",
 ]
 
@@ -970,10 +947,11 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
- "tutti-midi-mpe",
  "tutti-midi-set",
  "tutti-midi-state",
- "tutti-midi-test-support",
+ "tutti-midi-testing",
+ "tutti-midi1",
+ "tutti-mpe",
  "tutti-music",
  "tutti-rt-scope",
  "tutti-test-support",
@@ -982,27 +960,36 @@ dependencies = [
 ]
 
 [[package]]
-name = "tutti-midi-sysex"
+name = "tutti-midi-testing"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=52a606bc699e86e181229aa9c4fe8d4874b8565b#52a606bc699e86e181229aa9c4fe8d4874b8565b"
+source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=a86be3187ebc5a16d6e148064eb42bd10a3177b6#a86be3187ebc5a16d6e148064eb42bd10a3177b6"
 dependencies = [
- "bytemuck",
- "thiserror",
- "tutti-midi-derive",
- "tutti-midi-set",
- "tutti-music",
+ "proptest",
+ "tutti-midi1",
  "tutti-ump",
- "tutti-units",
- "winnow",
 ]
 
 [[package]]
-name = "tutti-midi-test-support"
+name = "tutti-midi1"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=52a606bc699e86e181229aa9c4fe8d4874b8565b#52a606bc699e86e181229aa9c4fe8d4874b8565b"
+source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=a86be3187ebc5a16d6e148064eb42bd10a3177b6#a86be3187ebc5a16d6e148064eb42bd10a3177b6"
 dependencies = [
- "tutti-ump",
- "web-time",
+ "bytemuck",
+ "serde",
+ "thiserror",
+ "tutti-music",
+ "tutti-units",
+]
+
+[[package]]
+name = "tutti-mpe"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=a86be3187ebc5a16d6e148064eb42bd10a3177b6#a86be3187ebc5a16d6e148064eb42bd10a3177b6"
+dependencies = [
+ "serde",
+ "thiserror",
+ "tutti-midi1",
+ "tutti-units",
 ]
 
 [[package]]
@@ -1014,6 +1001,21 @@ dependencies = [
  "serde",
  "thiserror",
  "tutti-units",
+]
+
+[[package]]
+name = "tutti-network-midi"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=a86be3187ebc5a16d6e148064eb42bd10a3177b6#a86be3187ebc5a16d6e148064eb42bd10a3177b6"
+dependencies = [
+ "bitflags",
+ "sha2",
+ "thiserror",
+ "tutti-midi-derive",
+ "tutti-midi1",
+ "tutti-ump",
+ "tutti-units",
+ "web-time",
 ]
 
 [[package]]
@@ -1052,12 +1054,13 @@ dependencies = [
 [[package]]
 name = "tutti-ump"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=52a606bc699e86e181229aa9c4fe8d4874b8565b#52a606bc699e86e181229aa9c4fe8d4874b8565b"
+source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=a86be3187ebc5a16d6e148064eb42bd10a3177b6#a86be3187ebc5a16d6e148064eb42bd10a3177b6"
 dependencies = [
  "bytemuck",
  "libm",
  "serde",
  "thiserror",
+ "tutti-midi1",
  "tutti-music",
  "tutti-units",
  "unicode-normalization",
@@ -1083,6 +1086,22 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "tutti-universal-sysex"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=a86be3187ebc5a16d6e148064eb42bd10a3177b6#a86be3187ebc5a16d6e148064eb42bd10a3177b6"
+dependencies = [
+ "bytemuck",
+ "thiserror",
+ "tutti-midi-derive",
+ "tutti-midi-set",
+ "tutti-midi1",
+ "tutti-music",
+ "tutti-ump",
+ "tutti-units",
+ "winnow",
 ]
 
 [[package]]

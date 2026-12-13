@@ -1,5 +1,5 @@
-use tutti_midi_mpe::Mpe11Zones;
-use tutti_ump::MidiChannel;
+use tutti_midi1::MidiChannel;
+use tutti_mpe::Mpe11Zones;
 
 /// How a receiver treats MPE: the three states a session chooses between.
 ///

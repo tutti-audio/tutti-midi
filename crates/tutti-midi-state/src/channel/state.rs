@@ -1,8 +1,15 @@
 //! What a channel voice message does to the state of its channel.
 
-use tutti_ump::{
-    BendValue, ControlValue, ControllerNumber, Nrpn, ResetAllControllers, Rpn, Voice1, Voice2,
-};
+use tutti_ump::byte_stream::receivers_ignore;
+use tutti_ump::channel_voice::{BendValue, ControlValue};
+
+use tutti_midi1::controller::{ControllerNumber, Nrpn, Rpn};
+
+use tutti_midi1::channel_mode::ResetAllControllers;
+
+use tutti_midi1::channel_voice;
+
+use tutti_ump::midi2;
 
 /// A channel mode: a command whose setting a receiver keeps, not a value a chase
 /// restores. Each is one setting, the last message of its pair being the one in
@@ -34,7 +41,7 @@ pub enum StateValue {
     Bend(BendValue),
 }
 
-impl From<StateValue> for Voice2 {
+impl From<StateValue> for midi2::ChannelVoice {
     fn from(value: StateValue) -> Self {
         match value {
             StateValue::Controller { controller, value } => Self::control_change(controller, value),
@@ -96,10 +103,18 @@ impl ChannelState {
     #[must_use]
     pub fn reset_value(self) -> Option<StateValue> {
         match self {
-            Self::Controller(controller) => ResetAllControllers::controller_value(controller)
-                .map(|value| StateValue::Controller { controller, value }),
-            Self::Pressure => Some(StateValue::Pressure(ResetAllControllers::CHANNEL_PRESSURE)),
-            Self::Bend => Some(StateValue::Bend(ResetAllControllers::PITCH_BEND)),
+            Self::Controller(controller) => {
+                ResetAllControllers::controller_value(controller).map(|value| {
+                    StateValue::Controller {
+                        controller,
+                        value: value.into(),
+                    }
+                })
+            }
+            Self::Pressure => Some(StateValue::Pressure(
+                ResetAllControllers::CHANNEL_PRESSURE.into(),
+            )),
+            Self::Bend => Some(StateValue::Bend(ResetAllControllers::PITCH_BEND.into())),
             Self::Program | Self::Registered(_) | Self::Assignable(_) => None,
         }
     }
@@ -134,32 +149,42 @@ impl ChannelEffect {
     /// channel state. A bank select, a parameter select and a data entry are
     /// controllers here: pairing them is the caller's.
     #[must_use]
-    pub fn of_midi1(voice: Voice1) -> Option<Self> {
+    pub fn of_midi1(voice: channel_voice::ChannelVoice) -> Option<Self> {
         match voice {
-            Voice1::ControlChange { controller, .. } => Self::of_controller(controller),
-            Voice1::ProgramChange(_) => Some(Self::Sets(ChannelState::Program)),
-            Voice1::ChannelPressure(_) => Some(Self::Sets(ChannelState::Pressure)),
-            Voice1::PitchBend(_) => Some(Self::Sets(ChannelState::Bend)),
-            Voice1::NoteOn { .. } | Voice1::NoteOff { .. } | Voice1::PolyPressure { .. } => None,
+            channel_voice::ChannelVoice::ControlChange { controller, .. } => {
+                Self::of_controller(controller)
+            }
+            channel_voice::ChannelVoice::ProgramChange(_) => {
+                Some(Self::Sets(ChannelState::Program))
+            }
+            channel_voice::ChannelVoice::ChannelPressure(_) => {
+                Some(Self::Sets(ChannelState::Pressure))
+            }
+            channel_voice::ChannelVoice::PitchBend(_) => Some(Self::Sets(ChannelState::Bend)),
+            channel_voice::ChannelVoice::NoteOn { .. }
+            | channel_voice::ChannelVoice::NoteOff { .. }
+            | channel_voice::ChannelVoice::PolyPressure { .. } => None,
         }
     }
 
     /// What a MIDI 2.0 channel voice message does, or `None` when it is no
     /// channel state. The controllers a MIDI 2.0 stream ignores
-    /// ([`ControllerNumber::is_ignored_in_midi2`]) are none.
+    /// ([`receivers_ignore`]) are none.
     #[must_use]
-    pub fn of_midi2(voice: Voice2) -> Option<Self> {
+    pub fn of_midi2(voice: midi2::ChannelVoice) -> Option<Self> {
         match voice {
-            Voice2::ControlChange { controller, .. } if !controller.is_ignored_in_midi2() => {
+            midi2::ChannelVoice::ControlChange { controller, .. }
+                if !receivers_ignore(controller) =>
+            {
                 Self::of_controller(controller)
             }
-            Voice2::ProgramChange { .. } => Some(Self::Sets(ChannelState::Program)),
-            Voice2::ChannelPressure(_) => Some(Self::Sets(ChannelState::Pressure)),
-            Voice2::PitchBend(_) => Some(Self::Sets(ChannelState::Bend)),
-            Voice2::Registered { controller, .. } => {
+            midi2::ChannelVoice::ProgramChange { .. } => Some(Self::Sets(ChannelState::Program)),
+            midi2::ChannelVoice::ChannelPressure(_) => Some(Self::Sets(ChannelState::Pressure)),
+            midi2::ChannelVoice::PitchBend(_) => Some(Self::Sets(ChannelState::Bend)),
+            midi2::ChannelVoice::Registered { controller, .. } => {
                 Some(Self::Sets(ChannelState::Registered(controller)))
             }
-            Voice2::Assignable { controller, .. } => {
+            midi2::ChannelVoice::Assignable { controller, .. } => {
                 Some(Self::Sets(ChannelState::Assignable(controller)))
             }
             _ => None,

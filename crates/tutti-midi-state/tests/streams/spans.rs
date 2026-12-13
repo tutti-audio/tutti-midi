@@ -2,20 +2,18 @@
 //! marks as continuing the one before.
 
 use tutti_midi_state::{Continuation, spans};
-use tutti_ump::sysex::Sysex7Packet;
-use tutti_ump::{Form, Message, MidiGroup, Ump};
+use tutti_ump::sysex7::Form;
+use tutti_ump::sysex7::Packet;
+use tutti_ump::{Message, MidiGroup, Ump};
 
 const G: MidiGroup = MidiGroup::MIN;
 
 fn sysex7(status: Form) -> Ump {
-    Ump::from(Message::Sysex7(
-        G,
-        Sysex7Packet::new(status, &[1, 2]).unwrap(),
-    ))
+    Ump::from(Message::SysEx7(G, Packet::new(status, &[1, 2]).unwrap()))
 }
 
 fn note() -> Ump {
-    Ump([0x4090_3C00, 0x8000_0000, 0, 0])
+    Ump::masked([0x4090_3C00, 0x8000_0000, 0, 0])
 }
 
 #[test]

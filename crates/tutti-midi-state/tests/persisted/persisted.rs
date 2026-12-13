@@ -1,9 +1,11 @@
 //! The values a project saves read back through their checks: what is written
 //! reads back equal, and a document that names no value is refused with its text.
 
-use tutti_midi_mpe::{MemberCount, Mpe11Zone, Mpe11Zones, MpeZone};
 use tutti_midi_state::{MpeMode, PerNotePolicy};
-use tutti_ump::{MidiChannel, PerNoteManagement};
+use tutti_midi1::MidiChannel;
+use tutti_mpe::zone::{Layout, Side};
+use tutti_mpe::{MemberCount, Mpe11Zone, Mpe11Zones};
+use tutti_ump::midi2::PerNoteManagement;
 
 fn round_trip<T>(value: &T) -> T
 where
@@ -26,7 +28,7 @@ fn a_policy_reads_back_as_written() {
 /// Each of the three MPE modes reads back as written, and the default is MPE off.
 #[test]
 fn an_mpe_mode_reads_back_as_written() {
-    let zone = Mpe11Zone::new(MpeZone::Lower, MemberCount::new(7).unwrap());
+    let zone = Mpe11Zone::from(Layout::new(Side::Lower, MemberCount::new(7).unwrap()));
     for mode in [
         MpeMode::Disabled,
         MpeMode::Zones(Mpe11Zones::single(zone)),

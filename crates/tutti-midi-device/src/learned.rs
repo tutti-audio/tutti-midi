@@ -15,7 +15,7 @@
 //! [`DeviceTable::resolve`](crate::DeviceTable::resolve) is unchanged: it works
 //! over the listing, before anything is opened, and this check runs after.
 
-use tutti_ump::stream::DeviceIdentity;
+use tutti_midi1::identity::DeviceIdentity;
 
 use crate::id::DeviceInfo;
 use tutti_ump::stream::ProductInstanceId;

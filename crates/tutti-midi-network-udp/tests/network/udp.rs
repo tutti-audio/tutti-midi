@@ -5,16 +5,16 @@ use std::time::Duration;
 
 use crate::block_on::block_on_within;
 use futures_lite::StreamExt;
-use tutti_ump::Field;
+use tutti_ump::reserved::Field;
 use tutti_units::Losses;
 use web_time::Instant;
 
-use tutti_midi_network::{
-    Admission, AuthMethods, ByeReason, Client, Command, Commands, Credentials, DatagramBuilder,
-    EndedBy, EndpointIdentity, Event, Host, HostConfig, Invitation, NetworkEndpoint, SessionState,
-};
 use tutti_midi_network_udp::{
-    LinkLoop, MAX_QUEUED_EVENTS, NetworkLink, OsNonceSource, host_config,
+    LinkLoop, MAX_QUEUED_EVENTS, NetworkLink, OsNonceSource, Role, host_config, session_config,
+};
+use tutti_network_midi::{
+    Admission, ByeReason, Client, Credentials, EndedBy, EndpointIdentity, Event, Host, HostConfig,
+    SessionState,
 };
 
 use crate::sim::{identity, note_on};
@@ -23,21 +23,21 @@ use crate::sim::{identity, note_on};
 const HANG_GUARD: Duration = Duration::from_secs(30);
 
 /// Runs `socket_loop` on a thread of its own, as an application does.
-fn run_on_thread<E: NetworkEndpoint + Send + 'static>(
+fn run_on_thread<E: Role + Send + 'static>(
     socket_loop: LinkLoop<E>,
 ) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || socket_loop.run())
 }
 
 /// Binds a link over `endpoint` on loopback and runs its loop on a thread.
-fn linked<E: NetworkEndpoint + Send + 'static>(endpoint: E) -> NetworkLink<E> {
+fn linked<E: Role + Send + 'static>(endpoint: E) -> NetworkLink<E> {
     let (link, socket_loop) = NetworkLink::bind("127.0.0.1:0", endpoint).unwrap();
     run_on_thread(socket_loop);
     link
 }
 
 /// The next event of `link` that `want` takes, skipping the others.
-fn next_event<E: NetworkEndpoint + Send + 'static, T>(
+fn next_event<E: Role + Send + 'static, T>(
     link: &NetworkLink<E>,
     mut want: impl FnMut(&Event) -> Option<T>,
 ) -> T {
@@ -52,7 +52,7 @@ fn next_event<E: NetworkEndpoint + Send + 'static, T>(
     }
 }
 
-fn established<E: NetworkEndpoint + Send + 'static>(link: &NetworkLink<E>) -> EndpointIdentity {
+fn established<E: Role + Send + 'static>(link: &NetworkLink<E>) -> EndpointIdentity {
     next_event(link, |e| match e {
         Event::Established { remote, .. } => Some(*remote),
         _ => None,
@@ -214,21 +214,23 @@ fn a_host_sends_from_the_port_it_listens_on() {
     let host = host(host_config(identity("Studio", "HOST-1")));
     let peer = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     peer.set_read_timeout(Some(HANG_GUARD)).unwrap();
-    let mut invitation = DatagramBuilder::new();
-    invitation.push(&Command::Invitation(Invitation {
-        methods: AuthMethods::empty(),
-        identity: identity("Laptop", "CLIENT-1"),
-    }));
-    peer.send_to(&invitation.finish(), host.local_addr().unwrap())
-        .unwrap();
+    let now = Instant::now();
+    let mut laptop = Client::new(
+        identity("Laptop", "CLIENT-1"),
+        Credentials::none(),
+        session_config(),
+        host.local_addr().unwrap(),
+        MAX_QUEUED_EVENTS,
+        now,
+    );
+    laptop.connect(now);
+    let invitation = laptop.poll_transmit().unwrap();
+    peer.send_to(&invitation.datagram, invitation.to).unwrap();
     let mut reply = [0u8; 2048];
     let (len, source) = peer.recv_from(&mut reply).unwrap();
     assert_eq!(source, host.local_addr().unwrap());
-    let commands: Vec<_> = Commands::new(&reply[..len])
-        .unwrap()
-        .map(Result::unwrap)
-        .collect();
-    assert!(matches!(&commands[..], [Command::Accepted(_)]));
+    laptop.on_message(source, &reply[..len], Instant::now());
+    assert_eq!(laptop.state(), SessionState::Established);
 }
 
 /// A Client's port is its own for the Session: a second Client of the same
@@ -248,16 +250,16 @@ fn a_second_session_to_one_host_runs_from_a_different_client_port() {
     assert_eq!(taken.kind(), std::io::ErrorKind::AddrInUse);
 }
 
-/// A [`NetworkEndpoint`] whose `on_message` panics: its socket task ends.
+/// A [`Role`] whose `on_message` panics: its socket task ends.
 #[derive(Debug)]
 struct Panics;
 
-impl NetworkEndpoint for Panics {
+impl Role for Panics {
     fn on_message(&mut self, _: std::net::SocketAddr, _: &[u8], _: Instant) {
         panic!("the endpoint refuses every datagram");
     }
     fn on_timeout(&mut self, _: Instant) {}
-    fn poll_transmit(&mut self) -> Option<tutti_midi_network::Transmit> {
+    fn poll_transmit(&mut self) -> Option<tutti_network_midi::Transmit> {
         None
     }
     fn poll_event(&mut self) -> Option<Event> {
@@ -311,7 +313,7 @@ fn pending_takes_only_what_is_queued_and_does_not_wait() {
     assert_eq!(host.pending().count(), 0, "a taken event is not read again");
 }
 
-/// A [`NetworkEndpoint`] that yields `owed` events, one per `poll_event`, and reports `lost` as
+/// A [`Role`] that yields `owed` events, one per `poll_event`, and reports `lost` as
 /// its losses.
 #[derive(Debug, Default)]
 struct Flood {
@@ -319,10 +321,10 @@ struct Flood {
     lost: u64,
 }
 
-impl NetworkEndpoint for Flood {
+impl Role for Flood {
     fn on_message(&mut self, _: std::net::SocketAddr, _: &[u8], _: Instant) {}
     fn on_timeout(&mut self, _: Instant) {}
-    fn poll_transmit(&mut self) -> Option<tutti_midi_network::Transmit> {
+    fn poll_transmit(&mut self) -> Option<tutti_network_midi::Transmit> {
         None
     }
     fn poll_event(&mut self) -> Option<Event> {
@@ -399,7 +401,7 @@ fn dropping_a_host_link_ends_every_session_at_its_clients() {
     }
 }
 
-/// A [`NetworkEndpoint`] that reports each datagram it is given as a `Reset`
+/// A [`Role`] that reports each datagram it is given as a `Reset`
 /// from the sender, and wants the clock at once when told to.
 #[derive(Debug, Default)]
 struct Echo {
@@ -407,14 +409,14 @@ struct Echo {
     heard: VecDeque<Event>,
 }
 
-impl NetworkEndpoint for Echo {
+impl Role for Echo {
     fn on_message(&mut self, from: std::net::SocketAddr, _: &[u8], _: Instant) {
         self.heard.push_back(Event::Reset { peer: from });
     }
     fn on_timeout(&mut self, _: Instant) {
         self.due = None;
     }
-    fn poll_transmit(&mut self) -> Option<tutti_midi_network::Transmit> {
+    fn poll_transmit(&mut self) -> Option<tutti_network_midi::Transmit> {
         None
     }
     fn poll_event(&mut self) -> Option<Event> {
@@ -453,14 +455,14 @@ fn a_zero_length_datagram_from_another_port_reaches_the_endpoint_but_the_pokes_d
     assert_eq!(next_event(&link, from_other), other_addr);
 }
 
-/// A [`NetworkEndpoint`] that reports a `Reset` when its deadline passes.
+/// A [`Role`] that reports a `Reset` when its deadline passes.
 #[derive(Debug, Default)]
 struct Alarm {
     due: Option<Instant>,
     rang: VecDeque<Event>,
 }
 
-impl NetworkEndpoint for Alarm {
+impl Role for Alarm {
     fn on_message(&mut self, _: std::net::SocketAddr, _: &[u8], _: Instant) {}
     fn on_timeout(&mut self, now: Instant) {
         if self.due.is_some_and(|due| due <= now) {
@@ -470,7 +472,7 @@ impl NetworkEndpoint for Alarm {
             });
         }
     }
-    fn poll_transmit(&mut self) -> Option<tutti_midi_network::Transmit> {
+    fn poll_transmit(&mut self) -> Option<tutti_network_midi::Transmit> {
         None
     }
     fn poll_event(&mut self) -> Option<Event> {
@@ -555,19 +557,19 @@ fn a_loop_dropped_unrun_ends_the_stream() {
     assert!(link.failure().is_some());
 }
 
-/// A [`NetworkEndpoint`] that queues numbered datagrams for one peer, the number counted under
+/// A [`Role`] that queues numbered datagrams for one peer, the number counted under
 /// the link's lock.
 #[derive(Debug)]
 struct Numbered {
     to: std::net::SocketAddr,
     next: u32,
-    queued: VecDeque<tutti_midi_network::Transmit>,
+    queued: VecDeque<tutti_network_midi::Transmit>,
 }
 
 impl Numbered {
     fn queue(&mut self, count: u32) {
         for _ in 0..count {
-            self.queued.push_back(tutti_midi_network::Transmit {
+            self.queued.push_back(tutti_network_midi::Transmit {
                 to: self.to,
                 datagram: self.next.to_be_bytes().to_vec(),
             });
@@ -576,10 +578,10 @@ impl Numbered {
     }
 }
 
-impl NetworkEndpoint for Numbered {
+impl Role for Numbered {
     fn on_message(&mut self, _: std::net::SocketAddr, _: &[u8], _: Instant) {}
     fn on_timeout(&mut self, _: Instant) {}
-    fn poll_transmit(&mut self) -> Option<tutti_midi_network::Transmit> {
+    fn poll_transmit(&mut self) -> Option<tutti_network_midi::Transmit> {
         self.queued.pop_front()
     }
     fn poll_event(&mut self) -> Option<Event> {

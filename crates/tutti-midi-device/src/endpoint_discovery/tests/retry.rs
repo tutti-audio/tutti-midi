@@ -22,11 +22,17 @@ fn a_silent_peer_ends_as_midi1_after_the_retries() {
     assert_eq!(c.ending(), Some(DiscoveryEnding::Midi1Fallback));
 
     let e = learned(&c);
-    assert_eq!(e.active().protocol, Field::Value(Protocol::Midi1));
-    assert!(!e.active().rx_jr && !e.active().tx_jr);
-    assert_eq!(e.capabilities(), Capabilities::new(Protocols::Midi1));
+    assert_eq!(e.configuration().protocol, Field::Value(Protocol::Midi1));
+    assert!(!e.configuration().rx_jr && !e.configuration().tx_jr);
+    assert_eq!(
+        e.capabilities(),
+        discovery::Capabilities::new(discovery::Protocols::Midi1)
+    );
     assert_eq!(e.blocks().len(), 1);
-    assert_eq!(e.block(id(0)).unwrap().midi1(), Midi1Port::Unrestricted);
+    assert_eq!(
+        e.block(id(0)).unwrap().midi1(),
+        Some(function_block::Midi1Bandwidth::Unrestricted)
+    );
     assert_eq!(c.on_timeout(at(t0, 9000)), DiscoveryAction::Wait);
 }
 
@@ -62,7 +68,10 @@ fn a_peer_that_never_notifies_its_configuration_is_midi1() {
         c.on_timeout(at(t0, 3000)),
         DiscoveryAction::Ended(DiscoveryEnding::Midi1Fallback)
     );
-    assert_eq!(learned(&c).active().protocol, Field::Value(Protocol::Midi1));
+    assert_eq!(
+        learned(&c).configuration().protocol,
+        Field::Value(Protocol::Midi1)
+    );
     assert_eq!(
         learned(&c).name().unwrap().as_str(),
         "A long endpoint name of 40 characters!"
@@ -77,14 +86,17 @@ fn an_unanswered_request_falls_back_to_midi1() {
     let mut c = requested(t0);
     assert_eq!(
         c.on_timeout(at(t0, 1000)),
-        DiscoveryAction::Send(Ump([0xF005_0203, 0, 0, 0]))
+        DiscoveryAction::Send(Ump::masked([0xF005_0203, 0, 0, 0]))
     );
     c.on_timeout(at(t0, 2000));
     assert_eq!(
         c.on_timeout(at(t0, 3000)),
         DiscoveryAction::Ended(DiscoveryEnding::Midi1Fallback)
     );
-    assert_eq!(learned(&c).active().protocol, Field::Value(Protocol::Midi1));
+    assert_eq!(
+        learned(&c).configuration().protocol,
+        Field::Value(Protocol::Midi1)
+    );
     assert!(
         learned(&c)
             .capabilities()

@@ -1,6 +1,6 @@
 //! The nonces of the operating system's random bytes.
 
-use tutti_midi_network::{Nonce, NonceError, NonceSource};
+use tutti_network_midi::{Nonce, NonceError, NonceSource};
 
 /// The [`NonceSource`] of an application: each nonce is drawn from the operating system's random
 /// bytes.

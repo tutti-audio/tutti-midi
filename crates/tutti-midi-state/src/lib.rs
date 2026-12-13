@@ -2,22 +2,22 @@
 //! What an instrument and an edge read and write on top of `tutti-ump`: the
 //! protocol-neutral reading of a packet, the channel state, the held keys and controllers and the
 //! Per-Note Management policy. The Universal System Exclusive messages and MIDI Time Code are
-//! `tutti-midi-sysex`'s, the MPE zone layout and pitch bend sensitivity `tutti-midi-mpe`'s and the
-//! MIDI-CI MPE Profile's zones and channel counts `tutti-midi-profiles`'; [`MpeMode`] is the
+//! `tutti-universal-sysex`'s, the MPE zone layout and pitch bend sensitivity `tutti-mpe`'s and the
+//! MIDI-CI MPE Profile's zones and channel counts `tutti-midi-ci-profiles`'; [`MpeMode`] is the
 //! session's choice among them.
 //!
-//! The translation between MIDI 1.0 and MIDI 2.0 is `tutti-ump`'s: `Voice2::from(voice1)`
-//! and [`Message::to_midi1_bytes`](tutti_ump::Message::to_midi1_bytes) are the stateless
-//! conversions, and [`Midi2Translator`](tutti_ump::midi1::Midi2Translator) is the stateful
+//! The translation between MIDI 1.0 and MIDI 2.0 is `tutti-ump`'s: `midi2::ChannelVoice::from(voice1)`
+//! and [`Message::to_midi1`](tutti_ump::Message::to_midi1) are the stateless
+//! conversions, and [`Translator`](tutti_ump::byte_stream::Translator) is the stateful
 //! translation to MIDI 2.0 (M2-104 Appendix D.3). The group and channel belong to the
 //! packet's [`Address`](tutti_ump::Address), which a caller keeps unchanged.
 //!
 //! [`channel_voice`](fn@channel_voice) is what an instrument reads a packet with: the channel
-//! voice message it carries as a [`Voice2`](tutti_ump::Voice2), a MIDI 1.0 one
+//! voice message it carries as a [`midi2::ChannelVoice`](tutti_ump::midi2::ChannelVoice), a MIDI 1.0 one
 //! translated, or `None`. [`Message::to_midi2`](tutti_ump::Message::to_midi2)
 //! translates a whole [`Message`](tutti_ump::Message) and passes every other
 //! kind through, for an edge that forwards what it does not read (a plugin
-//! host's MIDI output). [`parse_exact`](tutti_ump::midi1::parse_exact) reads the wire
+//! host's MIDI output). [`parse_exact`](tutti_midi1::wire::parse_exact) reads the wire
 //! bytes of one MIDI 1.0 message, which `to_midi2` then translates.
 //!
 //! **One input type at the edge:** [`channel_voice`](fn@channel_voice) takes `impl Into<Ump>`, so a decoded

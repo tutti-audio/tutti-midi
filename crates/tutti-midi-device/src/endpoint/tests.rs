@@ -1,10 +1,10 @@
-use tutti_ump::stream::{
-    BlockDirection, Capabilities, DiscoveryFilter, EndpointInfoNotification, EndpointReader,
-    FunctionBlockCount, FunctionBlockInfo, GroupSpan, Midi1Port, Protocols, Stream, StreamConfig,
-    UiHint, UmpVersion,
-};
-use tutti_ump::sysex::Sysex8StreamCount;
-use tutti_ump::{CiVersion, Field, Message, MidiGroup, Protocol};
+use tutti_ump::function_block::CiVersion;
+use tutti_ump::reserved::Field;
+use tutti_ump::stream::Protocol;
+use tutti_ump::stream::{DiscoveryFilter, Stream, UmpVersion};
+use tutti_ump::sysex8::MaxStreams;
+use tutti_ump::{Message, MidiGroup};
+use tutti_ump::{discovery, function_block, stream};
 
 use super::*;
 use crate::testing::{answers, block};
@@ -26,31 +26,40 @@ fn info_filter() -> DiscoveryFilter {
 #[test]
 fn a_new_endpoint_starts_in_midi1_where_it_can() {
     for (protocols, protocol) in [
-        (Protocols::Midi1, Protocol::Midi1),
-        (Protocols::Both, Protocol::Midi1),
-        (Protocols::Midi2, Protocol::Midi2),
+        (discovery::Protocols::Midi1, Protocol::Midi1),
+        (discovery::Protocols::Both, Protocol::Midi1),
+        (discovery::Protocols::Midi2, Protocol::Midi2),
     ] {
-        assert_eq!(initial_protocol(Capabilities::new(protocols)), protocol);
+        assert_eq!(
+            initial_protocol(discovery::Capabilities::new(protocols)),
+            protocol
+        );
     }
 }
 
 /// Spec: m2-104/6.2#2, m2-104/6.2.1.1#1, m2-104/6.2#1
 #[test]
 fn a_midi1_device_has_one_inferred_block() {
-    let e = midi1_device(EndpointName::new("Keystep"));
+    let e = midi1_device(EndpointName::new("Keystep").ok());
     let [b] = e.blocks() else {
         panic!("one block, not {}", e.blocks().len());
     };
     assert_eq!((b.groups().first().get(), b.groups().span().get()), (0, 1));
-    assert!(b.is_active());
-    assert_eq!(b.direction(), BlockDirection::Bidirectional);
-    assert_eq!(b.midi1(), Midi1Port::Unrestricted);
-    assert_eq!(b.hint(), UiHint::Both);
+    assert!(b.active());
+    assert_eq!(b.direction(), function_block::Direction::Bidirectional);
+    assert_eq!(
+        b.midi1(),
+        Some(function_block::Midi1Bandwidth::Unrestricted)
+    );
+    assert_eq!(b.ui_hint(), function_block::UiHint::Both);
     assert_eq!(*b, inferred_block());
-    assert!(e.is_static());
-    assert_eq!(e.active().protocol, Field::Value(Protocol::Midi1));
+    assert!(e.static_blocks());
+    assert_eq!(e.configuration().protocol, Field::Value(Protocol::Midi1));
     assert_eq!(e.name().unwrap().as_str(), "Keystep");
-    assert_eq!(e.capabilities(), Capabilities::new(Protocols::Midi1));
+    assert_eq!(
+        e.capabilities(),
+        discovery::Capabilities::new(discovery::Protocols::Midi1)
+    );
 }
 
 /// Protocols, no JR Timestamps, one static, active, bidirectional block over
@@ -59,28 +68,34 @@ fn a_midi1_device_has_one_inferred_block() {
 #[test]
 fn a_local_endpoint_declares_one_static_block_over_its_groups() {
     let mut e = local_endpoint(
-        Capabilities::new(Protocols::Both),
-        GroupSpan::new(4).unwrap(),
+        discovery::Capabilities::new(discovery::Protocols::Both),
+        function_block::GroupSpan::new(4).unwrap(),
         None,
     )
     .build()
     .unwrap();
-    assert_eq!(e.capabilities(), Capabilities::new(Protocols::Both));
-    assert_eq!(e.active().protocol, Field::Value(Protocol::Midi1));
+    assert_eq!(
+        e.capabilities(),
+        discovery::Capabilities::new(discovery::Protocols::Both)
+    );
+    assert_eq!(e.configuration().protocol, Field::Value(Protocol::Midi1));
     // Endpoint Info: version 1.1, static, one block, M2 and M1 set, no JR.
     let info = answers(&mut e, discovery(info_filter()));
-    assert_eq!(info[0].0, [0xF001_0101, 0x8100_0300, 0, 0]);
+    assert_eq!(info[0].words(), [0xF001_0101, 0x8100_0300, 0, 0]);
     let blocks = answers(&mut e, block_discovery());
     let Message::Stream(Stream::FunctionBlockInfo(b)) = blocks[0].decode().unwrap() else {
         panic!("a Function Block Info");
     };
     assert!(b.active);
-    assert_eq!(b.direction, Field::Value(BlockDirection::Bidirectional));
+    assert_eq!(
+        b.direction,
+        Field::Value(function_block::Direction::Bidirectional)
+    );
     assert_eq!(b.midi_ci_version, None);
     assert_eq!(
         (
             b.first_group.value().map(MidiGroup::get),
-            b.groups_spanned.value().map(GroupSpan::get)
+            b.groups_spanned.value().map(function_block::GroupSpan::get)
         ),
         (Some(0), Some(4))
     );
@@ -92,31 +107,35 @@ fn a_local_endpoint_declares_one_static_block_over_its_groups() {
 fn a_local_endpoint_declares_the_midi_ci_version_it_runs() {
     let ci = CiVersion::new(2).unwrap();
     let e = local_endpoint(
-        Capabilities::new(Protocols::Midi2),
-        GroupSpan::new(1).unwrap(),
+        discovery::Capabilities::new(discovery::Protocols::Midi2),
+        function_block::GroupSpan::new(1).unwrap(),
         Some(ci),
     )
     .build()
     .unwrap();
-    assert_eq!(e.blocks()[0].ci_version(), Some(ci));
-    assert_eq!(e.active().protocol, Field::Value(Protocol::Midi2));
+    assert_eq!(e.blocks()[0].midi_ci(), Some(ci));
+    assert_eq!(e.configuration().protocol, Field::Value(Protocol::Midi2));
 }
 
 fn discovery(filter: DiscoveryFilter) -> tutti_ump::Ump {
-    tutti_ump::Ump::from(Message::Stream(Stream::EndpointDiscovery {
-        version: UmpVersion::V1_1,
-        filter,
-    }))
+    tutti_ump::Ump::from(Message::Stream(Stream::EndpointDiscovery(
+        stream::EndpointDiscovery {
+            version: UmpVersion::V1_1,
+            filter,
+        },
+    )))
 }
 
 fn block_discovery() -> tutti_ump::Ump {
-    tutti_ump::Ump::from(Message::Stream(Stream::FunctionBlockDiscovery {
-        block: Field::Value(tutti_ump::stream::BlockSelect::All),
-        filter: tutti_ump::stream::BlockFilter {
-            info: true,
-            name: false,
+    tutti_ump::Ump::from(Message::Stream(Stream::FunctionBlockDiscovery(
+        stream::BlockDiscovery {
+            block: Field::Value(tutti_ump::stream::BlockSelect::All),
+            filter: tutti_ump::stream::BlockFilter {
+                info: true,
+                name: false,
+            },
         },
-    }))
+    )))
 }
 
 /// A merger of `sources` SysEx 8 payloads onto one receiver: each takes a
@@ -125,8 +144,9 @@ fn block_discovery() -> tutti_ump::Ump {
 /// ID. Returns the Stream IDs read off the wire words and what a receiver
 /// assembles.
 fn merge(ids: &Sysex8StreamIds, sources: &[Vec<u8>]) -> (Vec<u8>, Vec<Vec<u8>>) {
-    use tutti_ump::sysex::Sysex8Assembler;
-    use tutti_ump::{MidiGroup, Step};
+    use tutti_ump::MidiGroup;
+    use tutti_ump::assembler::Step;
+    use tutti_ump::sysex8::Assembler as Sysex8Assembler;
 
     let mut waiting: Vec<&Vec<u8>> = sources.iter().rev().collect();
     let mut running = Vec::new();
@@ -140,7 +160,7 @@ fn merge(ids: &Sysex8StreamIds, sources: &[Vec<u8>]) -> (Vec<u8>, Vec<Vec<u8>>) 
         }
         for packets in &mut running {
             let ump = packets.next().expect("a running message has a packet");
-            on_wire.push(((ump.0[0] >> 8) & 0xFF) as u8);
+            on_wire.push(((ump.words()[0] >> 8) & 0xFF) as u8);
             if let Step::Complete(m) = receiver.push(ump) {
                 done.push(m.payload.to_vec());
             }
@@ -157,9 +177,14 @@ fn merge(ids: &Sysex8StreamIds, sources: &[Vec<u8>]) -> (Vec<u8>, Vec<Vec<u8>>) 
 #[test]
 fn a_block_declares_the_streams_a_sender_may_use() {
     for (declared, count) in [(0, 0), (1, 1), (2, 2), (3, 3), (255, 255)] {
-        let block = block(0, 1, "").max_sysex8_streams(Sysex8StreamCount::new(declared));
+        let block = block(0, 1, "")
+            .max_sysex8_streams(MaxStreams::new(declared))
+            .build()
+            .unwrap();
         assert_eq!(
-            Sysex8StreamIds::new(block.sysex8_streams()).count().get(),
+            Sysex8StreamIds::new(block.max_sysex8_streams())
+                .count()
+                .get(),
             count
         );
     }
@@ -169,10 +194,10 @@ fn a_block_declares_the_streams_a_sender_may_use() {
 /// a sender gets no stream.
 #[test]
 fn a_block_with_no_sysex8_gives_a_sender_no_stream() {
-    let block = block(0, 1, "");
-    assert_eq!(block.sysex8_streams(), Sysex8StreamCount::new(0));
+    let block = block(0, 1, "").build().unwrap();
+    assert_eq!(block.max_sysex8_streams(), MaxStreams::new(0));
     assert!(
-        Sysex8StreamIds::new(block.sysex8_streams())
+        Sysex8StreamIds::new(block.max_sysex8_streams())
             .open()
             .is_none()
     );
@@ -197,11 +222,13 @@ fn a_merger_without_discovery_sends_one_stream_at_a_time() {
 fn a_merger_after_discovery_uses_only_stream_ids_below_the_count() {
     let block = block(0, 1, "")
         .midi_ci(CiVersion::new(1).unwrap())
-        .max_sysex8_streams(Sysex8StreamCount::new(3));
+        .max_sysex8_streams(MaxStreams::new(3))
+        .build()
+        .unwrap();
     let sources: Vec<Vec<u8>> = (0..5)
         .map(|i| vec![0x90 + i; 40 + usize::from(i)])
         .collect();
-    let (on_wire, done) = merge(&Sysex8StreamIds::new(block.sysex8_streams()), &sources);
+    let (on_wire, done) = merge(&Sysex8StreamIds::new(block.max_sysex8_streams()), &sources);
     assert!(on_wire.iter().all(|&id| id < 3));
     for id in 0..3 {
         assert!(on_wire.contains(&id), "stream {id} is used");
@@ -217,12 +244,12 @@ struct OsFunctionBlock {
     active: bool,
     id: u8,
     direction: u8,
-    ui_hint: UiHint,
+    ui_hint: function_block::UiHint,
     midi1: u8,
     first_group: u8,
     groups_spanned: u8,
     midi_ci_version: u8,
-    max_sysex8_streams: Sysex8StreamCount,
+    max_sysex8_streams: MaxStreams,
 }
 
 /// The numbers an OS holds of a block that holds together: block 3, Groups 4
@@ -232,23 +259,23 @@ fn os() -> OsFunctionBlock {
         active: true,
         id: 3,
         direction: 3,
-        ui_hint: UiHint::Both,
+        ui_hint: function_block::UiHint::Both,
         midi1: 0,
         first_group: 4,
         groups_spanned: 2,
         midi_ci_version: 2,
-        max_sysex8_streams: Sysex8StreamCount::new(2),
+        max_sysex8_streams: MaxStreams::new(2),
     }
 }
 
 /// The Function Block Info the OS numbers `block` read as.
-fn read(block: OsFunctionBlock) -> FunctionBlockInfo {
-    FunctionBlockInfo {
+fn read(block: OsFunctionBlock) -> function_block::Info {
+    function_block::Info {
         active: block.active,
         id: Field::from_raw(block.id),
         direction: Field::from_raw(block.direction),
         ui_hint: block.ui_hint,
-        midi1: Field::from_raw(block.midi1),
+        midi1: (block.midi1 != 0).then(|| Field::from_raw(block.midi1)),
         first_group: Field::from_raw(block.first_group),
         groups_spanned: Field::from_raw(block.groups_spanned),
         midi_ci_version: (block.midi_ci_version != 0)
@@ -257,37 +284,40 @@ fn read(block: OsFunctionBlock) -> FunctionBlockInfo {
     }
 }
 
-fn info() -> FunctionBlockInfo {
+fn info() -> function_block::Info {
     read(os())
 }
 
-/// `FunctionBlock::from_info` refuses (§7.1.8): a contradicting hint reads as unknown, a
+/// `function_block::Block`'s `TryFrom<Info>` refuses (§7.1.8): a contradicting hint reads as unknown, a
 /// reserved or multi-Group MIDI 1.0 port as not a port. What no block can hold
 /// is still refused.
 #[test]
 fn the_wire_reading_repairs_what_from_info_refuses() {
-    let received = |info: &FunctionBlockInfo| received_block(info, None).map(|(_, block)| block);
+    let received = |info: &function_block::Info| received_block(info, None).map(|(_, block)| block);
     let contradicting = read(OsFunctionBlock {
         direction: 1,
-        ui_hint: UiHint::Sender,
+        ui_hint: function_block::UiHint::Sender,
         ..os()
     });
-    assert!(FunctionBlock::from_info(&contradicting).is_err());
+    assert!(<(function_block::Id, function_block::Block)>::try_from(contradicting).is_err());
     let block = received(&contradicting).unwrap();
-    assert_eq!(block.hint(), UiHint::Unknown);
-    assert_eq!(block.direction(), BlockDirection::Input);
+    assert_eq!(block.ui_hint(), function_block::UiHint::Unknown);
+    assert_eq!(block.direction(), function_block::Direction::Input);
 
     for midi1 in [3, 1] {
         let spanning = read(OsFunctionBlock { midi1, ..os() });
-        assert!(FunctionBlock::from_info(&spanning).is_err());
-        assert_eq!(received(&spanning).unwrap().midi1(), Midi1Port::No);
+        assert!(<(function_block::Id, function_block::Block)>::try_from(spanning).is_err());
+        assert_eq!(received(&spanning).unwrap().midi1(), None);
     }
     let one_group = read(OsFunctionBlock {
         midi1: 2,
         groups_spanned: 1,
         ..os()
     });
-    assert_eq!(received(&one_group).unwrap().midi1(), Midi1Port::Restricted);
+    assert_eq!(
+        received(&one_group).unwrap().midi1(),
+        Some(function_block::Midi1Bandwidth::Restricted)
+    );
     for refused in [
         OsFunctionBlock { id: 32, ..os() },
         OsFunctionBlock {
@@ -312,9 +342,8 @@ fn the_wire_reading_repairs_what_from_info_refuses() {
 /// dropped while the block stays.
 #[test]
 fn received_keeps_the_block_whatever_its_name_holds() {
-    let name = |text: &str| {
-        received_block(&info(), Some(text)).map(|(_, b)| b.block_name().as_str().to_owned())
-    };
+    let name =
+        |text: &str| received_block(&info(), Some(text)).map(|(_, b)| b.name().as_str().to_owned());
     assert_eq!(name("Keys"), Some("Keys".to_owned()));
     assert_eq!(
         name("\u{FEFF}Keys"),
@@ -327,22 +356,21 @@ fn received_keeps_the_block_whatever_its_name_holds() {
         "a NUL drops the name only"
     );
     let (_, long) = received_block(&info(), Some(&"x".repeat(200))).unwrap();
-    assert_eq!(long.block_name().as_str().len(), 91);
+    assert_eq!(long.name().as_str().len(), 91);
 }
 
-fn heard(info: EndpointInfoNotification) -> EndpointReader {
-    let mut reader = EndpointReader::new();
+fn heard(info: stream::EndpointInfo) -> discovery::Reader {
+    let mut reader = discovery::Reader::new();
     reader.push(Stream::EndpointInfo(info));
     reader
 }
 
-fn declaring(midi1: bool, midi2: bool, rx_jr: bool) -> EndpointInfoNotification {
-    EndpointInfoNotification {
+fn declaring(midi1: bool, midi2: bool, rx_jr: bool) -> stream::EndpointInfo {
+    stream::EndpointInfo {
         version: UmpVersion::V1_1,
         static_function_blocks: false,
-        function_blocks: FunctionBlockCount::new(0).unwrap().into(),
-        midi2,
-        midi1,
+        function_blocks: function_block::Count::new(0).unwrap().into(),
+        protocols: discovery::Protocols::from_bits(midi1, midi2),
         rx_jr,
         tx_jr: false,
     }
@@ -351,25 +379,31 @@ fn declaring(midi1: bool, midi2: bool, rx_jr: bool) -> EndpointInfoNotification 
 /// A peer that declares neither Protocol has none to be in: it is read as MIDI 1.0.
 #[test]
 fn a_peer_that_declares_no_protocol_is_read_as_midi1() {
-    let endpoint =
-        peer_endpoint(&heard(declaring(false, false, false)), StreamConfig::MIDI1).unwrap();
-    assert_eq!(endpoint.capabilities(), Capabilities::new(Protocols::Midi1));
+    let endpoint = peer_endpoint(
+        &heard(declaring(false, false, false)),
+        stream::Configuration::MIDI1,
+    )
+    .unwrap();
+    assert_eq!(
+        endpoint.capabilities(),
+        discovery::Capabilities::new(discovery::Protocols::Midi1)
+    );
 }
 
 /// The configuration in use is the truth on the link: capabilities that do not include it
 /// are widened to it.
 #[test]
 fn capabilities_are_widened_to_what_is_in_use() {
-    let in_use = StreamConfig {
+    let in_use = stream::Configuration {
         protocol: Field::Value(Protocol::Midi2),
         rx_jr: true,
         tx_jr: false,
     };
     let endpoint = peer_endpoint(&heard(declaring(true, false, false)), in_use).unwrap();
-    assert_eq!(endpoint.active(), in_use);
+    assert_eq!(endpoint.configuration(), in_use);
     assert_eq!(
         endpoint.capabilities(),
-        Capabilities::new(Protocols::Both).receiving_jr(true)
+        discovery::Capabilities::new(discovery::Protocols::Both).rx_jr(true)
     );
 }
 
@@ -377,7 +411,7 @@ fn capabilities_are_widened_to_what_is_in_use() {
 #[test]
 fn no_endpoint_is_read_before_endpoint_info() {
     assert_eq!(
-        peer_endpoint(&EndpointReader::new(), StreamConfig::MIDI1),
+        peer_endpoint(&discovery::Reader::new(), stream::Configuration::MIDI1),
         None
     );
 }

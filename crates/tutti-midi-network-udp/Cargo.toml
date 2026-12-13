@@ -3,7 +3,7 @@ name = "tutti-midi-network-udp"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Network MIDI 2.0 (M2-124) over the operating system: the UDP socket loop, mDNS discovery and OS random nonces that drive tutti-midi-network's sans-IO machines"
+description = "Network MIDI 2.0 (M2-124) over the operating system: the UDP socket loop, mDNS discovery and OS random nonces that drive tutti-network-midi's sans-IO machines"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
@@ -21,7 +21,7 @@ getrandom = { workspace = true }
 mdns-sd = { workspace = true }
 # `Stream`: `Browser` and a link's `NetworkEvents` are ones.
 futures-core = { workspace = true }
-tutti-midi-network = { workspace = true }
+tutti-network-midi = { workspace = true }
 tutti-units = { workspace = true, default-features = false }
 tutti-ump = { workspace = true, default-features = false }
 

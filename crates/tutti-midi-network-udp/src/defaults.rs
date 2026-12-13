@@ -5,7 +5,7 @@
 
 use std::num::{NonZeroU8, NonZeroU16, NonZeroUsize};
 use std::time::Duration;
-use tutti_midi_network::{
+use tutti_network_midi::{
     AuthDelay, AuthThrottle, Client, CommandTimeout, Credentials, EndpointIdentity, EventCapacity,
     Fec, HostConfig, IdleInterval, IdleStop, LivenessTimeout, PendingTimeout, PingInterval,
     ReorderWait, RepeatInterval, Requests, Retransmit, SessionConfig,
@@ -32,9 +32,9 @@ pub const MAX_QUEUED_EVENTS: EventCapacity = EventCapacity::new(NonZeroUsize::ne
 #[must_use]
 pub fn session_config() -> SessionConfig {
     SessionConfig::new(
-        Fec::Repeats(NonZeroU8::new(2).unwrap()),
-        Retransmit::Buffer(NonZeroUsize::new(256).unwrap()),
-        Requests::UpTo(NonZeroU8::new(5).unwrap()),
+        Some(Fec::new(NonZeroU8::new(2).unwrap())),
+        Some(Retransmit::new(NonZeroUsize::new(256).unwrap())),
+        Some(Requests::new(NonZeroU8::new(5).unwrap())),
         IdleInterval::new(Duration::from_millis(10)).expect("10 ms is within 1 ms to 300 ms"),
         ReorderWait::new(Duration::from_millis(10)).expect("within 1 ms to 1 h"),
         PingInterval::new(Duration::from_millis(2_000)).expect("within 1 ms to 1 h"),

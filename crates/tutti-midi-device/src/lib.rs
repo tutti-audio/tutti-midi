@@ -33,8 +33,8 @@
 //! ));
 //! ```
 
-//! The UMP [`Endpoint`](tutti_ump::stream::Endpoint) is `tutti-ump`'s: what it declares and
-//! answers ([`Endpoint::respond`](tutti_ump::stream::Endpoint::respond)). This crate holds
+//! The UMP [`Endpoint`](tutti_ump::discovery::Endpoint) is `tutti-ump`'s: what it declares and
+//! answers ([`Endpoint::respond`](tutti_ump::discovery::Endpoint::respond)). This crate holds
 //! what tutti decides about one ([`local_endpoint`], [`midi1_device`], [`initial_protocol`],
 //! [`received_block`]) and [`EndpointDiscovery`], the discoverer's steps over received
 //! messages and time as a value (M2-104 §7.1, M2-100 Table 4).

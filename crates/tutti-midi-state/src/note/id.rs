@@ -1,6 +1,8 @@
 //! Per-note identity for MIDI 2.0 per-note addressing.
 
-use tutti_ump::{MidiChannel, NoteNumber};
+use tutti_midi1::MidiChannel;
+
+use tutti_midi1::channel_voice::NoteNumber;
 
 /// A note's identity inside the host: what keeps two simultaneous notes of the
 /// same number apart.

@@ -2,10 +2,12 @@
 //! a queue must not lose, and the packets that close a held note or a sustain pedal.
 
 use crate::{address_index, channel::address_of_lane};
-use tutti_ump::{
-    Address, ControlValue, ControllerNumber, Message, NoteNumber, NoteVelocity, Protocol, U7, Ump,
-    Voice1, Voice2,
-};
+use tutti_midi1::channel_voice::NoteNumber;
+use tutti_midi1::controller::ControllerNumber;
+use tutti_midi1::{U7, channel_voice};
+use tutti_ump::channel_voice::{ControlValue, NoteVelocity};
+use tutti_ump::stream::Protocol;
+use tutti_ump::{Address, Message, Ump, midi2};
 
 /// Whether this is a channel-mode panic: a Control Change (a MIDI 1.0 or
 /// MIDI 2.0 channel-voice packet) of a controller that ends every sounding
@@ -24,8 +26,11 @@ use tutti_ump::{
 pub fn is_panic_controller(ump: &Ump) -> bool {
     match ump.decode() {
         Ok(
-            Message::Midi1(_, Voice1::ControlChange { controller, .. })
-            | Message::Midi2(_, Voice2::ControlChange { controller, .. }),
+            Message::Midi1ChannelVoice(
+                _,
+                channel_voice::ChannelVoice::ControlChange { controller, .. },
+            )
+            | Message::Midi2ChannelVoice(_, midi2::ChannelVoice::ControlChange { controller, .. }),
         ) => controller.ends_notes(),
         _ => false,
     }
@@ -97,7 +102,7 @@ impl NoteKey {
     pub fn note_off(self) -> Ump {
         Ump::from(Message::midi2(
             self.address(),
-            Voice2::note_off(self.note(), NoteVelocity::MIN),
+            midi2::ChannelVoice::note_off(self.note(), NoteVelocity::MIN),
         ))
     }
 }
@@ -155,23 +160,29 @@ impl TryFrom<&Message> for NoteKeyEvent {
     /// already.
     fn try_from(message: &Message) -> Result<Self, NoteKeyEventError> {
         let (protocol, address, fact) = match *message {
-            Message::Midi1(address, voice) => {
+            Message::Midi1ChannelVoice(address, voice) => {
                 let fact = match voice {
-                    Voice1::NoteOn { note, velocity } if velocity == U7::MIN => Fact::Off(note),
-                    Voice1::NoteOn { note, .. } => Fact::On(note),
-                    Voice1::NoteOff { note, .. } => Fact::Off(note),
-                    Voice1::ControlChange { controller, value } => {
+                    channel_voice::ChannelVoice::NoteOn { note, velocity }
+                        if velocity == U7::MIN =>
+                    {
+                        Fact::Off(note)
+                    }
+                    channel_voice::ChannelVoice::NoteOn { note, .. } => Fact::On(note),
+                    channel_voice::ChannelVoice::NoteOff { note, .. } => Fact::Off(note),
+                    channel_voice::ChannelVoice::ControlChange { controller, value } => {
                         Fact::Control(controller, value.into())
                     }
                     _ => return Err(NoteKeyEventError::new()),
                 };
                 (Protocol::Midi1, address, fact)
             }
-            Message::Midi2(address, voice) => {
+            Message::Midi2ChannelVoice(address, voice) => {
                 let fact = match voice {
-                    Voice2::NoteOn { note, .. } => Fact::On(note),
-                    Voice2::NoteOff { note, .. } => Fact::Off(note),
-                    Voice2::ControlChange { controller, value } => Fact::Control(controller, value),
+                    midi2::ChannelVoice::NoteOn { note, .. } => Fact::On(note),
+                    midi2::ChannelVoice::NoteOff { note, .. } => Fact::Off(note),
+                    midi2::ChannelVoice::ControlChange { controller, value } => {
+                        Fact::Control(controller, value)
+                    }
                     _ => return Err(NoteKeyEventError::new()),
                 };
                 (Protocol::Midi2, address, fact)

@@ -1,6 +1,6 @@
 use super::*;
 use crate::address_from_index;
-use tutti_ump::NoteNumber;
+use tutti_midi1::channel_voice::NoteNumber;
 
 fn key(index: usize, note: u8) -> NoteKey {
     let address = address_from_index(index).unwrap();

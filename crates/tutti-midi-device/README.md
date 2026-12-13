@@ -6,7 +6,7 @@
 
 This crate holds the logic for keeping track of MIDI devices and the UMP Endpoints they declare.
 
-It does no input or output itself: it takes in what the operating system reports and says what changed. It builds on [`tutti-midi-ci`](https://docs.rs/tutti-midi-ci), [`tutti-ump`](https://docs.rs/tutti-ump) and [`tutti-units`](https://docs.rs/tutti-units), so you can use it on its own.
+It does no input or output itself: it takes in what the operating system reports and says what changed. It builds on [`tutti-midi1`](https://docs.rs/tutti-midi1), [`tutti-universal-sysex`](https://docs.rs/tutti-universal-sysex), [`tutti-ump`](https://docs.rs/tutti-ump) and [`tutti-units`](https://docs.rs/tutti-units), so you can use it on its own.
 
 ## Features
 

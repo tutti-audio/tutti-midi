@@ -3,7 +3,7 @@
 //! map, and a JR Timestamp into the host time of the message it precedes
 //! (M2-104 §7.2.2).
 //!
-//! A sender's clock counts [`JrTicks::RATE`] ticks a second in 16 bits, so it wraps
+//! A sender's clock counts [`utility::Timestamp::RATE`] ticks a second in 16 bits, so it wraps
 //! every 2.097 s, and a clock message arrives at least every 250 ms with the
 //! jitter of the connection. The receiver keeps the last [`WINDOW`] clock
 //! messages as pairs of (unwrapped sender time, arrival) and fits one line
@@ -11,7 +11,7 @@
 //!
 //! - **Drift** is the slope of a least-squares fit, used once the window spans
 //!   [`DRIFT_SPAN`] and while it stays within [`MAX_DRIFT`] of 1; otherwise the
-//!   sender's clock is taken as exactly [`JrTicks::RATE`], since a short span or heavy
+//!   sender's clock is taken as exactly [`utility::Timestamp::RATE`], since a short span or heavy
 //!   jitter would read jitter as drift.
 //! - **Offset** is the line's lowest point: a message is never sent after it
 //!   arrives, so the arrival nearest the line is the one with the least delay,
@@ -29,15 +29,15 @@
 //! over. A clock message ignored as late, and a restart of the window, are counted
 //! ([`dropped`](JrReceiver::dropped), [`restarts`](JrReceiver::restarts)).
 //!
-//! The sender's count is a [`Frame`] of a clock at [`JrTicks::RATE`], counted from one wrap in so
-//! that the count nearest a timestamp ([`JrTicks::near`]) is never before frame 0; a span between
+//! The sender's count is a [`Frame`] of a clock at [`utility::Timestamp::RATE`], counted from one wrap in so
+//! that the count nearest a timestamp ([`utility::Timestamp::near`]) is never before frame 0; a span between
 //! two counts is [`Samples`], and host time is [`Seconds`].
 
 use std::time::Duration;
 
 use web_time::Instant;
 
-use tutti_ump::JrTicks;
+use tutti_ump::utility;
 use tutti_units::{Frame, Losses, Resyncs, Samples, Seconds};
 
 mod fit;
@@ -47,17 +47,17 @@ use fit::slope;
 /// The signed time from the sender's count `from` to its count `to`.
 fn span(from: Frame, to: Frame) -> Seconds {
     match to.checked_samples_since(from) {
-        Some(forward) => forward.to_seconds(JrTicks::RATE),
+        Some(forward) => forward.to_seconds(utility::Timestamp::RATE),
         None => {
             let back = from.checked_samples_since(to).unwrap_or(Samples::ZERO);
-            Seconds::ZERO - back.to_seconds(JrTicks::RATE)
+            Seconds::ZERO - back.to_seconds(utility::Timestamp::RATE)
         }
     }
 }
 
 /// The count a sender's first clock message starts from: its 16 bits one wrap in.
-fn seed(ticks: JrTicks) -> Frame {
-    Frame::new(u64::from(ticks.get())) + JrTicks::WRAP
+fn seed(ticks: utility::Timestamp) -> Frame {
+    Frame::new(u64::from(ticks.get())) + utility::Timestamp::WRAP
 }
 
 /// Whether a sender last heard at `since` is silent at `now`: the clock is [`LOST_AFTER`] old.
@@ -77,8 +77,9 @@ const DRIFT_SPAN: Seconds = Seconds::new(1.0);
 /// down to the millisecond, the longest silence after which a timestamp is still unambiguous.
 /// The spec's ceiling on the interval is 250 ms (M2-104 §7.2.2.1), so a sender that keeps it
 /// never gets here.
-const LOST_AFTER: Duration =
-    Duration::from_millis((JrTicks::HALF_WRAP.get() as f64 / JrTicks::RATE.get() * 1000.0) as u64);
+const LOST_AFTER: Duration = Duration::from_millis(
+    (utility::Timestamp::HALF_WRAP.get() as f64 / utility::Timestamp::RATE.get() * 1000.0) as u64,
+);
 
 /// How far from 1 a fitted slope may be (host seconds per sender second): 1%,
 /// 10 000 ppm, thirty to a hundred times what a crystal drifts (tens to a few
@@ -253,7 +254,7 @@ pub struct JrReceiver {
     fit: Option<Line>,
     /// The last JR Timestamp and its arrival: it times every message after it
     /// until the next.
-    stamp: Option<(JrTicks, Instant)>,
+    stamp: Option<(utility::Timestamp, Instant)>,
     /// The clock messages ignored as [late](ClockHeard::Late).
     late: Losses,
     /// The windows [restarted](ClockHeard::Restarted).
@@ -326,7 +327,7 @@ impl JrReceiver {
 
     /// Takes a JR Clock message of sender time `ticks` that arrived at
     /// `arrival`.
-    pub fn clock(&mut self, ticks: JrTicks, arrival: Instant) -> ClockHeard {
+    pub fn clock(&mut self, ticks: utility::Timestamp, arrival: Instant) -> ClockHeard {
         let mut heard = ClockHeard::Taken;
         let mut unwrapped = seed(ticks);
         let mut late = false;
@@ -387,13 +388,14 @@ impl JrReceiver {
         };
         let sent = span(line.ticks0, ticks) * line.slope + line.offset;
         let age = seconds_from(origin, arrival) - sent;
-        age + line.jitter.max(MIN_JITTER_TOLERANCE) + JrTicks::new(1).seconds() < Seconds::ZERO
+        age + line.jitter.max(MIN_JITTER_TOLERANCE) + utility::Timestamp::new(1).seconds()
+            < Seconds::ZERO
             || age > Seconds::new(STALE_AFTER.as_secs_f64())
     }
 
     /// Takes a JR Timestamp of sender time `ticks` that arrived at `arrival`: it
     /// times the messages after it, until the next ([`resolve_held`](Self::resolve_held)).
-    pub fn timestamp(&mut self, ticks: JrTicks, arrival: Instant) {
+    pub fn timestamp(&mut self, ticks: utility::Timestamp, arrival: Instant) {
         self.stamp = Some((ticks, arrival));
     }
 
@@ -410,7 +412,7 @@ impl JrReceiver {
 
     /// The host time of a message that a JR Timestamp of sender time `ticks`
     /// precedes and that arrived at `arrival`.
-    pub fn resolve(&self, ticks: JrTicks, arrival: Instant) -> JrTime {
+    pub fn resolve(&self, ticks: utility::Timestamp, arrival: Instant) -> JrTime {
         match self.lock(arrival) {
             JrLock::Waiting => return JrTime::Arrival(Unmapped::NoClock),
             JrLock::Lost => return JrTime::Arrival(Unmapped::ClockLost),
@@ -421,7 +423,7 @@ impl JrReceiver {
         };
         // The count the line gives at the arrival, and the timestamp's count nearest it.
         let elapsed = (seconds_from(origin, arrival) - line.offset) / line.slope;
-        let running = line.ticks0 + elapsed.to_samples(JrTicks::RATE);
+        let running = line.ticks0 + elapsed.to_samples(utility::Timestamp::RATE);
         let sender = ticks.near(running);
         let host = span(line.ticks0, sender) * line.slope + line.offset;
         let sent = instant_at(origin, host).map(|at| at.min(arrival));

@@ -16,7 +16,7 @@ The policy and I/O half of the MIDI 2.0 crates for Rust: what an application doe
 
 ## Dependencies
 
-The crates are built on the specification crates of [tutti-midi-spec](https://github.com/tutti-audio/tutti-midi-spec) (`tutti-ump`, `tutti-midi-set`, `tutti-midi-sysex`, `tutti-midi-mpe`, `tutti-midi-ci`, `tutti-midi-profiles`, `tutti-midi-network`) and on
+The crates are built on the specification crates of [tutti-midi-spec](https://github.com/tutti-audio/tutti-midi-spec) (`tutti-midi1`, `tutti-ump`, `tutti-midi-set`, `tutti-universal-sysex`, `tutti-mpe`, `tutti-network-midi`) and on
 [tutti-units](https://github.com/tutti-audio/tutti-units) (`tutti-units` and `tutti-music`). Their types
 appear in these crates' signatures, so use the same versions. All are git dependencies pinned by revision until they are on
 crates.io, and crates.io refuses a crate with a git dependency, so these crates are published after them (release-plz

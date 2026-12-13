@@ -1,6 +1,8 @@
 //! An address as a table position.
 
-use tutti_ump::{Address, MidiChannel, MidiGroup};
+use tutti_ump::{Address, MidiGroup};
+
+use tutti_midi1::MidiChannel;
 
 /// How many addresses there are: sixteen Groups of sixteen Channels, the length of a table
 /// indexed by [`address_index`].
@@ -14,7 +16,8 @@ const CHANNELS: usize = MidiChannel::MAX.index() + 1;
 ///
 /// ```
 /// use tutti_midi_state::address_index;
-/// use tutti_ump::{Address, MidiChannel, MidiGroup};
+/// use tutti_ump::{Address, MidiGroup};
+/// use tutti_midi1::MidiChannel;
 ///
 /// let address = Address { group: MidiGroup::new(2).unwrap(), channel: MidiChannel::new(5).unwrap() };
 /// assert_eq!(address_index(address), 37);

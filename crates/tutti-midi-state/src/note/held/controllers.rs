@@ -1,10 +1,11 @@
 //! The controllers a source leaves off their normal position, per [`GroupChannelIndex`].
 
 use crate::{GroupChannelIndex, ReleaseError};
-use tutti_ump::{
-    BendValue, ControlValue, ControllerNumber, Message, MidiGroup, Protocol, U7, U14, Ump, Voice1,
-    Voice2,
-};
+use tutti_midi1::controller::ControllerNumber;
+use tutti_midi1::{U7, U14, channel_voice};
+use tutti_ump::channel_voice::{BendValue, ControlValue};
+use tutti_ump::stream::Protocol;
+use tutti_ump::{Message, MidiGroup, Ump, midi2};
 use tutti_units::Messages;
 
 /// The pedals, in bit order: the four RP-015 resets to 0 (sustain 64, portamento 65,
@@ -85,13 +86,15 @@ impl LaneBits {
 ///
 /// ```
 /// use tutti_midi_state::HeldControllers;
-/// use tutti_ump::{ControllerNumber, Message, MidiChannel, U7, Ump, Voice1};
+/// use tutti_midi1::controller::ControllerNumber;
+/// use tutti_ump::{Message, Ump};
+/// use tutti_midi1::{MidiChannel, U7, channel_voice};
 ///
 /// let ch = MidiChannel::new(2).unwrap();
 /// let mut held = HeldControllers::new();
 /// held.observe(Ump::from(Message::midi1(
 ///     ch,
-///     Voice1::control_change(ControllerNumber::SUSTAIN, U7::new(127).unwrap()),
+///     channel_voice::ChannelVoice::control_change(ControllerNumber::SUSTAIN, U7::new(127).unwrap()),
 /// )));
 /// assert_eq!(held.releases().count(), 1);
 /// ```
@@ -179,18 +182,22 @@ impl HeldControllers {
     #[inline]
     pub(crate) fn fold(&mut self, message: Message) {
         let (protocol, address, fact) = match message {
-            Message::Midi1(address, Voice1::ControlChange { controller, value }) => (
+            Message::Midi1ChannelVoice(
+                address,
+                channel_voice::ChannelVoice::ControlChange { controller, value },
+            ) => (
                 Protocol::Midi1,
                 address,
                 Fact::Control(controller, value.into()),
             ),
-            Message::Midi1(address, Voice1::PitchBend(b)) => {
+            Message::Midi1ChannelVoice(address, channel_voice::ChannelVoice::PitchBend(b)) => {
                 (Protocol::Midi1, address, Fact::Bend(b != U14::CENTER))
             }
-            Message::Midi2(address, Voice2::ControlChange { controller, value }) => {
-                (Protocol::Midi2, address, Fact::Control(controller, value))
-            }
-            Message::Midi2(address, Voice2::PitchBend(v)) => {
+            Message::Midi2ChannelVoice(
+                address,
+                midi2::ChannelVoice::ControlChange { controller, value },
+            ) => (Protocol::Midi2, address, Fact::Control(controller, value)),
+            Message::Midi2ChannelVoice(address, midi2::ChannelVoice::PitchBend(v)) => {
                 (Protocol::Midi2, address, Fact::Bend(v != BendValue::CENTER))
             }
             _ => return,
@@ -215,7 +222,7 @@ impl HeldControllers {
 
     /// Forgets what `lane` holds that Reset All Controllers returned to its normal position:
     /// the pedals 64 to 67 and the pitch bend (RP-015), and Hold 2, one of RP-015's "other
-    /// controllers that a device can respond to" ([`tutti_ump::ResetAllControllers::CONTROLLERS`]).
+    /// controllers that a device can respond to" ([`tutti_midi1::channel_mode::ResetAllControllers::CONTROLLERS`]).
     fn reset_lane(&mut self, lane: GroupChannelIndex) {
         for control in 0..CONTROLS {
             self.forget(lane, control);
@@ -232,25 +239,25 @@ impl HeldControllers {
         // (MIDI 1.0 Pitch Bend, 0x2000; MIDI 2.0, M2-104 section 7.4.7,
         // 0x80000000).
         let message = if lane.protocol() == Protocol::Midi2 {
-            Message::Midi2(
+            Message::Midi2ChannelVoice(
                 address,
                 match pedal {
-                    Some(controller) => Voice2::ControlChange {
+                    Some(controller) => midi2::ChannelVoice::ControlChange {
                         controller,
                         value: ControlValue::MIN,
                     },
-                    None => Voice2::PitchBend(BendValue::CENTER),
+                    None => midi2::ChannelVoice::PitchBend(BendValue::CENTER),
                 },
             )
         } else {
-            Message::Midi1(
+            Message::Midi1ChannelVoice(
                 address,
                 match pedal {
-                    Some(controller) => Voice1::ControlChange {
+                    Some(controller) => channel_voice::ChannelVoice::ControlChange {
                         controller,
                         value: U7::MIN,
                     },
-                    None => Voice1::PitchBend(U14::CENTER),
+                    None => channel_voice::ChannelVoice::PitchBend(U14::CENTER),
                 },
             )
         };
@@ -395,7 +402,7 @@ fn pedal_bit(controller: ControllerNumber) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tutti_ump::{ControllerReset, ResetAllControllers};
+    use tutti_midi1::channel_mode::{ControllerReset, ResetAllControllers};
 
     /// RP-015: Reset All Controllers returns every pedal a lane holds to 0, so a held pedal
     /// is forgotten on a reset.
@@ -404,7 +411,7 @@ mod tests {
         for pedal in PEDALS {
             assert_eq!(
                 ResetAllControllers::controller(pedal),
-                ControllerReset::Sets(ControlValue::MIN),
+                ControllerReset::Sets(U7::MIN),
                 "{pedal:?}"
             );
         }

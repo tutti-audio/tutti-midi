@@ -2,7 +2,7 @@
 //! is released.
 
 use std::io;
-use tutti_midi_network::{NetworkEndpoint, Transmit};
+use tutti_network_midi::Transmit;
 use tutti_units::Losses;
 
 /// What the endpoint queued, in the order it queued it, until the socket has taken it.
@@ -26,9 +26,9 @@ impl Outbox {
         }
     }
 
-    /// Takes every datagram `endpoint` has queued.
-    pub(crate) fn take_from(&mut self, endpoint: &mut impl NetworkEndpoint) {
-        while let Some(transmit) = endpoint.poll_transmit() {
+    /// Takes every datagram `poll` yields, until it yields none.
+    pub(crate) fn take_from(&mut self, mut poll: impl FnMut() -> Option<Transmit>) {
+        while let Some(transmit) = poll() {
             self.transmits.push(transmit);
         }
     }

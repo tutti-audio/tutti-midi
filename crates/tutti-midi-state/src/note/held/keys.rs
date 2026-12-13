@@ -4,8 +4,8 @@ use core::iter::FusedIterator;
 
 use crate::NoteKey;
 use crate::channel::ADDRESSES;
-use tutti_midi_set::MidiSet;
-use tutti_ump::NoteNumber;
+use tutti_midi_set::Set;
+use tutti_midi1::channel_voice::NoteNumber;
 
 const LANES: usize = ADDRESSES;
 
@@ -15,7 +15,10 @@ const LANES: usize = ADDRESSES;
 ///
 /// ```
 /// use tutti_midi_state::{KeyBitset, NoteKey};
-/// use tutti_ump::{Address, MidiChannel, NoteNumber, Protocol};
+/// use tutti_ump::Address;
+/// use tutti_midi1::MidiChannel;
+/// use tutti_midi1::channel_voice::NoteNumber;
+/// use tutti_ump::stream::Protocol;
 ///
 /// let mut held = KeyBitset::new();
 /// let key = NoteKey::new(Address::from(MidiChannel::new(0).unwrap()), NoteNumber::new(60).unwrap());
@@ -28,7 +31,7 @@ const LANES: usize = ADDRESSES;
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct KeyBitset {
     /// The notes of each Group and Channel, in lane order.
-    lanes: [MidiSet<NoteNumber>; LANES],
+    lanes: [Set<NoteNumber>; LANES],
 }
 
 impl Default for KeyBitset {
@@ -42,7 +45,7 @@ impl KeyBitset {
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            lanes: [MidiSet::EMPTY; LANES],
+            lanes: [Set::EMPTY; LANES],
         }
     }
 
@@ -70,7 +73,7 @@ impl KeyBitset {
 
     /// Empties the set.
     pub fn clear(&mut self) {
-        self.lanes.fill(MidiSet::EMPTY);
+        self.lanes.fill(Set::EMPTY);
     }
 
     /// Adds every key of `other`.

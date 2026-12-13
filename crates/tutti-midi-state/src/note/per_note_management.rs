@@ -15,8 +15,10 @@
 
 use crate::{address_index, channel::ADDRESSES};
 use alloc::boxed::Box;
-use tutti_midi_set::MidiSet;
-use tutti_ump::{Address, NoteNumber, PerNoteManagement, Voice2};
+use tutti_midi_set::Set;
+use tutti_midi1::channel_voice::NoteNumber;
+use tutti_ump::midi2::PerNoteManagement;
+use tutti_ump::{Address, midi2};
 
 /// When a sender sends Per-Note Management, and which (M2-104 Appendix C).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -51,13 +53,13 @@ impl PerNotePolicy {
 struct Keys {
     /// Struck, and not yet detached: a note on the number may still answer the
     /// controllers.
-    struck: MidiSet<NoteNumber>,
+    struck: Set<NoteNumber>,
     /// A Note On with no Note Off since.
-    sounding: MidiSet<NoteNumber>,
+    sounding: Set<NoteNumber>,
     /// A Per-Note Controller was sent since the strike.
-    touched: MidiSet<NoteNumber>,
+    touched: Set<NoteNumber>,
     /// Managed since the last strike: the next note's setup has begun.
-    managed: MidiSet<NoteNumber>,
+    managed: Set<NoteNumber>,
 }
 
 impl Keys {
@@ -103,12 +105,16 @@ impl PerNoteManager {
     /// Takes the next message the sender is about to send on `address`, and
     /// returns the Per-Note Management message to send before it, if one is
     /// owed. A message that is not a Per-Note message owes none.
-    pub fn before(&mut self, address: Address, message: &Voice2) -> Option<Voice2> {
+    pub fn before(
+        &mut self,
+        address: Address,
+        message: &midi2::ChannelVoice,
+    ) -> Option<midi2::ChannelVoice> {
         let keys = &mut self.channels[address_index(address)];
         let management = self.policy.management();
         let every = matches!(self.policy, PerNotePolicy::EveryNote(_));
         match *message {
-            Voice2::NoteOn { note, .. } => {
+            midi2::ChannelVoice::NoteOn { note, .. } => {
                 let owed = if every {
                     !keys.managed.contains(note)
                 } else {
@@ -120,19 +126,19 @@ impl PerNoteManager {
                 keys.managed.remove(note);
                 owed.then(|| management.voice(note))
             }
-            Voice2::NoteOff { note, .. } => {
+            midi2::ChannelVoice::NoteOff { note, .. } => {
                 keys.sounding.remove(note);
                 None
             }
-            Voice2::PerNoteManagement { note, .. } => {
+            midi2::ChannelVoice::PerNoteManagement { note, .. } => {
                 keys.detach(note);
                 keys.managed.insert(note);
                 None
             }
-            Voice2::RegisteredPerNote { note, .. }
-            | Voice2::AssignablePerNote { note, .. }
-            | Voice2::PolyPressure { note, .. }
-            | Voice2::PerNotePitchBend { note, .. } => {
+            midi2::ChannelVoice::RegisteredPerNote { note, .. }
+            | midi2::ChannelVoice::AssignablePerNote { note, .. }
+            | midi2::ChannelVoice::PolyPressure { note, .. }
+            | midi2::ChannelVoice::PerNotePitchBend { note, .. } => {
                 if keys.sounding.contains(note) {
                     keys.touched.insert(note);
                     return None;

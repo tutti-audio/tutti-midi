@@ -8,32 +8,12 @@ fn transmit(tag: u8) -> Transmit {
     }
 }
 
-/// An endpoint that only holds datagrams to hand out.
-struct Queue(std::collections::VecDeque<Transmit>);
-
-impl NetworkEndpoint for Queue {
-    fn on_message(&mut self, _: SocketAddr, _: &[u8], _: web_time::Instant) {}
-    fn on_timeout(&mut self, _: web_time::Instant) {}
-    fn poll_transmit(&mut self) -> Option<Transmit> {
-        self.0.pop_front()
-    }
-    fn poll_event(&mut self) -> Option<tutti_midi_network::Event> {
-        None
-    }
-    fn dropped(&self) -> Losses {
-        Losses::ZERO
-    }
-    fn deadline(&self) -> Option<web_time::Instant> {
-        None
-    }
-    fn close_all(&mut self, _: web_time::Instant) {}
-}
-
 /// Takes `tags` from an endpoint that queued them in this order.
 fn take(outbox: &mut Outbox, tags: &[u8]) {
-    let mut queue = Queue(tags.iter().copied().map(transmit).collect());
-    outbox.take_from(&mut queue);
-    assert!(queue.0.is_empty(), "the endpoint is drained");
+    let mut queue: std::collections::VecDeque<Transmit> =
+        tags.iter().copied().map(transmit).collect();
+    outbox.take_from(|| queue.pop_front());
+    assert!(queue.is_empty(), "the queue is drained");
 }
 
 fn taken(tags: &[u8]) -> Outbox {

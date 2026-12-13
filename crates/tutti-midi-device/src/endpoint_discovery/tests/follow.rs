@@ -31,12 +31,15 @@ fn a_notification_after_a_negotiated_ending_is_followed() {
     let mut peer = midi1_device(None);
     let (end, _) = run(&mut c, &mut peer, first, t0);
     assert_eq!(end, DiscoveryAction::Ended(DiscoveryEnding::Negotiated));
-    assert_eq!(learned(&c).active().protocol, Field::Value(Protocol::Midi1));
+    assert_eq!(
+        learned(&c).configuration().protocol,
+        Field::Value(Protocol::Midi1)
+    );
     assert_eq!(
         c.on_message(notification(Protocol::Midi2, true, false), t0),
         DiscoveryAction::Changed
     );
-    let active = learned(&c).active();
+    let active = learned(&c).configuration();
     assert_eq!(active.protocol, Field::Value(Protocol::Midi2));
     assert!(active.rx_jr && !active.tx_jr);
     assert_eq!(
@@ -100,7 +103,7 @@ fn function_blocks_that_are_not_static_follow_a_later_info_and_name() {
     let moved = learned(&c).block(id(1)).unwrap();
     assert_eq!(moved.groups().first().get(), 9);
     // The Info carries no name: the one held stays.
-    assert_eq!(moved.block_name().as_str(), "old");
+    assert_eq!(moved.name().as_str(), "old");
     // The same Info again changes nothing.
     assert_eq!(
         c.on_message(info_moved(1, 9), at(t0, 60)),
@@ -110,9 +113,6 @@ fn function_blocks_that_are_not_static_follow_a_later_info_and_name() {
         c.on_message(block_name_packet(1, Form::Complete, b"new"), at(t0, 70)),
         DiscoveryAction::Changed
     );
-    assert_eq!(
-        learned(&c).block(id(1)).unwrap().block_name().as_str(),
-        "new"
-    );
+    assert_eq!(learned(&c).block(id(1)).unwrap().name().as_str(), "new");
     assert_eq!(learned(&c).block(id(0)).unwrap().groups().first().get(), 0);
 }

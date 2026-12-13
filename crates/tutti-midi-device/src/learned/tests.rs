@@ -1,11 +1,12 @@
-use tutti_ump::stream::{DeviceIdentity, SoftwareRevision};
-use tutti_ump::{ManufacturerId, U7};
+use tutti_midi1::U7;
+use tutti_midi1::identity::{DeviceIdentity, SoftwareRevision};
+use tutti_midi1::sysex::ManufacturerId;
 
 use super::*;
 
 fn identity(model: u8) -> DeviceIdentity {
     DeviceIdentity {
-        manufacturer: ManufacturerId::new(0x0042).unwrap(),
+        manufacturer: ManufacturerId::new([0x00, 0x00, 0x42]).unwrap(),
         family: [1, 0].map(|byte| U7::new(byte).unwrap()),
         model: [model, 0].map(|byte| U7::new(byte).unwrap()),
         revision: SoftwareRevision::from([1, 2, 3, 4].map(|byte| U7::new(byte).unwrap())),

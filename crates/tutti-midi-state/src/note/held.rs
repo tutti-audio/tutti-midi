@@ -62,10 +62,10 @@ impl ReleaseError {
 /// use tutti_ump::Ump;
 ///
 /// let mut held = Held::new();
-/// held.observe(Ump([0x2090_3c64, 0, 0, 0])); // Note On, group 0, channel 0, key 60
+/// held.observe(Ump::masked([0x2090_3c64, 0, 0, 0])); // Note On, group 0, channel 0, key 60
 /// let mut offs = Vec::new();
 /// held.release(None, |ump| { offs.push(ump); true }).unwrap();
-/// assert_eq!(offs, [Ump([0x4080_3c00, 0, 0, 0])]); // a MIDI 2.0 Note Off
+/// assert_eq!(offs, [Ump::masked([0x4080_3c00, 0, 0, 0])]); // a MIDI 2.0 Note Off
 /// assert!(held.is_empty());
 /// ```
 #[derive(Clone, Default, PartialEq, Eq, Hash)]

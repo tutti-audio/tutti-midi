@@ -1,6 +1,6 @@
 use super::*;
 use futures_lite::StreamExt;
-use tutti_midi_network::{KEY_ENDPOINT_NAME, KEY_PRODUCT_INSTANCE_ID};
+use tutti_network_midi::{KEY_ENDPOINT_NAME, KEY_PRODUCT_INSTANCE_ID};
 
 fn browsing(events: Vec<ServiceEvent>) -> impl Stream<Item = HostEvent> {
     futures_lite::stream::poll_fn({
@@ -44,7 +44,7 @@ fn a_removal_names_the_host_and_a_search_start_names_none() {
 }
 
 fn identity(name: &str, id: &str) -> EndpointIdentity {
-    tutti_midi_network::identity_from_txt(name, id).unwrap()
+    tutti_network_midi::identity_from_txt(name, id).unwrap()
 }
 
 /// Spec: m2-124/3.1#5

@@ -1,10 +1,11 @@
 use super::*;
 use crate::NoteKey;
 use crate::testing::at;
-use tutti_ump::{
-    Address, BendValue, ControlValue, ControllerNumber, Message, MidiChannel, NoteNumber,
-    NoteVelocity, U7, U14, Voice1, Voice2,
-};
+use tutti_midi1::channel_voice::NoteNumber;
+use tutti_midi1::controller::ControllerNumber;
+use tutti_midi1::{MidiChannel, U7, U14, channel_voice};
+use tutti_ump::channel_voice::{BendValue, ControlValue, NoteVelocity};
+use tutti_ump::{Address, Message, midi2};
 use tutti_units::Messages;
 
 const G0: MidiGroup = MidiGroup::MIN;
@@ -17,7 +18,7 @@ fn on(group: MidiGroup, channel: u8, note: u8) -> Ump {
     };
     Message::midi2(
         address,
-        Voice2::note_on(NoteNumber::new(note).unwrap(), NoteVelocity::MAX),
+        midi2::ChannelVoice::note_on(NoteNumber::new(note).unwrap(), NoteVelocity::MAX),
     )
     .into()
 }
@@ -60,7 +61,7 @@ fn a_release_ends_the_keys_still_down_and_only_those() {
             group: G0,
             channel: MidiChannel::new(0).unwrap(),
         },
-        Voice2::note_off(NoteNumber::new(60).unwrap(), NoteVelocity::MIN),
+        midi2::ChannelVoice::note_off(NoteNumber::new(60).unwrap(), NoteVelocity::MIN),
     ));
     assert_eq!(drain(&mut held, None), [off(G0, 0, 64)]);
     assert!(is_empty(&mut held));
@@ -76,7 +77,7 @@ fn a_midi1_note_on_at_velocity_zero_ends_the_key() {
     let m1_on = |v: u8| {
         Ump::from(Message::midi1(
             MidiChannel::new(2).unwrap(),
-            Voice1::note_on(NoteNumber::new(60).unwrap(), U7::new(v).unwrap()),
+            channel_voice::ChannelVoice::note_on(NoteNumber::new(60).unwrap(), U7::new(v).unwrap()),
         ))
     };
     held.observe(m1_on(100));
@@ -99,7 +100,10 @@ fn a_release_for_one_group_leaves_the_others_held() {
             group: G1,
             channel: MidiChannel::new(0).unwrap(),
         },
-        Voice1::control_change(ControllerNumber::SUSTAIN, U7::new(127).unwrap()),
+        channel_voice::ChannelVoice::control_change(
+            ControllerNumber::SUSTAIN,
+            U7::new(127).unwrap(),
+        ),
     ));
     let sent = drain(&mut held, Some(G1));
     assert_eq!(sent.len(), 2, "{sent:?}");
@@ -145,27 +149,27 @@ fn a_release_frees_every_pedal_and_centres_the_bend_message_by_message() {
         let cc = ControllerNumber::new(cc).unwrap();
         held.observe(Message::midi1(
             address,
-            Voice1::control_change(cc, U7::new(127).unwrap()),
+            channel_voice::ChannelVoice::control_change(cc, U7::new(127).unwrap()),
         ));
         held.observe(Message::midi2(
             address,
-            Voice2::control_change(cc, ControlValue::MAX),
+            midi2::ChannelVoice::control_change(cc, ControlValue::MAX),
         ));
     }
     held.observe(Message::midi1(
         address,
-        Voice1::PitchBend(U14::new(0).unwrap()),
+        channel_voice::ChannelVoice::PitchBend(U14::new(0).unwrap()),
     ));
     held.observe(Message::midi2(
         address,
-        Voice2::PitchBend(BendValue::new(0)),
+        midi2::ChannelVoice::PitchBend(BendValue::new(0)),
     ));
     held.observe(Message::midi1(
         address,
-        Voice1::note_on(NoteNumber::new(60).unwrap(), U7::new(100).unwrap()),
+        channel_voice::ChannelVoice::note_on(NoteNumber::new(60).unwrap(), U7::new(100).unwrap()),
     ));
-    let m1 = |word: u32| Ump([0x2000_0000 | 0x0306_0000 | word, 0, 0, 0]);
-    let m2 = |word: u32, data: u32| Ump([0x4000_0000 | 0x0306_0000 | word, data, 0, 0]);
+    let m1 = |word: u32| Ump::masked([0x2000_0000 | 0x0306_0000 | word, 0, 0, 0]);
+    let m2 = |word: u32, data: u32| Ump::masked([0x4000_0000 | 0x0306_0000 | word, data, 0, 0]);
     assert_eq!(
         drain(&mut held, None),
         [
@@ -194,13 +198,16 @@ fn a_controller_is_held_from_its_midpoint_and_let_go_back_at_normal() {
     let cc = |v: u8| {
         Message::midi1(
             address,
-            Voice1::control_change(ControllerNumber::SUSTAIN, U7::new(v).unwrap()),
+            channel_voice::ChannelVoice::control_change(
+                ControllerNumber::SUSTAIN,
+                U7::new(v).unwrap(),
+            ),
         )
     };
     let cc2 = |v: u32| {
         Message::midi2(
             address,
-            Voice2::control_change(ControllerNumber::SUSTAIN, ControlValue::new(v)),
+            midi2::ChannelVoice::control_change(ControllerNumber::SUSTAIN, ControlValue::new(v)),
         )
     };
     let mut held = HeldControllers::new();
@@ -215,10 +222,16 @@ fn a_controller_is_held_from_its_midpoint_and_let_go_back_at_normal() {
         held.observe(message.into());
         assert_eq!(!held.is_empty(), down, "{message:?}");
     }
-    let bend = Message::midi1(address, Voice1::PitchBend(U14::CENTER));
+    let bend = Message::midi1(address, channel_voice::ChannelVoice::PitchBend(U14::CENTER));
     held.observe(bend.into());
     assert!(held.is_empty());
-    held.observe(Message::midi1(address, Voice1::PitchBend(U14::new(0x2001).unwrap())).into());
+    held.observe(
+        Message::midi1(
+            address,
+            channel_voice::ChannelVoice::PitchBend(U14::new(0x2001).unwrap()),
+        )
+        .into(),
+    );
     assert_eq!(held.releases().count(), 1);
     held.observe(bend.into());
     assert!(held.is_empty());
@@ -236,7 +249,10 @@ fn a_refused_release_is_owed_until_paid_and_a_new_value_forgets_it() {
         held.observe(
             Message::midi1(
                 address,
-                Voice1::control_change(ControllerNumber::new(cc).unwrap(), U7::new(127).unwrap()),
+                channel_voice::ChannelVoice::control_change(
+                    ControllerNumber::new(cc).unwrap(),
+                    U7::new(127).unwrap(),
+                ),
             )
             .into(),
         );
@@ -262,7 +278,10 @@ fn a_refused_release_is_owed_until_paid_and_a_new_value_forgets_it() {
     held.observe(
         Message::midi1(
             address,
-            Voice1::control_change(ControllerNumber::new(67).unwrap(), U7::new(0).unwrap()),
+            channel_voice::ChannelVoice::control_change(
+                ControllerNumber::new(67).unwrap(),
+                U7::new(0).unwrap(),
+            ),
         )
         .into(),
     );
@@ -294,7 +313,10 @@ fn a_release_error_counts_what_keys_and_controllers_took() {
     held.observe(on(G0, 0, 61));
     held.observe(Message::midi1(
         at(0, 0),
-        Voice1::control_change(ControllerNumber::SUSTAIN, U7::new(127).unwrap()),
+        channel_voice::ChannelVoice::control_change(
+            ControllerNumber::SUSTAIN,
+            U7::new(127).unwrap(),
+        ),
     ));
     let mut seen = 0;
     let refused = held
@@ -319,7 +341,10 @@ fn debug_prints_the_counts_of_what_is_held() {
     held.observe(on(G0, 0, 60));
     held.observe(Message::midi1(
         Address::from(MidiChannel::new(0).unwrap()),
-        Voice1::control_change(ControllerNumber::SUSTAIN, U7::new(127).unwrap()),
+        channel_voice::ChannelVoice::control_change(
+            ControllerNumber::SUSTAIN,
+            U7::new(127).unwrap(),
+        ),
     ));
     assert_eq!(format!("{held:?}"), "Held { notes: 1, controllers: 1 }");
 }

@@ -4,14 +4,14 @@
 [![docs.rs](https://docs.rs/tutti-midi-network-udp/badge.svg)](https://docs.rs/tutti-midi-network-udp)
 [![license](https://img.shields.io/crates/l/tutti-midi-network-udp.svg)](#license)
 
-Network MIDI 2.0 (M2-124) over the operating system: everything that reads a clock, opens a socket or asks for random bytes, which drives the sans-IO machines of [`tutti-midi-network`](https://docs.rs/tutti-midi-network).
+Network MIDI 2.0 (M2-124) over the operating system: everything that reads a clock, opens a socket or asks for random bytes, which drives the sans-IO machines of [`tutti-network-midi`](https://docs.rs/tutti-network-midi).
 
 - `NetworkLink` runs a `NetworkEndpoint` (a `Client` or a `Host`) over a `std::net::UdpSocket`, fed by the `LinkLoop` the application runs on a thread it picks; its events are a `Stream`.
 - `Advertisement` and `Browser` publish and find Hosts by mDNS (DNS-SD, M2-124 section 4).
-- `session_config`, `auth_throttle`, `host_config` and `client` are the figures a link runs with when the application has no reason to choose others (`tutti-midi-network` has no defaults).
+- `session_config`, `auth_throttle`, `host_config` and `client` are the figures a link runs with when the application has no reason to choose others (`tutti-network-midi` has no defaults).
 - `OsNonceSource` is the `NonceSource` of a `Host` that issues nonces from the operating system's random bytes.
 
-It needs `std` and a network, so it does not build for `wasm32-unknown-unknown`. It builds on [`tutti-midi-network`](https://docs.rs/tutti-midi-network), [`tutti-ump`](https://docs.rs/tutti-ump) and [`tutti-units`](https://docs.rs/tutti-units).
+It needs `std` and a network, so it does not build for `wasm32-unknown-unknown`. It builds on [`tutti-network-midi`](https://docs.rs/tutti-network-midi), [`tutti-ump`](https://docs.rs/tutti-ump) and [`tutti-units`](https://docs.rs/tutti-units).
 
 Part of [tutti-midi](https://github.com/tutti-audio/tutti-midi): MIDI 2.0 crates for Rust.
 

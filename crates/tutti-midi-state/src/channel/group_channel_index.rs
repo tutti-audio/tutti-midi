@@ -3,7 +3,8 @@
 use tutti_units::Unit;
 
 use super::address_index::{ADDRESSES, address_index, address_of_lane};
-use tutti_ump::{Address, Protocol};
+use tutti_ump::Address;
+use tutti_ump::stream::Protocol;
 
 /// A channel of one protocol: the position of a (protocol, Group, Channel) in a
 /// table of 512 entries, MIDI 1.0 lanes first.

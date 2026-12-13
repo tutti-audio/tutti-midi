@@ -7,10 +7,12 @@ use tutti_midi_state::{
     NoteKey, NoteKeyEvent, NoteKeyEventError, address_from_index, address_index,
     is_panic_controller, must_arrive,
 };
-use tutti_ump::{
-    Address, ControlValue, ControllerNumber, Message, NoteNumber, NoteVelocity, Protocol, U7, Ump,
-    Voice1, Voice2,
-};
+use tutti_midi1::channel_voice::NoteNumber;
+use tutti_midi1::controller::ControllerNumber;
+use tutti_midi1::{U7, channel_voice};
+use tutti_ump::channel_voice::{ControlValue, NoteVelocity};
+use tutti_ump::stream::Protocol;
+use tutti_ump::{Address, Message, Ump, midi2};
 
 proptest! {
     /// The Note Off of every key is an off of that key, and
@@ -27,11 +29,11 @@ proptest! {
         let up = Ump::from(match protocol {
             Protocol::Midi2 => Message::midi2(
                 address,
-                Voice2::control_change(ControllerNumber::SUSTAIN, ControlValue::MIN),
+                midi2::ChannelVoice::control_change(ControllerNumber::SUSTAIN, ControlValue::MIN),
             ),
             Protocol::Midi1 => Message::midi1(
                 address,
-                Voice1::control_change(ControllerNumber::SUSTAIN, U7::MIN),
+                channel_voice::ChannelVoice::control_change(ControllerNumber::SUSTAIN, U7::MIN),
             ),
         });
         prop_assert_eq!(NoteKeyEvent::try_from(&up), Ok(NoteKeyEvent::Sustain { protocol, address, down: false }));
@@ -69,7 +71,7 @@ fn an_address_index_is_group_times_sixteen_plus_channel() {
 /// controller index as `decode` does.
 #[test]
 fn the_midi2_pedal_reads_index_and_value_as_decode_does() {
-    let pedal = |w0: u32, w1: u32| NoteKeyEvent::try_from(&Ump([w0, w1, 0, 0]));
+    let pedal = |w0: u32, w1: u32| NoteKeyEvent::try_from(&Ump::masked([w0, w1, 0, 0]));
     let sustain = |down| {
         Ok(NoteKeyEvent::Sustain {
             protocol: Protocol::Midi2,
@@ -98,22 +100,25 @@ fn a_note_on_at_velocity_zero_is_an_off_in_midi1_only_and_a_pedal_is_down_from_6
     let m1 = |voice| event(Message::midi1(address, voice));
     let note = NoteNumber::new(60).unwrap();
     assert_eq!(
-        m1(Voice1::note_on(note, U7::MIN)),
+        m1(channel_voice::ChannelVoice::note_on(note, U7::MIN)),
         Ok(NoteKeyEvent::Off(key))
     );
     assert_eq!(
-        m1(Voice1::note_on(note, U7::new(1).unwrap())),
+        m1(channel_voice::ChannelVoice::note_on(
+            note,
+            U7::new(1).unwrap()
+        )),
         Ok(NoteKeyEvent::On(key))
     );
     assert_eq!(
         event(Message::midi2(
             address,
-            Voice2::note_on(note, NoteVelocity::MIN)
+            midi2::ChannelVoice::note_on(note, NoteVelocity::MIN)
         )),
         Ok(NoteKeyEvent::On(key))
     );
     let pedal = |value| {
-        m1(Voice1::control_change(
+        m1(channel_voice::ChannelVoice::control_change(
             ControllerNumber::SUSTAIN,
             U7::new(value).unwrap(),
         ))
@@ -128,11 +133,16 @@ fn a_note_on_at_velocity_zero_is_an_off_in_midi1_only_and_a_pedal_is_down_from_6
     assert_eq!(pedal(63), sustain(false));
     assert_eq!(pedal(64), sustain(true));
     assert!(matches!(
-        m1(Voice1::PitchBend(tutti_ump::U14::CENTER)),
+        m1(channel_voice::ChannelVoice::PitchBend(
+            tutti_midi1::U14::CENTER
+        )),
         Err(NoteKeyEventError { .. })
     ));
     assert!(matches!(
-        event(Message::System(address.group, tutti_ump::System::Start)),
+        event(Message::System(
+            address.group,
+            tutti_midi1::system::System::RealTime(tutti_midi1::system::RealTime::Start)
+        )),
         Err(NoteKeyEventError { .. })
     ));
 }
@@ -142,11 +152,11 @@ fn control_change(protocol: Protocol, address: Address, controller: u8) -> Ump {
     Ump::from(match protocol {
         Protocol::Midi1 => Message::midi1(
             address,
-            Voice1::control_change(controller, U7::new(5).unwrap()),
+            channel_voice::ChannelVoice::control_change(controller, U7::new(5).unwrap()),
         ),
         Protocol::Midi2 => Message::midi2(
             address,
-            Voice2::control_change(controller, ControlValue::new(5 << 25)),
+            midi2::ChannelVoice::control_change(controller, ControlValue::new(5 << 25)),
         ),
     })
 }
@@ -176,10 +186,22 @@ fn panic_controllers_are_120_and_123_to_127_in_either_protocol() {
     let address = at(0, 0);
     let key = |n: u8| NoteNumber::new(n).unwrap();
     let packets = [
-        Message::midi1(address, Voice1::note_on(key(120), U7::new(64).unwrap())),
-        Message::midi1(address, Voice1::note_off(key(123), U7::new(64).unwrap())),
-        Message::midi2(address, Voice2::note_on(key(120), NoteVelocity::MIN)),
-        Message::System(address.group, tutti_ump::System::Start),
+        Message::midi1(
+            address,
+            channel_voice::ChannelVoice::note_on(key(120), U7::new(64).unwrap()),
+        ),
+        Message::midi1(
+            address,
+            channel_voice::ChannelVoice::note_off(key(123), U7::new(64).unwrap()),
+        ),
+        Message::midi2(
+            address,
+            midi2::ChannelVoice::note_on(key(120), NoteVelocity::MIN),
+        ),
+        Message::System(
+            address.group,
+            tutti_midi1::system::System::RealTime(tutti_midi1::system::RealTime::Start),
+        ),
     ];
     for packet in packets {
         assert!(!is_panic_controller(&Ump::from(packet)), "{packet:?}");
@@ -195,12 +217,12 @@ fn only_note_offs_and_panics_must_arrive() {
     let velocity = U7::new(64).unwrap();
     assert!(must_arrive(&Ump::from(Message::midi1(
         address,
-        Voice1::note_off(note, velocity)
+        channel_voice::ChannelVoice::note_off(note, velocity)
     ))));
     assert!(must_arrive(&NoteKey::new(address, note).note_off()));
     assert!(!must_arrive(&Ump::from(Message::midi1(
         address,
-        Voice1::note_on(note, velocity)
+        channel_voice::ChannelVoice::note_on(note, velocity)
     ))));
     for protocol in [Protocol::Midi1, Protocol::Midi2] {
         assert!(must_arrive(&control_change(protocol, address, 123)));

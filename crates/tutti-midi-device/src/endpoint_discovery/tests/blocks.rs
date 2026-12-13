@@ -13,21 +13,27 @@ fn missing_function_blocks_end_the_connection_with_what_came() {
     assert_eq!(c.deadline(), Some(at(t0, 1000)));
     assert_eq!(
         c.on_timeout(at(t0, 1000)),
-        DiscoveryAction::Send(Ump([0xF010_FF03, 0, 0, 0]))
+        DiscoveryAction::Send(Ump::masked([0xF010_FF03, 0, 0, 0]))
     );
     c.on_timeout(at(t0, 2000));
     assert_eq!(
         c.on_timeout(at(t0, 3000)),
         DiscoveryAction::Ended(DiscoveryEnding::Negotiated)
     );
-    assert_eq!(learned(&c).active().protocol, Field::Value(Protocol::Midi1));
+    assert_eq!(
+        learned(&c).configuration().protocol,
+        Field::Value(Protocol::Midi1)
+    );
     // The block that never came is an inactive placeholder, which leaves the Endpoint no
     // longer static: a hole in a static set is not one.
     let learned = learned(&c);
-    assert_eq!(learned.block_count(), FunctionBlockCount::new(2).unwrap());
-    assert!(learned.block(id(0)).unwrap().is_active());
-    assert!(!learned.block(id(1)).unwrap().is_active());
-    assert!(!learned.is_static());
+    assert_eq!(
+        learned.block_count(),
+        function_block::Count::new(2).unwrap()
+    );
+    assert!(learned.block(id(0)).unwrap().active());
+    assert!(!learned.block(id(1)).unwrap().active());
+    assert!(!learned.static_blocks());
 }
 
 // A peer that sends no Name for a block with no name gets the grace after the last
@@ -43,7 +49,7 @@ fn a_peer_that_sends_no_name_ends_after_the_grace() {
         c.on_timeout(at(t0, 120)),
         DiscoveryAction::Ended(DiscoveryEnding::Negotiated)
     );
-    assert_eq!(learned(&c).block(id(0)).unwrap().block_name().as_str(), "");
+    assert_eq!(learned(&c).block(id(0)).unwrap().name().as_str(), "");
     assert_eq!(c.deadline(), None);
 }
 
@@ -62,14 +68,8 @@ fn a_name_within_the_grace_is_kept() {
     );
     let a = c.on_message(block_name_packet(1, Form::Complete, b"one"), at(t0, 20));
     assert_eq!(a, DiscoveryAction::Ended(DiscoveryEnding::Negotiated));
-    assert_eq!(
-        learned(&c).block(id(0)).unwrap().block_name().as_str(),
-        "zero"
-    );
-    assert_eq!(
-        learned(&c).block(id(1)).unwrap().block_name().as_str(),
-        "one"
-    );
+    assert_eq!(learned(&c).block(id(0)).unwrap().name().as_str(), "zero");
+    assert_eq!(learned(&c).block(id(1)).unwrap().name().as_str(), "one");
 }
 
 // §7.1.7: the numbers are `0..NFB`, NFB being what Endpoint Info declared. An
@@ -103,7 +103,7 @@ fn a_declared_count_above_32_is_refused() {
     // A count of 33 or more is reserved, so no sender builds one: it is read
     // from the packet, as a peer's is.
     let info = |count: u8| {
-        Ump([0xF001_0101, u32::from(count) << 24 | 0x300, 0, 0])
+        Ump::masked([0xF001_0101, u32::from(count) << 24 | 0x300, 0, 0])
             .decode()
             .unwrap()
     };
@@ -124,7 +124,7 @@ fn a_declared_count_above_32_is_refused() {
     assert_eq!(c.on_message(info(32), t0), DiscoveryAction::Wait);
     assert_eq!(
         c.on_message(notification(Protocol::Midi1, false, false), t0),
-        DiscoveryAction::Send(Ump([0xF005_0200, 0, 0, 0]))
+        DiscoveryAction::Send(Ump::masked([0xF005_0200, 0, 0, 0]))
     );
     assert_eq!(c.dropped(), Losses::ZERO);
 }
@@ -143,9 +143,9 @@ fn a_static_endpoints_inactive_block_is_read_active() {
         stream(Stream::FunctionBlockInfo(info))
     };
     let block = read_block(in_blocks_declaring(t0, 1, true), t0, inactive(0));
-    assert!(block.is_active());
+    assert!(block.active());
     let block = read_block(in_blocks_declaring(t0, 1, false), t0, inactive(0));
-    assert!(!block.is_active());
+    assert!(!block.active());
 }
 
 // §7.1.8: a hint the direction rules out is read as undeclared, and the block
@@ -164,19 +164,28 @@ fn a_hint_the_direction_rules_out_is_read_as_unknown() {
             t0,
             stream(Stream::FunctionBlockInfo(info)),
         )
-        .hint()
+        .ui_hint()
     };
     assert_eq!(
-        hinted(Field::Value(BlockDirection::Output), UiHint::Receiver),
-        UiHint::Unknown
+        hinted(
+            Field::Value(function_block::Direction::Output),
+            function_block::UiHint::Receiver
+        ),
+        function_block::UiHint::Unknown
     );
     assert_eq!(
-        hinted(Field::Value(BlockDirection::Input), UiHint::Sender),
-        UiHint::Unknown
+        hinted(
+            Field::Value(function_block::Direction::Input),
+            function_block::UiHint::Sender
+        ),
+        function_block::UiHint::Unknown
     );
     assert_eq!(
-        hinted(Field::Value(BlockDirection::Output), UiHint::Sender),
-        UiHint::Sender
+        hinted(
+            Field::Value(function_block::Direction::Output),
+            function_block::UiHint::Sender
+        ),
+        function_block::UiHint::Sender
     );
 }
 
@@ -189,17 +198,14 @@ fn a_midi1_port_over_several_groups_is_read_as_a_plain_block() {
         let Message::Stream(Stream::FunctionBlockInfo(mut info)) = info_of(0) else {
             unreachable!()
         };
-        info.midi1 = Field::Value(Midi1Port::Unrestricted);
-        info.groups_spanned = GroupSpan::new(span).unwrap().into();
+        info.midi1 = Some(Field::Value(function_block::Midi1Bandwidth::Unrestricted));
+        info.groups_spanned = function_block::GroupSpan::new(span).unwrap().into();
         stream(Stream::FunctionBlockInfo(info))
     };
-    assert_eq!(
-        read_block(in_blocks(t0, 1), t0, info(2)).midi1(),
-        Midi1Port::No
-    );
+    assert_eq!(read_block(in_blocks(t0, 1), t0, info(2)).midi1(), None);
     assert_eq!(
         read_block(in_blocks(t0, 1), t0, info(1)).midi1(),
-        Midi1Port::Unrestricted
+        Some(function_block::Midi1Bandwidth::Unrestricted)
     );
 }
 
@@ -231,7 +237,7 @@ fn block_names_of_two_blocks_do_not_mix() {
         c.on_message(block_name_packet(1, Form::End, b"end"), t0),
         DiscoveryAction::Ended(DiscoveryEnding::Negotiated)
     );
-    let name = |n| learned(&c).block(id(n)).unwrap().block_name().as_str();
+    let name = |n| learned(&c).block(id(n)).unwrap().name().as_str();
     assert_eq!(name(0), "0123456789abcdef");
     assert_eq!(name(1), "ABCDEFGHIJKLMend");
 }
