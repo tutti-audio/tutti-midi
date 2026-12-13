@@ -322,3 +322,19 @@ fn every_release_a_held_controller_sends_is_a_release() {
         }
     }
 }
+
+/// **Reset All Controllers is a release**: it returns every tracked pedal and the bend of its
+/// channel to rest (RP-015), so a lost one leaves them held. Local Control (122) is not.
+#[test]
+fn reset_all_controllers_is_a_release_in_either_protocol() {
+    for protocol in [Protocol::Midi1, Protocol::Midi2] {
+        assert!(
+            is_release(&control_change(protocol, at(1, 2), 121)),
+            "{protocol:?}"
+        );
+        assert!(
+            !is_release(&control_change(protocol, at(1, 2), 122)),
+            "{protocol:?} local control"
+        );
+    }
+}

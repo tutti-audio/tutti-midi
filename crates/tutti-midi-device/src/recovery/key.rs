@@ -47,7 +47,8 @@ pub fn ends_notes(ump: &Ump) -> bool {
 /// Returns `true` for a packet that, if lost, can leave a note, a pedal or the pitch bend away
 /// from rest: a Note Off ([`Ump::is_note_off`]), a message for which [`ends_notes`] is `true`, a
 /// Control Change that sets sustain, portamento, sostenuto, soft pedal or Hold 2 below the middle
-/// of its range, or a Pitch Bend at its centre, in either protocol. The pedals and the bend are
+/// of its range, a Pitch Bend at its centre, or Reset All Controllers (CC 121), which returns them
+/// all to rest, in either protocol. The pedals and the bend are
 /// the controls [`HeldControllers`](crate::HeldControllers) tracks.
 ///
 /// A queue that is full and has to discard something should keep these and discard other packets
