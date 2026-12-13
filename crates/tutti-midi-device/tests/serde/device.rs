@@ -1,4 +1,4 @@
-use tutti_midi_device::devices::{
+use tutti_midi_device::identity::{
     OsDevice, OsPortIdentity, PortDirection, PortHandle, Resolved, WinMmPort,
 };
 use tutti_midi_device::{DeviceEvent, DeviceInfo, DeviceTable, OsChange};

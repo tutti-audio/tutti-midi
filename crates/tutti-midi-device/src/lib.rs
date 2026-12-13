@@ -1,5 +1,8 @@
 #![doc = include_str!("../README.md")]
-//! The pure core of MIDI device detection.
+//! The sans-IO policy of a MIDI application, one module per concern: [`recovery`] (what to
+//! release when a link breaks), [`identity`] (which device is which), [`bridging`] (the UMP
+//! Endpoint an application presents and reads, and the MPE mode) and [`clock`] (the JR
+//! Timestamps of a sender).
 //!
 //! A state machine extends the caller's `out` with the actions it takes, none when it has
 //! nothing to do; the time it wants to be called again is its `deadline()`.
@@ -11,7 +14,7 @@
 //!
 //! ```
 //! use tutti_midi_device::{DeviceEvent, DeviceTable, OsChange};
-//! use tutti_midi_device::devices::{OsDevice, OsPortIdentity, PortDirection, PortHandle};
+//! use tutti_midi_device::identity::{OsDevice, OsPortIdentity, PortDirection, PortHandle};
 //!
 //! let mut table = DeviceTable::default();
 //! let keys = OsDevice {
@@ -35,25 +38,24 @@
 //! The UMP [`Endpoint`](tutti_ump::discovery::Endpoint) is `tutti-ump`'s: what it declares and
 //! answers ([`Endpoint::respond`](tutti_ump::discovery::Endpoint::respond)), and the
 //! [`Initiator`](tutti_ump::discovery::Initiator) that asks a peer what it is. This crate holds
-//! what tutti decides about one ([`endpoint::local_builder`], [`endpoint::midi1_device`]) and how
-//! it reads what an initiator heard ([`endpoint::peer::read`]).
+//! what tutti decides about one ([`bridging::endpoint::local_builder`], [`bridging::endpoint::midi1_device`]) and how
+//! it reads what an initiator heard ([`bridging::endpoint::peer::read`]).
 
 #![forbid(unsafe_code)]
 
 extern crate alloc;
 
-pub mod devices;
+pub mod identity;
 
-pub mod endpoint;
-pub mod jr;
-mod mpe_mode;
+pub mod bridging;
+pub mod clock;
 mod note_id;
 pub mod recovery;
 #[cfg(test)]
 mod testing;
 
-pub use devices::{DeviceEvent, DeviceId, DeviceInfo, DeviceTable, OsChange};
-pub use jr::JrReceiver;
-pub use mpe_mode::MpeMode;
+pub use bridging::MpeMode;
+pub use clock::JrReceiver;
+pub use identity::{DeviceEvent, DeviceId, DeviceInfo, DeviceTable, OsChange};
 pub use note_id::NoteId;
 pub use recovery::{Held, HeldControllers, NoteKey};

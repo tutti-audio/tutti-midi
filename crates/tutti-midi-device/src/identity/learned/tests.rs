@@ -99,9 +99,9 @@ fn or_keeps_what_is_known_and_fills_the_rest() {
 #[test]
 fn a_saved_device_confirms_against_what_it_learned() {
     let info = DeviceInfo {
-        id: crate::DeviceId::new(crate::devices::OsPortIdentity::alsa("K", "P"), 0),
+        id: crate::DeviceId::new(crate::identity::OsPortIdentity::alsa("K", "P"), 0),
         name: "K: P".into(),
-        direction: crate::devices::PortDirection::Input,
+        direction: crate::identity::PortDirection::Input,
     };
     let saved = SavedDevice::new(info, said(7, Some("A1")));
     assert_eq!(saved.confirm(&said(7, Some("A1"))), Some(Match::SameUnit));
