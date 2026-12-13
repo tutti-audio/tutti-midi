@@ -68,8 +68,6 @@ pub enum Resolved {
     /// above 0 and cannot be trusted across a restart. These are the
     /// candidates, ordered by id; an app asks.
     Ambiguous(Vec<DeviceInfo>),
-    /// No present device has the saved identity.
-    Missing,
 }
 
 /// Which resolutions [`Resolved::bind`] takes without asking.
@@ -102,13 +100,12 @@ impl Resolved {
     /// Every present device that could be the saved one, ordered by id: the
     /// one of an [`Exact`](Self::Exact) or [`SameName`](Self::SameName)
     /// resolution, the several of an [`Ambiguous`](Self::Ambiguous) one, and
-    /// none of a [`Missing`](Self::Missing) one. What an app that asks lists.
+    /// What an app that asks lists.
     #[must_use]
     pub fn into_candidates(self) -> Vec<DeviceInfo> {
         match self {
             Self::Exact(info) | Self::SameName(info) => vec![info],
             Self::Ambiguous(candidates) => candidates,
-            Self::Missing => Vec::new(),
         }
     }
 }
@@ -218,9 +215,9 @@ impl DeviceTable {
     ///   saved way (it cannot be told from another unit of the same name),
     ///   `Ambiguous` for a saved ordinal above 0, several present devices, or
     ///   one that no longer goes the saved way.
-    /// - No present device with the identity is `Missing`.
+    /// - No present device with the identity is `None`.
     #[must_use]
-    pub fn resolve(&self, saved: &DeviceInfo) -> Resolved {
+    pub fn resolve(&self, saved: &DeviceInfo) -> Option<Resolved> {
         let identity = saved.id.identity();
         let alike: Vec<DeviceInfo> = self
             .devices
@@ -228,8 +225,8 @@ impl DeviceTable {
             .take_while(|(id, _)| id.identity() == identity)
             .map(|(_, entry)| entry.info.clone())
             .collect();
-        match (identity, alike.as_slice()) {
-            (_, []) => Resolved::Missing,
+        Some(match (identity, alike.as_slice()) {
+            (_, []) => return None,
             (OsPortIdentity::CoreMidi(_), [only]) => Resolved::Exact(only.clone()),
             (OsPortIdentity::Product(_), _) => {
                 let port: Vec<DeviceInfo> = alike
@@ -251,7 +248,7 @@ impl DeviceTable {
                 }
             }
             _ => Resolved::Ambiguous(alike),
-        }
+        })
     }
 
     /// The OS handle to open `id` by, if it is present.

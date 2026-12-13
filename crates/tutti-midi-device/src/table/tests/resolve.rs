@@ -35,7 +35,7 @@ fn coremidi(n: u64, unique: i32, name: &str) -> OsDevice {
 fn a_lone_device_with_the_saved_name_is_only_the_same_name() {
     let mut table = DeviceTable::default();
     let info = keys_info(&mut table, 1);
-    assert_eq!(table.resolve(&info), Resolved::SameName(info));
+    assert_eq!(table.resolve(&info), Some(Resolved::SameName(info)));
 }
 
 #[test]
@@ -43,7 +43,7 @@ fn a_saved_zero_with_two_alike_present_is_ambiguous() {
     let mut table = DeviceTable::default();
     let first = keys_info(&mut table, 1);
     keys_info(&mut table, 2);
-    let Resolved::Ambiguous(candidates) = table.resolve(&first) else {
+    let Some(Resolved::Ambiguous(candidates)) = table.resolve(&first) else {
         panic!("two alike devices are ambiguous");
     };
     assert_eq!(ordinals(&candidates), [0, 1]);
@@ -58,7 +58,7 @@ fn a_saved_ordinal_above_zero_is_ambiguous_even_with_one_device_present() {
     assert_eq!(second.id.ordinal(), 1);
     assert_eq!(
         table.resolve(&second),
-        Resolved::Ambiguous(vec![first]),
+        Some(Resolved::Ambiguous(vec![first])),
         "the lone #0 may be another unit than the saved #1"
     );
 }
@@ -88,8 +88,14 @@ fn a_winmm_interface_path_resolves_exactly_and_a_name_only_by_name() {
         2,
         OsPortIdentity::winmm_input(named("Other")),
     ))));
-    assert_eq!(table.resolve(&by_path), Resolved::Exact(by_path.clone()));
-    assert_eq!(table.resolve(&by_name), Resolved::SameName(by_name.clone()));
+    assert_eq!(
+        table.resolve(&by_path),
+        Some(Resolved::Exact(by_path.clone()))
+    );
+    assert_eq!(
+        table.resolve(&by_name),
+        Some(Resolved::SameName(by_name.clone()))
+    );
 }
 
 /// A Windows MIDI Services endpoint is named by its device interface path, so a saved id
@@ -113,8 +119,8 @@ fn a_midi_services_endpoint_resolves_exactly_by_its_device_id() {
         "\\\\?\\swd#midisrv#b",
         PortDirection::Bidirectional,
     ))));
-    assert_eq!(table.resolve(&one), Resolved::Exact(one.clone()));
-    assert_eq!(table.resolve(&other), Resolved::Exact(other.clone()));
+    assert_eq!(table.resolve(&one), Some(Resolved::Exact(one.clone())));
+    assert_eq!(table.resolve(&other), Some(Resolved::Exact(other.clone())));
     assert_ne!(one.id, other.id);
 }
 
@@ -131,8 +137,11 @@ fn a_web_midi_port_resolves_exactly_by_its_port_id() {
     };
     let input = added(table.apply(OsChange::Present(on(1, "in-a", PortDirection::Input))));
     let output = added(table.apply(OsChange::Present(on(2, "out-a", PortDirection::Output))));
-    assert_eq!(table.resolve(&input), Resolved::Exact(input.clone()));
-    assert_eq!(table.resolve(&output), Resolved::Exact(output.clone()));
+    assert_eq!(table.resolve(&input), Some(Resolved::Exact(input.clone())));
+    assert_eq!(
+        table.resolve(&output),
+        Some(Resolved::Exact(output.clone()))
+    );
     assert_eq!(input.id.to_string(), "web-midi:in-a#0");
 }
 
@@ -158,8 +167,14 @@ fn a_winmm_input_and_output_of_one_unit_are_both_ordinal_zero() {
         PortDirection::Output,
     ))));
     assert_eq!((input.id.ordinal(), output.id.ordinal()), (0, 0));
-    assert_eq!(table.resolve(&input), Resolved::SameName(input.clone()));
-    assert_eq!(table.resolve(&output), Resolved::SameName(output.clone()));
+    assert_eq!(
+        table.resolve(&input),
+        Some(Resolved::SameName(input.clone()))
+    );
+    assert_eq!(
+        table.resolve(&output),
+        Some(Resolved::SameName(output.clone()))
+    );
     assert_eq!(input.id.to_string(), "winmm-in:USB MIDI/0001:0002#0");
 }
 
@@ -171,10 +186,10 @@ fn nothing_alike_is_missing() {
         name: "Keystep: MIDI 1".into(),
         direction: PortDirection::Input,
     };
-    assert_eq!(table.resolve(&info), Resolved::Missing);
+    assert_eq!(table.resolve(&info), None);
     let listed = keys_info(&mut table, 1);
     table.apply(OsChange::Gone(handle(1)));
-    assert_eq!(table.resolve(&listed), Resolved::Missing);
+    assert_eq!(table.resolve(&listed), None);
 }
 
 /// `Keystep`/`MIDI 10` sorts right after `Keystep`/`MIDI 1`, and `Keysteo` just
@@ -196,7 +211,7 @@ fn a_neighbouring_identity_is_not_a_candidate() {
         "MIDI 1",
         PortDirection::Input,
     )));
-    let Resolved::Ambiguous(candidates) = table.resolve(&first) else {
+    let Some(Resolved::Ambiguous(candidates)) = table.resolve(&first) else {
         panic!("two alike");
     };
     assert_eq!(ordinals(&candidates), [0, 1]);
@@ -211,7 +226,7 @@ fn a_saved_zero_resolves_to_the_lone_survivor_of_a_pair_by_name_only() {
     let first = keys_info(&mut table, 1);
     let second = keys_info(&mut table, 2);
     table.apply(OsChange::Gone(handle(1)));
-    assert_eq!(table.resolve(&first), Resolved::SameName(second));
+    assert_eq!(table.resolve(&first), Some(Resolved::SameName(second)));
 }
 
 /// One unit, three ports: a Product Instance Id is shared, the ordinals are
@@ -242,9 +257,9 @@ fn a_unit_port_is_told_by_name_and_direction() {
         [in1.id.ordinal(), out1.id.ordinal(), in2.id.ordinal()],
         [0, 1, 2]
     );
-    assert_eq!(table.resolve(&in1), Resolved::Exact(in1.clone()));
-    assert_eq!(table.resolve(&out1), Resolved::Exact(out1.clone()));
-    assert_eq!(table.resolve(&in2), Resolved::Exact(in2.clone()));
+    assert_eq!(table.resolve(&in1), Some(Resolved::Exact(in1.clone())));
+    assert_eq!(table.resolve(&out1), Some(Resolved::Exact(out1.clone())));
+    assert_eq!(table.resolve(&in2), Some(Resolved::Exact(in2.clone())));
 
     // After a restart the ports arrive in another order: the saved ports are
     // still found by name and direction, not by ordinal.
@@ -261,8 +276,8 @@ fn a_unit_port_is_told_by_name_and_direction() {
         "Pad In",
         PortDirection::Input,
     ))));
-    assert_eq!(after.resolve(&in1), Resolved::Exact(pad_in));
-    assert_eq!(after.resolve(&in2), Resolved::Exact(pad_out_in));
+    assert_eq!(after.resolve(&in1), Some(Resolved::Exact(pad_in)));
+    assert_eq!(after.resolve(&in2), Some(Resolved::Exact(pad_out_in)));
 }
 
 #[test]
@@ -281,7 +296,10 @@ fn a_unit_without_the_saved_port_is_ambiguous_over_its_ports() {
         "Pad Out",
         PortDirection::Output,
     ))));
-    assert_eq!(table.resolve(&saved), Resolved::Ambiguous(vec![other]));
+    assert_eq!(
+        table.resolve(&saved),
+        Some(Resolved::Ambiguous(vec![other]))
+    );
 }
 
 /// A CoreMIDI unique id names one endpoint, so it is exact when present
@@ -292,7 +310,7 @@ fn a_coremidi_endpoint_is_exact_by_its_unique_id() {
     let saved = added(table.apply(OsChange::Present(coremidi(1, 7, "Keys"))));
     table.apply(OsChange::Gone(handle(1)));
     let back = added(table.apply(OsChange::Present(coremidi(5, 7, "Keys (renamed)"))));
-    assert_eq!(table.resolve(&saved), Resolved::Exact(back));
+    assert_eq!(table.resolve(&saved), Some(Resolved::Exact(back)));
 }
 
 #[test]
@@ -310,7 +328,7 @@ fn a_unit_with_two_identical_ports_is_ambiguous() {
         "Pad",
         PortDirection::Input,
     ))));
-    assert_eq!(table.resolve(&a), Resolved::Ambiguous(vec![a, b]));
+    assert_eq!(table.resolve(&a), Some(Resolved::Ambiguous(vec![a, b])));
 }
 
 /// A saved input whose name now belongs to an output-only device would fail to
@@ -326,11 +344,11 @@ fn a_lone_device_that_no_longer_goes_the_saved_way_is_ambiguous() {
         PortDirection::Output,
     )));
     let now = table.iter().next().cloned().unwrap();
-    assert_eq!(table.resolve(&saved), Resolved::Ambiguous(vec![now]));
+    assert_eq!(table.resolve(&saved), Some(Resolved::Ambiguous(vec![now])));
 }
 
 #[test]
-fn a_duplex_device_still_serves_a_saved_input() {
+fn a_bidirectional_device_still_serves_a_saved_input() {
     let mut table = DeviceTable::default();
     let saved = keys_info(&mut table, 1);
     table.apply(OsChange::Present(dev(
@@ -340,7 +358,7 @@ fn a_duplex_device_still_serves_a_saved_input() {
         PortDirection::Bidirectional,
     )));
     let now = table.iter().next().cloned().unwrap();
-    assert_eq!(table.resolve(&saved), Resolved::SameName(now));
+    assert_eq!(table.resolve(&saved), Some(Resolved::SameName(now)));
 }
 
 /// **`bind` takes only what the policy trusts**: an exact device always; the
@@ -350,7 +368,7 @@ fn a_duplex_device_still_serves_a_saved_input() {
 fn bind_takes_only_what_the_policy_trusts() {
     let mut table = DeviceTable::default();
     let alone = keys_info(&mut table, 1);
-    let same_name = table.resolve(&alone);
+    let same_name = table.resolve(&alone).unwrap();
     assert_eq!(
         same_name.clone().bind(BindPolicy::ExactOnly),
         None,
@@ -368,13 +386,12 @@ fn bind_takes_only_what_the_policy_trusts() {
     let several = Resolved::Ambiguous(vec![alone.clone(), alone.clone()]);
     for policy in [BindPolicy::ExactOnly, BindPolicy::OrSameName] {
         assert_eq!(several.clone().bind(policy), None, "{policy:?}");
-        assert_eq!(Resolved::Missing.bind(policy), None, "{policy:?}");
     }
 }
 
 /// **`into_candidates` lists every device the saved one could be**, in the
 /// order the resolution holds them: one for an exact or same-name match, the
-/// several of an ambiguous one, none when missing.
+/// several of an ambiguous one.
 #[test]
 fn into_candidates_lists_what_the_saved_device_could_be() {
     let mut table = DeviceTable::default();
@@ -392,5 +409,4 @@ fn into_candidates_lists_what_the_saved_device_could_be() {
         Resolved::Ambiguous(vec![first.clone(), second.clone()]).into_candidates(),
         vec![first, second]
     );
-    assert_eq!(Resolved::Missing.into_candidates(), Vec::new());
 }

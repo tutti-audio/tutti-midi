@@ -96,18 +96,18 @@ fn a_restored_device_binds_only_when_exact() {
     let (table, infos) = listed(OsPortIdentity::CoreMidi(1), 1);
     assert_eq!(
         table.resolve(&round_trip(&infos[0])),
-        Resolved::Exact(infos[0].clone())
+        Some(Resolved::Exact(infos[0].clone()))
     );
 
     let (named, infos) = listed(OsPortIdentity::alsa("Keystep", "MIDI 1"), 1);
     assert_eq!(
         named.resolve(&round_trip(&infos[0])),
-        Resolved::SameName(infos[0].clone())
+        Some(Resolved::SameName(infos[0].clone()))
     );
 
     let (twins, infos) = listed(OsPortIdentity::alsa("Keystep", "MIDI 1"), 2);
     assert!(matches!(
         twins.resolve(&round_trip(&infos[0])),
-        Resolved::Ambiguous(c) if c.len() == 2
+        Some(Resolved::Ambiguous(c)) if c.len() == 2
     ));
 }

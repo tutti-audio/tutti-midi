@@ -25,12 +25,11 @@ fn a_policy_reads_back_as_written() {
     }
 }
 
-/// Each of the three MPE modes reads back as written, and the default is MPE off.
+/// Each MPE mode reads back as written; MPE off is no mode (`None`).
 #[test]
 fn an_mpe_mode_reads_back_as_written() {
     let zone = Mpe11Zone::from(Layout::new(Side::Lower, MemberCount::new(7).unwrap()));
     for mode in [
-        MpeMode::Disabled,
         MpeMode::Zones(Mpe11Zones::single(zone)),
         MpeMode::SingleChannelRotation {
             channel: MidiChannel::new(3).unwrap(),
@@ -38,5 +37,4 @@ fn an_mpe_mode_reads_back_as_written() {
     ] {
         assert_eq!(round_trip(&mode), mode);
     }
-    assert_eq!(MpeMode::default(), MpeMode::Disabled);
 }

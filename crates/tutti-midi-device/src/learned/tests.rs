@@ -28,52 +28,61 @@ fn said(model: u8, id: Option<&str>) -> Learned {
 fn an_equal_product_instance_id_on_both_sides_is_the_same_unit() {
     assert_eq!(
         said(7, Some("A1")).compare(&said(7, Some("A1"))),
-        Match::SameUnit
+        Some(Match::SameUnit)
     );
     // One side never said its identity: the serial still names the unit.
     let only_serial = Learned::new().instanced(serial("A1"));
-    assert_eq!(said(7, Some("A1")).compare(&only_serial), Match::SameUnit);
+    assert_eq!(
+        said(7, Some("A1")).compare(&only_serial),
+        Some(Match::SameUnit)
+    );
 }
 
 /// Two units of one model share a Device Identity (M2-104 §7.1.3), so it
 /// cannot name one: it is the model, and never the unit.
 #[test]
 fn an_identity_alone_is_never_the_same_unit() {
-    assert_eq!(said(7, None).compare(&said(7, None)), Match::SameModel);
+    assert_eq!(
+        said(7, None).compare(&said(7, None)),
+        Some(Match::SameModel)
+    );
     assert_eq!(
         said(7, None).compare(&said(7, Some("B2"))),
-        Match::SameModel
+        Some(Match::SameModel)
     );
     assert_eq!(
         said(7, Some("A1")).compare(&said(7, None)),
-        Match::SameModel
+        Some(Match::SameModel)
     );
 }
 
 /// A field known on both sides and different refutes the saved device.
 #[test]
 fn a_field_that_differs_on_both_sides_is_a_different_device() {
-    assert_eq!(said(7, None).compare(&said(8, None)), Match::Different);
+    assert_eq!(
+        said(7, None).compare(&said(8, None)),
+        Some(Match::Different)
+    );
     // The same model, another unit.
     assert_eq!(
         said(7, Some("A1")).compare(&said(7, Some("B2"))),
-        Match::Different
+        Some(Match::Different)
     );
     // A serial that agrees does not outvote an identity that does not.
     assert_eq!(
         said(7, Some("A1")).compare(&said(8, Some("A1"))),
-        Match::Different
+        Some(Match::Different)
     );
 }
 
 /// Nothing known on both sides for any field is no conclusion.
 #[test]
-fn nothing_comparable_is_unknown() {
-    assert_eq!(Learned::new().compare(&said(7, Some("A1"))), Match::Unknown);
-    assert_eq!(said(7, None).compare(&Learned::new()), Match::Unknown);
+fn nothing_comparable_is_no_match() {
+    assert_eq!(Learned::new().compare(&said(7, Some("A1"))), None);
+    assert_eq!(said(7, None).compare(&Learned::new()), None);
     // Each side knows a different field.
     let only_serial = Learned::new().instanced(serial("A1"));
-    assert_eq!(said(7, None).compare(&only_serial), Match::Unknown);
+    assert_eq!(said(7, None).compare(&only_serial), None);
 }
 
 /// The source that declares the whole Endpoint wins; a peer fills the gaps.
@@ -96,6 +105,6 @@ fn a_saved_device_confirms_against_what_it_learned() {
         direction: crate::PortDirection::Input,
     };
     let saved = SavedDevice::new(info, said(7, Some("A1")));
-    assert_eq!(saved.confirm(&said(7, Some("A1"))), Match::SameUnit);
-    assert_eq!(saved.confirm(&said(8, None)), Match::Different);
+    assert_eq!(saved.confirm(&said(7, Some("A1"))), Some(Match::SameUnit));
+    assert_eq!(saved.confirm(&said(8, None)), Some(Match::Different));
 }

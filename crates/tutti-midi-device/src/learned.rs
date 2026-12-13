@@ -93,16 +93,16 @@ impl Learned {
     ///   [`Match::SameUnit`] (the identities agree, or one side has none).
     /// - Else equal Device Identities on both sides is [`Match::SameModel`]:
     ///   another unit of the model answers alike.
-    /// - Else nothing was comparable: [`Match::Unknown`].
+    /// - Else nothing was comparable: `None`.
     #[must_use]
-    pub(crate) fn compare(&self, now: &Self) -> Match {
+    pub(crate) fn compare(&self, now: &Self) -> Option<Match> {
         let instance = both(self.instance_id, now.instance_id);
         let identity = both(self.identity, now.identity);
         match (instance, identity) {
-            (Some(false), _) | (_, Some(false)) => Match::Different,
-            (Some(true), _) => Match::SameUnit,
-            (None, Some(true)) => Match::SameModel,
-            (None, None) => Match::Unknown,
+            (Some(false), _) | (_, Some(false)) => Some(Match::Different),
+            (Some(true), _) => Some(Match::SameUnit),
+            (None, Some(true)) => Some(Match::SameModel),
+            (None, None) => None,
         }
     }
 }
@@ -124,8 +124,6 @@ pub enum Match {
     SameModel,
     /// A field known on both sides differs: not the saved device.
     Different,
-    /// Nothing comparable is known on both sides yet.
-    Unknown,
 }
 
 /// Holds a device an app keeps: the listing's row and what the device said of
@@ -165,7 +163,7 @@ impl SavedDevice {
 
     /// Compares what the device now says with what was saved, as `Learned::compare` does.
     #[must_use]
-    pub fn confirm(&self, now: &Learned) -> Match {
+    pub fn confirm(&self, now: &Learned) -> Option<Match> {
         self.learned.compare(now)
     }
 }

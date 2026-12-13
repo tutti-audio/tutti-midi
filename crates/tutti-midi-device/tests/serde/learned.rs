@@ -62,7 +62,7 @@ fn a_saved_device_round_trips_and_a_bare_info_reads_as_knowing_nothing() {
     let json = serde_json::to_string(&saved).unwrap();
     let back: SavedDevice = serde_json::from_str(&json).unwrap();
     assert_eq!(back, saved);
-    assert_eq!(back.confirm(&said()), Match::SameUnit);
+    assert_eq!(back.confirm(&said()), Some(Match::SameUnit));
 
     let old = serde_json::json!({ "info": table_info });
     let old: SavedDevice = serde_json::from_value(old).unwrap();
