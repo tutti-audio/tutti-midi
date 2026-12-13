@@ -96,22 +96,26 @@ fn part(ump: Ump) -> Part {
 /// receiver left with the controller selected and no value is wrong until the
 /// next one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum Join {
+pub enum Continuation {
     /// The packet begins its own message, or is one the wire frames itself.
     #[default]
-    Alone,
+    Starts,
     /// The packet belongs to the message of the packet before it.
-    ToPrevious,
+    Continues,
 }
 
 /// How many of the first packets of `items` are one message.
-fn message_len<T>(items: &[T], ump: &impl Fn(&T) -> Ump, join: &impl Fn(&T) -> Join) -> usize {
+fn message_len<T>(
+    items: &[T],
+    ump: &impl Fn(&T) -> Ump,
+    continuation: &impl Fn(&T) -> Continuation,
+) -> usize {
     let framed = framed_len(items, ump);
-    let joined = items[framed..]
+    let continued = items[framed..]
         .iter()
-        .take_while(|item| join(item) == Join::ToPrevious)
+        .take_while(|item| continuation(item) == Continuation::Continues)
         .count();
-    framed + joined
+    framed + continued
 }
 
 /// How many of the first packets of `items` the wire frames as one message.
@@ -243,15 +247,15 @@ impl Run {
 }
 
 /// The messages of `items`, in order, each the nonempty slice of its packets: what a cut keeps
-/// together. `ump` reads the packet an item carries, and `join` says whether an item goes with the
-/// one before it ([`Join`]); `|_| Join::Alone` for items that never do. A message of several
+/// together. `ump` reads the packet an item carries, and `continuation` says whether an item goes with the
+/// one before it ([`Continuation`]); `|_| Continuation::Starts` for items that never do. A message of several
 /// packets whose last the batch never reaches ends where the batch does.
 ///
 /// A message holds at most 8 runs open at once (interleaved SysEx8 streams, runs on other
 /// Groups); a ninth simultaneous opener ends the message before it.
 ///
 /// ```
-/// use tutti_midi_state::{Join, spans};
+/// use tutti_midi_state::{Continuation, spans};
 /// use tutti_ump::{Form, Message, Ump};
 /// use tutti_ump::sysex::{Sysex7Packet};
 ///
@@ -266,7 +270,7 @@ impl Run {
 ///     packet(Form::End, &[7]),
 ///     packet(Form::Complete, &[8]),
 /// ];
-/// let lens: Vec<_> = spans(&batch, |ump| *ump, |_| Join::Alone)
+/// let lens: Vec<_> = spans(&batch, |ump| *ump, |_| Continuation::Starts)
 ///     .map(<[Ump]>::len)
 ///     .collect();
 /// assert_eq!(lens, [2, 1]);
@@ -274,11 +278,11 @@ impl Run {
 pub fn spans<T>(
     items: &[T],
     ump: impl Fn(&T) -> Ump + Clone,
-    join: impl Fn(&T) -> Join + Clone,
+    continuation: impl Fn(&T) -> Continuation + Clone,
 ) -> impl Iterator<Item = &[T]> + Clone {
     let mut rest = items;
     core::iter::from_fn(move || {
-        let len = message_len(rest, &ump, &join);
+        let len = message_len(rest, &ump, &continuation);
         if len == 0 {
             return None;
         }

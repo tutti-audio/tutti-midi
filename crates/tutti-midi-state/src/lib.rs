@@ -64,6 +64,6 @@ pub use mpe_mode::MpeMode;
 pub use note_id::NoteId;
 pub use note_key::{NoteKey, NoteKeyEvent, NoteKeyEventError, is_panic_controller, must_arrive};
 pub use per_note_management::{PerNoteManager, PerNotePolicy};
-pub use spans::{Join, spans};
+pub use spans::{Continuation, spans};
 pub use sysex8_stream_ids::{Sysex8Packets, Sysex8Stream, Sysex8StreamIds};
 pub use time::{flex_metronome, song_position};

@@ -2,7 +2,7 @@
 
 use core::num::NonZeroU16;
 
-use tutti_midi_state::{Join, spans};
+use tutti_midi_state::{Continuation, spans};
 use tutti_ump::flex::{Flex, FlexAddress, FlexTextKind};
 use tutti_ump::mds::{MixedDataChunkSize, MixedDataHeader, MixedDataIdentity};
 use tutti_ump::stream::Stream;
@@ -38,7 +38,7 @@ fn note() -> Ump {
 }
 
 fn lens(batch: &[Ump]) -> Vec<usize> {
-    spans(batch, |ump| *ump, |_| Join::Alone)
+    spans(batch, |ump| *ump, |_| Continuation::Starts)
         .map(<[Ump]>::len)
         .collect()
 }
@@ -59,13 +59,13 @@ fn a_sysex7_run_from_start_to_end_is_one_message() {
 #[test]
 fn packets_joined_to_the_one_before_are_its_message() {
     let batch = [
-        (note(), Join::Alone),
-        (note(), Join::ToPrevious),
-        (note(), Join::ToPrevious),
-        (note(), Join::Alone),
+        (note(), Continuation::Starts),
+        (note(), Continuation::Continues),
+        (note(), Continuation::Continues),
+        (note(), Continuation::Starts),
     ];
     let lens: Vec<_> = spans(&batch, |p| p.0, |p| p.1)
-        .map(<[(Ump, Join)]>::len)
+        .map(<[(Ump, Continuation)]>::len)
         .collect();
     assert_eq!(lens, [3, 1]);
 }
@@ -114,7 +114,7 @@ fn interleaved_sysex8_streams_are_one_message_until_both_close() {
 fn the_spans_iterator_clones_at_its_place() {
     use Form::{End, Start};
     let batch = [sysex7(Start), sysex7(End), note()];
-    let mut spans = spans(&batch, |ump| *ump, |_| Join::Alone);
+    let mut spans = spans(&batch, |ump| *ump, |_| Continuation::Starts);
     assert_eq!(spans.next().map(<[Ump]>::len), Some(2));
     let rest = spans.clone();
     assert_eq!(spans.map(<[Ump]>::len).collect::<Vec<_>>(), [1]);
