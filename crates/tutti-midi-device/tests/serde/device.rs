@@ -1,7 +1,7 @@
-use tutti_midi_device::{
-    DeviceEvent, DeviceInfo, DeviceTable, OsChange, OsDevice, OsPortIdentity, PortDirection,
-    PortHandle, Resolved, WinMmPort,
+use tutti_midi_device::devices::{
+    OsDevice, OsPortIdentity, PortDirection, PortHandle, Resolved, WinMmPort,
 };
+use tutti_midi_device::{DeviceEvent, DeviceInfo, DeviceTable, OsChange};
 use tutti_ump::stream::ProductInstanceId;
 
 fn listed(identity: OsPortIdentity, count: u64) -> (DeviceTable, Vec<DeviceInfo>) {

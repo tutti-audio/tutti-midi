@@ -10,9 +10,8 @@
 //! is a plain test.
 //!
 //! ```
-//! use tutti_midi_device::{
-//!     DeviceEvent, DeviceTable, PortDirection, PortHandle, OsPortIdentity, OsChange, OsDevice,
-//! };
+//! use tutti_midi_device::{DeviceEvent, DeviceTable, OsChange};
+//! use tutti_midi_device::devices::{OsDevice, OsPortIdentity, PortDirection, PortHandle};
 //!
 //! let mut table = DeviceTable::default();
 //! let keys = OsDevice {
@@ -41,15 +40,11 @@
 
 #![forbid(unsafe_code)]
 
+pub mod devices;
 pub mod endpoint;
-mod id;
 pub mod jr;
-mod learned;
-mod table;
 #[cfg(test)]
 mod testing;
 
-pub use id::{DeviceId, DeviceInfo, OsPortIdentity, PortDirection, PortHandle, WinMmPort};
+pub use devices::{DeviceEvent, DeviceId, DeviceInfo, DeviceTable, OsChange};
 pub use jr::JrReceiver;
-pub use learned::{Learned, Match, SavedDevice};
-pub use table::{BindPolicy, DeviceEvent, DeviceTable, OsChange, OsDevice, Resolved};

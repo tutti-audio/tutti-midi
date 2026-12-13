@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use crate::id::{DeviceId, DeviceInfo, OsPortIdentity, PortDirection, PortHandle};
+use super::id::{DeviceId, DeviceInfo, OsPortIdentity, PortDirection, PortHandle};
 
 /// One device as a backend sees it.
 #[derive(Clone, Debug, PartialEq, Eq)]

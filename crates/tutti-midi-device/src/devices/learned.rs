@@ -17,7 +17,7 @@
 
 use tutti_midi1::identity::DeviceIdentity;
 
-use crate::id::DeviceInfo;
+use super::id::DeviceInfo;
 use tutti_ump::stream::ProductInstanceId;
 
 /// Holds what a device has said about itself so far: either field is `None`

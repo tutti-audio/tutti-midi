@@ -1,4 +1,5 @@
-use tutti_midi_device::{DeviceId, DeviceInfo, Learned, Match, PortDirection, SavedDevice};
+use tutti_midi_device::devices::{Learned, Match, PortDirection, SavedDevice};
+use tutti_midi_device::{DeviceId, DeviceInfo};
 use tutti_midi1::U7;
 use tutti_midi1::identity::{DeviceIdentity, SoftwareRevision};
 use tutti_midi1::sysex::ManufacturerId;

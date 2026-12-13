@@ -1,4 +1,4 @@
-use tutti_midi_device::OsPortIdentity;
+use tutti_midi_device::devices::OsPortIdentity;
 
 /// A Product Instance Id in a saved document is read as one: the 43rd byte and a
 /// byte outside printable ASCII are refused.

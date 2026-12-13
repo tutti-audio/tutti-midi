@@ -1,7 +1,7 @@
 //! `resolve`: a saved device against the devices present now.
 
 use super::*;
-use crate::WinMmPort;
+use crate::devices::WinMmPort;
 
 // Every case below is derived from the rule in `resolve`'s doc, not from a recorded run.
 
