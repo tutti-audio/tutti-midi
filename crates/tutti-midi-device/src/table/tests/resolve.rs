@@ -106,12 +106,12 @@ fn a_midi_services_endpoint_resolves_exactly_by_its_device_id() {
     let one = added(table.apply(OsChange::Present(on(
         1,
         "\\\\?\\swd#midisrv#a",
-        PortDirection::Duplex,
+        PortDirection::Bidirectional,
     ))));
     let other = added(table.apply(OsChange::Present(on(
         2,
         "\\\\?\\swd#midisrv#b",
-        PortDirection::Duplex,
+        PortDirection::Bidirectional,
     ))));
     assert_eq!(table.resolve(&one), Resolved::Exact(one.clone()));
     assert_eq!(table.resolve(&other), Resolved::Exact(other.clone()));
@@ -314,7 +314,7 @@ fn a_unit_with_two_identical_ports_is_ambiguous() {
 }
 
 /// A saved input whose name now belongs to an output-only device would fail to
-/// open, so it is not a same-name match. Duplex still serves either way.
+/// open, so it is not a same-name match. Bidirectional still serves either way.
 #[test]
 fn a_lone_device_that_no_longer_goes_the_saved_way_is_ambiguous() {
     let mut table = DeviceTable::default();
@@ -325,7 +325,7 @@ fn a_lone_device_that_no_longer_goes_the_saved_way_is_ambiguous() {
         "MIDI 1",
         PortDirection::Output,
     )));
-    let now = table.list().next().cloned().unwrap();
+    let now = table.iter().next().cloned().unwrap();
     assert_eq!(table.resolve(&saved), Resolved::Ambiguous(vec![now]));
 }
 
@@ -337,9 +337,9 @@ fn a_duplex_device_still_serves_a_saved_input() {
         1,
         "Keystep",
         "MIDI 1",
-        PortDirection::Duplex,
+        PortDirection::Bidirectional,
     )));
-    let now = table.list().next().cloned().unwrap();
+    let now = table.iter().next().cloned().unwrap();
     assert_eq!(table.resolve(&saved), Resolved::SameName(now));
 }
 

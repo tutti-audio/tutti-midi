@@ -68,7 +68,7 @@ fn a_service_without_a_required_txt_key_is_refused_naming_the_key() {
     let service = resolved(&["192.0.2.7"], vec![txt(KEY_PRODUCT_INSTANCE_ID, b"DEV-1")]);
     assert!(matches!(
         FoundHost::from_service(&service),
-        Err(MdnsError::Txt(DiscoveryError::MissingKey(
+        Err(MdnsError::Discovery(DiscoveryError::MissingKey(
             KEY_ENDPOINT_NAME
         )))
     ));
@@ -86,7 +86,7 @@ fn a_txt_value_that_is_not_utf8_is_refused_naming_the_key() {
     );
     assert!(matches!(
         FoundHost::from_service(&service),
-        Err(MdnsError::Txt(DiscoveryError::NotUtf8 {
+        Err(MdnsError::Discovery(DiscoveryError::NotUtf8 {
             key: KEY_ENDPOINT_NAME,
             ..
         }))
@@ -105,7 +105,9 @@ fn txt_values_that_are_no_identity_are_refused_with_the_discovery_error() {
     );
     assert!(matches!(
         FoundHost::from_service(&service),
-        Err(MdnsError::Txt(DiscoveryError::Empty(KEY_ENDPOINT_NAME)))
+        Err(MdnsError::Discovery(DiscoveryError::Empty(
+            KEY_ENDPOINT_NAME
+        )))
     ));
 }
 

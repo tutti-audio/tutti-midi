@@ -98,7 +98,7 @@ impl Held {
 
     /// Forgets `key` without sending its Note Off: the source's note is gone by
     /// some other way (a device reset on its Group). Whether it was held.
-    pub fn forget_key(&mut self, key: NoteKey) -> bool {
+    pub fn remove(&mut self, key: NoteKey) -> bool {
         self.keys.remove(key)
     }
 

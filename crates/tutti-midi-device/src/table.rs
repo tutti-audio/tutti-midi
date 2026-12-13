@@ -188,7 +188,7 @@ impl DeviceTable {
     }
 
     /// The devices present, ordered by id.
-    pub fn list(&self) -> impl ExactSizeIterator<Item = &DeviceInfo> + '_ {
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = &DeviceInfo> + '_ {
         self.devices.values().map(|e| &e.info)
     }
 

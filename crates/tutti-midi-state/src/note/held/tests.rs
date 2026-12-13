@@ -299,8 +299,8 @@ fn a_forgotten_key_is_not_released() {
     held.observe(on(G0, 0, 60));
     held.observe(on(G0, 0, 61));
     let key = NoteKey::new(at(0, 0), NoteNumber::new(60).unwrap());
-    assert!(held.forget_key(key));
-    assert!(!held.forget_key(key));
+    assert!(held.remove(key));
+    assert!(!held.remove(key));
     assert_eq!(drain(&mut held, None), [off(G0, 0, 61)]);
 }
 

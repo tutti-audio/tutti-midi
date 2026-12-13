@@ -69,9 +69,9 @@ impl Link {
     }
 
     /// Sends a JR Clock at `t`.
-    fn clock(&mut self, rx: &mut JrReceiver, t: f64) -> ClockHeard {
+    fn on_clock(&mut self, rx: &mut JrReceiver, t: f64) -> ClockHeard {
         let arrival = self.arrival(t);
-        rx.clock(self.ticks(t), arrival)
+        rx.on_clock(self.ticks(t), arrival)
     }
 
     /// The error of the send time the receiver gives a message sent at `t`,
@@ -104,12 +104,12 @@ fn send_times_recovered_within_a_quarter_of_the_jitter_over_200_ppm_drift() {
     let mut rx = JrReceiver::new();
     let mut t = 0.0;
     while t < 10.0 {
-        assert_eq!(link.clock(&mut rx, t), ClockHeard::Taken);
+        assert_eq!(link.on_clock(&mut rx, t), ClockHeard::Taken);
         t += 0.1;
     }
     let mut worst = 0.0f64;
     while t < 13.0 {
-        let _ = link.clock(&mut rx, t);
+        let _ = link.on_clock(&mut rx, t);
         for k in 0..14 {
             let sent = t + f64::from(k) * 0.007;
             let (error, arrival, time) = link.error(&rx, sent);
@@ -139,8 +139,8 @@ fn a_timestamp_past_the_wrap_is_the_next_wrap() {
     link.latency = Duration::ZERO;
     let mut rx = JrReceiver::new();
     let tick = 1.0 / utility::Timestamp::RATE.get();
-    assert_eq!(link.clock(&mut rx, 0.0), ClockHeard::Taken);
-    assert_eq!(link.clock(&mut rx, 500.0 * tick), ClockHeard::Taken);
+    assert_eq!(link.on_clock(&mut rx, 0.0), ClockHeard::Taken);
+    assert_eq!(link.on_clock(&mut rx, 500.0 * tick), ClockHeard::Taken);
     // 1 536 ticks after the first clock: tick 65 000 + 1 536 = 66 536 = 1 000.
     let sent = 1_536.0 * tick;
     let arrival = link.arrival(sent);
@@ -160,7 +160,7 @@ fn a_timestamp_behind_the_last_clock_is_not_a_wrap_ahead() {
     let mut link = Link::new(0.0, 100.0, Duration::ZERO);
     link.latency = Duration::ZERO;
     let mut rx = JrReceiver::new();
-    assert_eq!(link.clock(&mut rx, 0.2), ClockHeard::Taken);
+    assert_eq!(link.on_clock(&mut rx, 0.2), ClockHeard::Taken);
     let sent = 0.19;
     let arrival = link.arrival(0.2);
     let Time::Sent { at, .. } = rx.resolve(link.ticks(sent), arrival) else {
@@ -183,10 +183,13 @@ fn a_gap_of_lost_clocks_under_the_limit_stays_locked() {
     link.latency = Duration::ZERO;
     let mut rx = JrReceiver::new();
     for k in 0..5 {
-        assert_eq!(link.clock(&mut rx, f64::from(k) * 0.25), ClockHeard::Taken);
+        assert_eq!(
+            link.on_clock(&mut rx, f64::from(k) * 0.25),
+            ClockHeard::Taken
+        );
     }
     // Clocks at 1.25, 1.5 and 1.75 are lost; the next is 0.9 s after the last.
-    assert_eq!(link.clock(&mut rx, 1.9), ClockHeard::Taken);
+    assert_eq!(link.on_clock(&mut rx, 1.9), ClockHeard::Taken);
     let (error, ..) = link.error(&rx, 2.0);
     assert!(error < 40e-6, "{error}");
 }
@@ -201,7 +204,7 @@ fn a_silence_loses_the_clock_and_the_next_clock_relocks() {
     link.latency = Duration::ZERO;
     let mut rx = JrReceiver::new();
     for k in 0..8 {
-        let _ = link.clock(&mut rx, f64::from(k) * 0.1);
+        let _ = link.on_clock(&mut rx, f64::from(k) * 0.1);
     }
     let silent = link.arrival(0.7 + 1.5);
     assert_eq!(rx.lock(silent), Lock::Lost);
@@ -210,7 +213,7 @@ fn a_silence_loses_the_clock_and_the_next_clock_relocks() {
         Time::Arrival(Unmapped::ClockLost)
     );
     // 5.0 s later, a clock of an unknown wrap.
-    assert_eq!(link.clock(&mut rx, 5.0), ClockHeard::Restarted);
+    assert_eq!(link.on_clock(&mut rx, 5.0), ClockHeard::Restarted);
     assert_eq!(rx.lock(link.arrival(5.0)), Lock::Locked);
     let (error, ..) = link.error(&rx, 5.05);
     assert!(error < 40e-6, "{error}");
@@ -237,17 +240,17 @@ fn a_late_or_repeated_clock_is_ignored() {
     let mut link = Link::new(0.0, 0.0, Duration::ZERO);
     link.latency = Duration::ZERO;
     let mut rx = JrReceiver::new();
-    let _ = link.clock(&mut rx, 0.2);
-    let _ = link.clock(&mut rx, 0.3);
+    let _ = link.on_clock(&mut rx, 0.2);
+    let _ = link.on_clock(&mut rx, 0.3);
     let before = rx.resolve(link.ticks(0.35), link.arrival(0.35));
-    assert_eq!(link.clock(&mut rx, 0.3), ClockHeard::Late);
+    assert_eq!(link.on_clock(&mut rx, 0.3), ClockHeard::Late);
     // Earlier by 50 ms, arriving now.
-    let stale = rx.clock(link.ticks(0.25), link.arrival(0.31));
+    let stale = rx.on_clock(link.ticks(0.25), link.arrival(0.31));
     assert_eq!(stale, ClockHeard::Late);
     assert_eq!(rx.resolve(link.ticks(0.35), link.arrival(0.35)), before);
     // Each ignored clock is counted, and a reset forgets the clock but not the count.
     assert_eq!(rx.dropped(), Losses::lost(2));
-    assert_eq!(rx.restarts(), Resyncs::default());
+    assert_eq!(rx.resyncs(), Resyncs::default());
     rx.reset();
     assert_eq!(rx.dropped(), Losses::lost(2));
 }
@@ -272,7 +275,7 @@ fn render_time_is_after_every_arrival_within_the_observed_delays() {
     let mut t = 0.0;
     for k in 0..30 {
         let arrival = link.send(t) + link.latency + delayed(k);
-        let _ = rx.clock(link.ticks(t), arrival);
+        let _ = rx.on_clock(link.ticks(t), arrival);
         t += 0.1;
     }
     for k in 0..50 {
@@ -306,7 +309,7 @@ fn a_slope_beyond_any_crystals_drift_is_not_used() {
     for (k, late_ms) in [0u64, 0, 100, 200, 300].into_iter().enumerate() {
         let t = k as f64 * 0.25;
         let arrival = link.send(t) + Duration::from_millis(late_ms);
-        let _ = rx.clock(link.ticks(t), arrival);
+        let _ = rx.on_clock(link.ticks(t), arrival);
     }
     let sent = 1.1;
     let Time::Sent { at, .. } = rx.resolve(link.ticks(sent), link.send(sent) + 300 * MS) else {
@@ -331,9 +334,9 @@ fn a_held_timestamp_is_dropped_by_a_restart_and_by_age() {
     let none = Time::Arrival(Unmapped::NoTimestamp);
     assert_eq!(rx.resolve_held(link.send(0.0)), none);
     for k in 0..20 {
-        let _ = link.clock(&mut rx, f64::from(k) * 0.1);
+        let _ = link.on_clock(&mut rx, f64::from(k) * 0.1);
     }
-    rx.timestamp(link.ticks(0.45), link.arrival(0.45));
+    rx.on_timestamp(link.ticks(0.45), link.arrival(0.45));
     assert!(matches!(
         rx.resolve_held(link.arrival(1.4)),
         Time::Sent { .. }
@@ -344,9 +347,9 @@ fn a_held_timestamp_is_dropped_by_a_restart_and_by_age() {
         "older than a second"
     );
     // A restart takes the stamp with the window.
-    rx.timestamp(link.ticks(1.7), link.arrival(1.7));
+    rx.on_timestamp(link.ticks(1.7), link.arrival(1.7));
     link.phase += 0.5 * utility::Timestamp::RATE.get();
-    assert_eq!(link.clock(&mut rx, 1.9), ClockHeard::Restarted);
+    assert_eq!(link.on_clock(&mut rx, 1.9), ClockHeard::Restarted);
     assert_eq!(rx.resolve_held(link.arrival(1.9)), none);
 }
 
@@ -355,7 +358,7 @@ fn a_held_timestamp_is_dropped_by_a_restart_and_by_age() {
 fn reset_forgets_the_clock() {
     let mut link = Link::new(0.0, 0.0, Duration::ZERO);
     let mut rx = JrReceiver::new();
-    let _ = link.clock(&mut rx, 0.0);
+    let _ = link.on_clock(&mut rx, 0.0);
     let now = link.arrival(0.0);
     assert_eq!(rx.lock(now), Lock::Locked);
     rx.reset();
@@ -371,23 +374,23 @@ fn assert_relocks_after_a_jump(jump: f64) {
     let mut rx = JrReceiver::new();
     let mut t = 0.0;
     while t < 3.0 {
-        assert_eq!(link.clock(&mut rx, t), ClockHeard::Taken);
+        assert_eq!(link.on_clock(&mut rx, t), ClockHeard::Taken);
         t += 0.1;
     }
     link.phase += jump * utility::Timestamp::RATE.get();
     assert_eq!(
-        link.clock(&mut rx, t),
+        link.on_clock(&mut rx, t),
         ClockHeard::Restarted,
         "a jump of {jump} s"
     );
     t += 0.1;
     for _ in 0..WINDOW {
-        assert_eq!(link.clock(&mut rx, t), ClockHeard::Taken);
+        assert_eq!(link.on_clock(&mut rx, t), ClockHeard::Taken);
         t += 0.1;
     }
     let (error, ..) = link.error(&rx, t + 0.05);
     assert!(error < 40e-6, "{error} s after a jump of {jump} s");
-    assert_eq!(rx.restarts(), Resyncs::new(1), "the one restart is counted");
+    assert_eq!(rx.resyncs(), Resyncs::new(1), "the one restart is counted");
 }
 
 /// A sender clock that jumps forward maps after its arrival, which no line of
@@ -414,7 +417,11 @@ fn early_readings_whose_delay_shrinks_do_not_restart() {
     for (k, delay_us) in [1_000u64, 700, 400, 250, 250].into_iter().enumerate() {
         let t = k as f64 * 0.1;
         let arrival = link.send(t) + Duration::from_micros(delay_us);
-        assert_eq!(rx.clock(link.ticks(t), arrival), ClockHeard::Taken, "{k}");
+        assert_eq!(
+            rx.on_clock(link.ticks(t), arrival),
+            ClockHeard::Taken,
+            "{k}"
+        );
     }
     link.latency = Duration::from_micros(250);
     let (error, ..) = link.error(&rx, 0.55);
@@ -434,7 +441,7 @@ fn the_interval_between_clocks_says_nothing_of_the_link() {
     link.latency = Duration::ZERO;
     let mut rx = JrReceiver::new();
     for t in [0.0, 0.010, 0.250, 0.260, 0.510] {
-        assert_eq!(link.clock(&mut rx, t), ClockHeard::Taken);
+        assert_eq!(link.on_clock(&mut rx, t), ClockHeard::Taken);
     }
     let sent = 0.4;
     let arrival = link.arrival(sent);

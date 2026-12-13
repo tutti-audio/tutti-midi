@@ -24,7 +24,7 @@
 //! let Some(DeviceEvent::Added(info)) = table.apply(OsChange::Present(keys.clone())) else {
 //!     unreachable!()
 //! };
-//! assert!(table.list().eq([&info]));
+//! assert!(table.iter().eq([&info]));
 //! // The same report again changes nothing.
 //! assert_eq!(table.apply(OsChange::Present(keys)), None);
 //! assert!(matches!(
@@ -76,10 +76,11 @@ pub use endpoint::{
     inferred_block, initial_protocol, local_endpoint, midi1_device, received_block,
 };
 pub use endpoint_discovery::{
-    DiscoveryAction, DiscoveryEnding, EndpointDiscovery, MAX_ATTEMPTS, NAME_GRACE, STEP_TIMEOUT,
+    DISCOVERY_ATTEMPTS, DiscoveryAction, DiscoveryEnding, EndpointDiscovery, NAME_GRACE,
+    STEP_TIMEOUT,
 };
 pub use id::{DeviceId, DeviceInfo, OsPortIdentity, PortDirection, PortHandle, WinMmPort};
-pub use inquiry::{INQUIRY_ATTEMPTS, INQUIRY_TIMEOUT, IdentityInquiry, InquiryAction};
+pub use inquiry::{DeviceInquiry, INQUIRY_ATTEMPTS, INQUIRY_TIMEOUT, InquiryAction};
 pub use jr::JrReceiver;
 pub use learned::{Learned, Match, SavedDevice};
 pub use table::{BindPolicy, DeviceEvent, DeviceTable, OsChange, OsDevice, Resolved};

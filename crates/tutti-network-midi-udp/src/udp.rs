@@ -233,9 +233,9 @@ impl<E: Role + Send + 'static> NetworkLink<E> {
     /// from inside it deadlocks.
     ///
     /// A datagram the OS refuses for its destination is dropped and counted in
-    /// [`dropped_sends`](Self::dropped_sends), as UDP does. An error that is the
+    /// [`refused_sends`](Self::refused_sends), as UDP does. An error that is the
     /// socket's ends the link: the stream ends and
-    /// [`failure`](Self::failure) says why.
+    /// [`error`](Self::error) says why.
     pub fn with<R>(&self, f: impl FnOnce(&mut E, Instant) -> R) -> R {
         let mut state = self.shared.state();
         let now = Instant::now();
@@ -262,7 +262,7 @@ impl<E: Role + Send + 'static> NetworkLink<E> {
     /// The link's events as a [`Stream`], the oldest first.
     ///
     /// It ends (`None`) once the socket loop has ended and the queue is
-    /// empty; [`failure`](Self::failure) says why.
+    /// empty; [`error`](Self::error) says why.
     pub fn events(&self) -> NetworkEvents<'_, E> {
         NetworkEvents {
             link: self,
@@ -272,7 +272,7 @@ impl<E: Role + Send + 'static> NetworkLink<E> {
 
     /// Why the socket loop ended, or `None` while it runs.
     #[must_use]
-    pub fn failure(&self) -> Option<LinkError> {
+    pub fn error(&self) -> Option<LinkError> {
         match &self.shared.state().run {
             Run::Ended(ended) => Some(ended.clone()),
             Run::Running | Run::Stopping => None,
@@ -296,7 +296,7 @@ impl<E: Role + Send + 'static> NetworkLink<E> {
     /// unreachable, its port refuses, its address is unusable), each
     /// [lost](Losses::lost).
     #[must_use]
-    pub fn dropped_sends(&self) -> Losses {
+    pub fn refused_sends(&self) -> Losses {
         self.shared
             .outbox
             .lock()
@@ -403,7 +403,7 @@ impl<E: Role + Send + 'static> LinkLoop<E> {
     /// returns. It blocks in a read of at most 100 ms at a time, so the
     /// application runs it on a thread of its own. However it ends (a panic in
     /// the endpoint included), the link's stream ends and
-    /// [`NetworkLink::failure`] says why.
+    /// [`NetworkLink::error`] says why.
     pub fn run(mut self) {
         if let Err(error) = serve(&self.ending.shared, &self.socket) {
             self.ending.cause = Some(LinkError::new(&error));
@@ -510,7 +510,7 @@ fn serve<E: Role>(shared: &Shared<E>, socket: &UdpSocket) -> io::Result<()> {
 /// Fed by the link's [`LinkLoop`]: nothing to drive. The loop wakes it when an
 /// event is queued or the loop ends. It
 /// yields the oldest queued event; once the loop has ended and the queue is
-/// empty it yields `None`, and keeps yielding it. [`NetworkLink::failure`]
+/// empty it yields `None`, and keeps yielding it. [`NetworkLink::error`]
 /// says why the loop ended.
 ///
 /// Several streams of one link share the endpoint's queue: each event goes to one of them.

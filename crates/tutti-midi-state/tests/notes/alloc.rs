@@ -124,8 +124,8 @@ fn forgetting_keys_and_releasing_one_group_allocates_nothing() {
     held.observe(note_on1(g1, 62));
     held.observe(note_on1(g1, 63));
     in_block(|| {
-        forgot = held.forget_key(key(A, 60));
-        forgot_again = held.forget_key(key(A, 60));
+        forgot = held.remove(key(A, 60));
+        forgot_again = held.remove(key(A, 60));
         // Group 1's first key is taken; the second is refused.
         let refused = held.release(Some(MidiGroup::new(1).unwrap()), |_| {
             taken += 1;

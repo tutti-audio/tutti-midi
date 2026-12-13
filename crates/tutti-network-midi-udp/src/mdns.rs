@@ -30,7 +30,7 @@ pub enum MdnsError {
     Hostname(#[from] HostnameError),
     /// The TXT values are not a Host's identity.
     #[error("the TXT record is not a Host's identity")]
-    Txt(#[from] DiscoveryError),
+    Discovery(#[from] DiscoveryError),
     /// The service instance name of the Host does not fit a DNS label.
     #[error("the service instance name is not a DNS label")]
     InstanceName(#[from] BoundedTextError),

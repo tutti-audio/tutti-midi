@@ -35,7 +35,7 @@ fn a_new_handle_is_added_and_listed() {
     let info = added(table.apply(OsChange::Present(keys(1))));
     assert_eq!(info.name, "Keystep: MIDI 1");
     assert_eq!(info.direction, PortDirection::Input);
-    assert!(table.list().eq([&info]));
+    assert!(table.iter().eq([&info]));
     assert_eq!(table.get(&info.id), Some(&info));
     assert_eq!(table.handle(&info.id), Some(handle(1)));
 }
@@ -45,7 +45,7 @@ fn a_repeat_of_a_known_state_is_none() {
     let mut table = DeviceTable::default();
     table.apply(OsChange::Present(keys(1)));
     assert_eq!(table.apply(OsChange::Present(keys(1))), None);
-    assert_eq!(table.list().len(), 1);
+    assert_eq!(table.iter().len(), 1);
 }
 
 #[test]
@@ -56,7 +56,7 @@ fn gone_returns_the_last_info_and_unlists() {
         table.apply(OsChange::Gone(handle(1))),
         Some(DeviceEvent::Removed(info.clone()))
     );
-    assert_eq!(table.list().len(), 0);
+    assert_eq!(table.iter().len(), 0);
     assert_eq!(table.handle(&info.id), None);
 }
 
@@ -82,7 +82,7 @@ fn a_rename_is_changed_and_keeps_the_id() {
     };
     assert_eq!(now.id, info.id);
     assert_eq!(now.name, "Keystep Pro");
-    assert_eq!(table.list().cloned().collect::<Vec<_>>(), [now]);
+    assert_eq!(table.iter().cloned().collect::<Vec<_>>(), [now]);
 }
 
 #[test]
@@ -90,7 +90,7 @@ fn a_direction_change_is_changed() {
     let mut table = DeviceTable::default();
     table.apply(OsChange::Present(keys(1)));
     let duplex = OsDevice {
-        direction: PortDirection::Duplex,
+        direction: PortDirection::Bidirectional,
         ..keys(1)
     };
     let Some(DeviceEvent::Changed(now)) = table.apply(OsChange::Present(duplex)) else {
@@ -133,11 +133,11 @@ fn a_re_enumeration_changes_nothing() {
     for d in &all {
         table.apply(OsChange::Present(d.clone()));
     }
-    let before: Vec<_> = table.list().cloned().collect();
+    let before: Vec<_> = table.iter().cloned().collect();
     for d in all.iter().rev() {
         assert_eq!(table.apply(OsChange::Present(d.clone())), None);
     }
-    assert_eq!(table.list().cloned().collect::<Vec<_>>(), before);
+    assert_eq!(table.iter().cloned().collect::<Vec<_>>(), before);
 }
 
 #[test]
@@ -152,7 +152,7 @@ fn a_renamed_device_does_not_collide_with_a_new_one_of_the_old_name() {
     // still holds `a.id`.
     let b = added(table.apply(OsChange::Present(keys(2))));
     assert_ne!(a.id, b.id);
-    assert_eq!(table.list().len(), 2);
+    assert_eq!(table.iter().len(), 2);
 }
 
 #[test]
@@ -162,7 +162,7 @@ fn a_product_id_is_shared_by_ports_of_one_device() {
         handle: handle(n),
         identity: OsPortIdentity::Product(ProductInstanceId::new("sn-0042").unwrap()),
         name: format!("Port {n}"),
-        direction: PortDirection::Duplex,
+        direction: PortDirection::Bidirectional,
     };
     let a = added(table.apply(OsChange::Present(port(1))));
     let b = added(table.apply(OsChange::Present(port(2))));
@@ -181,7 +181,7 @@ fn ids_order_by_identity_then_ordinal() {
         "P",
         PortDirection::Input,
     )));
-    let names: Vec<_> = table.list().map(|d| d.id.to_string()).collect();
+    let names: Vec<_> = table.iter().map(|d| d.id.to_string()).collect();
     assert_eq!(
         names,
         [
@@ -203,7 +203,7 @@ fn change() -> impl Strategy<Value = OsChange> {
             direction: [
                 PortDirection::Input,
                 PortDirection::Output,
-                PortDirection::Duplex,
+                PortDirection::Bidirectional,
             ][dir],
         })
     });
@@ -257,14 +257,14 @@ proptest! {
             None => {}
         });
         // The event history replays to the table's own list.
-        prop_assert_eq!(table.list().cloned().collect::<Vec<_>>(), listed.into_values().collect::<Vec<_>>());
+        prop_assert_eq!(table.iter().cloned().collect::<Vec<_>>(), listed.into_values().collect::<Vec<_>>());
     }
 
     #[test]
-    fn list_agrees_with_the_os(changes in prop::collection::vec(change(), 0..60)) {
+    fn iter_agrees_with_the_os(changes in prop::collection::vec(change(), 0..60)) {
         let mut table = DeviceTable::default();
         drive(&mut table, changes, |_, table, os| {
-            let list: Vec<_> = table.list().cloned().collect();
+            let list: Vec<_> = table.iter().cloned().collect();
             assert_eq!(list.len(), os.len());
             for (handle, device) in os {
                 let id = list
@@ -284,11 +284,11 @@ proptest! {
     fn a_re_enumeration_is_silent_and_keeps_ids(changes in prop::collection::vec(change(), 0..40)) {
         let mut table = DeviceTable::default();
         let os = drive(&mut table, changes, |_, _, _| {});
-        let before: Vec<_> = table.list().cloned().collect();
+        let before: Vec<_> = table.iter().cloned().collect();
         for device in os.values() {
             prop_assert_eq!(table.apply(OsChange::Present(device.clone())), None);
         }
-        prop_assert_eq!(table.list().cloned().collect::<Vec<_>>(), before);
+        prop_assert_eq!(table.iter().cloned().collect::<Vec<_>>(), before);
     }
 }
 

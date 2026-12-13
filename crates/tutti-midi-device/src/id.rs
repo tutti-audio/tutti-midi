@@ -220,20 +220,20 @@ pub enum PortDirection {
     /// This host sends MIDI to it.
     Output,
     /// Both: one port carries each way.
-    Duplex,
+    Bidirectional,
 }
 
 impl PortDirection {
     /// Whether the host can receive from it.
     #[must_use]
     pub fn is_input(self) -> bool {
-        matches!(self, Self::Input | Self::Duplex)
+        matches!(self, Self::Input | Self::Bidirectional)
     }
 
     /// Whether the host can send to it.
     #[must_use]
     pub fn is_output(self) -> bool {
-        matches!(self, Self::Output | Self::Duplex)
+        matches!(self, Self::Output | Self::Bidirectional)
     }
 }
 

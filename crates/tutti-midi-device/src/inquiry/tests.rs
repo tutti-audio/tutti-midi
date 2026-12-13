@@ -3,9 +3,9 @@ use super::*;
 use tutti_midi_testing::device_identity_one_byte_manufacturer as identity;
 
 /// A new inquiry and the request it sends first.
-fn begin(group: MidiGroup, now: Instant) -> (IdentityInquiry, InquiryAction) {
+fn begin(group: MidiGroup, now: Instant) -> (DeviceInquiry, InquiryAction) {
     let mut out = Vec::new();
-    let inquiry = IdentityInquiry::new(group, now, &mut out);
+    let inquiry = DeviceInquiry::new(group, now, &mut out);
     let [first] = out[..] else {
         panic!("a new inquiry sends its request alone, not {out:?}");
     };
@@ -18,7 +18,7 @@ trait Drive {
     fn elapsed(&mut self, now: Instant) -> Option<InquiryAction>;
 }
 
-impl Drive for IdentityInquiry {
+impl Drive for DeviceInquiry {
     fn replied(&mut self, identity: DeviceIdentity) -> Option<InquiryAction> {
         let mut out = Vec::new();
         self.on_reply(identity, &mut out);

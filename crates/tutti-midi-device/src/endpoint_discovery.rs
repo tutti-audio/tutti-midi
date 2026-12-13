@@ -18,7 +18,7 @@
 //!    when it is built (§7.1.2).
 //!
 //! A step that gets no answer within [`STEP_TIMEOUT`] is sent again, up to
-//! [`MAX_ATTEMPTS`] times in all. Then Discovery and Select Protocol give up
+//! [`DISCOVERY_ATTEMPTS`] times in all. Then Discovery and Select Protocol give up
 //! and the peer is a MIDI 1.0 device ([`DiscoveryEnding::Midi1Fallback`]); Function
 //! Blocks are complete with the blocks that arrived. Once every block's Info is in,
 //! the Names have [`NAME_GRACE`] to follow, since a block with no name sends
@@ -54,7 +54,7 @@ pub const NAME_GRACE: Duration = Duration::from_millis(100);
 /// How many times a step is sent in all, the first included. Ours: three
 /// attempts, so a silent peer ends as MIDI 1.0 after
 /// `3 x` [`STEP_TIMEOUT`].
-pub const MAX_ATTEMPTS: u8 = 3;
+pub const DISCOVERY_ATTEMPTS: u8 = 3;
 
 /// How an Endpoint Discovery ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -247,7 +247,7 @@ impl EndpointDiscovery {
 
     /// Handles time having passed: when the current step has waited
     /// [`STEP_TIMEOUT`] since it was sent, sends it again, or, after
-    /// [`MAX_ATTEMPTS`], gives up as the step says (see [`DiscoveryEnding`]); the action is
+    /// [`DISCOVERY_ATTEMPTS`], gives up as the step says (see [`DiscoveryEnding`]); the action is
     /// in `out`. Calling it early is harmless.
     pub fn on_timeout(&mut self, now: Instant, out: &mut impl Extend<DiscoveryAction>) {
         out.extend(self.elapse(now));
@@ -264,7 +264,7 @@ impl EndpointDiscovery {
         if matches!(self.phase, Phase::Done(_)) || !self.retry.due(now) {
             return None;
         }
-        if !self.retry.spent(MAX_ATTEMPTS) {
+        if !self.retry.spent(DISCOVERY_ATTEMPTS) {
             self.retry.resend(now, STEP_TIMEOUT);
             return Some(DiscoveryAction::Send(self.packet_for_step()));
         }

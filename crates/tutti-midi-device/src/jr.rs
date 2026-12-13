@@ -27,7 +27,7 @@
 //! (1.048 s) of it. A sender silent for `LOST_AFTER` is [`Lock::Lost`]: its
 //! timestamps are not mapped, and the next clock message starts the window
 //! over. A clock message ignored as late, and a restart of the window, are counted
-//! ([`dropped`](JrReceiver::dropped), [`restarts`](JrReceiver::restarts)).
+//! ([`dropped`](JrReceiver::dropped), [`resyncs`](JrReceiver::resyncs)).
 //!
 //! The sender's count is a [`Frame`] of a clock at [`utility::Timestamp::RATE`], counted from one wrap in so
 //! that the count nearest a timestamp ([`utility::Timestamp::near`]) is never before frame 0; a span between
@@ -258,7 +258,7 @@ pub struct JrReceiver {
     /// The clock messages ignored as [late](ClockHeard::Late).
     late: Losses,
     /// The windows [restarted](ClockHeard::Restarted).
-    restarts: Resyncs,
+    resyncs: Resyncs,
 }
 
 impl Default for JrReceiver {
@@ -288,16 +288,16 @@ impl JrReceiver {
             fit: None,
             stamp: None,
             late: Losses::ZERO,
-            restarts: Resyncs::new(0),
+            resyncs: Resyncs::new(0),
         }
     }
 
     /// Forgets the sender's clock: the state of one never heard. The counts of
-    /// [dropped](Self::dropped) clocks and [restarts](Self::restarts) stay.
+    /// [dropped](Self::dropped) clocks and [resyncs](Self::resyncs) stay.
     pub fn reset(&mut self) {
         *self = Self {
             late: self.late,
-            restarts: self.restarts,
+            resyncs: self.resyncs,
             ..Self::new()
         };
     }
@@ -312,8 +312,8 @@ impl JrReceiver {
     /// The times the window started over ([`ClockHeard::Restarted`]) since the receiver was
     /// made: a clock map set again on a reading, never a lost message.
     #[must_use]
-    pub const fn restarts(&self) -> Resyncs {
-        self.restarts
+    pub const fn resyncs(&self) -> Resyncs {
+        self.resyncs
     }
 
     /// Where the receiver is with the sender's clock at `now`.
@@ -327,7 +327,7 @@ impl JrReceiver {
 
     /// Takes a JR Clock message of sender time `ticks` that arrived at
     /// `arrival`.
-    pub fn clock(&mut self, ticks: utility::Timestamp, arrival: Instant) -> ClockHeard {
+    pub fn on_clock(&mut self, ticks: utility::Timestamp, arrival: Instant) -> ClockHeard {
         let mut heard = ClockHeard::Taken;
         let mut unwrapped = seed(ticks);
         let mut late = false;
@@ -356,7 +356,7 @@ impl JrReceiver {
             return ClockHeard::Late;
         }
         if heard == ClockHeard::Restarted {
-            self.restarts = Resyncs::new(self.restarts.get().saturating_add(1));
+            self.resyncs = Resyncs::new(self.resyncs.get().saturating_add(1));
         }
         let origin = *self.origin.get_or_insert(arrival);
         self.window.push(Reading {
@@ -395,7 +395,7 @@ impl JrReceiver {
 
     /// Takes a JR Timestamp of sender time `ticks` that arrived at `arrival`: it
     /// times the messages after it, until the next ([`resolve_held`](Self::resolve_held)).
-    pub fn timestamp(&mut self, ticks: utility::Timestamp, arrival: Instant) {
+    pub fn on_timestamp(&mut self, ticks: utility::Timestamp, arrival: Instant) {
         self.stamp = Some((ticks, arrival));
     }
 

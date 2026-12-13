@@ -275,11 +275,11 @@ impl Role for Panics {
 }
 
 /// A stream whose link's socket task has ended yields `None`, and `None`
-/// again, with the cause in `failure`.
+/// again, with the cause in `error`.
 #[test]
 fn a_stream_whose_task_ended_yields_none_and_keeps_yielding_none() {
     let link = linked(Panics);
-    assert!(link.failure().is_none(), "the task is running");
+    assert!(link.error().is_none(), "the task is running");
     std::net::UdpSocket::bind("127.0.0.1:0")
         .unwrap()
         .send_to(b"x", link.local_addr().unwrap())
@@ -287,7 +287,7 @@ fn a_stream_whose_task_ended_yields_none_and_keeps_yielding_none() {
     let mut events = link.events();
     assert_eq!(block_on_within(events.next(), HANG_GUARD), Some(None));
     assert_eq!(block_on_within(events.next(), HANG_GUARD), Some(None));
-    assert!(link.failure().is_some());
+    assert!(link.error().is_some());
 }
 
 /// `pending` takes what is queued and returns without waiting: an idle link
@@ -550,11 +550,11 @@ fn the_loop_returns_once_its_link_is_dropped() {
 #[test]
 fn a_loop_dropped_unrun_ends_the_stream() {
     let (link, socket_loop) = NetworkLink::bind("127.0.0.1:0", Echo::default()).unwrap();
-    assert!(link.failure().is_none());
+    assert!(link.error().is_none());
     drop(socket_loop);
     let mut events = link.events();
     assert_eq!(block_on_within(events.next(), HANG_GUARD), Some(None));
-    assert!(link.failure().is_some());
+    assert!(link.error().is_some());
 }
 
 /// A [`Role`] that queues numbered datagrams for one peer, the number counted under
@@ -637,5 +637,5 @@ fn datagrams_queued_by_concurrent_calls_are_sent_in_the_order_they_were_queued()
         received += 1;
     }
     assert!(received > 0);
-    assert_eq!(link.dropped_sends(), Losses::ZERO);
+    assert_eq!(link.refused_sends(), Losses::ZERO);
 }

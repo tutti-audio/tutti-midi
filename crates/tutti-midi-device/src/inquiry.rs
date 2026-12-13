@@ -7,7 +7,7 @@
 //! its Identity Reply: `tutti_universal_sysex` writes the request
 //! ([`general_information::Message::IdentityRequest`]) and reads the reply ([`general_information::Message::IdentityReply`]).
 //!
-//! An [`IdentityInquiry`] is the pure state machine over the reply and time,
+//! An [`DeviceInquiry`] is the pure state machine over the reply and time,
 //! shaped as `EndpointDiscovery` is: every step extends the caller's `out` with [`InquiryAction`]s, and time
 //! comes in as an [`Instant`] value. It sends nothing and reads no clock. The
 //! reply itself is read by whoever owns the wire (`tutti_universal_sysex::read`
@@ -64,13 +64,13 @@ enum Phase {
 
 /// The initiator of one Identity Request on one MIDI 1.0 port.
 #[derive(Clone, Debug)]
-pub struct IdentityInquiry {
+pub struct DeviceInquiry {
     /// The Identity Request to every device, one SysEx7 packet on the port's Group.
     request: Ump,
     phase: Phase,
 }
 
-impl IdentityInquiry {
+impl DeviceInquiry {
     /// An inquiry on `group`, started at `now`; the request to send first is in `out`.
     ///
     /// # Panics
