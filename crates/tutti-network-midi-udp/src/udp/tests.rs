@@ -23,6 +23,8 @@ pub(super) struct Probe {
     pub(super) rings: bool,
     /// Whether `on_message` raises a [`Event::Reset`] from the sender.
     pub(super) echoes: bool,
+    /// The peer it holds a Session with, which keeps a closed link's loop running.
+    pub(super) session: Option<SocketAddr>,
 }
 
 /// The peer of the event a ringing [`Probe`] raises.
@@ -39,6 +41,7 @@ impl Probe {
             due: None,
             rings: false,
             echoes: false,
+            session: None,
         }
     }
 
@@ -90,6 +93,12 @@ impl Role for Probe {
         self.due
     }
     fn power_down(&mut self, _: Instant) {}
+    fn is_idle(&self) -> bool {
+        self.session.is_none()
+    }
+    fn has_session_with(&self, peer: SocketAddr) -> bool {
+        self.session == Some(peer)
+    }
 }
 
 fn queued(count: u32) -> Locked<Probe> {
@@ -98,6 +107,7 @@ fn queued(count: u32) -> Locked<Probe> {
     Locked {
         endpoint,
         refused: Losses::ZERO,
+        closed: false,
     }
 }
 
@@ -182,8 +192,14 @@ fn a_deadline_is_earlier_than_none_and_than_a_later_one_but_not_than_an_equal_or
 fn unrun() -> (NetworkLink<Probe>, LinkLoop<Probe>) {
     let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
     socket.set_nonblocking(true).unwrap();
-    NetworkLink::over(socket, Probe::new())
+    NetworkLink::over(socket, Clock::new(), Probe::new(), WAITS)
 }
+
+/// The waits of the links the tests make.
+pub(super) const WAITS: Waits = Waits {
+    longest: Duration::from_millis(100),
+    shortest: Duration::from_millis(1),
+};
 
 /// The zero-length datagrams from the link's own port waiting in its socket.
 fn wakes(link: &NetworkLink<Probe>) -> usize {
@@ -224,4 +240,127 @@ fn close_wakes_the_loop_once() {
     assert_eq!(wakes(&link), 1);
     link.close();
     assert_eq!(wakes(&link), 0);
+}
+
+/// A closed link that still holds a Session with its peer keeps its loop running, and the loop
+/// returns once the endpoint is idle.
+#[test]
+fn a_closed_link_runs_its_loop_until_the_endpoint_is_idle() {
+    let (link, link_loop) = unrun();
+    link.with(|probe, _| probe.session = Some("127.0.0.1:9".parse().unwrap()))
+        .unwrap();
+    link.close();
+    let runner = std::thread::spawn(move || link_loop.run());
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(!runner.is_finished(), "a Session is still held");
+    link.with(|probe, _| probe.session = None).unwrap();
+    let (done, finished) = std::sync::mpsc::channel();
+    std::thread::spawn(move || done.send(runner.join()).unwrap());
+    let returned = finished
+        .recv_timeout(Duration::from_secs(30))
+        .expect("the loop returns within the hang guard")
+        .expect("the loop does not panic");
+    assert!(returned.is_ok());
+}
+
+/// `send` of a Client that was established reports the socket's own error, not the endpoint's
+/// refusal: here the Host's address is IPv6 and the socket IPv4, so the socket cannot send to it.
+#[test]
+fn a_send_the_socket_cannot_make_is_a_socket_error() {
+    use std::num::{NonZeroU8, NonZeroUsize};
+    use tutti_network_midi::{
+        Admission, AuthFailureDelay, AuthThrottle, Credentials, EndpointIdentity, EventCapacity,
+        Host, HostConfig,
+    };
+    use tutti_ump::stream::{EndpointName, ProductInstanceId};
+
+    let identity = EndpointIdentity::new(
+        EndpointName::new("Laptop").unwrap(),
+        ProductInstanceId::new("CLIENT-1").unwrap(),
+    )
+    .unwrap();
+    let host_addr: SocketAddr = "[::1]:9".parse().unwrap();
+    let events = EventCapacity::new(NonZeroUsize::new(16).unwrap());
+    let new_client = |now| {
+        Client::new(
+            identity,
+            Credentials::none(),
+            builder::default_session(),
+            host_addr,
+            events,
+            now,
+        )
+    };
+    let clock = Clock::new();
+    let (link, _loop) = NetworkLink::over(
+        UdpSocket::bind("127.0.0.1:0").unwrap(),
+        clock,
+        new_client(clock.now()),
+        WAITS,
+    );
+    // The Invitation cannot be sent either; the endpoint has still invited.
+    assert!(link.with(|client, now| client.connect(now)).is_err());
+
+    // A Host answers an Invitation made by a twin Client, and the link's Client hears the answer.
+    let mut host = Host::new(
+        HostConfig::new(
+            identity,
+            NonZeroUsize::new(1).unwrap(),
+            events,
+            builder::default_session(),
+            AuthThrottle::new(
+                NonZeroU8::new(1).unwrap(),
+                AuthFailureDelay::new(Duration::from_millis(100)).unwrap(),
+            ),
+        )
+        .admission(Admission::Open),
+        crate::OsNonceSource,
+    );
+    let mut twin = new_client(Instant::from_micros(0));
+    twin.connect(Instant::from_micros(0));
+    let invitation = twin.next_transmit().unwrap();
+    let client_addr: SocketAddr = "[::1]:10".parse().unwrap();
+    host.on_message(client_addr, &invitation.datagram, Instant::from_micros(1));
+    let reply = host.next_transmit().unwrap();
+    // The link's Client sends nothing in answer; the reply establishes its Session.
+    link.with(|client, now| client.on_message(host_addr, &reply.datagram, now))
+        .unwrap();
+    assert_eq!(
+        link.with(|client, _| client.state()).unwrap(),
+        tutti_network_midi::SessionState::Established
+    );
+
+    let note = tutti_ump::Ump::masked([0x4090_3C00, 0x8000_0000, 0, 0]);
+    assert!(matches!(link.send(&[note]), Err(Error::Socket(_))));
+}
+
+/// A send before any Session is open is the endpoint's refusal, whichever role sends.
+#[test]
+fn a_send_with_no_session_is_an_endpoint_error() {
+    use tutti_ump::stream::{EndpointName, ProductInstanceId};
+    let identity = tutti_network_midi::EndpointIdentity::new(
+        EndpointName::new("Studio").unwrap(),
+        ProductInstanceId::new("HOST-1").unwrap(),
+    )
+    .unwrap();
+    let note = tutti_ump::Ump::masked([0x4090_3C00, 0x8000_0000, 0, 0]);
+    let (host, _loop) = NetworkLink::host("127.0.0.1:0".parse().unwrap(), identity).unwrap();
+    let peer = "127.0.0.1:9".parse().unwrap();
+    assert!(matches!(
+        host.send(peer, &[note]),
+        Err(Error::Endpoint(
+            tutti_network_midi::SendError::NotEstablished {
+                state: tutti_network_midi::SessionState::Idle
+            }
+        ))
+    ));
+    let (client, _loop) = NetworkLink::connect("127.0.0.1:9".parse().unwrap(), identity).unwrap();
+    assert!(matches!(
+        client.send(&[note]),
+        Err(Error::Endpoint(
+            tutti_network_midi::SendError::NotEstablished {
+                state: tutti_network_midi::SessionState::PendingInvitation
+            }
+        ))
+    ));
 }

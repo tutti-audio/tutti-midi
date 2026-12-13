@@ -11,6 +11,7 @@ use web_time::Instant as OsInstant;
 
 use super::{Probe, RING};
 use crate::NetworkLink;
+use crate::udp::{Clock, Waits};
 
 /// The longest the test loops block in one read.
 const LONGEST_WAIT: Duration = Duration::from_millis(100);
@@ -48,9 +49,16 @@ fn linked(
     NetworkLink<Probe>,
     std::thread::JoinHandle<std::io::Result<()>>,
 ) {
-    let (link, link_loop) =
-        NetworkLink::over(std::net::UdpSocket::bind("127.0.0.1:0").unwrap(), endpoint);
-    let runner = std::thread::spawn(move || link_loop.run(longest_wait, SHORTEST_WAIT));
+    let (link, link_loop) = NetworkLink::over(
+        std::net::UdpSocket::bind("127.0.0.1:0").unwrap(),
+        Clock::new(),
+        endpoint,
+        Waits {
+            longest: longest_wait,
+            shortest: SHORTEST_WAIT,
+        },
+    );
+    let runner = std::thread::spawn(move || link_loop.run());
     (link, runner)
 }
 
@@ -162,10 +170,40 @@ fn run_returns_ok_after_close() {
 fn run_returns_the_error_of_its_socket() {
     let (_link, link_loop) = NetworkLink::over(
         std::net::UdpSocket::bind("127.0.0.1:0").unwrap(),
+        Clock::new(),
         Probe::new(),
+        Waits {
+            longest: Duration::ZERO,
+            shortest: Duration::ZERO,
+        },
     );
-    let error = link_loop.run(Duration::ZERO, Duration::ZERO).unwrap_err();
+    let error = link_loop.run().unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+}
+
+/// A closed link takes no datagram from a peer it has no Session with, and takes those of the
+/// peer it has one with: the loop keeps running to hear the Bye Reply.
+#[test]
+fn a_closed_link_hears_only_the_peer_it_has_a_session_with() {
+    let peer = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let stranger = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let mut endpoint = Probe::new();
+    endpoint.echoes = true;
+    endpoint.session = Some(peer.local_addr().unwrap());
+    let (link, runner) = linked(endpoint, LONGEST_WAIT);
+    link.close();
+    let to = link.local_addr().unwrap();
+    // The stranger's datagram is sent first, and loopback keeps the order: were it fed to the
+    // endpoint, its event would come first.
+    stranger.send_to(b"x", to).unwrap();
+    peer.send_to(b"x", to).unwrap();
+    let heard = wait_for(&link, |e| match e {
+        Event::Reset { peer } => Some(*peer),
+        _ => None,
+    });
+    assert_eq!(heard, peer.local_addr().unwrap());
+    link.with(|probe, _| probe.session = None).unwrap();
+    assert!(joined(runner).is_ok());
 }
 
 /// Datagrams queued by calls of several threads reach the socket in the order the endpoint queued

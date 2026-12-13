@@ -2,7 +2,7 @@
 //! link runs through the same calls.
 
 use std::net::SocketAddr;
-use tutti_network_midi::{ByeReason, Client, Event, Host, Transmit};
+use tutti_network_midi::{ByeReason, Client, Event, Host, SessionState, Transmit};
 use tutti_ump::Instant;
 use tutti_units::Losses;
 
@@ -28,6 +28,12 @@ pub trait Role: sealed::Sealed {
     /// Ends every Session with a Bye whose reason is Power Down (M2-124 6.16, Table 27): the one
     /// of a Client, or one for each Session a Host holds, a pending Invitation included.
     fn power_down(&mut self, now: Instant);
+    /// Returns whether the endpoint holds no Session, no Invitation and no unanswered Bye: a
+    /// closed link is done once this is true.
+    fn is_idle(&self) -> bool;
+    /// Returns whether the endpoint holds a Session, an Invitation or an unanswered Bye with
+    /// `peer`.
+    fn has_session_with(&self, peer: SocketAddr) -> bool;
 }
 
 /// The private supertrait that keeps the roles to the crate's own.
@@ -59,6 +65,13 @@ impl Role for Client {
     fn power_down(&mut self, now: Instant) {
         Client::close(self, now, ByeReason::PowerDown);
     }
+    fn is_idle(&self) -> bool {
+        Client::state(self) == SessionState::Idle
+    }
+    fn has_session_with(&self, _peer: SocketAddr) -> bool {
+        // A Client talks to its Host's address alone, and ignores any other.
+        !Role::is_idle(self)
+    }
 }
 
 impl Role for Host {
@@ -85,5 +98,11 @@ impl Role for Host {
         for peer in peers {
             Host::close(self, now, peer, ByeReason::PowerDown);
         }
+    }
+    fn is_idle(&self) -> bool {
+        Host::session_count(self) == 0
+    }
+    fn has_session_with(&self, peer: SocketAddr) -> bool {
+        Host::state(self, peer) != SessionState::Idle
     }
 }

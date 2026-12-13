@@ -11,14 +11,14 @@ use std::net::{SocketAddr, UdpSocket};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
-use tutti_network_midi::{Client, Credentials, EndpointIdentity, Event, Host};
-use tutti_network_midi_udp::{NetworkLink, OsNonceSource, Role};
+use tutti_network_midi::{Client, EndpointIdentity, Event};
+use tutti_network_midi_udp::{NetworkLink, Role};
 use tutti_ump::Ump;
 use tutti_ump::stream::{EndpointName, ProductInstanceId};
 
 #[path = "../tests/network/figures.rs"]
 mod figures;
-use figures::{client, host_config};
+use figures::builder;
 
 /// A relay between a client and a host that counts every datagram it forwards: the client sends
 /// to the returned front address, and the host sees the datagrams come from the returned back
@@ -84,20 +84,15 @@ struct Pair {
 impl Pair {
     fn new() -> Self {
         let datagrams = Arc::new(AtomicU64::new(0));
-        let host = Host::new(host_config(identity("Studio", "HOST-1")), OsNonceSource);
-        let (host, host_loop) = NetworkLink::host(UdpSocket::bind("127.0.0.1:0").unwrap(), host);
-        std::thread::spawn(move || host_loop.run(figures::LONGEST_WAIT, figures::SHORTEST_WAIT));
+        let (host, host_loop) = builder()
+            .host("127.0.0.1:0".parse().unwrap(), identity("Studio", "HOST-1"))
+            .unwrap();
+        std::thread::spawn(move || host_loop.run());
         let (front, client_addr) = relay(host.local_addr().unwrap(), datagrams.clone());
-        let client = client(
-            identity("Laptop", "CLIENT-1"),
-            Credentials::none(),
-            front,
-            tutti_ump::Instant::from_micros(0),
-        );
-        let (client, client_loop) =
-            NetworkLink::connect(UdpSocket::bind("127.0.0.1:0").unwrap(), client);
-        std::thread::spawn(move || client_loop.run(figures::LONGEST_WAIT, figures::SHORTEST_WAIT));
-        client.with(|c, now| c.connect(now)).unwrap();
+        let (client, client_loop) = builder()
+            .connect(front, identity("Laptop", "CLIENT-1"))
+            .unwrap();
+        std::thread::spawn(move || client_loop.run());
         while !matches!(client.next_event(), Some(Event::Established { .. })) {
             std::thread::yield_now();
         }
@@ -105,10 +100,7 @@ impl Pair {
         let echo = std::thread::spawn(move || {
             while let Some(packet) = next_ump(&host) {
                 // The client's Bye may land first, with echoes still in flight.
-                if !matches!(
-                    host.with(|h, now| h.send(now, client_addr, &[packet])),
-                    Ok(Ok(_))
-                ) {
+                if host.send(client_addr, &[packet]).is_err() {
                     break;
                 }
             }
@@ -125,16 +117,13 @@ impl Pair {
     }
 
     fn send(&self, packet: Ump) {
-        self.client
-            .with(|c, now| c.send(now, &[packet]))
-            .unwrap()
-            .unwrap();
+        self.client.send(&[packet]).unwrap();
     }
 
     /// Ends the Session; the echo thread leaves on the Bye.
     fn finish(mut self) {
         self.client
-            .with(|c, now| c.close(now, tutti_network_midi::ByeReason::UserTerminated))
+            .with(|c, now| c.close(now, tutti_network_midi::ByeReason::UserTerminatedSession))
             .unwrap();
         if let Some(echo) = self.echo.take() {
             let _ = echo.join();

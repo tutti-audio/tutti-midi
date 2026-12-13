@@ -3,14 +3,18 @@
 
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use tutti_ump::Instant;
 use tutti_units::Losses;
 
-use crate::Role;
-use tutti_network_midi::{Client, Event, Host, Transmit};
+use crate::{Error, Role};
+use tutti_network_midi::{ByeReason, Client, EndpointIdentity, Event, Host, Transmit};
+use tutti_ump::Ump;
+
+mod builder;
+
+pub use builder::Builder;
 
 /// The size past which a UDP packet should not go (M2-124 section 5.1.1).
 const MAX_DATAGRAM_BYTES: usize = 1400;
@@ -46,11 +50,21 @@ impl Clock {
     }
 }
 
-/// What the lock guards: the endpoint and the count of datagrams the OS refused.
+/// What the lock guards: the endpoint, the count of datagrams the OS refused, and whether the
+/// link was closed.
 struct Locked<E> {
     endpoint: E,
     /// Datagrams dropped because the OS refused them for their destination.
     refused: Losses,
+    /// Set by `close`: the loop returns once the endpoint holds no Session.
+    closed: bool,
+}
+
+/// The longest and shortest the loop waits for a datagram in one read.
+#[derive(Clone, Copy, Debug)]
+struct Waits {
+    longest: Duration,
+    shortest: Duration,
 }
 
 impl<E: Role> Locked<E> {
@@ -109,8 +123,7 @@ fn moved_earlier(before: Option<Instant>, after: Option<Instant>) -> bool {
 struct Shared<E> {
     socket: UdpSocket,
     clock: Clock,
-    /// Set once the link is closed: the loop returns at its next turn.
-    closed: AtomicBool,
+    waits: Waits,
     locked: Mutex<Locked<E>>,
 }
 
@@ -125,7 +138,7 @@ impl<E> Shared<E> {
     /// itself: where the socket is bound to an unspecified address it is sent to loopback, which
     /// the socket receives on. The loop recognises it by its length and source port and does not
     /// pass it to the endpoint. A datagram that cannot be sent is not an error: the loop reads
-    /// the clock again within its `longest_wait` anyway.
+    /// the clock again within its longest wait anyway.
     fn wake_loop(&self) {
         if let Ok(mut local) = self.socket.local_addr() {
             match local.ip() {
@@ -144,23 +157,24 @@ impl<E> Shared<E> {
 
 /// One end of a Network MIDI 2.0 connection over a UDP socket.
 ///
-/// Create a link with [`NetworkLink::connect`] (a Client) or [`NetworkLink::host`] (a Host). Each
+/// [`NetworkLink::connect`] makes a Client and [`NetworkLink::host`] a Host, each with the
+/// defaults of a [`Builder`]; use the builder to choose a figure before the link exists. Each
 /// returns two values:
 ///
-/// - the link, which you use to start and end Sessions and send MIDI ([`with`](Self::with)), to
-///   read what happens ([`next_event`](Self::next_event): Sessions opening and closing, and MIDI
-///   arriving) and to read error and loss counters;
+/// - the link, which you use to send MIDI ([`send`](NetworkLink::send)), to end Sessions
+///   ([`close`](Self::close)), to read what happens ([`next_event`](Self::next_event): Sessions
+///   opening and closing, and MIDI arriving) and to read error and loss counters;
 /// - a [`LinkLoop`], which reads the socket. Nothing is received until you call
 ///   [`LinkLoop::run`], which blocks, so run it on its own thread.
 ///
 /// If events arrive faster than you read them, the excess is discarded and counted in
 /// [`dropped`](Self::dropped).
 ///
-/// Dropping the link closes it: it sends a Bye to every Session and the loop returns.
+/// Dropping the link closes it, as [`close`](Self::close) does.
 ///
 /// # Examples
 ///
-/// See the crate root for a Client link.
+/// See the [crate root](crate) for a Client and a Host.
 pub struct NetworkLink<E: Role + Send + 'static> {
     shared: Arc<Shared<E>>,
 }
@@ -174,39 +188,123 @@ impl<E: Role + Send + 'static> core::fmt::Debug for NetworkLink<E> {
 }
 
 impl NetworkLink<Client> {
-    /// Creates a link that runs `client` over `socket`.
+    /// Creates a Client link that invites the Host at `host_addr` as `identity`, and sends the
+    /// Invitation.
     ///
-    /// `socket` must already be bound; its address is the source address the Host sees. Returns
-    /// the link and the [`LinkLoop`] to run on a thread. Nothing is sent or received until you
-    /// call [`LinkLoop::run`]. To start a Session call [`with`](Self::with) and then
-    /// [`Client::connect`].
-    pub fn connect(socket: UdpSocket, client: Client) -> (Self, LinkLoop<Client>) {
-        Self::over(socket, client)
+    /// The link binds a UDP socket to an ephemeral port of the address family of `host_addr`,
+    /// which is the address the Host sees. It counts time from its own origin, which it takes
+    /// here. Every other figure is the default of a [`Builder`]; use [`Builder::connect`] to
+    /// choose one.
+    ///
+    /// Returns the link and the [`LinkLoop`] to run on a thread. The Host's answer is read only
+    /// while the loop runs.
+    ///
+    /// # Errors
+    ///
+    /// The error from binding the socket or sending the Invitation.
+    pub fn connect(
+        host_addr: SocketAddr,
+        identity: EndpointIdentity,
+    ) -> io::Result<(Self, LinkLoop<Client>)> {
+        Builder::new().connect(host_addr, identity)
+    }
+
+    /// Sends `packets` to the Host.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Endpoint`] if no Session is Established, and [`Error::Socket`] if the socket
+    /// failed to send. When both happen the socket's error is returned.
+    pub fn send(&self, packets: &[Ump]) -> Result<(), Error> {
+        self.with(|client, now| client.send(now, packets))
+            .map_err(Error::Socket)?
+            .map_err(Error::Endpoint)
     }
 }
 
 impl NetworkLink<Host> {
-    /// Creates a link that runs `host` over `socket`.
+    /// Creates a Host link that listens on `bind_addr` as `identity`.
     ///
-    /// `socket` must already be bound: it is the port the Host listens on and sends from
-    /// (M2-124 3.2). Returns the link and the [`LinkLoop`] to run on a thread. Nothing is sent or
-    /// received until you call [`LinkLoop::run`].
-    pub fn host(socket: UdpSocket, host: Host) -> (Self, LinkLoop<Host>) {
-        Self::over(socket, host)
+    /// Every Invitation is reported as an [`Event::Confirm`] that waits for the application:
+    /// answer it with [`accept`](Self::accept) or [`decline`](Self::decline). A Host that
+    /// admits every Client, or checks a password, is a [`Builder`] with
+    /// [`admission`](Builder::admission); this default leaves each decision to the application.
+    /// The nonces of authentication come from the operating system ([`OsNonceSource`]). Every
+    /// other figure is the default of a [`Builder`]; use [`Builder::host`] to choose one.
+    ///
+    /// Returns the link and the [`LinkLoop`] to run on a thread. Datagrams are received only
+    /// while the loop runs.
+    ///
+    /// [`OsNonceSource`]: crate::OsNonceSource
+    ///
+    /// # Errors
+    ///
+    /// The error from binding the socket.
+    pub fn host(
+        bind_addr: SocketAddr,
+        identity: EndpointIdentity,
+    ) -> io::Result<(Self, LinkLoop<Host>)> {
+        Builder::new().host(bind_addr, identity)
+    }
+
+    /// Sends `packets` to the Client at `peer`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Endpoint`] if no Session is Established with `peer`, and [`Error::Socket`] if
+    /// the socket failed to send. When both happen the socket's error is returned.
+    pub fn send(&self, peer: SocketAddr, packets: &[Ump]) -> Result<(), Error> {
+        self.with(|host, now| host.send(now, peer, packets))
+            .map_err(Error::Socket)?
+            .map_err(Error::Endpoint)
+    }
+
+    /// Accepts the Invitation of the Client at `peer`, which was reported as an
+    /// [`Event::Confirm`]. Nothing happens if there is no such Invitation.
+    ///
+    /// # Errors
+    ///
+    /// The error from the socket.
+    pub fn accept(&self, peer: SocketAddr) -> io::Result<()> {
+        self.with(|host, now| host.accept(now, peer))
+    }
+
+    /// Declines the Invitation of the Client at `peer`, which was reported as an
+    /// [`Event::Confirm`]. Nothing happens if there is no such Invitation.
+    ///
+    /// # Errors
+    ///
+    /// The error from the socket.
+    pub fn decline(&self, peer: SocketAddr) -> io::Result<()> {
+        self.with(|host, now| host.decline(now, peer))
+    }
+
+    /// Ends the Session with the Client at `peer` with a Bye whose reason is "User terminated
+    /// session" (M2-124 section 6.16, Table 27). Nothing happens if there is no such Session.
+    ///
+    /// The Bye is repeated until the Client answers with a Bye Reply or the repeat timeout
+    /// passes, while the [`LinkLoop`] runs.
+    ///
+    /// # Errors
+    ///
+    /// The error from the socket.
+    pub fn close_session(&self, peer: SocketAddr) -> io::Result<()> {
+        self.with(|host, now| host.close(now, peer, ByeReason::UserTerminatedSession))
     }
 }
 
 impl<E: Role + Send + 'static> NetworkLink<E> {
     /// Creates a link over `socket`, which is the one source address the peer sees: a Host's
-    /// listening port or a Client's own.
-    fn over(socket: UdpSocket, endpoint: E) -> (Self, LinkLoop<E>) {
+    /// listening port or a Client's own. `clock` is the link's origin.
+    fn over(socket: UdpSocket, clock: Clock, endpoint: E, waits: Waits) -> (Self, LinkLoop<E>) {
         let shared = Arc::new(Shared {
             socket,
-            clock: Clock::new(),
-            closed: AtomicBool::new(false),
+            clock,
+            waits,
             locked: Mutex::new(Locked {
                 endpoint,
                 refused: Losses::ZERO,
+                closed: false,
             }),
         });
         let link_loop = LinkLoop {
@@ -227,9 +325,9 @@ impl<E: Role + Send + 'static> NetworkLink<E> {
     /// Calls `f` with the [`Client`] or [`Host`] and the current time, then sends the datagrams
     /// the call produced, in order, before returning `f`'s result.
     ///
-    /// Use it to start and end Sessions and to send MIDI, for example
-    /// `link.with(|client, now| client.connect(now))`. The loop is woken if the call set a timer
-    /// that falls due earlier than the one it waits for.
+    /// Use it for what the other methods do not cover, for example
+    /// `link.with(|client, now| client.session_reset(now))`. The loop is woken if the call set a
+    /// timer that falls due earlier than the one it waits for.
     ///
     /// If the operating system refuses a datagram because its destination cannot be reached (host
     /// unreachable, port closed) the datagram is dropped, as UDP allows, and counted in
@@ -285,17 +383,22 @@ impl<E: Role + Send + 'static> NetworkLink<E> {
         self.shared.lock().refused
     }
 
-    /// Ends every Session by sending a Bye with the reason Power Down (M2-124 6.16), then makes
-    /// [`LinkLoop::run`] return.
+    /// Ends every Session by sending a Bye with the reason Power Down (M2-124 section 6.16,
+    /// Table 27), and then lets [`LinkLoop::run`] return.
     ///
-    /// The loop returns at its next turn; this method does not wait for it. A send after this
-    /// finds no Session established. Dropping the link does the same, and closing a link that is
-    /// already closed does nothing.
+    /// M2-124 section 6.16 says a Bye "should be sent repeatedly until a Bye Reply Command is
+    /// received, or until a timeout occurs". This method sends the first Bye and returns without
+    /// waiting; the loop repeats each Bye until its Bye Reply arrives or the repeat timeout
+    /// passes ([`Builder::repeat_timeout`]), and then `run` returns `Ok`. Without a running loop
+    /// the Bye is sent once. A send after this finds no Session established.
+    ///
+    /// Dropping the link closes it. Closing a link that is already closed does nothing.
     pub fn close(&self) {
-        if self.shared.closed.swap(true, Ordering::SeqCst) {
+        let mut locked = self.shared.lock();
+        if locked.closed {
             return;
         }
-        let mut locked = self.shared.lock();
+        locked.closed = true;
         locked.endpoint.power_down(self.shared.clock.now());
         // Nobody is left to tell of a Bye that cannot be sent.
         let _ = locked.send_all(|t| self.shared.socket.send_to(&t.datagram, t.to).map(drop));
@@ -327,42 +430,49 @@ impl<E: Role + Send + 'static> core::fmt::Debug for LinkLoop<E> {
 
 impl<E: Role + Send + 'static> LinkLoop<E> {
     /// Feeds the link what its socket receives and keeps its timers running, until the link is
-    /// closed.
+    /// closed and its Byes are answered.
     ///
     /// This call blocks, so run it on a thread you own. The loop waits for incoming datagrams for
-    /// as long as the next protocol timer allows, but never longer than `longest_wait` and never
-    /// shorter than `shortest_wait`. `longest_wait` is also how late the loop notices that the
-    /// link was closed if the wake-up datagram is lost; 100 ms is a reasonable value.
-    /// `shortest_wait` must not be zero (the socket refuses a zero read timeout); 1 ms is
-    /// reasonable. M2-124 gives neither figure.
+    /// as long as the next protocol timer allows, but never longer than the builder's
+    /// [`longest_wait`](Builder::longest_wait) and never shorter than its
+    /// [`shortest_wait`](Builder::shortest_wait).
+    ///
+    /// After [`NetworkLink::close`] the loop keeps running, so that each Bye is repeated until
+    /// its Bye Reply arrives or the repeat timeout passes (M2-124 section 6.16); then it returns.
+    /// A closed link takes no datagram from a peer it has no Session with.
     ///
     /// # Errors
     ///
-    /// Returns `Ok(())` once the link is closed. Any other return is an error of the socket: its
-    /// address, its read timeout, a read, or a send of what the endpoint queued.
-    pub fn run(self, longest_wait: Duration, shortest_wait: Duration) -> io::Result<()> {
+    /// Returns `Ok(())` once the link is closed and holds no Session. Any other return is an
+    /// error of the socket: its address, its read timeout, a read, or a send of what the
+    /// endpoint queued.
+    pub fn run(self) -> io::Result<()> {
         let Shared {
             socket,
             clock,
-            closed,
+            waits,
             ..
         } = &*self.shared;
         let local = socket.local_addr()?;
         // Room for the largest datagram: a longer one is cut and its trailing commands refused,
         // never read past the buffer.
         let mut buffer = vec![0; 2 * MAX_DATAGRAM_BYTES];
-        while !closed.load(Ordering::SeqCst) {
-            let wait = self
-                .shared
-                .lock()
-                .endpoint
-                .deadline()
-                .and_then(|at| clock.to_os(at))
-                .map_or(longest_wait, |at| {
-                    at.saturating_duration_since(web_time::Instant::now())
-                })
-                .min(longest_wait)
-                .max(shortest_wait);
+        loop {
+            let wait = {
+                let locked = self.shared.lock();
+                if locked.closed && locked.endpoint.is_idle() {
+                    return Ok(());
+                }
+                locked
+                    .endpoint
+                    .deadline()
+                    .and_then(|at| clock.to_os(at))
+                    .map_or(waits.longest, |at| {
+                        at.saturating_duration_since(web_time::Instant::now())
+                    })
+                    .min(waits.longest)
+                    .max(waits.shortest)
+            };
             socket.set_read_timeout(Some(wait))?;
             let received = match socket.recv_from(&mut buffer) {
                 Ok(received) => Some(received),
@@ -378,23 +488,18 @@ impl<E: Role + Send + 'static> LinkLoop<E> {
                 Err(e) if e.kind() == io::ErrorKind::ConnectionReset => None,
                 Err(e) => return Err(e),
             };
-            // The link was closed while the loop read: its Bye is sent, and nothing is handled
-            // after it.
-            if closed.load(Ordering::SeqCst) {
-                break;
-            }
             let mut locked = self.shared.lock();
             // One reading of the clock serves the whole turn.
             let now = clock.now();
             if let Some((len, from)) = received
                 && !(len == 0 && from.port() == local.port())
+                && (!locked.closed || locked.endpoint.has_session_with(from))
             {
                 locked.endpoint.on_message(from, &buffer[..len], now);
             }
             locked.endpoint.on_timeout(now);
             locked.send_all(|t| socket.send_to(&t.datagram, t.to).map(drop))?;
         }
-        Ok(())
     }
 }
 
