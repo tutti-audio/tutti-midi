@@ -15,7 +15,7 @@ use super::{inferred_block, read_block};
 /// `reader` holds the peer's answers (`Initiator::heard`) and `ending` says how the exchange
 /// finished.
 ///
-/// - If the peer answered ([`Negotiated`](discovery::Ending::Finished)), the result describes
+/// - If the peer answered ([`Finished`](discovery::Ending::Finished)), the result describes
 ///   it, with these adjustments so that a peer with inconsistent answers still gives a usable
 ///   Endpoint:
 ///   - a Function Block field the specification does not allow (for example a UI hint its
@@ -31,7 +31,7 @@ use super::{inferred_block, read_block};
 ///   device (M2-104 Appendix I): the identity and names received are kept, with the MIDI 1.0
 ///   Protocol, no JR Timestamps and one bidirectional Function Block on Group 1.
 ///
-/// A `Negotiated` ending for which the reader never received Endpoint Info or the Stream
+/// A `Finished` ending for which the reader never received Endpoint Info or the Stream
 /// Configuration is treated like `Unanswered`.
 #[must_use]
 pub fn read(reader: &discovery::Reader, ending: discovery::Ending) -> discovery::Endpoint {

@@ -60,7 +60,7 @@
 //! ([`dropped`](JrReceiver::dropped), [`resyncs`](JrReceiver::resyncs)).
 //!
 //! The sender's count is a [`Frame`] of a clock at [`utility::Timestamp::RATE`], counted from one wrap in so
-//! that the count nearest a timestamp ([`utility::Timestamp::near`]) is never before frame 0; a span between
+//! that the count nearest a timestamp ([`utility::Timestamp::to_frame_near`]) is never before frame 0; a span between
 //! two counts is [`Samples`], and host time is [`Seconds`].
 
 use std::time::Duration;

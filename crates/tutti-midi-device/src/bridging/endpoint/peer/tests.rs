@@ -316,7 +316,7 @@ fn an_unanswered_request_is_midi1_though_the_peer_supports_midi2() {
     );
 }
 
-/// A `Negotiated` ending whose Endpoint Info was never heard is read as an unanswered peer: the
+/// A `Finished` ending whose Endpoint Info was never heard is read as an unanswered peer: the
 /// function is total.
 #[test]
 fn a_negotiated_ending_with_nothing_heard_is_read_as_unanswered() {
