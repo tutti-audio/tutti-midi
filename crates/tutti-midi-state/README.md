@@ -4,7 +4,7 @@
 [![docs.rs](https://docs.rs/tutti-midi-state/badge.svg)](https://docs.rs/tutti-midi-state)
 [![license](https://img.shields.io/crates/l/tutti-midi-state.svg)](#license)
 
-This crate holds what an instrument and an edge keep on top of `tutti-ump`: the protocol-neutral reading of a packet, the channel state, the held keys and controllers and note keys. The Universal System Exclusive messages and MIDI Time Code are [`tutti-universal-sysex`](https://docs.rs/tutti-universal-sysex)'s, the MPE zone layout [`tutti-mpe`](https://docs.rs/tutti-mpe)'s and the MIDI-CI MPE Profile [`tutti-midi-ci-profiles`](https://docs.rs/tutti-midi-ci-profiles)'.
+This crate holds what an instrument and an edge keep on top of `tutti-ump`: the protocol-neutral reading of a packet, the held keys and controllers and note keys. The Universal System Exclusive messages and MIDI Time Code are [`tutti-universal-sysex`](https://docs.rs/tutti-universal-sysex)'s, the MPE zone layout [`tutti-mpe`](https://docs.rs/tutti-mpe)'s and the MIDI-CI MPE Profile [`tutti-midi-ci-profiles`](https://docs.rs/tutti-midi-ci-profiles)'.
 
 It builds on [`tutti-ump`](https://docs.rs/tutti-ump), [`tutti-midi-set`](https://docs.rs/tutti-midi-set), [`tutti-units`](https://docs.rs/tutti-units) and [`tutti-music`](https://docs.rs/tutti-music).
 

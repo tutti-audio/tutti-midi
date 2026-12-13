@@ -8,7 +8,7 @@ use tutti_midi_state::{
 };
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_midi1::controller::ControllerNumber;
-use tutti_midi1::{U7, channel_voice};
+use tutti_midi1::{MidiChannel, U7, channel_voice};
 use tutti_ump::channel_voice::{ControlValue, NoteVelocity};
 use tutti_ump::stream::Protocol;
 use tutti_ump::{Address, Message, Ump, midi2};
@@ -229,5 +229,25 @@ fn only_note_offs_and_panics_must_arrive() {
         assert!(must_arrive(&control_change(protocol, address, 123)));
         assert!(must_arrive(&control_change(protocol, address, 120)));
         assert!(!must_arrive(&control_change(protocol, address, 1)));
+    }
+}
+
+/// A queue must keep the messages that end notes: All Sound Off, All Notes Off and the Omni,
+/// Mono and Poly modes (M1 Mode Messages as All Notes Off Messages), not Reset All Controllers
+/// or Local Control.
+/// Spec: m1/mode-messages-as-all-notes-off
+#[test]
+fn all_notes_off_and_omni_mono_poly_are_panics_and_local_control_is_not() {
+    let packet = |n: u8| {
+        Ump::from(Message::midi1(
+            MidiChannel::MIN,
+            channel_voice::ChannelVoice::control_change(ControllerNumber::new(n).unwrap(), U7::MIN),
+        ))
+    };
+    for n in [120, 123, 124, 125, 126, 127] {
+        assert!(is_panic_controller(&packet(n)), "CC {n}");
+    }
+    for n in [121, 122, 7] {
+        assert!(!is_panic_controller(&packet(n)), "CC {n}");
     }
 }

@@ -1,6 +1,6 @@
 #![doc = include_str!("../README.md")]
 //! What an instrument and an edge read and write on top of `tutti-ump`: the
-//! protocol-neutral reading of a packet, the channel state and the held keys and controllers.
+//! protocol-neutral reading of a packet, and the held keys and controllers.
 //! The Universal System Exclusive messages and MIDI Time Code are
 //! `tutti-universal-sysex`'s, the MPE zone layout and pitch bend sensitivity `tutti-mpe`'s and the
 //! MIDI-CI MPE Profile's zones and channel counts `tutti-midi-ci-profiles`'; [`MpeMode`] is the
@@ -39,10 +39,7 @@ mod note;
 #[cfg(test)]
 mod testing;
 
-pub use channel::{
-    ChannelEffect, ChannelMode, ChannelState, GroupChannelIndex, StateValue, address_from_index,
-    address_index,
-};
+pub use channel::{GroupChannelIndex, address_from_index, address_index};
 pub use channel_voice::channel_voice;
 pub use mpe_mode::MpeMode;
 pub use note::{
