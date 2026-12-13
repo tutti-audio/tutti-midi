@@ -8,17 +8,17 @@ use super::*;
 fn missing_function_blocks_end_the_connection_with_what_came() {
     let t0 = Instant::now();
     let mut c = in_blocks(t0, 2);
-    assert_eq!(c.on_message(info_of(0), at(t0, 20)), DiscoveryAction::Wait);
+    assert_eq!(c.heard(info_of(0), at(t0, 20)), None);
     // The Info of block 1 is missing: no grace, the step retries.
     assert_eq!(c.deadline(), Some(at(t0, 1000)));
     assert_eq!(
-        c.on_timeout(at(t0, 1000)),
-        DiscoveryAction::Send(Ump::masked([0xF010_FF03, 0, 0, 0]))
+        c.elapsed(at(t0, 1000)),
+        Some(DiscoveryAction::Send(Ump::masked([0xF010_FF03, 0, 0, 0])))
     );
-    c.on_timeout(at(t0, 2000));
+    c.elapsed(at(t0, 2000));
     assert_eq!(
-        c.on_timeout(at(t0, 3000)),
-        DiscoveryAction::Ended(DiscoveryEnding::Negotiated)
+        c.elapsed(at(t0, 3000)),
+        Some(DiscoveryAction::Ended(DiscoveryEnding::Negotiated))
     );
     assert_eq!(
         learned(&c).configuration().protocol,
@@ -42,12 +42,12 @@ fn missing_function_blocks_end_the_connection_with_what_came() {
 fn a_peer_that_sends_no_name_ends_after_the_grace() {
     let t0 = Instant::now();
     let mut c = in_blocks(t0, 1);
-    assert_eq!(c.on_message(info_of(0), at(t0, 20)), DiscoveryAction::Wait);
+    assert_eq!(c.heard(info_of(0), at(t0, 20)), None);
     assert_eq!(c.deadline(), Some(at(t0, 120)));
-    assert_eq!(c.on_timeout(at(t0, 119)), DiscoveryAction::Wait);
+    assert_eq!(c.elapsed(at(t0, 119)), None);
     assert_eq!(
-        c.on_timeout(at(t0, 120)),
-        DiscoveryAction::Ended(DiscoveryEnding::Negotiated)
+        c.elapsed(at(t0, 120)),
+        Some(DiscoveryAction::Ended(DiscoveryEnding::Negotiated))
     );
     assert_eq!(learned(&c).block(id(0)).unwrap().name().as_str(), "");
     assert_eq!(c.deadline(), None);
@@ -59,15 +59,15 @@ fn a_peer_that_sends_no_name_ends_after_the_grace() {
 fn a_name_within_the_grace_is_kept() {
     let t0 = Instant::now();
     let mut c = in_blocks(t0, 2);
-    c.on_message(info_of(0), t0);
-    c.on_message(info_of(1), at(t0, 5));
+    c.heard(info_of(0), t0);
+    c.heard(info_of(1), at(t0, 5));
     assert_eq!(c.deadline(), Some(at(t0, 105)));
     assert_eq!(
-        c.on_message(block_name_packet(0, Form::Complete, b"zero"), at(t0, 10)),
-        DiscoveryAction::Wait
+        c.heard(block_name_packet(0, Form::Complete, b"zero"), at(t0, 10)),
+        None
     );
-    let a = c.on_message(block_name_packet(1, Form::Complete, b"one"), at(t0, 20));
-    assert_eq!(a, DiscoveryAction::Ended(DiscoveryEnding::Negotiated));
+    let a = c.heard(block_name_packet(1, Form::Complete, b"one"), at(t0, 20));
+    assert_eq!(a, Some(DiscoveryAction::Ended(DiscoveryEnding::Negotiated)));
     assert_eq!(learned(&c).block(id(0)).unwrap().name().as_str(), "zero");
     assert_eq!(learned(&c).block(id(1)).unwrap().name().as_str(), "one");
 }
@@ -79,16 +79,16 @@ fn a_name_within_the_grace_is_kept() {
 fn a_block_outside_the_declared_count_is_not_read() {
     let t0 = Instant::now();
     let mut c = in_blocks_declaring(t0, 2, false);
-    c.on_message(info_of(5), t0);
+    c.heard(info_of(5), t0);
     assert_eq!(c.dropped(), Losses::lost(1));
-    c.on_message(info_of(0), t0);
-    c.on_message(info_of(1), t0);
-    c.on_message(block_name_packet(0, Form::Complete, b"a"), t0);
+    c.heard(info_of(0), t0);
+    c.heard(info_of(1), t0);
+    c.heard(block_name_packet(0, Form::Complete, b"a"), t0);
     assert_eq!(
-        c.on_message(block_name_packet(1, Form::Complete, b"b"), t0),
-        DiscoveryAction::Ended(DiscoveryEnding::Negotiated)
+        c.heard(block_name_packet(1, Form::Complete, b"b"), t0),
+        Some(DiscoveryAction::Ended(DiscoveryEnding::Negotiated))
     );
-    assert_eq!(c.on_message(info_of(6), at(t0, 10)), DiscoveryAction::Wait);
+    assert_eq!(c.heard(info_of(6), at(t0, 10)), None);
     assert_eq!(c.dropped(), Losses::lost(2));
     assert_eq!(learned(&c).blocks().len(), 2);
 }
@@ -99,7 +99,7 @@ fn a_block_outside_the_declared_count_is_not_read() {
 #[test]
 fn a_declared_count_above_32_is_refused() {
     let t0 = Instant::now();
-    let (mut c, _) = EndpointDiscovery::new(t0);
+    let (mut c, _) = begin(t0);
     // A count of 33 or more is reserved, so no sender builds one: it is read
     // from the packet, as a peer's is.
     let info = |count: u8| {
@@ -107,24 +107,24 @@ fn a_declared_count_above_32_is_refused() {
             .decode()
             .unwrap()
     };
-    assert_eq!(c.on_message(info(33), t0), DiscoveryAction::Wait);
+    assert_eq!(c.heard(info(33), t0), None);
     assert_eq!(
-        c.on_message(notification(Protocol::Midi2, false, false), t0),
-        DiscoveryAction::Wait
+        c.heard(notification(Protocol::Midi2, false, false), t0),
+        None
     );
     assert_eq!(c.dropped(), Losses::lost(1));
-    c.on_timeout(at(t0, 1000));
-    c.on_timeout(at(t0, 2000));
+    c.elapsed(at(t0, 1000));
+    c.elapsed(at(t0, 2000));
     assert_eq!(
-        c.on_timeout(at(t0, 3000)),
-        DiscoveryAction::Ended(DiscoveryEnding::Midi1Fallback)
+        c.elapsed(at(t0, 3000)),
+        Some(DiscoveryAction::Ended(DiscoveryEnding::Midi1Fallback))
     );
     // 32 is the most there are, and is heard: with the Notification it is asked for MIDI 2.0.
-    let (mut c, _) = EndpointDiscovery::new(t0);
-    assert_eq!(c.on_message(info(32), t0), DiscoveryAction::Wait);
+    let (mut c, _) = begin(t0);
+    assert_eq!(c.heard(info(32), t0), None);
     assert_eq!(
-        c.on_message(notification(Protocol::Midi1, false, false), t0),
-        DiscoveryAction::Send(Ump::masked([0xF005_0200, 0, 0, 0]))
+        c.heard(notification(Protocol::Midi1, false, false), t0),
+        Some(DiscoveryAction::Send(Ump::masked([0xF005_0200, 0, 0, 0])))
     );
     assert_eq!(c.dropped(), Losses::ZERO);
 }
@@ -214,10 +214,10 @@ fn a_midi1_port_over_several_groups_is_read_as_a_plain_block() {
 #[test]
 fn a_name_packet_that_lost_its_start_is_counted() {
     let t0 = Instant::now();
-    let (mut c, _) = EndpointDiscovery::new(t0);
-    c.on_message(name_packet(Form::End, b"orphan"), t0);
+    let (mut c, _) = begin(t0);
+    c.heard(name_packet(Form::End, b"orphan"), t0);
     assert_eq!(c.dropped(), Losses::lost(1));
-    c.on_message(name_packet(Form::Continue, b"orphan"), t0);
+    c.heard(name_packet(Form::Continue, b"orphan"), t0);
     assert_eq!(c.dropped(), Losses::lost(2));
 }
 
@@ -227,15 +227,15 @@ fn a_name_packet_that_lost_its_start_is_counted() {
 fn block_names_of_two_blocks_do_not_mix() {
     let t0 = Instant::now();
     let mut c = in_blocks(t0, 2);
-    c.on_message(info_of(0), t0);
-    c.on_message(info_of(1), t0);
-    c.on_message(block_name_packet(0, Form::Start, b"0123456789abc"), t0);
-    c.on_message(block_name_packet(1, Form::Start, b"ABCDEFGHIJKLM"), t0);
-    c.on_message(block_name_packet(0, Form::End, b"def"), t0);
+    c.heard(info_of(0), t0);
+    c.heard(info_of(1), t0);
+    c.heard(block_name_packet(0, Form::Start, b"0123456789abc"), t0);
+    c.heard(block_name_packet(1, Form::Start, b"ABCDEFGHIJKLM"), t0);
+    c.heard(block_name_packet(0, Form::End, b"def"), t0);
     // Both names are in, with both Infos: discovery ends at once, before the grace.
     assert_eq!(
-        c.on_message(block_name_packet(1, Form::End, b"end"), t0),
-        DiscoveryAction::Ended(DiscoveryEnding::Negotiated)
+        c.heard(block_name_packet(1, Form::End, b"end"), t0),
+        Some(DiscoveryAction::Ended(DiscoveryEnding::Negotiated))
     );
     let name = |n| learned(&c).block(id(n)).unwrap().name().as_str();
     assert_eq!(name(0), "0123456789abcdef");

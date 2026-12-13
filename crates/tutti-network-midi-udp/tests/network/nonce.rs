@@ -1,7 +1,7 @@
 //! The nonces of the operating system.
 
-use tutti_network_midi_udp::OsNonceSource;
 use tutti_network_midi::{Nonce, NonceSource};
+use tutti_network_midi_udp::OsNonceSource;
 
 #[test]
 fn random_nonces_are_valid_and_differ() {

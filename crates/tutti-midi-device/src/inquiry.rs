@@ -8,7 +8,7 @@
 //! ([`general_information::Message::IdentityRequest`]) and reads the reply ([`general_information::Message::IdentityReply`]).
 //!
 //! An [`IdentityInquiry`] is the pure state machine over the reply and time,
-//! shaped as `EndpointDiscovery` is: every step returns an [`InquiryAction`], and time
+//! shaped as `EndpointDiscovery` is: every step extends the caller's `out` with [`InquiryAction`]s, and time
 //! comes in as an [`Instant`] value. It sends nothing and reads no clock. The
 //! reply itself is read by whoever owns the wire (`tutti_universal_sysex::read`
 //! gives the [`DeviceIdentity`]).
@@ -45,8 +45,6 @@ pub const INQUIRY_ATTEMPTS: u8 = 2;
 /// What the driver does next.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InquiryAction {
-    /// Nothing; wait for a reply, or for the [`deadline`](IdentityInquiry::deadline).
-    Wait,
     /// Send this packet to the device: the whole Identity Request, one SysEx7
     /// packet.
     Send(Ump),
@@ -73,13 +71,13 @@ pub struct IdentityInquiry {
 }
 
 impl IdentityInquiry {
-    /// An inquiry on `group`, started at `now`, and the request to send first.
+    /// An inquiry on `group`, started at `now`; the request to send first is in `out`.
     ///
     /// # Panics
     ///
     /// Never: the four-byte request is one SysEx7 packet.
     #[must_use]
-    pub fn new(group: MidiGroup, now: Instant) -> (Self, InquiryAction) {
+    pub fn new(group: MidiGroup, now: Instant, out: &mut impl Extend<InquiryAction>) -> Self {
         let payload = Addressed {
             destination: Recipient::AllCall,
             message: Universal::NonRealTime(NonRealTime::GeneralInformation(
@@ -95,7 +93,8 @@ impl IdentityInquiry {
             request,
             phase: Phase::Asking(Retry::first(now, INQUIRY_TIMEOUT)),
         };
-        (inquiry, InquiryAction::Send(request))
+        out.extend([InquiryAction::Send(request)]);
+        inquiry
     }
 
     /// When the inquiry next needs [`on_timeout`](Self::on_timeout), or `None`
@@ -115,34 +114,32 @@ impl IdentityInquiry {
     }
 
     /// The device sent an Identity Reply. Answered once: a second reply, or one
-    /// after the inquiry gave up, is [`Wait`](InquiryAction::Wait).
-    pub fn on_reply(&mut self, identity: DeviceIdentity) -> InquiryAction {
-        match self.phase {
-            Phase::Asking(_) => {
-                self.phase = Phase::Done;
-                InquiryAction::Answered(identity)
-            }
-            Phase::Done => InquiryAction::Wait,
+    /// after the inquiry gave up, adds nothing to `out`.
+    pub fn on_reply(&mut self, identity: DeviceIdentity, out: &mut impl Extend<InquiryAction>) {
+        if matches!(self.phase, Phase::Asking(_)) {
+            self.phase = Phase::Done;
+            out.extend([InquiryAction::Answered(identity)]);
         }
     }
 
     /// Time has passed: sends the request again once [`INQUIRY_TIMEOUT`] has
-    /// gone by since the last send, or gives up after [`INQUIRY_ATTEMPTS`].
-    /// Calling it early is harmless.
-    pub fn on_timeout(&mut self, now: Instant) -> InquiryAction {
+    /// gone by since the last send, or gives up after [`INQUIRY_ATTEMPTS`]; the action is
+    /// in `out`. Calling it early is harmless.
+    pub fn on_timeout(&mut self, now: Instant, out: &mut impl Extend<InquiryAction>) {
         let Phase::Asking(mut retry) = self.phase else {
-            return InquiryAction::Wait;
+            return;
         };
         if !retry.due(now) {
-            return InquiryAction::Wait;
+            return;
         }
         if retry.spent(INQUIRY_ATTEMPTS) {
             self.phase = Phase::Done;
-            return InquiryAction::GaveUp;
+            out.extend([InquiryAction::GaveUp]);
+            return;
         }
         retry.resend(now, INQUIRY_TIMEOUT);
         self.phase = Phase::Asking(retry);
-        InquiryAction::Send(self.request)
+        out.extend([InquiryAction::Send(self.request)]);
     }
 }
 

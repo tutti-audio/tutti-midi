@@ -1,8 +1,8 @@
 #![doc = include_str!("../README.md")]
 //! The pure core of MIDI device detection.
 //!
-//! A state machine answers with an action enum whose `Wait` variant means nothing to send; the
-//! time it wants to be called again is its `deadline()`.
+//! A state machine extends the caller's `out` with the actions it takes, none when it has
+//! nothing to do; the time it wants to be called again is its `deadline()`.
 //!
 //! A backend reports what the OS says as an [`OsChange`]; [`DeviceTable::apply`]
 //! returns the [`DeviceEvent`] that change causes, or `None` when it alters
@@ -45,16 +45,18 @@
 //! use tutti_midi_device::{DiscoveryAction, EndpointDiscovery, DiscoveryEnding, STEP_TIMEOUT};
 //!
 //! let start = Instant::now();
-//! let (mut connection, first) = EndpointDiscovery::new(start);
-//! // `first` is `DiscoveryAction::Send(discovery)`: the driver loop handles it like any
-//! // other action. A peer that never answers is sent the discovery again after
-//! // each `STEP_TIMEOUT`, and is a MIDI 1.0 device after the third.
-//! assert_eq!(connection.on_timeout(start + STEP_TIMEOUT), first);
-//! connection.on_timeout(start + 2 * STEP_TIMEOUT);
-//! assert_eq!(
-//!     connection.on_timeout(start + 3 * STEP_TIMEOUT + Duration::from_millis(1)),
-//!     DiscoveryAction::Ended(DiscoveryEnding::Midi1Fallback)
-//! );
+//! let mut out = Vec::new();
+//! let mut connection = EndpointDiscovery::new(start, &mut out);
+//! // `out` is one `DiscoveryAction::Send(discovery)`. A peer that never answers is sent the
+//! // discovery again after each `STEP_TIMEOUT`, and is a MIDI 1.0 device after the third.
+//! let first = std::mem::take(&mut out);
+//! connection.on_timeout(start + STEP_TIMEOUT, &mut out);
+//! assert_eq!(out, first);
+//! out.clear();
+//! connection.on_timeout(start + 2 * STEP_TIMEOUT, &mut out);
+//! out.clear();
+//! connection.on_timeout(start + 3 * STEP_TIMEOUT + Duration::from_millis(1), &mut out);
+//! assert_eq!(out, [DiscoveryAction::Ended(DiscoveryEnding::Midi1Fallback)]);
 //! ```
 //!
 #![forbid(unsafe_code)]

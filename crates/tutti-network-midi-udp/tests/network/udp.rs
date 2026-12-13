@@ -9,12 +9,12 @@ use tutti_ump::reserved::Field;
 use tutti_units::Losses;
 use web_time::Instant;
 
-use tutti_network_midi_udp::{
-    LinkLoop, MAX_QUEUED_EVENTS, NetworkLink, OsNonceSource, Role, host_config, session_config,
-};
 use tutti_network_midi::{
     Admission, ByeReason, Client, Credentials, EndedBy, EndpointIdentity, Event, Host, HostConfig,
     SessionState,
+};
+use tutti_network_midi_udp::{
+    LinkLoop, MAX_QUEUED_EVENTS, NetworkLink, OsNonceSource, Role, host_config, session_config,
 };
 
 use crate::sim::{identity, note_on};

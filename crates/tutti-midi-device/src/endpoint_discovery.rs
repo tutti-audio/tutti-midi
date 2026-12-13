@@ -2,9 +2,9 @@
 //! §7.1.6.1): Endpoint Discovery and the Stream negotiation that completes it.
 //!
 //! An [`EndpointDiscovery`] is a state machine over received messages and time. It
-//! reads no clock and sends nothing itself: every step returns a [`DiscoveryAction`]
-//! (a packet to send, or the result), and time comes in as an [`Instant`]
-//! value from whoever drives it.
+//! reads no clock and sends nothing itself: every step extends the caller's `out` with
+//! the [`DiscoveryAction`]s it takes (a packet to send, or the result), and time comes
+//! in as an [`Instant`] value from whoever drives it.
 //!
 //! 1. **Endpoint Discovery** (Table 4 step 2): ask for everything, and read Endpoint
 //!    Info, Device Identity, Endpoint Name, Product Instance Id and the Stream
@@ -73,8 +73,6 @@ pub enum DiscoveryEnding {
 /// What the driver does next.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DiscoveryAction {
-    /// Nothing; wait for a message, or for the [`deadline`](EndpointDiscovery::deadline).
-    Wait,
     /// Send this packet to the peer.
     Send(Ump),
     /// The discovery is over; read [`EndpointDiscovery::endpoint`].
@@ -120,9 +118,9 @@ pub struct EndpointDiscovery {
 
 impl EndpointDiscovery {
     /// A discovery that asks for the MIDI 2.0 Protocol with JR Timestamps both
-    /// ways, where the peer supports them; with the Endpoint Discovery to send.
+    /// ways, where the peer supports them; the Endpoint Discovery to send is in `out`.
     #[must_use]
-    pub fn new(now: Instant) -> (Self, DiscoveryAction) {
+    pub fn new(now: Instant, out: &mut impl Extend<DiscoveryAction>) -> Self {
         Self::with_wanted(
             stream::Configuration {
                 protocol: Field::Value(Protocol::Midi2),
@@ -130,15 +128,21 @@ impl EndpointDiscovery {
                 tx_jr: true,
             },
             now,
+            out,
         )
     }
 
     /// A discovery that asks for `wanted`, as the Stream Configuration Request
     /// would carry it: `rx_jr` is the peer receiving JR Timestamps, `tx_jr`
     /// the peer sending them. Each part the peer does not support is dropped
-    /// from the request, and a reserved Protocol asks for MIDI 2.0.
+    /// from the request, and a reserved Protocol asks for MIDI 2.0. The Endpoint Discovery
+    /// to send is in `out`.
     #[must_use]
-    pub fn with_wanted(wanted: stream::Configuration, now: Instant) -> (Self, DiscoveryAction) {
+    pub fn with_wanted(
+        wanted: stream::Configuration,
+        now: Instant,
+        out: &mut impl Extend<DiscoveryAction>,
+    ) -> Self {
         let connection = Self {
             wanted,
             phase: Phase::Discover,
@@ -147,8 +151,8 @@ impl EndpointDiscovery {
             active: stream::Configuration::MIDI1,
             endpoint: None,
         };
-        let first = DiscoveryAction::Send(connection.packet_for_step());
-        (connection, first)
+        out.extend([DiscoveryAction::Send(connection.packet_for_step())]);
+        connection
     }
 
     /// The Endpoint the discovery learned: `None` until it [ends](Self::ending), since an
@@ -198,7 +202,7 @@ impl EndpointDiscovery {
         }
     }
 
-    /// Folds one message from the peer. One that is not a UMP Stream message,
+    /// Folds one message from the peer into `out`. One that is not a UMP Stream message,
     /// and one the step does not wait for, are ignored.
     ///
     /// After a [`Negotiated`](DiscoveryEnding::Negotiated) ending the peer may still
@@ -213,20 +217,29 @@ impl EndpointDiscovery {
     /// and the count never changes (§7.1.2). After a
     /// [`Midi1Fallback`](DiscoveryEnding::Midi1Fallback) ending everything is
     /// ignored: the peer is a MIDI 1.0 device.
-    pub fn on_message(&mut self, message: Message, now: Instant) -> DiscoveryAction {
+    pub fn on_message(
+        &mut self,
+        message: Message,
+        now: Instant,
+        out: &mut impl Extend<DiscoveryAction>,
+    ) {
+        out.extend(self.hear(message, now));
+    }
+
+    fn hear(&mut self, message: Message, now: Instant) -> Option<DiscoveryAction> {
         let Message::Stream(stream) = message else {
-            return DiscoveryAction::Wait;
+            return None;
         };
         match self.phase {
             Phase::Done(DiscoveryEnding::Negotiated) => self.follow(stream),
-            Phase::Done(DiscoveryEnding::Midi1Fallback) => DiscoveryAction::Wait,
+            Phase::Done(DiscoveryEnding::Midi1Fallback) => None,
             Phase::Discover => self.discover(stream, now),
             Phase::Request(_) => match stream {
                 Stream::StreamConfigurationNotification(config) => {
                     self.hear_configuration(config);
                     self.start_blocks(now)
                 }
-                _ => DiscoveryAction::Wait,
+                _ => None,
             },
             Phase::Infos | Phase::Names { .. } => self.blocks(stream, now),
         }
@@ -234,27 +247,31 @@ impl EndpointDiscovery {
 
     /// Handles time having passed: when the current step has waited
     /// [`STEP_TIMEOUT`] since it was sent, sends it again, or, after
-    /// [`MAX_ATTEMPTS`], gives up as the step says (see [`DiscoveryEnding`]). Calling it
-    /// early is harmless.
-    pub fn on_timeout(&mut self, now: Instant) -> DiscoveryAction {
+    /// [`MAX_ATTEMPTS`], gives up as the step says (see [`DiscoveryEnding`]); the action is
+    /// in `out`. Calling it early is harmless.
+    pub fn on_timeout(&mut self, now: Instant, out: &mut impl Extend<DiscoveryAction>) {
+        out.extend(self.elapse(now));
+    }
+
+    fn elapse(&mut self, now: Instant) -> Option<DiscoveryAction> {
         if let Phase::Names { since } = self.phase {
             return if now.saturating_duration_since(since) >= NAME_GRACE {
-                self.end(DiscoveryEnding::Negotiated)
+                Some(self.end(DiscoveryEnding::Negotiated))
             } else {
-                DiscoveryAction::Wait
+                None
             };
         }
         if matches!(self.phase, Phase::Done(_)) || !self.retry.due(now) {
-            return DiscoveryAction::Wait;
+            return None;
         }
         if !self.retry.spent(MAX_ATTEMPTS) {
             self.retry.resend(now, STEP_TIMEOUT);
-            return DiscoveryAction::Send(self.packet_for_step());
+            return Some(DiscoveryAction::Send(self.packet_for_step()));
         }
-        match self.phase {
+        Some(match self.phase {
             Phase::Infos => self.end(DiscoveryEnding::Negotiated),
             _ => self.end(DiscoveryEnding::Midi1Fallback),
-        }
+        })
     }
 
     /// Reads a Stream Configuration Notification: it is the configuration in use.
@@ -264,7 +281,7 @@ impl EndpointDiscovery {
             .push(Stream::StreamConfigurationNotification(config));
     }
 
-    fn discover(&mut self, stream: Stream, now: Instant) -> DiscoveryAction {
+    fn discover(&mut self, stream: Stream, now: Instant) -> Option<DiscoveryAction> {
         match stream {
             Stream::EndpointInfo(_)
             | Stream::DeviceIdentity(_)
@@ -278,25 +295,25 @@ impl EndpointDiscovery {
         // An Endpoint Info with a reserved count is refused by the reader, so it is never
         // heard and the step ends as a silent peer's does.
         let (Some(info), Some(_)) = (self.reader.info(), self.reader.configuration()) else {
-            return DiscoveryAction::Wait;
+            return None;
         };
         let wanted = self.wanted.within(declared_capabilities(info));
         if wanted == self.active {
             return self.start_blocks(now);
         }
         self.phase = Phase::Request(wanted);
-        self.send_step(now)
+        Some(self.send_step(now))
     }
 
-    fn start_blocks(&mut self, now: Instant) -> DiscoveryAction {
+    fn start_blocks(&mut self, now: Instant) -> Option<DiscoveryAction> {
         if self.declared().next().is_none() {
-            return self.end(DiscoveryEnding::Negotiated);
+            return Some(self.end(DiscoveryEnding::Negotiated));
         }
         self.phase = Phase::Infos;
-        self.send_step(now)
+        Some(self.send_step(now))
     }
 
-    fn blocks(&mut self, stream: Stream, now: Instant) -> DiscoveryAction {
+    fn blocks(&mut self, stream: Stream, now: Instant) -> Option<DiscoveryAction> {
         match stream {
             Stream::FunctionBlockInfo(_) | Stream::FunctionBlockName(_) => {
                 self.reader.push(stream);
@@ -308,7 +325,7 @@ impl EndpointDiscovery {
             .declared()
             .all(|id| self.reader.block_info(id).is_some())
         {
-            return DiscoveryAction::Wait;
+            return None;
         }
         if self.phase == Phase::Infos {
             self.phase = Phase::Names { since: now };
@@ -317,14 +334,14 @@ impl EndpointDiscovery {
             .declared()
             .all(|id| self.reader.block_name(id).is_some())
         {
-            self.end(DiscoveryEnding::Negotiated)
+            Some(self.end(DiscoveryEnding::Negotiated))
         } else {
-            DiscoveryAction::Wait
+            None
         }
     }
 
     /// A message after a negotiated ending (see [`on_message`](Self::on_message)).
-    fn follow(&mut self, stream: Stream) -> DiscoveryAction {
+    fn follow(&mut self, stream: Stream) -> Option<DiscoveryAction> {
         match stream {
             Stream::StreamConfigurationNotification(config) => {
                 self.hear_configuration(config);
@@ -337,14 +354,14 @@ impl EndpointDiscovery {
             {
                 self.reader.push(stream);
             }
-            _ => return DiscoveryAction::Wait,
+            _ => return None,
         }
         let next = peer_endpoint(&self.reader, self.active);
         if next == self.endpoint {
-            return DiscoveryAction::Wait;
+            return None;
         }
         self.endpoint = next;
-        DiscoveryAction::Changed
+        Some(DiscoveryAction::Changed)
     }
 
     /// The numbers of the Function Blocks the Endpoint Info declared.
