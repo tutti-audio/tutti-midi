@@ -1,30 +1,31 @@
-//! [`Role`]: the endpoint of a Network MIDI 2.0 link is a Client or a Host (M2-124 §3), and the
-//! socket loop drives either through the same calls.
+//! [`Role`]: the two ends of a Network MIDI 2.0 connection, a Client or a Host (M2-124 3), which a
+//! link runs through the same calls.
 
 use std::net::SocketAddr;
 use tutti_network_midi::{Client, Event, Host, Transmit};
 use tutti_ump::Instant;
 use tutti_units::Losses;
 
-/// What the socket loop drives: a [`Client`] or a [`Host`], whose machines take a datagram, the
-/// time, and answer with datagrams to send and events to read.
+/// The two ends of a Network MIDI 2.0 connection that a [`NetworkLink`](crate::NetworkLink) can
+/// run: a [`Client`] or a [`Host`] (M2-124 3).
 ///
-/// [`Client`] and [`Host`], the two roles of M2-124 §3, implement it, and nothing else can: the
-/// trait is sealed.
+/// The trait is sealed: it exists so that `NetworkLink` can be generic over the two, and it
+/// cannot be implemented outside this crate. To drive a link call the methods of [`Client`] or
+/// [`Host`] through [`NetworkLink::with`](crate::NetworkLink::with), not these.
 pub trait Role: sealed::Sealed {
-    /// Feeds one datagram `from` a peer, received at `now`.
+    /// Handles a datagram received from `from` at time `now`.
     fn on_message(&mut self, from: SocketAddr, datagram: &[u8], now: Instant);
-    /// Handles time having passed up to `now`.
+    /// Handles the passing of time up to `now`, for retransmissions and timeouts.
     fn on_timeout(&mut self, now: Instant);
-    /// The next datagram to send, or `None` when nothing is queued.
+    /// Returns the next datagram to send, or `None` if none is queued.
     fn poll_transmit(&mut self) -> Option<Transmit>;
-    /// The next event, or `None` when none is queued.
+    /// Returns the next event, or `None` if none is queued.
     fn poll_event(&mut self) -> Option<Event>;
-    /// The events and packets the role lost.
+    /// Returns how many events and packets were discarded.
     fn dropped(&self) -> Losses;
-    /// When [`on_timeout`](Self::on_timeout) next has something to do.
+    /// Returns the time at which [`on_timeout`](Self::on_timeout) next has work to do, if any.
     fn deadline(&self) -> Option<Instant>;
-    /// Ends every Session with a Bye.
+    /// Ends every Session by sending a Bye.
     fn close_all(&mut self, now: Instant);
 }
 

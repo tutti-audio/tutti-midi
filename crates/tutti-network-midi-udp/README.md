@@ -4,11 +4,13 @@
 [![docs.rs](https://docs.rs/tutti-network-midi-udp/badge.svg)](https://docs.rs/tutti-network-midi-udp)
 [![license](https://img.shields.io/crates/l/tutti-network-midi-udp.svg)](#license)
 
-Network MIDI 2.0 (M2-124) over the operating system: everything that reads a clock, opens a socket or asks for random bytes, which drives the sans-IO machines of [`tutti-network-midi`](https://docs.rs/tutti-network-midi).
+Sends and receives Network MIDI 2.0 (M2-124) over UDP.
 
-- `NetworkLink::connect` and `NetworkLink::host` run a `Client` or a `Host` over a `std::net::UdpSocket`, fed by the `LinkLoop` the application runs on a thread it picks; its one `NetworkEvents`, returned beside the link and its loop, is a `Stream`.
-- `Advertisement` and `Browser` publish and find Hosts by mDNS (DNS-SD, M2-124 section 4).
-- `OsNonceSource` is the `NonceSource` of a `Host` that issues nonces from the operating system's random bytes.
+[`tutti-network-midi`](https://docs.rs/tutti-network-midi) implements the protocol (Sessions, invitations, retransmission) without touching the network. This crate connects it to real sockets.
+
+- `NetworkLink::connect` and `NetworkLink::host` run a `Client` or a `Host` over a `std::net::UdpSocket`. Each returns the link, a `LinkLoop` you run on a thread of your own, and a `NetworkEvents` stream of what happens on the link.
+- `Advertisement` and `Browser` publish and find Hosts on the local network by mDNS (DNS-SD, M2-124 section 4).
+- `OsNonceSource` supplies a `Host` with random nonces from the operating system. A nonce is a one-time value used when a Client authenticates (M2-124, CryptoNonce).
 
 It needs `std` and a network, so it does not build for `wasm32-unknown-unknown`. It builds on [`tutti-network-midi`](https://docs.rs/tutti-network-midi), [`tutti-ump`](https://docs.rs/tutti-ump) and [`tutti-units`](https://docs.rs/tutti-units).
 

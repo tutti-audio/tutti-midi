@@ -1,13 +1,75 @@
 #![doc = include_str!("../README.md")]
-//! Network MIDI 2.0 (M2-124) over the operating system: the UDP socket loop, mDNS discovery and the
-//! operating system's random bytes, which drive the sans-IO machines of `tutti-network-midi`.
 //!
-//! - [`NetworkLink`] runs a [`Role`] over a
-//!   `std::net::UdpSocket`, fed by the [`LinkLoop`] the application runs on a thread it picks; its one
-//!   [`NetworkEvents`], returned beside the link and its loop, is a `Stream`.
-//! - [`mdns::Advertisement`] and [`mdns::Browser`] publish and find Hosts by mDNS (M2-124 section 4).
-//! - [`OsNonceSource`] is the [`NonceSource`](tutti_network_midi::NonceSource) of a
-//!   [`Host`](tutti_network_midi::Host) that issues random nonces.
+//! # Examples
+//!
+//! Connect a Client to a Host and read the first event. Nothing is sent or received until the
+//! [`LinkLoop`] runs, so it gets a thread of its own:
+//!
+//! ```no_run
+//! use std::net::UdpSocket;
+//! use std::num::{NonZeroU16, NonZeroU8, NonZeroUsize};
+//! use std::time::Duration;
+//! use futures_lite::StreamExt;
+//! use tutti_network_midi::{
+//!     Client, CommandTimeout, Credentials, EndpointIdentity, Event, EventCapacity,
+//!     Fec, IdleInterval, IdleStop, LivenessTimeout, PendingTimeout, PingInterval, ReorderWait,
+//!     RepeatInterval, Requests, Retransmit, SessionConfig,
+//! };
+//! use tutti_network_midi_udp::NetworkLink;
+//! use tutti_ump::Instant;
+//! use tutti_ump::stream::{EndpointName, ProductInstanceId};
+//!
+//! // M2-124 gives few of the session figures, so the application chooses them.
+//! let ms = Duration::from_millis;
+//! let session = SessionConfig::new(
+//!     Some(Fec::new(NonZeroU8::new(2).unwrap())),
+//!     Some(Retransmit::new(NonZeroUsize::new(256).unwrap())),
+//!     Some(Requests::new(NonZeroU8::new(5).unwrap())),
+//!     IdleInterval::new(ms(10)).unwrap(),
+//!     ReorderWait::new(ms(10)).unwrap(),
+//!     PingInterval::new(ms(2_000)).unwrap(),
+//!     LivenessTimeout::new(ms(6_000)).unwrap(),
+//!     RepeatInterval::new(ms(500)).unwrap(),
+//!     CommandTimeout::new(ms(5_000)).unwrap(),
+//!     PendingTimeout::new(ms(60_000)).unwrap(),
+//!     IdleStop::new(ms(2_000)).unwrap(),
+//!     NonZeroU16::new(256).unwrap(),
+//!     NonZeroUsize::new(8).unwrap(),
+//! );
+//! let identity = EndpointIdentity::new(
+//!     EndpointName::new("Laptop").unwrap(),
+//!     ProductInstanceId::new("LAPTOP-1").unwrap(),
+//! )
+//! .unwrap();
+//! let host_address = "192.168.1.20:5673".parse().unwrap();
+//! let events_kept = EventCapacity::new(NonZeroUsize::new(4096).unwrap());
+//! let client = Client::new(
+//!     identity,
+//!     Credentials::none(),
+//!     session,
+//!     host_address,
+//!     events_kept,
+//!     Instant::from_micros(0),
+//! );
+//!
+//! // Bind the socket the Host will see as the Client's address.
+//! let socket = UdpSocket::bind("0.0.0.0:0")?;
+//! let (link, link_loop, mut events) = NetworkLink::connect(socket, client)?;
+//!
+//! // The loop blocks while it runs: give it a thread. It waits for datagrams for at most 100 ms
+//! // at a time, which is also how late it notices that the link was closed.
+//! std::thread::spawn(move || link_loop.run(ms(100), ms(1)));
+//!
+//! // Start the Session, then wait for the Host's answer.
+//! link.with(|client, now| client.connect(now));
+//! if let Some(Event::Established { .. }) = futures_lite::future::block_on(events.next()) {
+//!     // The Session is open: send MIDI with `link.with(|client, now| client.send(now, &packets))`.
+//! }
+//! # Ok::<(), std::io::Error>(())
+//! ```
+//!
+//! A Host is built the same way with [`NetworkLink::host`] and a
+//! [`Host`](tutti_network_midi::Host); give it an [`OsNonceSource`].
 //!
 //! # Time
 //!

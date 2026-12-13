@@ -1,4 +1,4 @@
-//! [`NetworkLink`]: a [`Role`] over a `std::net::UdpSocket`, fed by a
+//! [`NetworkLink`]: a Client or Host running over a `std::net::UdpSocket`, fed by a
 //! [`LinkLoop`] the application runs on a thread of its choice.
 
 use futures_core::Stream;
@@ -18,8 +18,10 @@ use tutti_network_midi::{Client, Event, Host};
 /// The size past which a UDP packet should not go (M2-124 section 5.1.1).
 const MAX_DATAGRAM_BYTES: usize = 1400;
 
-/// Why a [`NetworkLink`]'s socket loop ended: the socket's error, which the
-/// loop could not carry on past.
+/// The reason a [`NetworkLink`] stopped: an error from its socket, or, with [`kind`](Self::kind)
+/// `Other`, the loop ended in another way (it panicked, or it was dropped without being run).
+///
+/// See [`NetworkLink::error`].
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 #[error("the network link's socket failed ({kind:?}): {message}")]
@@ -36,7 +38,7 @@ impl LinkError {
         }
     }
 
-    /// The kind of the socket's error.
+    /// Returns the [`io::ErrorKind`] of the socket error.
     #[must_use]
     pub fn kind(&self) -> io::ErrorKind {
         self.kind
@@ -163,24 +165,26 @@ fn send_all(outbox: &mut Outbox, socket: &UdpSocket) -> io::Result<()> {
     outbox.send(|transmit| socket.send_to(&transmit.datagram, transmit.to).map(drop))
 }
 
-/// A [`Role`] running over a UDP socket: a socket loop reads
-/// datagrams, keeps the endpoint's clock and sends what the endpoint queues,
-/// and the application reads the endpoint's [`Event`]s from the link's one [`NetworkEvents`].
+/// One end of a Network MIDI 2.0 connection over a UDP socket.
 ///
-/// Fed by the link's [`LinkLoop`], which [`connect`](Self::connect) or [`host`](Self::host) returns beside
-/// the link and its [`NetworkEvents`], and the application runs on a thread it picks: the link has
-/// nothing else to drive. The loop holds the endpoint only while it feeds it.
-/// The application hands the endpoint UMP, or ends a Session, through
-/// [`with`](Self::with), which sends what the call queued before it returns.
+/// Create a link with [`NetworkLink::connect`] (a Client) or [`NetworkLink::host`] (a Host). Each
+/// returns three values:
 ///
-/// The link holds no queue of its own: the events are the endpoint's, held at
-/// most as many as its cap and counted in [`dropped`](Self::dropped) when it
-/// drops one.
+/// - the link, which you use to start and end Sessions and send MIDI ([`with`](Self::with)) and
+///   to read error and loss counters;
+/// - a [`LinkLoop`], which reads the socket. Nothing is received until you call
+///   [`LinkLoop::run`], which blocks, so run it on its own thread;
+/// - a [`NetworkEvents`] stream of what happens: Sessions opening and closing, and MIDI arriving.
 ///
-/// Dropping the link stops the loop: [`LinkLoop::run`] leaves its read within
-/// 100 ms of the drop (at once when the poke it is sent lands) and returns,
-/// closing its socket handle. Dropping the link first sends a Bye
-/// ([`Role::close_all`]) to every Session it holds.
+/// If events arrive faster than you read them, the excess is discarded and counted in
+/// [`dropped`](Self::dropped).
+///
+/// Dropping the link ends every Session (it sends a Bye) and stops the loop, which returns within
+/// the `longest_wait` it was given.
+///
+/// # Examples
+///
+/// See the crate root for a Client link.
 pub struct NetworkLink<E: Role + Send + 'static> {
     shared: Arc<Shared<E>>,
     /// The caller's handle: it sends what [`with`](Self::with) queued and
@@ -197,14 +201,16 @@ impl<E: Role + Send + 'static> core::fmt::Debug for NetworkLink<E> {
 }
 
 impl NetworkLink<Client> {
-    /// A Client's link over `socket`, the one source address the Host sees, the
-    /// [`LinkLoop`] that feeds it and the link's [`NetworkEvents`], its only one. Nothing runs until the application calls [`LinkLoop::run`];
-    /// the Client invites the Host it was built for when told to
-    /// ([`with`](Self::with), then `Client::connect`).
+    /// Creates a link that runs `client` over `socket`.
+    ///
+    /// `socket` must already be bound; its address is the source address the Host sees. Returns
+    /// the link, the [`LinkLoop`] to run on a thread, and the [`NetworkEvents`] stream. Nothing is
+    /// sent or received until you call [`LinkLoop::run`]. To start a Session call
+    /// [`with`](Self::with) and then [`Client::connect`].
     ///
     /// # Errors
     ///
-    /// The error from duplicating the socket.
+    /// Returns the error from [`UdpSocket::try_clone`] if the socket cannot be duplicated.
     pub fn connect(
         socket: UdpSocket,
         client: Client,
@@ -214,12 +220,15 @@ impl NetworkLink<Client> {
 }
 
 impl NetworkLink<Host> {
-    /// A Host's link over `socket`, the port it listens on and sends from (M2-124 3.2), the
-    /// [`LinkLoop`] that feeds it and the link's [`NetworkEvents`], its only one. Nothing runs until the application calls [`LinkLoop::run`].
+    /// Creates a link that runs `host` over `socket`.
+    ///
+    /// `socket` must already be bound: it is the port the Host listens on and sends from
+    /// (M2-124 3.2). Returns the link, the [`LinkLoop`] to run on a thread, and the
+    /// [`NetworkEvents`] stream. Nothing is sent or received until you call [`LinkLoop::run`].
     ///
     /// # Errors
     ///
-    /// The error from duplicating the socket.
+    /// Returns the error from [`UdpSocket::try_clone`] if the socket cannot be duplicated.
     pub fn host(
         socket: UdpSocket,
         host: Host,
@@ -229,9 +238,8 @@ impl NetworkLink<Host> {
 }
 
 impl<E: Role + Send + 'static> NetworkLink<E> {
-    /// A link over `socket`, which is the one source address the peer sees: a
-    /// Host's listening port, a Client's own, the [`LinkLoop`] that feeds
-    /// it and the link's [`NetworkEvents`], its only one. Nothing runs until the application calls [`LinkLoop::run`].
+    /// Creates a link over `socket`, which is the one source address the peer sees: a Host's
+    /// listening port or a Client's own.
     ///
     /// # Errors
     ///
@@ -269,7 +277,7 @@ impl<E: Role + Send + 'static> NetworkLink<E> {
         ))
     }
 
-    /// The address the socket is bound to.
+    /// Returns the address the socket is bound to.
     ///
     /// # Errors
     ///
@@ -278,17 +286,22 @@ impl<E: Role + Send + 'static> NetworkLink<E> {
         self.socket.local_addr()
     }
 
-    /// Runs `f` on the endpoint at the current time, on the caller's thread,
-    /// then sends what it queued. The socket loop is told of an earlier
-    /// deadline the call set.
+    /// Calls `f` with the [`Client`] or [`Host`] and the current time, then sends the datagrams
+    /// the call produced before returning.
     ///
-    /// `f` runs under the link's lock: calling one of the link's own methods
-    /// from inside it deadlocks.
+    /// Use it to start and end Sessions and to send MIDI, for example
+    /// `link.with(|client, now| client.connect(now))`. The loop is told if the call set a timer
+    /// that falls due earlier than the one it waits for.
     ///
-    /// A datagram the OS refuses for its destination is dropped and counted in
-    /// [`refused_sends`](Self::refused_sends), as UDP does. An error that is the
-    /// socket's ends the link: the stream ends and
-    /// [`error`](Self::error) says why.
+    /// If the operating system refuses a datagram because its destination cannot be reached (host
+    /// unreachable, port closed) the datagram is dropped, as UDP allows, and counted in
+    /// [`refused_sends`](Self::refused_sends). Any other failure of the socket ends the link:
+    /// the [`NetworkEvents`] stream ends and [`error`](Self::error) says why.
+    ///
+    /// # Deadlocks
+    ///
+    /// `f` runs while the link's internal lock is held; calling another method of this link from
+    /// inside `f` deadlocks.
     pub fn with<R>(&self, f: impl FnOnce(&mut E, Instant) -> R) -> R {
         let mut state = self.shared.state();
         let now = self.shared.clock.now();
@@ -313,14 +326,14 @@ impl<E: Role + Send + 'static> NetworkLink<E> {
         result
     }
 
-    /// The link's current time: the instant [`with`](Self::with) hands its closure, on the one
-    /// origin of this link.
+    /// Returns the current time as an [`Instant`] counted from this link's origin, the same clock
+    /// [`with`](Self::with) gives its closure.
     #[must_use]
     pub fn now(&self) -> Instant {
         self.shared.clock.now()
     }
 
-    /// Why the socket loop ended, or `None` while it runs.
+    /// Returns the error that ended the link, or `None` while it is running.
     #[must_use]
     pub fn error(&self) -> Option<LinkError> {
         match &self.shared.state().run {
@@ -329,22 +342,23 @@ impl<E: Role + Send + 'static> NetworkLink<E> {
         }
     }
 
-    /// The events queued now, taken as iterated; never blocks.
+    /// Returns an iterator over the events that have arrived and not yet been read, removing each
+    /// as it is yielded. It never waits. An event read here is not delivered to the
+    /// [`NetworkEvents`] stream.
     pub fn pending(&self) -> PendingEvents<'_, E> {
         PendingEvents { link: self }
     }
 
-    /// The events dropped before the application read them
-    /// ([`Role::dropped`]).
+    /// Returns how many events were discarded because the queue was full before you read them.
     #[must_use]
     pub fn dropped(&self) -> Losses {
         self.shared.state().endpoint.dropped()
     }
 
-    /// The datagrams (not events: one carries several) dropped because the OS
-    /// refused them for their destination (the peer's host or network is
-    /// unreachable, its port refuses, its address is unusable), each
-    /// [lost](Losses::lost).
+    /// Returns how many UDP datagrams the operating system refused because their destination
+    /// could not be reached (the peer's host or network is unreachable, its port refuses, or its
+    /// address is unusable). One datagram can carry several MIDI packets, so this is not a count
+    /// of events.
     #[must_use]
     pub fn refused_sends(&self) -> Losses {
         self.shared
@@ -354,13 +368,12 @@ impl<E: Role + Send + 'static> NetworkLink<E> {
             .sends_failed()
     }
 
-    /// Ends the link: a Bye ([`Role::close_all`]) to every Session, then
-    /// the socket loop is told to stop, which it does within 100 ms (at once when
-    /// the poke it is sent lands). Nothing waits for it. The stream ends once the
-    /// loop has, and a send after this finds no Session established.
+    /// Ends every Session by sending a Bye, then tells the [`LinkLoop`] to stop.
     ///
-    /// Dropping the link does the same, and a link that was closed is not closed
-    /// again.
+    /// The loop returns within the `longest_wait` it was given; this method does not wait for it.
+    /// Once the loop has stopped the [`NetworkEvents`] stream ends, and a send after this finds no
+    /// Session established. Dropping the link does the same, and closing a link that is already
+    /// closed does nothing.
     pub fn close(&self) {
         let mut state = self.shared.state();
         if !state.run.is_running() {
@@ -430,12 +443,11 @@ impl<E> Drop for Ending<E> {
     }
 }
 
-/// The socket loop of a [`NetworkLink`]: it reads datagrams for the endpoint,
-/// keeps its clock and sends what it queues, until the link stops it or the
-/// socket fails. [`NetworkLink::connect`] or [`NetworkLink::host`] returns it; nothing happens until
-/// [`run`](Self::run).
+/// Receives datagrams for a [`NetworkLink`] and keeps its protocol timers running.
 ///
-/// Dropping it unrun ends the link's stream, as a loop that returned does.
+/// [`NetworkLink::connect`] and [`NetworkLink::host`] return it; it does nothing until you call
+/// [`run`](Self::run) on a thread. Dropping it without running it ends the link's
+/// [`NetworkEvents`] stream.
 #[must_use = "the link is fed only while its loop runs"]
 pub struct LinkLoop<E: Role + Send + 'static> {
     ending: Ending<E>,
@@ -449,13 +461,17 @@ impl<E: Role + Send + 'static> core::fmt::Debug for LinkLoop<E> {
 }
 
 impl<E: Role + Send + 'static> LinkLoop<E> {
-    /// Feeds the link until it is closed or dropped, or the socket fails, then
-    /// returns. It blocks in a read of at most `longest_wait` at a time (when the endpoint has
-    /// no deadline of its own, and the bound on how late a stop is seen) and at least
-    /// `shortest_wait`, so the application runs it on a thread of its own. M2-124 gives neither
-    /// figure. `shortest_wait` is not zero: a socket read timeout of zero is refused, which ends
-    /// the loop with the socket's error. However it ends (a panic in the endpoint included), the
-    /// link's stream ends and [`NetworkLink::error`] says why.
+    /// Runs the link until it is closed or dropped or its socket fails, then returns.
+    ///
+    /// This call blocks, so run it on a thread you own. The loop waits for incoming datagrams for
+    /// as long as the next protocol timer allows, but never longer than `longest_wait` and never
+    /// shorter than `shortest_wait`. `longest_wait` is also how late the loop notices that the
+    /// link was closed; 100 ms is a reasonable value. `shortest_wait` must not be zero (the
+    /// socket refuses a zero read timeout, which ends the loop with that error); 1 ms is
+    /// reasonable. M2-124 gives neither figure.
+    ///
+    /// However the loop ends (a panic included) the [`NetworkEvents`] stream ends and
+    /// [`NetworkLink::error`] says why.
     pub fn run(mut self, longest_wait: Duration, shortest_wait: Duration) {
         if let Err(error) = serve(
             &self.ending.shared,
@@ -567,15 +583,25 @@ fn serve<E: Role>(
     }
 }
 
-/// The events of a [`NetworkLink`] as a [`Stream`]: the one [`NetworkLink::connect`] or
-/// [`NetworkLink::host`] returns beside the link, as `mpsc::channel` returns one `Receiver`. It is
-/// not `Clone`, and it owns what it needs: it does not borrow the link.
+/// A [`Stream`] of the [`Event`]s of a [`NetworkLink`], oldest first: Sessions opening and
+/// closing, and MIDI arriving.
 ///
-/// Fed by the link's [`LinkLoop`]: nothing to drive. The loop wakes it when an
-/// event is queued or the loop ends. It
-/// yields the oldest queued event; once the loop has ended and the queue is
-/// empty it yields `None`, and keeps yielding it. [`NetworkLink::error`]
-/// says why the loop ended.
+/// There is one per link, returned by [`NetworkLink::connect`] or [`NetworkLink::host`]. It cannot
+/// be cloned and does not borrow the link. It yields `None`, and keeps yielding it, once the
+/// [`LinkLoop`] has ended and every queued event has been read; [`NetworkLink::error`] tells why
+/// the loop ended.
+///
+/// # Examples
+///
+/// ```no_run
+/// # use tutti_network_midi_udp::{NetworkEvents, Role};
+/// # fn read_one<E: Role + Send + 'static>(mut events: NetworkEvents<E>) {
+/// use futures_lite::StreamExt;
+///
+/// let first = futures_lite::future::block_on(events.next());
+/// # let _ = first;
+/// # }
+/// ```
 #[must_use = "a stream does nothing until it is polled"]
 pub struct NetworkEvents<E: Role + Send + 'static> {
     shared: Arc<Shared<E>>,
@@ -621,8 +647,11 @@ impl<E: Role + Send + 'static> Drop for NetworkEvents<E> {
     }
 }
 
-/// The events of a [`NetworkLink`] queued now, taken as they are read:
+/// An iterator over the events a [`NetworkLink`] has queued, returned by
 /// [`NetworkLink::pending`].
+///
+/// Each event is removed as it is yielded, and iteration ends when none are queued. It never
+/// waits.
 pub struct PendingEvents<'a, E: Role + Send + 'static> {
     link: &'a NetworkLink<E>,
 }

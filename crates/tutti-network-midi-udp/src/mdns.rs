@@ -1,9 +1,25 @@
-//! Finding Hosts on the network (M2-124 section 4): DNS-SD over mDNS, by the
-//! `mdns-sd` crate.
+//! Publishes and finds Network MIDI 2.0 Hosts on the local network with DNS-SD over mDNS
+//! (M2-124 4), so a Client does not need to be told a Host's address.
 //!
-//! [`Advertisement`] publishes a Host; [`Browser`] reports the Hosts that
-//! others publish. The records' contents (service type, TXT keys, host name, TTL) are
-//! `tutti-midi-network`'s; this module hands them to the `mdns-sd` crate and reads them back.
+//! An [`Advertisement`] makes your Host visible; a [`Browser`] reports the Hosts others advertise
+//! as [`HostEvent`]s. What the records contain (service type, TXT keys, name and lifetime) is
+//! defined by `tutti-network-midi`; this module hands them to the `mdns-sd` crate and reads them
+//! back.
+//!
+//! # Examples
+//!
+//! ```no_run
+//! use tutti_network_midi_udp::mdns::{Browser, HostEvent};
+//!
+//! let browser = Browser::new()?;
+//! // Hosts arrive as they answer; read what has arrived so far without waiting.
+//! for event in browser.pending() {
+//!     if let HostEvent::Found(host) = event {
+//!         println!("{:?} at {:?}", host.identity, host.addresses);
+//!     }
+//! }
+//! # Ok::<(), tutti_network_midi_udp::mdns::MdnsError>(())
+//! ```
 
 use std::net::{IpAddr, SocketAddr};
 use std::pin::Pin;
@@ -18,23 +34,24 @@ use tutti_network_midi::{
 };
 use tutti_ump::unicode::BoundedTextError;
 
-/// Why finding or publishing a Host over mDNS fails.
+/// Why finding or publishing a Host over mDNS failed.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum MdnsError {
-    /// The mDNS daemon failed.
+    /// The mDNS library reported an error, for example it could not open a network socket. The
+    /// source says why.
     #[error("the mDNS daemon failed")]
     Mdns(#[from] mdns_sd::Error),
-    /// The mDNS hostname is not one a Host publishes.
+    /// The host name cannot be used in a DNS record, for example it is not ASCII.
     #[error("the mDNS hostname is not publishable")]
     Hostname(#[from] HostnameError),
-    /// The TXT values are not a Host's identity.
+    /// The TXT record is missing a key or has an invalid value, so it does not describe a Host.
     #[error("the TXT record is not a Host's identity")]
     Discovery(#[from] DiscoveryError),
-    /// The service instance name of the Host does not fit a DNS label.
+    /// The Host's service instance name is longer than a DNS label allows (63 bytes).
     #[error("the service instance name is not a DNS label")]
     InstanceName(#[from] BoundedTextError),
-    /// The service resolved with no address.
+    /// The service was found but lists no IP address to connect to.
     #[error("the service has no address")]
     NoAddress,
 }
@@ -68,22 +85,23 @@ fn service_info(
     })
 }
 
-/// A Host published on the network, until dropped.
+/// Makes a Host discoverable on the local network for as long as the value exists.
 ///
-/// The records follow M2-124 section 4: the PTR and SRV under
-/// [`SERVICE_TYPE`], the TXT keys of [`txt_properties`] and the A and AAAA
-/// records of the addresses given. Every record carries a TTL of one minute,
-/// so a Host that vanishes without unpublishing is forgotten by its
-/// neighbours within it.
+/// Dropping it withdraws the advertisement. The records follow M2-124 section 4: the PTR and SRV
+/// under [`SERVICE_TYPE`], the TXT keys of [`txt_properties`] and the A and AAAA records of the
+/// addresses given. Each record is valid for one minute, so if the program ends without dropping
+/// the advertisement other devices forget the Host within a minute.
 pub struct Advertisement {
     daemon: ServiceDaemon,
     fullname: String,
 }
 
 impl Advertisement {
-    /// Publishes the Host `identity`, listening on `port` at `addresses`
-    /// under the mDNS name `hostname`. No addresses publishes every address
-    /// of the machine and follows their changes.
+    /// Advertises the Host described by `identity`, which listens on `port`.
+    ///
+    /// `hostname` is the mDNS name it is published under. `addresses` are the IP addresses to
+    /// publish; if the slice is empty, every address of this computer is published and kept up to
+    /// date as the addresses change.
     ///
     /// # Errors
     ///
@@ -122,24 +140,25 @@ impl Drop for Advertisement {
     }
 }
 
-/// A Host found on the network.
+/// A Host discovered on the network: who it is and where to reach it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FoundHost {
-    /// The service instance's full name; the key to match a later removal.
+    /// The mDNS name of the service. A later [`HostEvent::Removed`] carries the same name; use it
+    /// to match them.
     pub fullname: String,
-    /// The Host's UMP Endpoint Name and Product Instance Id, from its TXT
-    /// record.
+    /// The Host's Endpoint Name and Product Instance Id, read from its TXT record.
     pub identity: EndpointIdentity,
-    /// Where to send the Invitation: each address with the Host's port.
+    /// The socket addresses (IP address and port) to which you can send an Invitation, sorted.
     pub addresses: Vec<SocketAddr>,
 }
 
 impl FoundHost {
-    /// Reads a resolved service as a Host.
+    /// Builds a `FoundHost` from a service the `mdns-sd` library has resolved.
     ///
     /// # Errors
     ///
-    /// A [`MdnsError`] for a missing or invalid TXT key, or no address.
+    /// Returns [`MdnsError::Discovery`] if a TXT key is missing or invalid and
+    /// [`MdnsError::NoAddress`] if the service lists no address.
     pub fn from_service(service: &ResolvedService) -> Result<Self, MdnsError> {
         let identity = read_txt(|key| service.get_property_val(key).flatten())?;
         let mut addresses: Vec<SocketAddr> = service
@@ -159,7 +178,7 @@ impl FoundHost {
     }
 }
 
-/// What a [`Browser`] saw.
+/// What a [`Browser`] found out about the Hosts on the network.
 #[derive(Debug)]
 pub enum HostEvent {
     /// A Host appeared, or its record changed.
@@ -169,7 +188,7 @@ pub enum HostEvent {
         /// The service instance's full name, as in [`FoundHost::fullname`].
         fullname: String,
     },
-    /// A service of the right type whose records do not describe a Host.
+    /// A service of the Network MIDI 2.0 type whose records do not describe a Host.
     Refused {
         /// The service instance's full name.
         fullname: String,
@@ -178,12 +197,12 @@ pub enum HostEvent {
     },
 }
 
-/// A search for Hosts, until dropped.
+/// Searches the local network for Network MIDI 2.0 Hosts for as long as the value exists.
 ///
-/// A [`Stream`] of [`HostEvent`]s, fed by the mDNS daemon's thread, which wakes
-/// it when a Host appears, changes or goes. It ends, with `None` and then `None`
-/// again, when the daemon stops. An event taken by [`pending`](Self::pending) is
-/// not seen by the stream, and the reverse.
+/// It is a [`Stream`] of [`HostEvent`]s: `Found` when a Host appears or changes, `Removed` when
+/// it goes away. The stream ends (it returns `None`, and keeps returning `None`) if the mDNS
+/// service stops. Each event is delivered once, either through the stream or through
+/// [`pending`](Self::pending), not both.
 pub struct Browser {
     daemon: ServiceDaemon,
     /// The same channel the stream reads, for [`pending`](Self::pending).
@@ -192,7 +211,7 @@ pub struct Browser {
 }
 
 impl Browser {
-    /// Starts looking for Hosts.
+    /// Starts searching. Events arrive as Hosts answer.
     ///
     /// # Errors
     ///
@@ -208,8 +227,8 @@ impl Browser {
         })
     }
 
-    /// The Host events that have arrived and not been taken, oldest first,
-    /// taking each as it is iterated. Never waits.
+    /// Returns an iterator over the Host events that have arrived and not yet been read, oldest
+    /// first, removing each as it is yielded. It never waits.
     pub fn pending(&self) -> PendingHosts<'_> {
         PendingHosts { browser: self }
     }
@@ -223,7 +242,7 @@ impl Stream for Browser {
     }
 }
 
-/// The Host events of a [`Browser`] that have arrived and not been taken:
+/// An iterator over the Host events a [`Browser`] has received and not yet delivered, returned by
 /// [`Browser::pending`].
 #[derive(Debug)]
 pub struct PendingHosts<'a> {
