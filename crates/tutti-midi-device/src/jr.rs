@@ -26,23 +26,43 @@
 //! of the message it times, which is right for a timestamp within half a wrap
 //! (1.048 s) of it. A sender silent for [`LOST_AFTER`] is [`JrLock::Lost`]: its
 //! timestamps are not mapped, and the next clock message starts the window
-//! over.
+//! over. A clock message ignored as late, and a restart of the window, are counted
+//! ([`late`](JrReceiver::late), [`restarts`](JrReceiver::restarts)).
+//!
+//! The sender's count is a [`Frame`] of a clock at [`JrTicks::RATE`], counted from one wrap in so
+//! that the count nearest a timestamp ([`JrTicks::near`]) is never before frame 0; a span between
+//! two counts is [`Samples`], and host time is [`Seconds`].
 
 use std::time::Duration;
 
 use web_time::Instant;
 
 use tutti_ump::JrTicks;
-use tutti_units::Seconds;
+use tutti_units::{Frame, Losses, Samples, Seconds};
 
-use crate::slope;
+mod fit;
 
-fn ticks_to_seconds(ticks: f64) -> Seconds {
-    Seconds::new(ticks / JrTicks::RATE.get())
+use fit::slope;
+
+/// The signed time from the sender's count `from` to its count `to`.
+fn span(from: Frame, to: Frame) -> Seconds {
+    match to.checked_samples_since(from) {
+        Some(forward) => forward.to_seconds(JrTicks::RATE),
+        None => {
+            let back = from.checked_samples_since(to).unwrap_or(Samples::ZERO);
+            Seconds::ZERO - back.to_seconds(JrTicks::RATE)
+        }
+    }
 }
 
-fn seconds_to_ticks(seconds: Seconds) -> f64 {
-    seconds.get() * JrTicks::RATE.get()
+/// The count a sender's first clock message starts from: its 16 bits one wrap in.
+fn seed(ticks: JrTicks) -> Frame {
+    Frame::new(u64::from(ticks.get())) + JrTicks::WRAP
+}
+
+/// Whether a sender last heard at `since` is silent at `now`: the clock is [`LOST_AFTER`] old.
+fn silent(since: Instant, now: Instant) -> bool {
+    now.saturating_duration_since(since) > LOST_AFTER
 }
 
 /// How many JR Clock messages the fit keeps: 3.2 s of them at the 100 ms
@@ -51,13 +71,14 @@ const WINDOW: usize = 32;
 
 /// How long the window must span before its slope is taken as the sender's
 /// drift.
-const DRIFT_SPAN: Duration = Duration::from_secs(1);
+const DRIFT_SPAN: Seconds = Seconds::new(1.0);
 
-/// How long without a JR Clock message before the sender's clock is lost: just
-/// under half a wrap, the longest silence after which a timestamp is still
-/// unambiguous. The spec's ceiling on the interval is 250 ms
-/// (M2-104 §7.2.2.1), so a sender that keeps it never gets here.
-const LOST_AFTER: Duration = Duration::from_secs(1);
+/// How long without a JR Clock message before the sender's clock is lost: half a wrap, rounded
+/// down to the millisecond, the longest silence after which a timestamp is still unambiguous.
+/// The spec's ceiling on the interval is 250 ms (M2-104 §7.2.2.1), so a sender that keeps it
+/// never gets here.
+const LOST_AFTER: Duration =
+    Duration::from_millis((JrTicks::WRAP.get() as f64 / 2.0 / JrTicks::RATE.get() * 1000.0) as u64);
 
 /// How far from 1 a fitted slope may be (host seconds per sender second): 1%,
 /// 10 000 ppm, thirty to a hundred times what a crystal drifts (tens to a few
@@ -80,9 +101,6 @@ const STALE_AFTER: Duration = LOST_AFTER;
 /// window too short to fit a drift.
 const MIN_JITTER_TOLERANCE: Seconds = Seconds::new(0.001);
 
-/// A sender clock's wrap, in ticks.
-const WRAP: f64 = 65_536.0;
-
 /// Where a receiver is with a sender's clock, at an instant.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -92,7 +110,7 @@ pub enum JrLock {
     Waiting,
     /// The last JR Clock message is recent enough that a timestamp is mapped.
     Locked,
-    /// The sender has been silent for a second (just under half a wrap): a
+    /// The sender has been silent for 1.048 s (half a wrap, rounded down to the millisecond): a
     /// timestamp is not mapped until the clock is heard again.
     Lost,
 }
@@ -106,7 +124,7 @@ pub enum Unmapped {
     /// The sender's clock was heard, and not lately ([`JrLock::Lost`]).
     ClockLost,
     /// There is no JR Timestamp to map: none was heard, or the last is older
-    /// than a second, which is too old for its wrap to be told.
+    /// than 1.048 s (half a wrap), which is too old for its wrap to be told.
     NoTimestamp,
     /// The mapped time cannot be an `Instant`.
     OutOfRange,
@@ -156,45 +174,90 @@ impl JrTime {
 pub enum ClockHeard {
     /// It joined the window.
     Taken,
-    /// It came after a silence of more than a second, or does not fit the line
+    /// It came after a silence of more than 1.048 s (half a wrap), or does not fit the line
     /// the window holds (it maps after its arrival by more than the window's
-    /// jitter, or more than a second before it, as a sender whose clock
+    /// jitter, or more than 1.048 s before it, as a sender whose clock
     /// restarted or jumped does): the window started over with it.
     Restarted,
     /// Its time is not after the last one's (it was reordered, or sent twice):
     /// it is ignored. A clock is monotonic but for the wrap (M2-104 §7.2.2.1).
     /// A sender whose clock steps back by under a second keeps being ignored
-    /// until its clock passes the last one's or the silence reaches a second,
+    /// until its clock passes the last one's or the silence reaches 1.048 s,
     /// when the window restarts.
     Late,
 }
 
-/// One JR Clock message: the sender's time, unwrapped, and when it arrived,
-/// in seconds from the receiver's origin.
+/// One JR Clock message: the sender's count, unwrapped, and when it arrived, in seconds from
+/// the receiver's origin.
 #[derive(Clone, Copy, Debug)]
 struct Reading {
-    ticks: i64,
+    ticks: Frame,
     at: Seconds,
+}
+
+/// The last [`WINDOW`] readings, oldest first.
+#[derive(Clone, Debug)]
+struct Window {
+    readings: [Reading; WINDOW],
+    len: usize,
+    /// Where the oldest reading is.
+    start: usize,
+}
+
+impl Window {
+    const fn new() -> Self {
+        Self {
+            readings: [Reading {
+                ticks: Frame::ZERO,
+                at: Seconds::ZERO,
+            }; WINDOW],
+            len: 0,
+            start: 0,
+        }
+    }
+
+    fn clear(&mut self) {
+        self.len = 0;
+        self.start = 0;
+    }
+
+    /// Adds `reading` as the newest, dropping the oldest when the window is full.
+    fn push(&mut self, reading: Reading) {
+        if self.len == WINDOW {
+            self.start = (self.start + 1) % WINDOW;
+            self.len -= 1;
+        }
+        self.readings[(self.start + self.len) % WINDOW] = reading;
+        self.len += 1;
+    }
+
+    fn newest(&self) -> Option<Reading> {
+        (self.len > 0).then(|| self.readings[(self.start + self.len - 1) % WINDOW])
+    }
+
+    fn iter(&self) -> impl Iterator<Item = Reading> + Clone + '_ {
+        (0..self.len).map(|i| self.readings[(self.start + i) % WINDOW])
+    }
 }
 
 /// A sender's clock on the host's; see the module.
 #[derive(Clone, Debug)]
 pub struct JrReceiver {
-    window: [Reading; WINDOW],
-    len: usize,
-    /// Where the oldest reading is.
-    start: usize,
+    window: Window,
     /// The instant the readings' seconds are counted from: the first
     /// arrival.
     origin: Option<Instant>,
-    /// The last clock message's 16 bits and arrival, for the wrap and the
-    /// silence.
-    last: Option<(JrTicks, Instant)>,
+    /// When the last clock message arrived, for the silence.
+    last_heard: Option<Instant>,
     /// The line the window fits, kept until the window changes.
     fit: Option<Line>,
     /// The last JR Timestamp and its arrival: it times every message after it
     /// until the next.
     stamp: Option<(JrTicks, Instant)>,
+    /// The clock messages ignored as [late](ClockHeard::Late).
+    late: Losses,
+    /// The windows [restarted](ClockHeard::Restarted).
+    restarts: Losses,
 }
 
 impl Default for JrReceiver {
@@ -207,7 +270,7 @@ impl Default for JrReceiver {
 /// `ticks0` + `offset`.
 #[derive(Clone, Copy, Debug)]
 struct Line {
-    ticks0: i64,
+    ticks0: Frame,
     slope: f64,
     offset: Seconds,
     jitter: Seconds,
@@ -218,29 +281,45 @@ impl JrReceiver {
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            window: [Reading {
-                ticks: 0,
-                at: Seconds::ZERO,
-            }; WINDOW],
-            len: 0,
-            start: 0,
+            window: Window::new(),
             origin: None,
-            last: None,
+            last_heard: None,
             fit: None,
             stamp: None,
+            late: Losses::ZERO,
+            restarts: Losses::ZERO,
         }
     }
 
-    /// Forgets the sender's clock: the state of one never heard.
+    /// Forgets the sender's clock: the state of one never heard. The counts of
+    /// [late](Self::late) clocks and [restarts](Self::restarts) stay.
     pub fn reset(&mut self) {
-        *self = Self::new();
+        *self = Self {
+            late: self.late,
+            restarts: self.restarts,
+            ..Self::new()
+        };
+    }
+
+    /// The JR Clock messages ignored as [`ClockHeard::Late`], each [lost](Losses::lost),
+    /// since the receiver was made.
+    #[must_use]
+    pub const fn late(&self) -> Losses {
+        self.late
+    }
+
+    /// The times the window started over ([`ClockHeard::Restarted`]), each
+    /// [lost](Losses::lost) with the readings it held, since the receiver was made.
+    #[must_use]
+    pub const fn restarts(&self) -> Losses {
+        self.restarts
     }
 
     /// Where the receiver is with the sender's clock at `now`.
     pub fn lock(&self, now: Instant) -> JrLock {
-        match self.last {
+        match self.last_heard {
             None => JrLock::Waiting,
-            Some((_, at)) if now.saturating_duration_since(at) > LOST_AFTER => JrLock::Lost,
+            Some(at) if silent(at, now) => JrLock::Lost,
             Some(_) => JrLock::Locked,
         }
     }
@@ -249,70 +328,66 @@ impl JrReceiver {
     /// `arrival`.
     pub fn clock(&mut self, ticks: JrTicks, arrival: Instant) -> ClockHeard {
         let mut heard = ClockHeard::Taken;
-        let mut unwrapped = i64::from(ticks.get());
+        let mut unwrapped = seed(ticks);
         let mut late = false;
-        match self.last {
+        match self.last_heard {
             None => {}
-            Some((_, at)) if arrival.saturating_duration_since(at) > LOST_AFTER => {
+            Some(at) if silent(at, arrival) => {
                 // The wrap count of a clock heard after this long is unknown.
                 self.restart();
                 heard = ClockHeard::Restarted;
             }
-            Some((last, _)) => {
-                // The sender's step, a signed 16-bit difference: under half a
-                // wrap, because the silence is.
-                let step = i64::from(ticks.since(last));
-                unwrapped = self.newest().map_or(unwrapped, |r| r.ticks + step);
+            Some(_) => {
+                // The count nearest the newest: a step under half a wrap, because the silence is.
+                let newest = self.window.newest().map(|r| r.ticks);
+                unwrapped = newest.map_or(unwrapped, |newest| ticks.near(newest));
                 if self.off_line(unwrapped, arrival) {
                     self.restart();
-                    unwrapped = i64::from(ticks.get());
+                    unwrapped = seed(ticks);
                     heard = ClockHeard::Restarted;
                 } else {
-                    late = step <= 0;
+                    late = newest.is_some_and(|newest| unwrapped <= newest);
                 }
             }
         }
         if late {
+            self.late += Losses::lost(1);
             return ClockHeard::Late;
         }
+        if heard == ClockHeard::Restarted {
+            self.restarts += Losses::lost(1);
+        }
         let origin = *self.origin.get_or_insert(arrival);
-        let reading = Reading {
+        self.window.push(Reading {
             ticks: unwrapped,
             at: seconds_from(origin, arrival),
-        };
-        if self.len == WINDOW {
-            self.start = (self.start + 1) % WINDOW;
-            self.len -= 1;
-        }
-        self.window[(self.start + self.len) % WINDOW] = reading;
-        self.len += 1;
-        self.last = Some((ticks, arrival));
+        });
+        self.last_heard = Some(arrival);
         self.fit = self.fit_window();
         heard
     }
 
     /// Empties the window, keeping the origin of its seconds.
     fn restart(&mut self) {
-        self.len = 0;
-        self.start = 0;
+        self.window.clear();
         self.fit = None;
         self.stamp = None;
     }
 
-    /// Whether a clock of unwrapped sender time `ticks` that arrived at
+    /// Whether a clock of unwrapped sender count `ticks` that arrived at
     /// `arrival` cannot come from the sender the window describes: its send
     /// time on the line is after its arrival by more than the window's jitter
     /// (at least [`MIN_JITTER_TOLERANCE`]) and a tick (a message is not heard
     /// before it is sent, the jitter bounds how much earlier than the line an
     /// arrival has been, and a tick is the sender's rounding), or is more than
     /// [`STALE_AFTER`] before it (older than a live clock).
-    fn off_line(&self, ticks: i64, arrival: Instant) -> bool {
+    fn off_line(&self, ticks: Frame, arrival: Instant) -> bool {
         let (Some(origin), Some(line)) = (self.origin, self.fit) else {
             return false;
         };
-        let sent = ticks_to_seconds((ticks - line.ticks0) as f64) * line.slope + line.offset;
+        let sent = span(line.ticks0, ticks) * line.slope + line.offset;
         let age = seconds_from(origin, arrival) - sent;
-        age + line.jitter.max(MIN_JITTER_TOLERANCE) + ticks_to_seconds(1.0) < Seconds::ZERO
+        age + line.jitter.max(MIN_JITTER_TOLERANCE) + JrTicks::new(1).seconds() < Seconds::ZERO
             || age > Seconds::new(STALE_AFTER.as_secs_f64())
     }
 
@@ -323,14 +398,12 @@ impl JrReceiver {
     }
 
     /// The host time of a message that arrived at `arrival` under the last JR
-    /// Timestamp taken. A timestamp older than `LOST_AFTER` is not used: its
+    /// Timestamp taken. A timestamp older than 1.048 s (half a wrap) is not used: its
     /// wrap cannot be told, as a clock's cannot. One taken before the clock
     /// restarted is dropped with the window.
     pub fn resolve_held(&self, arrival: Instant) -> JrTime {
         match self.stamp {
-            Some((ticks, at)) if arrival.saturating_duration_since(at) <= LOST_AFTER => {
-                self.resolve(ticks, arrival)
-            }
+            Some((ticks, at)) if !silent(at, arrival) => self.resolve(ticks, arrival),
             _ => JrTime::Arrival(Unmapped::NoTimestamp),
         }
     }
@@ -346,13 +419,11 @@ impl JrReceiver {
         let (Some(origin), Some(line)) = (self.origin, self.fit) else {
             return JrTime::Arrival(Unmapped::NoClock);
         };
-        // The sender time the line gives at the arrival, and the timestamp's
-        // wrap nearest it.
-        let seen = seconds_to_ticks((seconds_from(origin, arrival) - line.offset) / line.slope)
-            + line.ticks0 as f64;
-        let wraps = ((seen - f64::from(ticks.get())) / WRAP).round();
-        let sender = f64::from(ticks.get()) + wraps * WRAP;
-        let host = ticks_to_seconds(sender - line.ticks0 as f64) * line.slope + line.offset;
+        // The count the line gives at the arrival, and the timestamp's count nearest it.
+        let elapsed = (seconds_from(origin, arrival) - line.offset) / line.slope;
+        let running = line.ticks0 + elapsed.to_samples(JrTicks::RATE);
+        let sender = ticks.near(running);
+        let host = span(line.ticks0, sender) * line.slope + line.offset;
         let sent = instant_at(origin, host).map(|at| at.min(arrival));
         match sent {
             Some(at) => JrTime::Sent {
@@ -363,31 +434,21 @@ impl JrReceiver {
         }
     }
 
-    fn newest(&self) -> Option<Reading> {
-        (self.len > 0).then(|| self.window[(self.start + self.len - 1) % WINDOW])
-    }
-
-    fn readings(&self) -> impl Iterator<Item = Reading> + Clone + '_ {
-        (0..self.len).map(|i| self.window[(self.start + i) % WINDOW])
-    }
-
     /// The line through the window: `None` while it is empty.
     fn fit_window(&self) -> Option<Line> {
-        let first = self.readings().next()?;
-        let x = |r: Reading| ticks_to_seconds((r.ticks - first.ticks) as f64);
-        let span = self.readings().last().map_or(Seconds::ZERO, x);
-        let fitted = slope(self.readings().map(|r| (x(r).get(), r.at)));
+        let first = self.window.iter().next()?;
+        let x = |r: Reading| span(first.ticks, r.ticks);
+        let span_of_window = self.window.iter().last().map_or(Seconds::ZERO, x);
+        let fitted = slope(self.window.iter().map(|r| (x(r), r.at)));
         let slope = match fitted {
-            Some(fitted)
-                if span.get() >= DRIFT_SPAN.as_secs_f64() && (fitted - 1.0).abs() <= MAX_DRIFT =>
-            {
+            Some(fitted) if span_of_window >= DRIFT_SPAN && (fitted - 1.0).abs() <= MAX_DRIFT => {
                 fitted
             }
             _ => 1.0,
         };
         let mut low = Seconds::new(f64::INFINITY);
         let mut high = Seconds::new(f64::NEG_INFINITY);
-        for r in self.readings() {
+        for r in self.window.iter() {
             let offset = r.at - x(r) * slope;
             low = low.min(offset);
             high = high.max(offset);

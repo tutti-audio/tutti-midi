@@ -239,6 +239,11 @@ fn a_late_or_repeated_clock_is_ignored() {
     let stale = rx.clock(link.ticks(0.25), link.arrival(0.31));
     assert_eq!(stale, ClockHeard::Late);
     assert_eq!(rx.resolve(link.ticks(0.35), link.arrival(0.35)), before);
+    // Each ignored clock is counted, and a reset forgets the clock but not the count.
+    assert_eq!(rx.late(), Losses::lost(2));
+    assert_eq!(rx.restarts(), Losses::ZERO);
+    rx.reset();
+    assert_eq!(rx.late(), Losses::lost(2));
 }
 
 /// On a link whose delay is 0 or 2 ms, both seen in the window, the render time
@@ -376,6 +381,7 @@ fn assert_relocks_after_a_jump(jump: f64) {
     }
     let (error, ..) = link.error(&rx, t + 0.05);
     assert!(error < 40e-6, "{error} s after a jump of {jump} s");
+    assert_eq!(rx.restarts(), Losses::lost(1), "the one restart is counted");
 }
 
 /// A sender clock that jumps forward maps after its arrival, which no line of
@@ -385,11 +391,11 @@ fn a_sender_clock_that_jumps_forward_is_relocked() {
     assert_relocks_after_a_jump(0.5);
 }
 
-/// One that jumps back by more than the silence that loses a clock maps more
+/// One that jumps back by more than the silence that loses a clock (a second and 48 ms) maps more
 /// than [`LOST_AFTER`] before its arrival, and is relocked the same way.
 #[test]
 fn a_sender_clock_that_jumps_back_is_relocked() {
-    assert_relocks_after_a_jump(-1.02);
+    assert_relocks_after_a_jump(-1.1);
 }
 
 /// A connection whose delay shrinks by a few hundred microseconds over its first
