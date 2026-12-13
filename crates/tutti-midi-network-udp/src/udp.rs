@@ -401,11 +401,33 @@ impl<E: NetworkEndpoint + Send + 'static> LinkLoop<E> {
     }
 }
 
+/// The read timeout the socket holds, so a turn whose wait is the same as the last turn's makes no
+/// system call to set it again.
+#[derive(Debug, Default)]
+struct ReadTimeout {
+    set: Option<Duration>,
+}
+
+impl ReadTimeout {
+    /// Whether the socket must be given `wait`: it holds another.
+    fn needs(&mut self, wait: Duration) -> bool {
+        let changed = self.set != Some(wait);
+        self.set = Some(wait);
+        changed
+    }
+
+    /// Forgets what the socket holds, after a call to set it failed.
+    fn forget(&mut self) {
+        self.set = None;
+    }
+}
+
 fn serve<E: NetworkEndpoint>(shared: &Shared<E>, socket: &UdpSocket) -> io::Result<()> {
     let local = socket.local_addr()?;
     // Room for the largest datagram: a longer one is cut and its trailing
     // commands refused, never read past the buffer.
     let mut buffer = vec![0; 2 * MAX_DATAGRAM_BYTES];
+    let mut timeout = ReadTimeout::default();
     loop {
         let wait = {
             let mut state = shared.state();
@@ -422,7 +444,11 @@ fn serve<E: NetworkEndpoint>(shared: &Shared<E>, socket: &UdpSocket) -> io::Resu
             state.armed = now + wait;
             wait
         };
-        socket.set_read_timeout(Some(wait))?;
+        if timeout.needs(wait) {
+            socket
+                .set_read_timeout(Some(wait))
+                .inspect_err(|_| timeout.forget())?;
+        }
         let received = match socket.recv_from(&mut buffer) {
             Ok(received) => Some(received),
             Err(e)
@@ -544,3 +570,6 @@ impl<E: NetworkEndpoint + Send + 'static> Iterator for PendingEvents<'_, E> {
         self.link.shared.state().endpoint.poll_event()
     }
 }
+
+#[cfg(test)]
+mod tests;
