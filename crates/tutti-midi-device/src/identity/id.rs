@@ -5,12 +5,11 @@ use core::fmt;
 
 use tutti_ump::stream::ProductInstanceId;
 
-/// The OS's handle to one endpoint, opaque and backend-owned.
+/// An identifier the operating system uses for one MIDI port while it is connected.
 ///
-/// Not an index: ALSA's `(client, port)` pair and CoreMIDI's unique id differ in
-/// shape, and an index is only good until the next hot-plug. A handle the OS
-/// has since given to another device opens that device, so a holder watches for
-/// the `Removed` that retires it.
+/// Its meaning belongs to the backend that made it: do not interpret it or keep it between runs.
+/// The system may give the same value to another device after the port is removed, so stop using
+/// a handle when you receive the [`DeviceEvent::Removed`](crate::DeviceEvent::Removed) for it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct PortHandle(u64);
 
@@ -29,13 +28,15 @@ impl From<PortHandle> for u64 {
     }
 }
 
-/// What an OS endpoint is known by across restarts: the UMP Product Instance Id,
-/// CoreMIDI's unique id, ALSA client and port names, a WinMM port with its
-/// direction, or a Web MIDI port's id. [`PortHandle`] is the OS's live handle to the same
-/// endpoint.
+/// How the operating system names a MIDI port in a way that survives a restart.
 ///
-/// With the `serde` feature the document names the variant, so renaming one
-/// breaks saved files.
+/// Which variant you get depends on the backend: the UMP Product Instance Id, CoreMIDI's unique
+/// id, ALSA client and port names, a WinMM port with its direction, a Windows MIDI Services
+/// endpoint id or a Web MIDI port's id. [`PortHandle`] is the operating system's handle to the
+/// same port while it is connected.
+///
+/// With the `serde` feature the identity is written by variant name, so renaming a variant breaks
+/// saved files.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
@@ -145,8 +146,8 @@ impl fmt::Display for WinMmPort {
     }
 }
 
-/// A device's id: its [`OsPortIdentity`] and an ordinal that tells apart devices the
-/// OS names alike.
+/// Identifies a device in a [`DeviceTable`](crate::DeviceTable): its [`OsPortIdentity`] plus a
+/// number (the ordinal) that tells identical devices apart, such as two of the same keyboard.
 ///
 /// Two identical keyboards share an identity; the table gives the first to
 /// appear ordinal 0 and the next 1. An ordinal is free again once its device is
@@ -159,13 +160,10 @@ impl fmt::Display for WinMmPort {
 /// Product Instance Id, a CoreMIDI unique id, or an ALSA name no other device
 /// shares) names the same device again; one with an ordinal above 0 does not.
 ///
-/// A saved id is restored with [`DeviceTable::resolve`](crate::DeviceTable::resolve),
-/// never compared with a listed id by hand.
-///
-/// The serde form is the plain derive. The fields are private, but there is no
-/// raw to refuse: any identity string and any `u32` ordinal is an id the table
-/// could have minted, so `new` has no check for a `try_from` to share. The
-/// document names the `OsPortIdentity` variants, so renaming one breaks saved files.
+/// To find a saved id after a restart use
+/// [`DeviceTable::resolve`](crate::DeviceTable::resolve); do not compare ids yourself. With the
+/// `serde` feature the identity is written by variant name, so renaming a variant breaks saved
+/// files.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct DeviceId {
@@ -178,13 +176,13 @@ impl DeviceId {
         Self { identity, ordinal }
     }
 
-    /// What the OS knows the device by.
+    /// Returns the operating system's identity for the device.
     #[must_use]
     pub fn identity(&self) -> &OsPortIdentity {
         &self.identity
     }
 
-    /// Which of the devices sharing [`identity`](Self::identity) this is.
+    /// Returns which of the identical devices sharing [`identity`](Self::identity) this is.
     #[must_use]
     pub fn ordinal(&self) -> u32 {
         self.ordinal
@@ -237,11 +235,11 @@ impl PortDirection {
     }
 }
 
-/// One device as the table lists it. An app that remembers a device keeps
-/// this whole (with the `serde` feature) and restores it with
-/// [`DeviceTable::resolve`](crate::DeviceTable::resolve): the name and direction
-/// tell the ports of one unit apart. A field added later takes
-/// `#[serde(default)]`, so files saved before it still load.
+/// One device as a [`DeviceTable`](crate::DeviceTable) lists it.
+///
+/// To remember a device, save the whole value (with the `serde` feature) and restore it with
+/// [`DeviceTable::resolve`](crate::DeviceTable::resolve): the name and direction tell the ports
+/// of one unit apart.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct DeviceInfo {

@@ -1,12 +1,12 @@
-//! What tutti decides about the UMP Endpoints it describes and reads (M2-104 §7.1), over
-//! [`tutti_ump::discovery::Endpoint`], which holds what the spec fixes.
+//! Builds the UMP Endpoint description (M2-104 7.1) for your application and for MIDI 1.0
+//! devices, which cannot describe themselves.
 //!
-//! The spec names no initial Protocol, no Endpoint for a MIDI 1.0 device, and says nothing
-//! of a peer that declares what it should not. This module is those choices: the Endpoint
-//! an application presents ([`local_builder`]), the one a MIDI 1.0 device is inferred to
-//! be ([`midi1_device`], `inferred_block`), the Protocol a new Endpoint starts in
-//! (`initial_protocol`) and how a Function Block a device or an OS reports is read when
-//! it does not hold together.
+//! The specification does not say which Protocol a new Endpoint starts in or what Endpoint a
+//! MIDI 1.0 device has, so this module chooses: MIDI 1.0 if the Endpoint supports it, otherwise
+//! MIDI 2.0; and one bidirectional Function Block on Group 1 for a MIDI 1.0 device. It also
+//! reads a Function Block a device or the operating system reports when the report is
+//! inconsistent. See [`local_builder`] and [`midi1_device`] to build, and [`peer::read`] to read
+//! a peer.
 
 use tutti_ump::MidiGroup;
 use tutti_ump::function_block::CiVersion;
@@ -25,10 +25,14 @@ pub(crate) const fn initial_protocol(capabilities: discovery::Capabilities) -> P
     }
 }
 
-/// The builder of the Endpoint a MIDI application presents for a port over `groups`: it
-/// supports `capabilities`, starts in `initial_protocol` with JR Timestamps off, and has one
-/// static, active, bidirectional Function Block, number 0, over those Groups. The block declares the MIDI-CI Message Version/Format `ci` runs on it (M2-104
-/// §7.1.8: `None` is "none or unknown"). The application adds its identity and names.
+/// Returns a [`discovery::Builder`] for the Endpoint your application presents on a port that
+/// covers `groups`.
+///
+/// The Endpoint supports `capabilities`, starts in MIDI 1.0 if it supports it (otherwise MIDI
+/// 2.0) with JR Timestamps off, and has one static, active, bidirectional Function Block,
+/// number 0, over `groups`. The block declares the MIDI-CI Message Version/Format `ci`
+/// (M2-104 7.1.8: `None` is "none or unknown"). Add your identity and names to the builder
+/// before building it.
 pub fn local_builder(
     capabilities: discovery::Capabilities,
     groups: function_block::GroupRange,
@@ -62,8 +66,11 @@ pub(crate) const fn inferred_block() -> function_block::Block {
     }
 }
 
-/// A MIDI 1.0 device: no Stream messages exist for it, so it is an Endpoint in the MIDI 1.0
-/// Protocol, static, with the one `inferred_block`.
+/// Returns the Endpoint a MIDI 1.0 device is treated as.
+///
+/// A MIDI 1.0 device sends no Stream messages to describe itself, so the Endpoint is in the
+/// MIDI 1.0 Protocol, has fixed Function Blocks, and has one: number 0, active, bidirectional,
+/// on Group 1 alone, with unrestricted bandwidth. `name` is its Endpoint Name if you know one.
 #[must_use]
 pub fn midi1_device(name: Option<EndpointName>) -> discovery::Endpoint {
     let builder = discovery::Endpoint::builder(

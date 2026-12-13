@@ -1,5 +1,7 @@
-//! Bridging what the specifications leave open: the UMP Endpoint an application presents and how
-//! a peer's declaration is read ([`endpoint`]), and how a session treats MPE ([`MpeMode`]).
+//! Builds and reads the UMP Endpoint descriptions that two MIDI 2.0 peers exchange, and names the
+//! MPE mode of a session.
+//!
+//! See [`endpoint`] for the functions and [`MpeMode`] for the mode.
 
 pub mod endpoint;
 mod mpe_mode;

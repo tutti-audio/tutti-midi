@@ -1,22 +1,33 @@
-//! Per-note identity for MIDI 2.0 per-note addressing.
+//! [`NoteId`], which tells apart notes with the same note number.
 
 use tutti_midi1::MidiChannel;
 
 use tutti_midi1::channel_voice::NoteNumber;
 
-/// A note's identity inside the host: what keeps two simultaneous notes of the
-/// same number apart.
+/// A number that identifies one sounding note, so two notes with the same note number can be told
+/// apart (to bend one of them, say).
 ///
-/// MIDI 2.0 has no note-id field on the wire: a per-note message names a
-/// channel and a note number (M2-104). A note named that way is
-/// [`from_channel_note`](Self::from_channel_note), `channel * 128 + note`, so
-/// its id is a pure function of the pair and [`channel_note`](Self::channel_note)
-/// recovers it. That is also the id the plugin formats carry on their wire (a
-/// CLAP or VST3 `note_id` is this value as an `i32`): there is one formula.
+/// MIDI 2.0 messages carry no note id, so by default a note's id is computed from its channel and
+/// note number: `channel * 128 + note`
+/// ([`from_channel_note`](Self::from_channel_note)), and
+/// [`channel_note`](Self::channel_note) recovers the pair. If you need separate ids for repeated
+/// notes, take ids above [`MAX_CHANNEL_NOTE`](Self::MAX_CHANNEL_NOTE), for example with
+/// [`next_minted`](Self::next_minted); those correspond to no channel and note.
 ///
-/// An allocator that gives two notes of one number their own identity mints
-/// ids above [`MAX_CHANNEL_NOTE`](Self::MAX_CHANNEL_NOTE) with
-/// with `NoteId::from(u32)`; those name no pair.
+/// # Examples
+///
+/// ```
+/// use tutti_midi_device::NoteId;
+/// use tutti_midi1::MidiChannel;
+/// use tutti_midi1::channel_voice::NoteNumber;
+///
+/// let channel = MidiChannel::new(2).unwrap();
+/// let note = NoteNumber::new(60).unwrap();
+/// let id = NoteId::from_channel_note(channel, note);
+/// assert_eq!(id, NoteId::from(2 * 128 + 60));
+/// assert_eq!(id.channel_note(), Some((channel, note)));
+/// assert_eq!(NoteId::FIRST_MINTED.channel_note(), None);
+/// ```
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default)]
 pub struct NoteId(u32);
 

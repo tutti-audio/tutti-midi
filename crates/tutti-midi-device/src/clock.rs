@@ -1,16 +1,46 @@
-//! The receiver side of JR Timestamps: [`JrReceiver`] turns a sender's JR Clock
-//! messages, with the instants they arrived at, into the sender-to-host time
-//! map, and a JR Timestamp into the host time of the message it precedes
-//! (M2-104 §7.2.2).
+//! Works out when a sender produced each message from the JR Timestamps that arrive with it.
+//!
+//! A MIDI 2.0 sender can stamp messages with a 16-bit time that wraps every 2.097 s, and sends a
+//! JR Clock message at least every 250 ms (M2-104 7.2.2). [`JrReceiver`] listens to those clock
+//! messages together with the time each one arrived on your clock, then converts a JR Timestamp
+//! into the time the message was sent plus the largest delay the connection has shown (its
+//! jitter). Playing each message at its send time plus that jitter gives every message the same
+//! delay.
+//!
+//! # Examples
+//!
+//! Three JR Clock messages 100 ms apart, then a message stamped 300 ms into the sender's clock
+//! that arrives 5 ms later:
+//!
+//! ```
+//! use tutti_midi_device::clock::{JrReceiver, Time};
+//! use tutti_ump::{Instant, utility};
+//!
+//! let mut receiver = JrReceiver::new();
+//! let start = Instant::from_micros(1_000_000);
+//! // The sender counts `utility::Timestamp::RATE` (31 250) ticks a second: 3 125 ticks is 100 ms.
+//! for step in 0..3u16 {
+//!     let arrival = start + std::time::Duration::from_millis(100 * u64::from(step));
+//!     receiver.jr_clock(utility::Timestamp::new(3_125 * step), arrival);
+//! }
+//! let arrival = start + std::time::Duration::from_millis(305);
+//! let stamp = utility::Timestamp::new(9_375); // 300 ms
+//! let Time::Sent { at, .. } = receiver.resolve(stamp, arrival) else {
+//!     panic!("the clock is locked");
+//! };
+//! assert_eq!(at, start + std::time::Duration::from_millis(300));
+//! ```
+//!
+//! # How the mapping works
 //!
 //! A sender's clock counts [`utility::Timestamp::RATE`] ticks a second in 16 bits, so it wraps
 //! every 2.097 s, and a clock message arrives at least every 250 ms with the
-//! jitter of the connection. The receiver keeps the last `WINDOW` clock
+//! jitter of the connection. The receiver keeps the last 32 clock
 //! messages as pairs of (unwrapped sender time, arrival) and fits one line
 //! through them:
 //!
 //! - **Drift** is the slope of a least-squares fit, used once the window spans
-//!   `DRIFT_SPAN` and while it stays within `MAX_DRIFT` of 1; otherwise the
+//!   1 s and while it stays within 1% of 1; otherwise the
 //!   sender's clock is taken as exactly [`utility::Timestamp::RATE`], since a short span or heavy
 //!   jitter would read jitter as drift.
 //! - **Offset** is the line's lowest point: a message is never sent after it
@@ -24,7 +54,7 @@
 //! The wrap is resolved against the line itself: a timestamp's 16 bits are
 //! taken to be the sender time nearest the one the line gives at the arrival
 //! of the message it times, which is right for a timestamp within half a wrap
-//! (1.048 s) of it. A sender silent for `LOST_AFTER` is [`Lock::Lost`]: its
+//! (1.048 s) of it. A sender silent for 1.048 s is [`Lock::Lost`]: its
 //! timestamps are not mapped, and the next clock message starts the window
 //! over. A clock message ignored as late, and a restart of the window, are counted
 //! ([`dropped`](JrReceiver::dropped), [`resyncs`](JrReceiver::resyncs)).
@@ -100,42 +130,43 @@ const STALE_AFTER: Duration = LOST_AFTER;
 /// window too short to fit a drift.
 const MIN_JITTER_TOLERANCE: Seconds = Seconds::new(0.001);
 
-/// Where a receiver is with a sender's clock, at an instant.
+/// How much a [`JrReceiver`] knows about a sender's clock.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Lock {
-    /// No JR Clock message has been heard: a message is rendered as soon as it
-    /// arrives (M2-104 §7.2.2.3).
+    /// No JR Clock message has arrived yet; play each message as soon as it arrives
+    /// (M2-104 7.2.2.3).
     Waiting,
-    /// The last JR Clock message is recent enough that a timestamp is mapped.
+    /// JR Clock messages are arriving, so timestamps can be converted.
     Locked,
-    /// The sender has been silent for 1.048 s (half a wrap, rounded down to the millisecond): a
-    /// timestamp is not mapped until the clock is heard again.
+    /// The sender has been silent for 1.048 s (half a wrap, rounded down to the millisecond), so
+    /// its clock is no longer trusted; timestamps are not converted until a clock message arrives
+    /// again.
     Lost,
 }
 
-/// Why a JR Timestamp has no host time.
+/// Why a JR Timestamp could not be converted to a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Unmapped {
-    /// The sender's clock was never heard.
+    /// No JR Clock message has been received from this sender.
     NoClock,
-    /// The sender's clock was heard, and not lately ([`Lock::Lost`]).
+    /// The sender's clock has been silent too long ([`Lock::Lost`]).
     ClockLost,
-    /// There is no JR Timestamp to map: none was heard, or the last is older
-    /// than 1.048 s (half a wrap), which is too old for its wrap to be told.
+    /// There is no JR Timestamp to convert: none has arrived, or the last is older than 1.048 s
+    /// (half a wrap), which is too old for its wrap to be told.
     NoTimestamp,
-    /// The mapped time cannot be an `Instant`.
+    /// The converted time cannot be represented as an `Instant`.
     OutOfRange,
 }
 
-/// The host time of a message a JR Timestamp precedes.
+/// The time of a message that a JR Timestamp precedes, on your clock.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[must_use = "an `Arrival` outcome means the message keeps its arrival time"]
 #[non_exhaustive]
 pub enum Time {
-    /// The instant the sender sent the message at, on the host's clock, never
-    /// after the message arrived.
+    /// The instant the sender sent the message, on your clock; never after the message
+    /// arrived.
     Sent {
         /// When the message was sent.
         at: Instant,
@@ -144,7 +175,7 @@ pub enum Time {
         /// holds.
         jitter: Seconds,
     },
-    /// The timestamp cannot be mapped: the message is placed at its arrival.
+    /// The timestamp could not be converted: use the message's arrival time.
     Arrival(Unmapped),
 }
 
@@ -219,7 +250,12 @@ impl Window {
     }
 }
 
-/// A sender's clock on the host's; see the module.
+/// Converts a sender's JR Timestamps to times on your clock.
+///
+/// Pass it each JR Clock message ([`jr_clock`](Self::jr_clock)) and JR Timestamp
+/// ([`jr_timestamp`](Self::jr_timestamp)) with its arrival time, then ask for a message's send
+/// time with [`resolve_held`](Self::resolve_held) or [`resolve`](Self::resolve). See the module
+/// for an example.
 #[derive(Clone, Debug)]
 pub struct JrReceiver {
     window: Window,
@@ -256,7 +292,7 @@ struct Line {
 }
 
 impl JrReceiver {
-    /// A receiver that has heard no clock.
+    /// Creates a receiver that has not yet received a JR Clock message.
     #[must_use]
     pub const fn new() -> Self {
         Self {
@@ -270,8 +306,9 @@ impl JrReceiver {
         }
     }
 
-    /// Forgets the sender's clock: the state of one never heard. The counts of
-    /// [dropped](Self::dropped) clocks and [resyncs](Self::resyncs) stay.
+    /// Forgets everything learned about the sender's clock, as if no JR Clock message had
+    /// arrived; use it when the sender reconnects. The [`dropped`](Self::dropped) and
+    /// [`resyncs`](Self::resyncs) counts are kept.
     pub fn reset(&mut self) {
         *self = Self {
             late: self.late,
@@ -280,24 +317,24 @@ impl JrReceiver {
         };
     }
 
-    /// The JR Clock messages ignored because their time was not after the last one's (reordered
-    /// or sent twice; JR Clock time is monotonic but for the wrap, M2-104 §7.2.2.1), each
-    /// [lost](Losses::lost), since the receiver was made.
+    /// Returns how many JR Clock messages were ignored because they were not later than the one
+    /// before: they arrived out of order or twice. JR Clock time only moves forward apart from its
+    /// 16-bit wrap (M2-104 7.2.2.1). The count covers the life of the receiver.
     #[must_use]
     pub const fn dropped(&self) -> Losses {
         self.late
     }
 
-    /// The times the window started over since the receiver was made: after a silence of more
-    /// than 1.048 s (half a wrap), or on a clock that does not fit the line the window holds,
-    /// as a sender whose clock restarted or jumped sends. Each sets the clock map again on a
-    /// reading; none is a lost message.
+    /// Returns how many times the receiver discarded what it had learned and started again from
+    /// the next JR Clock message. It does so after a silence of more than 1.048 s (half a wrap)
+    /// or when a clock message does not fit the line learned so far, as happens when a sender's
+    /// clock restarts or jumps. No message is lost by this.
     #[must_use]
     pub const fn resyncs(&self) -> Resyncs {
         self.resyncs
     }
 
-    /// Where the receiver is with the sender's clock at `now`.
+    /// Returns how much the receiver knows about the sender's clock at `now`.
     pub fn lock(&self, now: Instant) -> Lock {
         match self.last_heard {
             None => Lock::Waiting,
@@ -306,9 +343,11 @@ impl JrReceiver {
         }
     }
 
-    /// Takes a JR Clock message of Sender Clock Time `ticks` that arrived at `arrival`
-    /// (M2-104 §7.2.2.1). A clock that is not after the last is ignored and counted in
-    /// [`dropped`](Self::dropped); one that starts the window over is counted in
+    /// Records a JR Clock message with Sender Clock Time `ticks` that arrived at `arrival`
+    /// (M2-104 7.2.2.1).
+    ///
+    /// A clock message that is not later than the previous one is ignored and counted in
+    /// [`dropped`](Self::dropped); one that makes the receiver start again is counted in
     /// [`resyncs`](Self::resyncs).
     pub fn jr_clock(&mut self, ticks: utility::Timestamp, arrival: Instant) {
         let mut restarted = false;
@@ -375,16 +414,18 @@ impl JrReceiver {
             || age > Seconds::new(STALE_AFTER.as_secs_f64())
     }
 
-    /// Takes a JR Timestamp (M2-104 §7.2.2.2) of Sender Clock Timestamp `ticks` that arrived at `arrival`: it
-    /// times the messages after it, until the next ([`resolve_held`](Self::resolve_held)).
+    /// Records a JR Timestamp (M2-104 7.2.2.2) of Sender Clock Timestamp `ticks` that arrived at
+    /// `arrival`. It applies to every message that follows, until the next JR Timestamp; read it
+    /// back with [`resolve_held`](Self::resolve_held).
     pub fn jr_timestamp(&mut self, ticks: utility::Timestamp, arrival: Instant) {
         self.stamp = Some((ticks, arrival));
     }
 
-    /// The host time of a message that arrived at `arrival` under the last JR
-    /// Timestamp taken. A timestamp older than 1.048 s (half a wrap) is not used: its
-    /// wrap cannot be told, as a clock's cannot. One taken before the clock
-    /// restarted is dropped with the window.
+    /// Returns the send time of a message that arrived at `arrival`, using the latest JR Timestamp
+    /// recorded with [`jr_timestamp`](Self::jr_timestamp).
+    ///
+    /// A timestamp more than 1.048 s old is not used because its 16-bit wrap can no longer be
+    /// told, and one recorded before the sender's clock restarted is discarded.
     pub fn resolve_held(&self, arrival: Instant) -> Time {
         match self.stamp {
             Some((ticks, at)) if !silent(at, arrival) => self.resolve(ticks, arrival),
@@ -392,8 +433,8 @@ impl JrReceiver {
         }
     }
 
-    /// The host time of a message that a JR Timestamp of sender time `ticks`
-    /// precedes and that arrived at `arrival`.
+    /// Like [`resolve_held`](Self::resolve_held), but with the JR Timestamp `ticks` you supply
+    /// instead of the latest one recorded. `arrival` is when the message arrived.
     pub fn resolve(&self, ticks: utility::Timestamp, arrival: Instant) -> Time {
         match self.lock(arrival) {
             Lock::Waiting => return Time::Arrival(Unmapped::NoClock),

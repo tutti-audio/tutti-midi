@@ -1,8 +1,7 @@
-//! Reading a peer's Endpoint: what an [`Initiator`](discovery::Initiator) heard of it, repaired
-//! into a [`discovery::Endpoint`] the model accepts, or the Endpoint of a peer taken as MIDI 1.0.
+//! Turns a peer's answers to discovery requests into a [`discovery::Endpoint`].
 //!
-//! The initiator reports what the peer declared and invents nothing; [`read`] is what tutti
-//! makes of that when it does not hold together.
+//! The `tutti-ump` [`Initiator`](discovery::Initiator) reports exactly what the peer said;
+//! [`read`] adjusts answers that contradict each other so the result is always a valid Endpoint.
 
 use tutti_ump::MidiGroup;
 use tutti_ump::reserved::Field;
@@ -11,23 +10,29 @@ use tutti_ump::{discovery, function_block, stream};
 
 use super::{inferred_block, read_block};
 
-/// The Endpoint of a peer that an [`Initiator`](discovery::Initiator) ended with `ending`,
-/// read from `reader` (`Initiator::heard`).
+/// Builds a [`discovery::Endpoint`] from what a peer answered to your discovery requests.
 ///
-/// - [`Negotiated`](discovery::Ending::Negotiated): what the peer declared, repaired as a
-///   receiver reads a peer. A Function Block is read as `read_block` says, a static peer's
-///   inactive block read active; capabilities that do not include what is in use are widened
-///   to it (the link is the truth); a block that is missing or cannot be read is an inactive
-///   placeholder, which leaves the Endpoint no longer static, since a hole in a static set
-///   is not one; a reserved Protocol in the configuration is MIDI 1.0.
-/// - [`Unanswered`](discovery::Ending::Unanswered) and
-///   [`NoProtocol`](discovery::Ending::NoProtocol): a MIDI 1.0 device (M2-104 Appendix I's
-///   reading), keeping the capabilities, identity and names the reader heard, in the MIDI 1.0
-///   Protocol with no JR Timestamps, and the one `inferred_block`. A peer that declares
-///   neither Protocol is read as a MIDI 1.0 one.
+/// `reader` holds the peer's answers (`Initiator::heard`) and `ending` says how the exchange
+/// finished.
 ///
-/// A `Negotiated` ending whose Endpoint Info or Stream Configuration the reader does not
-/// hold is read as `Unanswered`.
+/// - If the peer answered ([`Negotiated`](discovery::Ending::Negotiated)), the result describes
+///   it, with these adjustments so that a peer with inconsistent answers still gives a usable
+///   Endpoint:
+///   - a Function Block field the specification does not allow (for example a UI hint its
+///     direction cannot have) is read as unknown;
+///   - the blocks of a peer that declares its blocks fixed are all read as active;
+///   - capabilities that leave out the Protocol or JR Timestamp direction in use are widened to
+///     include it, because the connection already uses it;
+///   - a block that was never sent or cannot be read becomes an inactive placeholder, and the
+///     Endpoint is then no longer reported as fixed;
+///   - a reserved Protocol in the configuration is taken as MIDI 1.0.
+/// - If the peer did not answer ([`Unanswered`](discovery::Ending::Unanswered)) or declared no
+///   usable Protocol ([`NoProtocol`](discovery::Ending::NoProtocol)), it is treated as a MIDI 1.0
+///   device (M2-104 Appendix I): the identity and names received are kept, with the MIDI 1.0
+///   Protocol, no JR Timestamps and one bidirectional Function Block on Group 1.
+///
+/// A `Negotiated` ending for which the reader never received Endpoint Info or the Stream
+/// Configuration is treated like `Unanswered`.
 #[must_use]
 pub fn read(reader: &discovery::Reader, ending: discovery::Ending) -> discovery::Endpoint {
     match ending {

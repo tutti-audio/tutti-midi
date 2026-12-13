@@ -1,30 +1,25 @@
-//! Holds what a device says about itself once it is open, and the check of a
-//! saved device against it.
+//! Recognises a saved device once it is open.
 //!
-//! The OS's listing ([`DeviceInfo`]) is what a device is *called*. What it
-//! *is* is learned after it is opened: its Device Identity (manufacturer,
-//! family, model, revision: M2-104 §7.1.3, the MIDI 1.0 Identity Reply, MIDI-CI
-//! Discovery) and its Product Instance Id (M2-104 §7.1.5; M2-101 §5.8.3.1:
-//! it should match the Serial Number, be unique per
-//! Manufacturer/Family/Model and persistent across power cycles).
+//! The listing ([`DeviceInfo`]) only says what a port is called. After opening it, the device can
+//! identify itself with a Device Identity (manufacturer, family, model, revision: M2-104 7.1.3,
+//! the MIDI 1.0 Identity Reply, MIDI-CI Discovery) and a Product Instance Id (M2-104 7.1.5; M2-101
+//! 5.8.3.1: it should match the Serial Number, be unique per Manufacturer/Family/Model and
+//! persistent across power cycles). This module compares those with what you saved.
 //!
-//! A Device Identity never names a unit: two keyboards of one model share
-//! it, so it can refute a saved device (a different model answers) but never
-//! confirm one. Only a Product Instance Id can, so `Learned::compare` says
-//! [`Match::SameUnit`] only when both sides have one and they are equal.
-//! [`DeviceTable::resolve`](crate::DeviceTable::resolve) is unchanged: it works
-//! over the listing, before anything is opened, and this check runs after.
+//! A Device Identity is the same for every unit of a model, so it can show a device is *not* the
+//! saved one but never that it is; only an equal Product Instance Id shows the same unit.
+//! [`DeviceTable::resolve`](crate::DeviceTable::resolve) works on the listing before anything is
+//! opened; the comparison here runs after the device is open.
 
 use tutti_midi1::identity::DeviceIdentity;
 
 use super::id::DeviceInfo;
 use tutti_ump::stream::ProductInstanceId;
 
-/// Holds what a device has said about itself so far: either field is `None`
-/// until a message carries it.
+/// What a device has said about itself: its Device Identity and its Product Instance Id.
 ///
-/// Sources are not merged by guessing: [`or`](Self::or) fills a field only
-/// where this value has nothing.
+/// Each is `None` until a message carries it. [`or`](Self::or) combines two sources and fills a
+/// field only where this value has nothing.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Learned {
@@ -33,8 +28,8 @@ pub struct Learned {
 }
 
 impl Learned {
-    /// What a device said: its Device Identity and Product Instance Id, each `None` until
-    /// a message carries it. `Learned::default()` is a value with nothing known.
+    /// Creates the record from a Device Identity and a Product Instance Id, each `None` until a
+    /// message carries it. `Learned::default()` knows nothing.
     #[must_use]
     pub const fn new(
         identity: Option<DeviceIdentity>,
@@ -46,27 +41,28 @@ impl Learned {
         }
     }
 
-    /// The Device Identity, if the device said one.
+    /// Returns the Device Identity, if the device said one.
     #[must_use]
     pub const fn identity(&self) -> Option<&DeviceIdentity> {
         self.identity.as_ref()
     }
 
-    /// The Product Instance Id, if the device said one.
+    /// Returns the Product Instance Id, if the device said one.
     #[must_use]
     pub const fn instance_id(&self) -> Option<&ProductInstanceId> {
         self.instance_id.as_ref()
     }
 
-    /// Whether nothing is known.
+    /// Returns `true` if nothing is known.
     #[must_use]
     pub const fn is_empty(&self) -> bool {
         self.identity.is_none() && self.instance_id.is_none()
     }
 
-    /// `self` with each field `other` has filled in where `self` has none. The source that declares a whole Endpoint goes first
-    /// (`endpoint.or(peer)`); a MIDI-CI peer, which speaks for one Function
-    /// Block, fills what it left.
+    /// Returns `self` with each field `other` knows filled in where `self` has none.
+    ///
+    /// Put the source that describes a whole Endpoint first (`endpoint.or(peer)`): a MIDI-CI peer
+    /// speaks for one Function Block only, so it just fills what the Endpoint left out.
     #[must_use]
     pub fn or(self, other: Self) -> Self {
         Self {
@@ -102,28 +98,26 @@ fn both<T: PartialEq>(a: Option<T>, b: Option<T>) -> Option<bool> {
     Some(a? == b?)
 }
 
-/// Names what `Learned::compare` concluded.
+/// How a saved device compares with what a device now says of itself (see [`SavedDevice::confirm`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Match {
-    /// Both sides have a Product Instance Id, and it is the same: the saved
-    /// unit.
+    /// Both sides have a Product Instance Id and it is the same: this is the saved unit.
     SameUnit,
-    /// The Device Identity is the same and no Product Instance Id is on both
-    /// sides: the saved model, which may be another unit of it.
+    /// The Device Identity is the same and no Product Instance Id is known on both sides: this is
+    /// the saved model, which may be another unit of it.
     SameModel,
-    /// A field known on both sides differs: not the saved device.
+    /// A field known on both sides differs: this is not the saved device.
     Different,
 }
 
-/// Holds a device an app keeps: the listing's row and what the device said of
-/// itself when it was last open. Restore it with
-/// [`DeviceTable::resolve`](crate::DeviceTable::resolve) on [`info`](Self::info),
-/// then, once the device is open and has spoken, [`confirm`](Self::confirm).
+/// A device your application remembers: its row in the listing and what it said of itself when
+/// it was last open.
 ///
-/// The serde form is the plain derive: both parts are valid on their own, and
-/// `learned` defaults to empty, so a file that kept only a [`DeviceInfo`]
-/// reads as a saved device that knows nothing.
+/// Find it again with [`DeviceTable::resolve`](crate::DeviceTable::resolve) on
+/// [`info`](Self::info), then, once the device is open and has spoken, call
+/// [`confirm`](Self::confirm). With the `serde` feature the `learned` part may be missing, so a
+/// file that kept only a [`DeviceInfo`] reads as a saved device that knows nothing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct SavedDevice {
@@ -133,25 +127,30 @@ pub struct SavedDevice {
 }
 
 impl SavedDevice {
-    /// A saved device with what it said.
+    /// Creates a saved device from its listing row and what it said of itself.
     #[must_use]
     pub const fn new(info: DeviceInfo, learned: Learned) -> Self {
         Self { info, learned }
     }
 
-    /// The listing's row, for [`DeviceTable::resolve`](crate::DeviceTable::resolve).
+    /// Returns the listing row, for [`DeviceTable::resolve`](crate::DeviceTable::resolve).
     #[must_use]
     pub const fn info(&self) -> &DeviceInfo {
         &self.info
     }
 
-    /// What it said of itself.
+    /// Returns what the device said of itself.
     #[must_use]
     pub const fn learned(&self) -> &Learned {
         &self.learned
     }
 
-    /// Compares what the device now says with what was saved, as `Learned::compare` does.
+    /// Compares what the device says `now` with what was saved.
+    ///
+    /// Returns [`Match::Different`] if any field known on both sides differs, otherwise
+    /// [`Match::SameUnit`] if both sides have the same Product Instance Id, otherwise
+    /// [`Match::SameModel`] if both sides have the same Device Identity, and `None` if nothing
+    /// could be compared.
     #[must_use]
     pub fn confirm(&self, now: &Learned) -> Option<Match> {
         self.learned.compare(now)
