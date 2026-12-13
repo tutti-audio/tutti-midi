@@ -13,7 +13,7 @@
 //! seen per Group, Channel and Note Number, allocates nothing after
 //! construction, and sends nothing.
 
-use crate::address_index::{ADDRESSES, address_index};
+use crate::{address_index, channel::ADDRESSES};
 use alloc::boxed::Box;
 use tutti_midi_set::MidiSet;
 use tutti_ump::{Address, NoteNumber, PerNoteManagement, Voice2};

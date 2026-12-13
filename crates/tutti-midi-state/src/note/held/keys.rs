@@ -3,7 +3,7 @@
 use core::iter::FusedIterator;
 
 use crate::NoteKey;
-use crate::address_index::ADDRESSES;
+use crate::channel::ADDRESSES;
 use tutti_midi_set::MidiSet;
 use tutti_ump::NoteNumber;
 

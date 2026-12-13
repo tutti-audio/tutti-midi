@@ -38,10 +38,8 @@
 
 extern crate alloc;
 
-mod address_index;
-mod channel_state;
+mod channel;
 mod channel_voice;
-mod group_channel_index;
 mod identity;
 mod mpe_mode;
 mod note;
@@ -51,10 +49,11 @@ mod sysex8_stream_ids;
 mod testing;
 mod time;
 
-pub use address_index::{address_from_index, address_index};
-pub use channel_state::{ChannelEffect, ChannelMode, ChannelState, MonoChannels, StateValue};
+pub use channel::{
+    ChannelEffect, ChannelMode, ChannelState, GroupChannelIndex, MonoChannels, StateValue,
+    address_from_index, address_index,
+};
 pub use channel_voice::channel_voice;
-pub use group_channel_index::GroupChannelIndex;
 pub use identity::{name_truncated, random_instance_id};
 pub use mpe_mode::MpeMode;
 pub use note::{

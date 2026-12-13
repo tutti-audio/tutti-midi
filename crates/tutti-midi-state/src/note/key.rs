@@ -1,7 +1,7 @@
 //! What a packet says about the notes it starts and ends: the keys a note names, the packets
 //! a queue must not lose, and the packets that close a held note or a sustain pedal.
 
-use crate::{ChannelEffect, address_index, address_index::address_of_lane};
+use crate::{ChannelEffect, address_index, channel::address_of_lane};
 use tutti_ump::{
     Address, ControlValue, ControllerNumber, Message, NoteNumber, NoteVelocity, Protocol, U7, Ump,
     Voice1, Voice2,

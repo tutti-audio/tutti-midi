@@ -2,7 +2,7 @@
 
 use tutti_units::Unit;
 
-use crate::address_index::{ADDRESSES, address_index, address_of_lane};
+use super::address_index::{ADDRESSES, address_index, address_of_lane};
 use tutti_ump::{Address, Protocol};
 
 /// A channel of one protocol: the position of a (protocol, Group, Channel) in a
