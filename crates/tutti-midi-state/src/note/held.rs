@@ -5,6 +5,7 @@ use alloc::boxed::Box;
 
 use crate::{NoteKey, NoteKeyEvent};
 use tutti_ump::{MidiGroup, Ump};
+use tutti_units::Messages;
 
 mod controllers;
 mod keys;
@@ -14,15 +15,15 @@ pub use keys::{KeyBitset, KeyBitsetIter};
 
 /// A receiver refused a release: what it took stays ended, the rest stays held.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, thiserror::Error)]
-#[error("a release was refused after {taken} were taken")]
+#[error("a release was refused after {} were taken", .taken.get())]
 #[non_exhaustive]
 pub struct ReleaseError {
     /// How many messages the receiver took before it refused one.
-    pub taken: usize,
+    pub taken: Messages,
 }
 
 impl ReleaseError {
-    pub(crate) const fn new(taken: usize) -> Self {
+    pub(crate) const fn new(taken: Messages) -> Self {
         Self { taken }
     }
 }
@@ -161,7 +162,7 @@ impl Held {
         group: Option<MidiGroup>,
         mut accept: impl FnMut(Ump) -> bool,
     ) -> Result<(), ReleaseError> {
-        let mut taken = 0;
+        let mut taken = Messages::ZERO;
         let mut next = self.keys.first();
         while let Some(key) = next {
             next = self.keys.next_after(key);
@@ -172,7 +173,7 @@ impl Held {
                 return Err(ReleaseError::new(taken));
             }
             self.keys.remove(key);
-            taken += 1;
+            taken += Messages::new(1);
         }
         self.controllers
             .release(group, accept)

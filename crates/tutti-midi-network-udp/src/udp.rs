@@ -25,6 +25,7 @@ const WAIT_MIN: Duration = Duration::from_millis(1);
 /// Why a [`NetworkLink`]'s socket loop ended: the socket's error, which the
 /// loop could not carry on past.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 #[error("the network link's socket failed ({kind:?}): {message}")]
 pub struct LinkError {
     kind: io::ErrorKind,
@@ -148,7 +149,7 @@ impl<E> Shared<E> {
 /// [`with`](Self::with), which sends what the call queued before it returns.
 ///
 /// The link holds no queue of its own: the events are the endpoint's, held at
-/// most as many as its cap and counted in [`losses`](Self::losses) when it
+/// most as many as its cap and counted in [`dropped`](Self::dropped) when it
 /// drops one.
 ///
 /// Dropping the link stops the loop: [`LinkLoop::run`] leaves its read within
@@ -231,7 +232,7 @@ impl<E: NetworkEndpoint + Send + 'static> NetworkLink<E> {
     /// from inside it deadlocks.
     ///
     /// A datagram the OS refuses for its destination is dropped and counted in
-    /// [`sends_failed`](Self::sends_failed), as UDP does. An error that is the
+    /// [`dropped_sends`](Self::dropped_sends), as UDP does. An error that is the
     /// socket's ends the link: the stream ends and
     /// [`failure`](Self::failure) says why.
     pub fn with<R>(&self, f: impl FnOnce(&mut E, Instant) -> R) -> R {
@@ -279,10 +280,10 @@ impl<E: NetworkEndpoint + Send + 'static> NetworkLink<E> {
     }
 
     /// The events dropped before the application read them
-    /// ([`NetworkEndpoint::losses`]).
+    /// ([`NetworkEndpoint::dropped`]).
     #[must_use]
-    pub fn losses(&self) -> Losses {
-        self.shared.state().endpoint.losses()
+    pub fn dropped(&self) -> Losses {
+        self.shared.state().endpoint.dropped()
     }
 
     /// The datagrams (not events: one carries several) dropped because the OS
@@ -290,7 +291,7 @@ impl<E: NetworkEndpoint + Send + 'static> NetworkLink<E> {
     /// unreachable, its port refuses, its address is unusable), each
     /// [lost](Losses::lost).
     #[must_use]
-    pub fn sends_failed(&self) -> Losses {
+    pub fn dropped_sends(&self) -> Losses {
         self.shared.state().sends_failed
     }
 

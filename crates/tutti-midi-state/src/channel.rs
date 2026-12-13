@@ -8,4 +8,4 @@ mod state;
 pub(crate) use address_index::{ADDRESSES, address_of_lane};
 pub use address_index::{address_from_index, address_index};
 pub use group_channel_index::GroupChannelIndex;
-pub use state::{ChannelEffect, ChannelMode, ChannelState, MonoChannels, StateValue};
+pub use state::{ChannelEffect, ChannelMode, ChannelState, StateValue};

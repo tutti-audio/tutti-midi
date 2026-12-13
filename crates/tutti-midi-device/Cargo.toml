@@ -19,7 +19,7 @@ default = []
 # `Serialize`/`Deserialize` on the values an app stores: `MidiDeviceId`, `DeviceInfo`, `OsEndpointIdentity`,
 # `SavedDevice`, `Learned`, `Endpoint`, `FunctionBlock`, `MidiIdentity`, `Capabilities` and
 # `Supports`; a checked type reads back through its check.
-serde = ["dep:serde", "tutti-ump/serde", "tutti-midi-ci/serde", "tutti-midi-state/serde"]
+serde = ["dep:serde", "tutti-ump/serde", "tutti-midi-ci/serde"]
 
 [dependencies]
 web-time = { workspace = true }
@@ -27,7 +27,6 @@ thiserror = { workspace = true, features = ["std"] }
 tutti-units = { workspace = true, default-features = false }
 tutti-midi-ci = { workspace = true }
 tutti-midi-profiles = { workspace = true }
-tutti-midi-state = { workspace = true }
 tutti-midi-sysex = { workspace = true }
 tutti-ump = { workspace = true, default-features = false }
 serde = { version = "1.0.200", optional = true, features = ["derive"] }
@@ -37,6 +36,7 @@ proptest = "1.9.0"
 serde_json = "1.0.100"
 tutti-test-support = { workspace = true }
 tutti-midi-test-support = { workspace = true }
+tutti-midi-state = { workspace = true }
 assert_no_alloc = { workspace = true }
 
 [package.metadata.docs.rs]

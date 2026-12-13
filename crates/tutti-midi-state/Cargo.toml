@@ -27,7 +27,6 @@ tutti-music = { workspace = true }
 tutti-ump = { workspace = true }
 serde = { version = "1.0.200", optional = true, default-features = false, features = ["derive", "alloc"] }
 thiserror = { workspace = true }
-unicode-normalization = { workspace = true }
 
 [dev-dependencies]
 serde_json = "1.0.100"

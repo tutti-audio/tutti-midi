@@ -1,10 +1,11 @@
 //! The controllers a source leaves off their normal position, per [`GroupChannelIndex`].
 
-use crate::{GroupChannelIndex, ReleaseError, note::key::switch_is_on};
+use crate::{GroupChannelIndex, ReleaseError};
 use tutti_ump::{
     BendValue, ControlValue, ControllerNumber, Message, MidiGroup, Protocol, U7, U14, Ump, Voice1,
     Voice2,
 };
+use tutti_units::Messages;
 
 /// The pedals, in bit order: the four RP-015 resets to 0 (sustain 64, portamento 65,
 /// sostenuto 66, soft pedal 67) and Hold 2 (69), which holds notes as the sustain does.
@@ -17,8 +18,51 @@ const PEDALS: [ControllerNumber; 5] = [
 ];
 /// The bit of the pitch bend in a lane's state; the pedals are bits 0 to 4.
 const BEND: u8 = 5;
-/// The bits of a lane's state that are off their normal position.
-const HELD: u16 = 0x3f;
+/// How many controllers a lane holds: the pedals and the bend.
+const CONTROLS: u8 = BEND + 1;
+
+/// What one lane (a [`GroupChannelIndex`]) holds, per control: which are held, and which of
+/// those have a release that is owed. The one place that packs the two flags into a word.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+struct LaneBits(u16);
+
+impl LaneBits {
+    /// The bits of the held flags; the owed flags sit one byte above.
+    const HELD: u16 = 0x3f;
+    /// Where the owed flags start.
+    const OWED_AT: u8 = 8;
+
+    const fn held(self, control: u8) -> bool {
+        self.0 >> control & 1 != 0
+    }
+
+    const fn owed(self, control: u8) -> bool {
+        self.0 >> (Self::OWED_AT + control) & 1 != 0
+    }
+
+    const fn any_held(self) -> bool {
+        self.0 & Self::HELD != 0
+    }
+
+    const fn count_held(self) -> u32 {
+        (self.0 & Self::HELD).count_ones()
+    }
+
+    /// Sets whether `control` is held, and forgets an owed release of it.
+    fn set(&mut self, control: u8, held: bool) {
+        self.0 &= !(0x101 << control);
+        self.0 |= u16::from(held) << control;
+    }
+
+    /// Marks the release of the held `control` owed.
+    const fn owe(&mut self, control: u8) {
+        self.0 |= 1 << (Self::OWED_AT + control);
+    }
+
+    const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+}
 
 /// Which controllers are off their normal position, per [`GroupChannelIndex`]: the five
 /// pedals and the pitch bend. 1 KiB, one `u16` per lane, and no
@@ -53,9 +97,8 @@ const HELD: u16 = 0x3f;
 /// ```
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct HeldControllers {
-    /// The held bits in the low byte, and the ones whose release is owed in the
-    /// high byte (the same bits).
-    lanes: [u16; GroupChannelIndex::COUNT],
+    /// What each lane holds and owes.
+    lanes: [LaneBits; GroupChannelIndex::COUNT],
     /// How many controllers are held.
     len: u32,
     /// Some controller is owed: a block with no debt pays in one test.
@@ -82,7 +125,7 @@ impl HeldControllers {
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            lanes: [0; GroupChannelIndex::COUNT],
+            lanes: [LaneBits(0); GroupChannelIndex::COUNT],
             len: 0,
             owed: false,
         }
@@ -108,7 +151,7 @@ impl HeldControllers {
 
     /// Forgets everything held.
     pub fn clear(&mut self) {
-        self.lanes.fill(0);
+        self.lanes.fill(LaneBits::default());
         self.len = 0;
         self.owed = false;
     }
@@ -116,9 +159,9 @@ impl HeldControllers {
     /// Adds every controller `other` holds, and what it owes.
     pub fn union_with(&mut self, other: &Self) {
         for (a, b) in self.lanes.iter_mut().zip(&other.lanes) {
-            *a |= b;
+            *a = a.union(*b);
         }
-        self.len = self.lanes.iter().map(|l| (l & HELD).count_ones()).sum();
+        self.len = self.lanes.iter().map(|lane| lane.count_held()).sum();
         self.owed |= other.owed;
     }
 
@@ -152,38 +195,37 @@ impl HeldControllers {
             }
             _ => return,
         };
-        let (bit, off_normal) = match fact {
+        let (control, off_normal) = match fact {
             Fact::Control(controller, _) if controller == ControllerNumber::RESET_ALL => {
                 self.reset_lane(GroupChannelIndex::at(protocol, address));
                 return;
             }
             Fact::Control(controller, value) => match pedal_bit(controller) {
-                Some(bit) => (bit, switch_is_on(value)),
+                Some(control) => (control, value.is_on()),
                 None => return,
             },
             Fact::Bend(off_centre) => (BEND, off_centre),
         };
         let lane = GroupChannelIndex::at(protocol, address);
         let state = &mut self.lanes[lane.index()];
-        let was = *state >> bit & 1;
-        *state &= !(0x101 << bit);
-        *state |= u16::from(off_normal) << bit;
+        let was = state.held(control);
+        state.set(control, off_normal);
         self.len = self.len + u32::from(off_normal) - u32::from(was);
     }
 
     /// Forgets what `lane` holds that Reset All Controllers returned to its normal position:
     /// the pedals 64 to 67 and the pitch bend (RP-015), and Hold 2, one of RP-015's "other
-    /// controllers that a device can respond to".
+    /// controllers that a device can respond to" ([`ControllerNumber::RESET_ALL_TARGETS`]).
     fn reset_lane(&mut self, lane: GroupChannelIndex) {
-        for bit in 0..=BEND {
-            self.forget(lane, bit);
+        for control in 0..CONTROLS {
+            self.forget(lane, control);
         }
     }
 
-    /// The message that returns control `bit` of `lane` to its normal position.
-    fn reset(lane: GroupChannelIndex, bit: u8) -> Ump {
+    /// The message that returns `control` of `lane` to its normal position.
+    fn reset(lane: GroupChannelIndex, control: u8) -> Ump {
         let address = lane.address();
-        let pedal = PEDALS.get(usize::from(bit)).copied();
+        let pedal = PEDALS.get(usize::from(control)).copied();
         // Each pedal returns to 0 (MIDI 1.0 Detailed Specification, Control
         // Change messages: CC 64 Damper Pedal (Sustain), CC 66 Sostenuto, CC 67
         // Soft Pedal, CC 69 Hold 2, each off at 0 to 63); the bend to its centre
@@ -215,33 +257,34 @@ impl HeldControllers {
         Ump::from(message)
     }
 
-    /// The held controllers' (lane, bit), in lane and bit order.
+    /// The held controllers' (lane, control), in lane and control order.
     fn held(&self) -> impl Iterator<Item = (GroupChannelIndex, u8)> + '_ {
         GroupChannelIndex::all()
             .zip(&self.lanes)
-            .filter(|(_, state)| **state & HELD != 0)
+            .filter(|(_, state)| state.any_held())
             .flat_map(|(lane, &state)| {
-                (0..=BEND)
-                    .filter(move |bit| state >> bit & 1 != 0)
-                    .map(move |bit| (lane, bit))
+                (0..CONTROLS)
+                    .filter(move |&control| state.held(control))
+                    .map(move |control| (lane, control))
             })
     }
 
     /// The messages that return each held controller to its normal position,
-    /// in lane and bit order.
+    /// in lane and control order.
     pub fn releases(&self) -> impl Iterator<Item = Ump> + '_ {
-        self.held().map(|(lane, bit)| Self::reset(lane, bit))
+        self.held()
+            .map(|(lane, control)| Self::reset(lane, control))
     }
 
-    fn forget(&mut self, lane: GroupChannelIndex, bit: u8) {
+    fn forget(&mut self, lane: GroupChannelIndex, control: u8) {
         let state = &mut self.lanes[lane.index()];
-        self.len -= u32::from(*state >> bit & 1);
-        *state &= !(0x101 << bit);
+        self.len -= u32::from(state.held(control));
+        state.set(control, false);
     }
 
     /// Hands `accept` the message that returns each controller that is held
     /// (all of `group`'s, or every Group's for `None`) to its normal position,
-    /// in lane and bit order, and forgets the ones it takes (`true`). Stops at
+    /// in lane and control order, and forgets the ones it takes (`true`). Stops at
     /// the first `accept` refuses (`false`): that one and the rest stay held.
     /// Allocates nothing.
     ///
@@ -256,27 +299,27 @@ impl HeldControllers {
         if self.len == 0 {
             return Ok(());
         }
-        let mut taken = 0;
+        let mut taken = Messages::ZERO;
         for lane in GroupChannelIndex::all() {
             if group.is_some_and(|g| lane.address().group != g) {
                 continue;
             }
-            for bit in 0..=BEND {
-                if self.lanes[lane.index()] >> bit & 1 == 0 {
+            for control in 0..CONTROLS {
+                if !self.lanes[lane.index()].held(control) {
                     continue;
                 }
-                if !accept(Self::reset(lane, bit)) {
+                if !accept(Self::reset(lane, control)) {
                     return Err(ReleaseError::new(taken));
                 }
-                self.forget(lane, bit);
-                taken += 1;
+                self.forget(lane, control);
+                taken += Messages::new(1);
             }
         }
         Ok(())
     }
 
     /// Hands `send` the message that returns each held controller to its normal
-    /// position, in lane and bit order, with whether its release was already owed:
+    /// position, in lane and control order, with whether its release was already owed:
     /// `true` forgets it, `false` leaves it held and owed to
     /// [`release_owed`](Self::release_owed). `send` is called for every held controller, so it
     /// can count the ones it did not try. Allocates nothing.
@@ -285,22 +328,22 @@ impl HeldControllers {
             return;
         }
         for lane in GroupChannelIndex::all() {
-            for bit in 0..=BEND {
+            for control in 0..CONTROLS {
                 let state = self.lanes[lane.index()];
-                if state >> bit & 1 == 0 {
+                if !state.held(control) {
                     continue;
                 }
-                if send(Self::reset(lane, bit), state >> (8 + bit) & 1 != 0) {
-                    self.forget(lane, bit);
+                if send(Self::reset(lane, control), state.owed(control)) {
+                    self.forget(lane, control);
                 } else {
-                    self.lanes[lane.index()] |= 0x100 << bit;
+                    self.lanes[lane.index()].owe(control);
                     self.owed = true;
                 }
             }
         }
     }
 
-    /// Hands `send` the message of each owed release, in lane and bit order, and
+    /// Hands `send` the message of each owed release, in lane and control order, and
     /// forgets the ones it takes (`true`). Stops at the first it refuses
     /// (`false`): that one and the rest stay owed. Allocates nothing.
     ///
@@ -311,18 +354,18 @@ impl HeldControllers {
         if !self.owed {
             return Ok(());
         }
-        let mut taken = 0;
+        let mut taken = Messages::ZERO;
         let mut left = false;
         for lane in GroupChannelIndex::all() {
-            for bit in 0..=BEND {
-                if self.lanes[lane.index()] >> (8 + bit) & 1 == 0 {
+            for control in 0..CONTROLS {
+                if !self.lanes[lane.index()].owed(control) {
                     continue;
                 }
-                if left || !send(Self::reset(lane, bit)) {
+                if left || !send(Self::reset(lane, control)) {
                     left = true;
                 } else {
-                    self.forget(lane, bit);
-                    taken += 1;
+                    self.forget(lane, control);
+                    taken += Messages::new(1);
                 }
             }
         }
@@ -346,5 +389,5 @@ fn pedal_bit(controller: ControllerNumber) -> Option<u8> {
     PEDALS
         .iter()
         .position(|&p| p == controller)
-        .map(|i| i as u8)
+        .and_then(|i| u8::try_from(i).ok())
 }

@@ -27,7 +27,7 @@
 //! (1.048 s) of it. A sender silent for [`LOST_AFTER`] is [`JrLock::Lost`]: its
 //! timestamps are not mapped, and the next clock message starts the window
 //! over. A clock message ignored as late, and a restart of the window, are counted
-//! ([`late`](JrReceiver::late), [`restarts`](JrReceiver::restarts)).
+//! ([`dropped`](JrReceiver::dropped), [`restarts`](JrReceiver::restarts)).
 //!
 //! The sender's count is a [`Frame`] of a clock at [`JrTicks::RATE`], counted from one wrap in so
 //! that the count nearest a timestamp ([`JrTicks::near`]) is never before frame 0; a span between
@@ -38,7 +38,7 @@ use std::time::Duration;
 use web_time::Instant;
 
 use tutti_ump::JrTicks;
-use tutti_units::{Frame, Losses, Samples, Seconds};
+use tutti_units::{Frame, Losses, Resyncs, Samples, Seconds};
 
 mod fit;
 
@@ -78,7 +78,7 @@ const DRIFT_SPAN: Seconds = Seconds::new(1.0);
 /// The spec's ceiling on the interval is 250 ms (M2-104 §7.2.2.1), so a sender that keeps it
 /// never gets here.
 const LOST_AFTER: Duration =
-    Duration::from_millis((JrTicks::WRAP.get() as f64 / 2.0 / JrTicks::RATE.get() * 1000.0) as u64);
+    Duration::from_millis((JrTicks::HALF_WRAP.get() as f64 / JrTicks::RATE.get() * 1000.0) as u64);
 
 /// How far from 1 a fitted slope may be (host seconds per sender second): 1%,
 /// 10 000 ppm, thirty to a hundred times what a crystal drifts (tens to a few
@@ -257,7 +257,7 @@ pub struct JrReceiver {
     /// The clock messages ignored as [late](ClockHeard::Late).
     late: Losses,
     /// The windows [restarted](ClockHeard::Restarted).
-    restarts: Losses,
+    restarts: Resyncs,
 }
 
 impl Default for JrReceiver {
@@ -287,12 +287,12 @@ impl JrReceiver {
             fit: None,
             stamp: None,
             late: Losses::ZERO,
-            restarts: Losses::ZERO,
+            restarts: Resyncs::new(0),
         }
     }
 
     /// Forgets the sender's clock: the state of one never heard. The counts of
-    /// [late](Self::late) clocks and [restarts](Self::restarts) stay.
+    /// [dropped](Self::dropped) clocks and [restarts](Self::restarts) stay.
     pub fn reset(&mut self) {
         *self = Self {
             late: self.late,
@@ -304,14 +304,14 @@ impl JrReceiver {
     /// The JR Clock messages ignored as [`ClockHeard::Late`], each [lost](Losses::lost),
     /// since the receiver was made.
     #[must_use]
-    pub const fn late(&self) -> Losses {
+    pub const fn dropped(&self) -> Losses {
         self.late
     }
 
-    /// The times the window started over ([`ClockHeard::Restarted`]), each
-    /// [lost](Losses::lost) with the readings it held, since the receiver was made.
+    /// The times the window started over ([`ClockHeard::Restarted`]) since the receiver was
+    /// made: a clock map set again on a reading, never a lost message.
     #[must_use]
-    pub const fn restarts(&self) -> Losses {
+    pub const fn restarts(&self) -> Resyncs {
         self.restarts
     }
 
@@ -355,7 +355,7 @@ impl JrReceiver {
             return ClockHeard::Late;
         }
         if heard == ClockHeard::Restarted {
-            self.restarts += Losses::lost(1);
+            self.restarts = Resyncs::new(self.restarts.get().saturating_add(1));
         }
         let origin = *self.origin.get_or_insert(arrival);
         self.window.push(Reading {

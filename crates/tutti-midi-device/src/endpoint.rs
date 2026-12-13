@@ -8,7 +8,6 @@
 //! ([`initial_protocol`]) and how a Function Block a device or an OS reports is read when
 //! it does not hold together ([`received_block`]).
 
-use tutti_midi_state::name_truncated;
 use tutti_ump::stream::{
     BlockDirection, BlockError, BlockName, Capabilities, DeviceIdentity, Endpoint, EndpointBuilder,
     EndpointName, FunctionBlock, FunctionBlockCount, FunctionBlockId, FunctionBlockInfo,
@@ -110,7 +109,7 @@ pub fn received_block(
     info: &FunctionBlockInfo,
     name: Option<&str>,
 ) -> Option<(FunctionBlockId, FunctionBlock)> {
-    read_block(info, name.and_then(name_truncated), false)
+    read_block(info, name.and_then(BlockName::truncated), false)
 }
 
 /// The block `info` describes, repaired as [`received_block`] says. A block of a peer

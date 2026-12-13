@@ -1,10 +1,6 @@
 //! What a channel voice message does to the state of its channel.
 
-use tutti_units::Unit;
-
-use tutti_ump::{
-    BendValue, ControlValue, ControllerNumber, Nrpn, RegisteredData, Rpn, U7, Voice1, Voice2,
-};
+use tutti_ump::{BendValue, ControlValue, ControllerNumber, Nrpn, Rpn, Voice1, Voice2};
 
 /// A channel mode: a command whose setting a receiver keeps, not a value a chase
 /// restores. Each is one setting, the last message of its pair being the one in
@@ -72,44 +68,34 @@ pub enum ChannelState {
 }
 
 impl ChannelState {
-    /// The states Reset All Controllers (CC 121) returns to a normal position
-    /// (RP-015, Response to Reset All Controllers; M2-104 Appendix B.2 alike):
-    /// Modulation (CC 1), Expression (CC 11), the pedals (CC 64 to 67), the
-    /// channel pressure and the pitch bend. The Modulation and Expression LSBs
-    /// (CC 33, CC 43) go with their MSBs: a receiver that gets an MSB sets its
-    /// concept of the LSB to zero (M1 p.12). Not the program, the bank, Volume,
-    /// Pan, the effects and sound controllers, nor the parameters.
-    pub const RESET_ALL_CONTROLLERS: [Self; 10] = [
-        Self::Controller(ControllerNumber::MOD_WHEEL),
-        Self::Controller(ControllerNumber::MOD_WHEEL.lsb().unwrap()),
-        Self::Controller(ControllerNumber::EXPRESSION),
-        Self::Controller(ControllerNumber::EXPRESSION.lsb().unwrap()),
-        Self::Controller(ControllerNumber::SUSTAIN),
-        Self::Controller(ControllerNumber::PORTAMENTO_SWITCH),
-        Self::Controller(ControllerNumber::SOSTENUTO),
-        Self::Controller(ControllerNumber::SOFT_PEDAL),
-        Self::Pressure,
-        Self::Bend,
-    ];
+    /// The states Reset All Controllers (CC 121) returns to a normal position (RP-015,
+    /// Response to Reset All Controllers; M2-104 Appendix B.2 alike): the controllers of
+    /// [`ControllerNumber::RESET_ALL_TARGETS`], the channel pressure and the pitch bend. Not
+    /// the program, the bank, Volume, Pan, the effects and sound controllers, nor the
+    /// parameters.
+    pub const RESET_ALL_CONTROLLERS: [Self; ControllerNumber::RESET_ALL_TARGETS.len() + 2] = {
+        const TARGETS: [ControllerNumber; ControllerNumber::RESET_ALL_TARGETS.len()] =
+            ControllerNumber::RESET_ALL_TARGETS;
+        let mut all = [Self::Pressure; TARGETS.len() + 2];
+        let mut i = 0;
+        while i < TARGETS.len() {
+            all[i] = Self::Controller(TARGETS[i]);
+            i += 1;
+        }
+        all[TARGETS.len() + 1] = Self::Bend;
+        all
+    };
 
     /// The value that sets this state as Reset All Controllers does, or `None` for
     /// a state it keeps (exactly those not in
-    /// [`RESET_ALL_CONTROLLERS`](Self::RESET_ALL_CONTROLLERS)): Expression 127
-    /// (full scale), the other controllers and the pressure 0, the bend centred.
+    /// [`RESET_ALL_CONTROLLERS`](Self::RESET_ALL_CONTROLLERS)): the controllers by
+    /// [`ControllerNumber::reset_all_value`], the pressure 0, the bend centred.
     #[must_use]
     pub fn reset_value(self) -> Option<StateValue> {
-        if !Self::RESET_ALL_CONTROLLERS.contains(&self) {
-            return None;
-        }
         match self {
-            Self::Controller(controller) => {
-                let value = if controller == ControllerNumber::EXPRESSION {
-                    ControlValue::MAX
-                } else {
-                    ControlValue::MIN
-                };
-                Some(StateValue::Controller { controller, value })
-            }
+            Self::Controller(controller) => controller
+                .reset_all_value()
+                .map(|value| StateValue::Controller { controller, value }),
             Self::Pressure => Some(StateValue::Pressure(ControlValue::MIN)),
             Self::Bend => Some(StateValue::Bend(BendValue::CENTER)),
             Self::Program | Self::Registered(_) | Self::Assignable(_) => None,
@@ -131,7 +117,7 @@ pub enum ChannelEffect {
     /// A mode message (Local Control, Omni Off, Omni On, Mono On, Poly On): a
     /// command, not a value to restore, whose setting a receiver still keeps.
     /// Omni, Mono and Poly also end the channel's notes
-    /// ([`ends_notes`](Self::ends_notes)).
+    /// ([`ControllerNumber::ends_notes`]).
     Mode(ChannelMode),
     /// All Sound Off (CC 120) or All Notes Off (CC 123): ends the channel's notes
     /// and sets nothing.
@@ -196,59 +182,5 @@ impl ChannelEffect {
             | ControllerNumber::DATA_DECREMENT => return None,
             _ => Self::Sets(ChannelState::Controller(controller)),
         })
-    }
-
-    /// Whether the message ends the channel's notes: All Sound Off, All Notes
-    /// Off, and the Omni, Mono and Poly modes.
-    #[must_use]
-    pub const fn ends_notes(self) -> bool {
-        matches!(
-            self,
-            Self::EndsNotes | Self::Mode(ChannelMode::Omni | ChannelMode::MonoPoly)
-        )
-    }
-}
-
-/// The channel count M of Mono Mode On, Control Change 126 (MIDI 1.0
-/// Detailed Specification, Channel Mode Messages, Omni-Off/Mono): `1..=16`
-/// channels from the Basic Channel, or `0`, which assigns every voice the
-/// receiver has one channel each, up to Channel 16. The MIDI 2.0 Protocol
-/// carries it in the top 7 bits of the Control Change's 32-bit value
-/// (M2-104 §7.4.6.1).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Unit)]
-#[cfg_attr(feature = "serde", unit(Serde))]
-#[unit(range(min = 0, max = 16))]
-pub struct MonoChannels(u8);
-
-impl MonoChannels {
-    /// `0`: one channel for each voice of the receiver.
-    pub const ALL_VOICES: Self = Self(0);
-
-    /// The count in a MIDI 2.0 Control Change 126's value: its top 7 bits,
-    /// the other 25 ignored (M2-104 §7.4.6.1). `None` for a count past 16,
-    /// which the MIDI 1.0 specification does not define.
-    #[must_use]
-    pub fn from_value(value: ControlValue) -> Option<Self> {
-        Self::new(value.to_u7().get())
-    }
-
-    /// The value that carries this count: the count in the top 7 bits, the
-    /// other 25 zero.
-    #[must_use]
-    pub fn to_value(self) -> ControlValue {
-        RegisteredData::new(U7::masked(self.0), U7::MIN).into()
-    }
-
-    /// The count in a MIDI 1.0 Control Change 126's data byte, or `None` for a
-    /// count past 16.
-    #[must_use]
-    pub const fn from_data_byte(byte: U7) -> Option<Self> {
-        Self::new(byte.get())
-    }
-
-    /// The data byte of a MIDI 1.0 Control Change 126 that carries this count.
-    #[must_use]
-    pub const fn to_data_byte(self) -> U7 {
-        U7::masked(self.0)
     }
 }

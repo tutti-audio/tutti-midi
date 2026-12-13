@@ -70,8 +70,12 @@ pub struct Sysex8StreamIds {
     used: Cell<MidiSet<Sysex8StreamId>>,
     /// The Group of the unfinished message of each Stream ID that is owed an
     /// abort; the ID stays in use until [`take_abort`](Self::take_abort).
-    owed: Cell<[Option<MidiGroup>; 255]>,
+    owed: Cell<[Option<MidiGroup>; STREAM_COUNT_MAX]>,
 }
+
+/// The most streams a receiver declares: a Function Block's SysEx 8 stream count is a byte
+/// ([`Sysex8StreamCount`]), and its Stream IDs are the numbers below it.
+const STREAM_COUNT_MAX: usize = u8::MAX as usize;
 
 impl Default for Sysex8StreamIds {
     /// The Stream IDs of a receiver whose Function Block Info has not been
@@ -90,7 +94,7 @@ impl Sysex8StreamIds {
         Self {
             count: max_streams,
             used: Cell::new(MidiSet::EMPTY),
-            owed: Cell::new([None; 255]),
+            owed: Cell::new([None; STREAM_COUNT_MAX]),
         }
     }
 

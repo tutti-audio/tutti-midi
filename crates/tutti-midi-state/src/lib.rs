@@ -20,17 +20,11 @@
 //! host's MIDI output). [`parse_exact`](tutti_ump::midi1::parse_exact) reads the wire
 //! bytes of one MIDI 1.0 message, which `to_midi2` then translates.
 //!
-//! The crate also holds the values the instruments share:
-//! [`flex_metronome`] writes the Flex Set Metronome of a meter;
-//! [`song_position`](fn@song_position) converts a beat to a Song Position
-//! Pointer and [`SmpteTimecode::from_seconds`](tutti_music::SmpteTimecode::from_seconds) a time to a timecode (each
-//! `None` outside its field, never clamped).
-//!
 //! **One input type at the edge:** [`channel_voice`](fn@channel_voice) takes `impl Into<Ump>`, so a decoded
 //! [`Message`](tutti_ump::Message) goes in as it is.
 //!
 //! The crate depends on `tutti-ump` for the wire types, `tutti-midi-set` for its sets,
-//! `tutti-units` for the quantities it reads and writes and `tutti-music` for the time signature. Reading and writing allocate nothing. Its `serde` feature (off by default) derives serde on the
+//! `tutti-units` for the quantities it reads and writes and Reading and writing allocate nothing. Its `serde` feature (off by default) derives serde on the
 //! values a project saves, each checked as it is read back.
 
 #![forbid(unsafe_code)]
@@ -47,14 +41,13 @@ mod spans;
 mod sysex8_stream_ids;
 #[cfg(test)]
 mod testing;
-mod time;
 
 pub use channel::{
-    ChannelEffect, ChannelMode, ChannelState, GroupChannelIndex, MonoChannels, StateValue,
-    address_from_index, address_index,
+    ChannelEffect, ChannelMode, ChannelState, GroupChannelIndex, StateValue, address_from_index,
+    address_index,
 };
 pub use channel_voice::channel_voice;
-pub use identity::{name_truncated, random_instance_id};
+pub use identity::random_instance_id;
 pub use mpe_mode::MpeMode;
 pub use note::{
     Held, HeldControllers, KeyBitset, KeyBitsetIter, NoteId, NoteKey, NoteKeyEvent,
@@ -63,4 +56,3 @@ pub use note::{
 };
 pub use spans::{Continuation, spans};
 pub use sysex8_stream_ids::{Sysex8Packets, Sysex8Stream, Sysex8StreamIds};
-pub use time::{flex_metronome, song_position};

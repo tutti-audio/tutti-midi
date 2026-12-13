@@ -29,8 +29,8 @@ use std::time::Duration;
 use web_time::Instant;
 
 use tutti_ump::stream::{
-    BlockFilter, BlockSelect, Capabilities, DiscoveryFilter, Endpoint, EndpointReader,
-    FunctionBlockId, Stream, StreamConfig, UmpVersion,
+    BlockFilter, BlockSelect, DiscoveryFilter, Endpoint, EndpointReader, FunctionBlockId, Stream,
+    StreamConfig, UmpVersion,
 };
 use tutti_ump::{Field, Message, Protocol, Ump};
 use tutti_units::Losses;
@@ -88,7 +88,7 @@ pub enum DiscoveryAction {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Step {
+enum Phase {
     /// Waiting for Endpoint Info and the Stream Configuration Notification.
     Discover,
     /// Waiting for the Notification that answers a Stream Configuration Request.
@@ -110,7 +110,7 @@ enum Step {
 #[derive(Clone, Debug)]
 pub struct EndpointDiscovery {
     wanted: StreamConfig,
-    step: Step,
+    phase: Phase,
     retry: Retry,
     reader: EndpointReader,
     /// The configuration in use as the peer last said, or as [`adopt`](Self::adopt) took it.
@@ -141,7 +141,7 @@ impl EndpointDiscovery {
     pub fn with_wanted(wanted: StreamConfig, now: Instant) -> (Self, DiscoveryAction) {
         let connection = Self {
             wanted,
-            step: Step::Discover,
+            phase: Phase::Discover,
             retry: Retry::first(now, STEP_TIMEOUT),
             reader: EndpointReader::new(),
             active: StreamConfig::MIDI1,
@@ -169,8 +169,8 @@ impl EndpointDiscovery {
     /// How it ended, or `None` while a step is waiting.
     #[must_use]
     pub const fn ending(&self) -> Option<DiscoveryEnding> {
-        match self.step {
-            Step::Done(ending) => Some(ending),
+        match self.phase {
+            Phase::Done(ending) => Some(ending),
             _ => None,
         }
     }
@@ -179,9 +179,9 @@ impl EndpointDiscovery {
     /// `None` once ended.
     #[must_use]
     pub fn deadline(&self) -> Option<Instant> {
-        match self.step {
-            Step::Done(_) => None,
-            Step::Names { since } => Some(since + NAME_GRACE),
+        match self.phase {
+            Phase::Done(_) => None,
+            Phase::Names { since } => Some(since + NAME_GRACE),
             _ => self.retry.deadline(),
         }
     }
@@ -217,18 +217,18 @@ impl EndpointDiscovery {
         let Message::Stream(stream) = message else {
             return DiscoveryAction::Wait;
         };
-        match self.step {
-            Step::Done(DiscoveryEnding::Negotiated) => self.follow(stream),
-            Step::Done(DiscoveryEnding::Midi1Fallback) => DiscoveryAction::Wait,
-            Step::Discover => self.discover(stream, now),
-            Step::Request(_) => match stream {
+        match self.phase {
+            Phase::Done(DiscoveryEnding::Negotiated) => self.follow(stream),
+            Phase::Done(DiscoveryEnding::Midi1Fallback) => DiscoveryAction::Wait,
+            Phase::Discover => self.discover(stream, now),
+            Phase::Request(_) => match stream {
                 Stream::StreamConfigurationNotification(config) => {
                     self.hear_configuration(config);
                     self.start_blocks(now)
                 }
                 _ => DiscoveryAction::Wait,
             },
-            Step::Infos | Step::Names { .. } => self.blocks(stream, now),
+            Phase::Infos | Phase::Names { .. } => self.blocks(stream, now),
         }
     }
 
@@ -237,22 +237,22 @@ impl EndpointDiscovery {
     /// [`MAX_ATTEMPTS`], gives up as the step says (see [`DiscoveryEnding`]). Calling it
     /// early is harmless.
     pub fn on_timeout(&mut self, now: Instant) -> DiscoveryAction {
-        if let Step::Names { since } = self.step {
+        if let Phase::Names { since } = self.phase {
             return if now.saturating_duration_since(since) >= NAME_GRACE {
                 self.end(DiscoveryEnding::Negotiated)
             } else {
                 DiscoveryAction::Wait
             };
         }
-        if matches!(self.step, Step::Done(_)) || !self.retry.due(now) {
+        if matches!(self.phase, Phase::Done(_)) || !self.retry.due(now) {
             return DiscoveryAction::Wait;
         }
         if !self.retry.spent(MAX_ATTEMPTS) {
             self.retry.resend(now, STEP_TIMEOUT);
             return DiscoveryAction::Send(self.packet_for_step());
         }
-        match self.step {
-            Step::Infos => self.end(DiscoveryEnding::Negotiated),
+        match self.phase {
+            Phase::Infos => self.end(DiscoveryEnding::Negotiated),
             _ => self.end(DiscoveryEnding::Midi1Fallback),
         }
     }
@@ -280,11 +280,11 @@ impl EndpointDiscovery {
         let (Some(info), Some(_)) = (self.reader.info(), self.reader.configuration()) else {
             return DiscoveryAction::Wait;
         };
-        let wanted = narrow(self.wanted, declared_capabilities(info));
+        let wanted = self.wanted.within(declared_capabilities(info));
         if wanted == self.active {
             return self.start_blocks(now);
         }
-        self.step = Step::Request(wanted);
+        self.phase = Phase::Request(wanted);
         self.send_step(now)
     }
 
@@ -292,7 +292,7 @@ impl EndpointDiscovery {
         if self.declared().next().is_none() {
             return self.end(DiscoveryEnding::Negotiated);
         }
-        self.step = Step::Infos;
+        self.phase = Phase::Infos;
         self.send_step(now)
     }
 
@@ -310,8 +310,8 @@ impl EndpointDiscovery {
         {
             return DiscoveryAction::Wait;
         }
-        if self.step == Step::Infos {
-            self.step = Step::Names { since: now };
+        if self.phase == Phase::Infos {
+            self.phase = Phase::Names { since: now };
         }
         if self
             .declared()
@@ -359,7 +359,7 @@ impl EndpointDiscovery {
             DiscoveryEnding::Negotiated => peer_endpoint(&self.reader, self.active),
             DiscoveryEnding::Midi1Fallback => Some(midi1_fallback(&self.reader)),
         };
-        self.step = Step::Done(ending);
+        self.phase = Phase::Done(ending);
         DiscoveryAction::Ended(ending)
     }
 
@@ -369,34 +369,18 @@ impl EndpointDiscovery {
     }
 
     fn packet_for_step(&self) -> Ump {
-        let stream = match self.step {
-            Step::Request(wanted) => Stream::StreamConfigurationRequest(wanted),
-            Step::Infos | Step::Names { .. } => Stream::FunctionBlockDiscovery {
+        let stream = match self.phase {
+            Phase::Request(wanted) => Stream::StreamConfigurationRequest(wanted),
+            Phase::Infos | Phase::Names { .. } => Stream::FunctionBlockDiscovery {
                 block: Field::Value(BlockSelect::All),
                 filter: BlockFilter::ALL,
             },
-            Step::Discover | Step::Done(_) => Stream::EndpointDiscovery {
+            Phase::Discover | Phase::Done(_) => Stream::EndpointDiscovery {
                 version: UmpVersion::V1_1,
                 filter: DiscoveryFilter::ALL,
             },
         };
         Ump::from(Message::Stream(stream))
-    }
-}
-
-/// `wanted` reduced to what `capabilities` support (§7.1.2): MIDI 2.0 only when
-/// supported, JR only in the directions supported.
-fn narrow(wanted: StreamConfig, capabilities: Capabilities) -> StreamConfig {
-    let protocols = capabilities.protocols();
-    let protocol = match wanted.protocol {
-        Field::Value(Protocol::Midi1) if protocols.contains(Protocol::Midi1) => Protocol::Midi1,
-        _ if protocols.contains(Protocol::Midi2) => Protocol::Midi2,
-        _ => Protocol::Midi1,
-    };
-    StreamConfig {
-        protocol: Field::Value(protocol),
-        rx_jr: wanted.rx_jr && capabilities.receives_jr(),
-        tx_jr: wanted.tx_jr && capabilities.sends_jr(),
     }
 }
 

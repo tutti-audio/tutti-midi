@@ -6,8 +6,9 @@
 use std::num::{NonZeroU8, NonZeroU16, NonZeroUsize};
 use std::time::Duration;
 use tutti_midi_network::{
-    AuthThrottle, Client, Credentials, EndpointIdentity, Fec, HostConfig, IdleInterval, Requests,
-    Retransmit, SessionConfig, Timer,
+    AuthDelay, AuthThrottle, Client, CommandTimeout, Credentials, EndpointIdentity, EventCapacity,
+    Fec, HostConfig, IdleInterval, IdleStop, LivenessTimeout, PendingTimeout, PingInterval,
+    ReorderWait, RepeatInterval, Requests, Retransmit, SessionConfig,
 };
 use web_time::Instant;
 
@@ -16,12 +17,7 @@ pub const MAX_SESSIONS: NonZeroUsize = NonZeroUsize::new(16).unwrap();
 
 /// How many events an endpoint holds for the application; one that finds the queue full is
 /// counted in the endpoint's losses.
-pub const MAX_QUEUED_EVENTS: NonZeroUsize = NonZeroUsize::new(4096).unwrap();
-
-/// A timer of `millis` milliseconds; every figure below is within a [`Timer`]'s range.
-fn millis(millis: u64) -> Timer {
-    Timer::new(Duration::from_millis(millis)).expect("a default timer is within 1 ms to 1 h")
-}
+pub const MAX_QUEUED_EVENTS: EventCapacity = EventCapacity::new(NonZeroUsize::new(4096).unwrap());
 
 /// The session figures: two forward error correction repeats (M2-124 7.2.2's recommendation),
 /// 256 commands kept for Retransmit Requests, up to five requests for a gap, a first Zero Length
@@ -40,13 +36,13 @@ pub fn session_config() -> SessionConfig {
         Retransmit::Buffer(NonZeroUsize::new(256).unwrap()),
         Requests::UpTo(NonZeroU8::new(5).unwrap()),
         IdleInterval::new(Duration::from_millis(10)).expect("10 ms is within 1 ms to 300 ms"),
-        millis(10),
-        millis(2_000),
-        millis(6_000),
-        millis(500),
-        millis(5_000),
-        millis(60_000),
-        millis(2_000),
+        ReorderWait::new(Duration::from_millis(10)).expect("within 1 ms to 1 h"),
+        PingInterval::new(Duration::from_millis(2_000)).expect("within 1 ms to 1 h"),
+        LivenessTimeout::new(Duration::from_millis(6_000)).expect("within 1 ms to 1 h"),
+        RepeatInterval::new(Duration::from_millis(500)).expect("within 1 ms to 1 h"),
+        CommandTimeout::new(Duration::from_millis(5_000)).expect("within 1 ms to 1 h"),
+        PendingTimeout::new(Duration::from_millis(60_000)).expect("within 1 ms to 1 h"),
+        IdleStop::new(Duration::from_millis(2_000)).expect("within 1 ms to 1 h"),
         NonZeroU16::new(256).unwrap(),
         NonZeroUsize::new(8).unwrap(),
     )
@@ -60,7 +56,10 @@ pub fn session_config() -> SessionConfig {
 /// Never: every figure is within its type's range.
 #[must_use]
 pub fn auth_throttle() -> AuthThrottle {
-    AuthThrottle::new(NonZeroU8::new(5).unwrap(), millis(100))
+    AuthThrottle::new(
+        NonZeroU8::new(5).unwrap(),
+        AuthDelay::new(Duration::from_millis(100)).expect("within 1 ms to 1 h"),
+    )
 }
 
 /// A Host of `identity` that accepts every Invitation, with [`MAX_SESSIONS`],

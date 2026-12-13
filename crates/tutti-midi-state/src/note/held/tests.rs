@@ -5,6 +5,7 @@ use tutti_ump::{
     Address, BendValue, ControlValue, ControllerNumber, Message, MidiChannel, NoteNumber,
     NoteVelocity, U7, U14, Voice1, Voice2,
 };
+use tutti_units::Messages;
 
 const G0: MidiGroup = MidiGroup::MIN;
 const G1: MidiGroup = MidiGroup::new(1).unwrap();
@@ -123,7 +124,7 @@ fn a_refused_release_stays_held_for_the_next() {
             taken < 2
         })
         .unwrap_err();
-    assert_eq!(refused, ReleaseError::new(1));
+    assert_eq!(refused, ReleaseError::new(Messages::new(1)));
     assert_eq!(taken, 2);
     assert_eq!(drain(&mut held, None), [off(G0, 0, 61), off(G0, 0, 62)]);
 }
@@ -255,7 +256,7 @@ fn a_refused_release_is_owed_until_paid_and_a_new_value_forgets_it() {
             taken < 2
         })
         .unwrap_err();
-    assert_eq!(refused, ReleaseError::new(1));
+    assert_eq!(refused, ReleaseError::new(Messages::new(1)));
     assert_eq!(held.releases().count(), 1);
     assert!(held.has_owed_releases());
     held.observe(
@@ -302,7 +303,7 @@ fn a_release_error_counts_what_keys_and_controllers_took() {
             seen <= 2
         })
         .unwrap_err();
-    assert_eq!(refused, ReleaseError::new(2));
+    assert_eq!(refused, ReleaseError::new(Messages::new(2)));
     assert_eq!(
         refused.to_string(),
         "a release was refused after 2 were taken"

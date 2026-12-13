@@ -1,7 +1,7 @@
 //! What a packet says about the notes it starts and ends: the keys a note names, the packets
 //! a queue must not lose, and the packets that close a held note or a sustain pedal.
 
-use crate::{ChannelEffect, address_index, channel::address_of_lane};
+use crate::{address_index, channel::address_of_lane};
 use tutti_ump::{
     Address, ControlValue, ControllerNumber, Message, NoteNumber, NoteVelocity, Protocol, U7, Ump,
     Voice1, Voice2,
@@ -9,7 +9,7 @@ use tutti_ump::{
 
 /// Whether this is a channel-mode panic: a Control Change (a MIDI 1.0 or
 /// MIDI 2.0 channel-voice packet) of a controller that ends every sounding
-/// note ([`ChannelEffect::ends_notes`]).
+/// note ([`ControllerNumber::ends_notes`]).
 ///
 /// With a note-off ([`Ump::is_note_off`]) these are the packets whose loss leaves a sound
 /// hanging: a queue that must drop an event keeps them in preference to any other. The
@@ -22,20 +22,13 @@ use tutti_ump::{
 #[inline]
 #[must_use]
 pub fn is_panic_controller(ump: &Ump) -> bool {
-    let effect = match ump.decode() {
-        Ok(Message::Midi1(_, voice)) => ChannelEffect::of_midi1(voice),
-        Ok(Message::Midi2(_, voice)) => ChannelEffect::of_midi2(voice),
-        _ => None,
-    };
-    effect.is_some_and(ChannelEffect::ends_notes)
-}
-
-/// Whether the value of a switch controller is on: at least half its range (MIDI 1.0
-/// Detailed Specification, Control Change messages: 0 to 63 off, 64 to 127 on). A MIDI 1.0 value
-/// scales to the MIDI 2.0 one that keeps this rule (M2-115 section 4.1), so one comparison
-/// serves both protocols.
-pub(crate) fn switch_is_on(value: impl Into<ControlValue>) -> bool {
-    value.into() >= ControlValue::CENTER
+    match ump.decode() {
+        Ok(
+            Message::Midi1(_, Voice1::ControlChange { controller, .. })
+            | Message::Midi2(_, Voice2::ControlChange { controller, .. }),
+        ) => controller.ends_notes(),
+        _ => false,
+    }
 }
 
 /// Whether losing this packet can leave a sound hanging: a note-off
@@ -192,7 +185,7 @@ impl TryFrom<&Message> for NoteKeyEvent {
                 Ok(Self::Sustain {
                     protocol,
                     address,
-                    down: switch_is_on(value),
+                    down: value.is_on(),
                 })
             }
             Fact::Control(..) => Err(NoteKeyEventError::new()),

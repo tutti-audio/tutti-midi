@@ -2,9 +2,10 @@
 
 use mdns_sd::{ResolvedService, ServiceInfo, TxtProperty};
 use tutti_midi_network::{
-    DiscoveryError, InstanceNameError, KEY_ENDPOINT_NAME, KEY_PRODUCT_INSTANCE_ID, SERVICE_TYPE,
+    DiscoveryError, KEY_ENDPOINT_NAME, KEY_PRODUCT_INSTANCE_ID, SERVICE_TYPE,
 };
 use tutti_midi_network_udp::{Advertisement, FoundHost, MdnsError};
+use tutti_ump::BoundedTextError;
 
 use crate::sim::identity;
 
@@ -15,7 +16,9 @@ fn advertising_an_identity_whose_instance_name_passes_63_octets_is_refused_befor
     let id = "i".repeat(42);
     assert!(matches!(
         Advertisement::start(&identity(&"n".repeat(21), &id), "host", &[], 5004),
-        Err(MdnsError::InstanceName(InstanceNameError { octets: 64 }))
+        Err(MdnsError::InstanceName(BoundedTextError::TooLong {
+            max: 63
+        }))
     ));
 }
 
@@ -65,7 +68,9 @@ fn a_service_without_a_required_txt_key_is_refused_naming_the_key() {
     let service = resolved(&["192.0.2.7"], vec![txt(KEY_PRODUCT_INSTANCE_ID, b"DEV-1")]);
     assert!(matches!(
         FoundHost::from_service(&service),
-        Err(MdnsError::MissingKey(KEY_ENDPOINT_NAME))
+        Err(MdnsError::Txt(DiscoveryError::MissingKey(
+            KEY_ENDPOINT_NAME
+        )))
     ));
 }
 
@@ -81,10 +86,10 @@ fn a_txt_value_that_is_not_utf8_is_refused_naming_the_key() {
     );
     assert!(matches!(
         FoundHost::from_service(&service),
-        Err(MdnsError::Utf8 {
+        Err(MdnsError::Txt(DiscoveryError::NotUtf8 {
             key: KEY_ENDPOINT_NAME,
             ..
-        })
+        }))
     ));
 }
 

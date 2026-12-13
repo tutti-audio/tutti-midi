@@ -81,7 +81,7 @@ fn client(identity: EndpointIdentity, host: std::net::SocketAddr) -> NetworkLink
 #[test]
 fn a_session_runs_over_two_links_from_invitation_to_bye() {
     let mut config = host_config(identity("Studio", "HOST-1"));
-    config.admission = Admission::Confirm;
+    config = config.admission(Admission::Confirm);
     let host = host(config);
     let client = client(identity("Laptop", "CLIENT-1"), host.local_addr().unwrap());
     let client_addr = client.local_addr().unwrap();
@@ -263,7 +263,7 @@ impl NetworkEndpoint for Panics {
     fn poll_event(&mut self) -> Option<Event> {
         None
     }
-    fn losses(&self) -> Losses {
+    fn dropped(&self) -> Losses {
         Losses::ZERO
     }
     fn deadline(&self) -> Option<Instant> {
@@ -331,7 +331,7 @@ impl NetworkEndpoint for Flood {
             peer: "127.0.0.1:9".parse().unwrap(),
         })
     }
-    fn losses(&self) -> Losses {
+    fn dropped(&self) -> Losses {
         Losses::lost(self.lost)
     }
     fn deadline(&self) -> Option<Instant> {
@@ -346,13 +346,13 @@ impl NetworkEndpoint for Flood {
 #[test]
 fn the_link_adds_no_cap_and_no_losses_to_the_endpoints() {
     let link = linked(Flood::default());
-    let events = 2 * MAX_QUEUED_EVENTS.get();
+    let events = 2 * MAX_QUEUED_EVENTS.get().get();
     link.with(|flood, _| {
         flood.owed = events;
         flood.lost = 7;
     });
     assert_eq!(link.pending().count(), events);
-    assert_eq!(link.losses(), Losses::lost(7));
+    assert_eq!(link.dropped(), Losses::lost(7));
 }
 
 /// Dropping a Client's link sends its Bye: the Host sees the Session end
@@ -420,7 +420,7 @@ impl NetworkEndpoint for Echo {
     fn poll_event(&mut self) -> Option<Event> {
         self.heard.pop_front()
     }
-    fn losses(&self) -> Losses {
+    fn dropped(&self) -> Losses {
         Losses::ZERO
     }
     fn deadline(&self) -> Option<Instant> {
@@ -476,7 +476,7 @@ impl NetworkEndpoint for Alarm {
     fn poll_event(&mut self) -> Option<Event> {
         self.rang.pop_front()
     }
-    fn losses(&self) -> Losses {
+    fn dropped(&self) -> Losses {
         Losses::ZERO
     }
     fn deadline(&self) -> Option<Instant> {

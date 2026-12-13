@@ -62,17 +62,15 @@ fn endpoint_with(protocol: Protocol, port: Midi1Port, rx_jr: bool) -> Endpoint {
 fn a_restricted_midi_1_port_is_a_restricted_midi_1_voice() {
     // M2-104 §7.1.8: the MIDI 1.0 field is 0x00 no, 0x01 yes, 0x02 yes with the
     // bandwidth restricted to 31.25 kb/s.
-    for (port, rate) in [
-        (Midi1Port::Restricted, Midi1Rate::Restricted),
-        (Midi1Port::Unrestricted, Midi1Rate::Unrestricted),
-        (Midi1Port::No, Midi1Rate::Unrestricted),
+    for (port, restricted) in [
+        (Midi1Port::Restricted, true),
+        (Midi1Port::Unrestricted, false),
+        (Midi1Port::No, false),
     ] {
         let endpoint = endpoint_with(Protocol::Midi1, port, false);
-        assert_eq!(
-            of(&endpoint, &table(&[])).unwrap().voice(),
-            ChannelVoice::Midi1 { rate },
-            "{port:?}"
-        );
+        let voice = of(&endpoint, &table(&[])).unwrap().voice();
+        assert_eq!(voice, ChannelVoice::Midi1 { port }, "{port:?}");
+        assert_eq!(port.is_restricted(), restricted, "{port:?}");
     }
     // The restriction is a MIDI 1.0 one: MIDI 2.0 messages carry none.
     let endpoint = endpoint_with(Protocol::Midi2, Midi1Port::Restricted, false);
@@ -86,7 +84,7 @@ fn a_restricted_midi_1_port_is_a_restricted_midi_1_voice() {
 fn jr_timestamps_are_prepended_when_the_endpoint_receives_them() {
     // M2-104 §7.1.6.1: the Stream Configuration has a receive and a transmit
     // direction; what the sender sends is the Endpoint's receive.
-    for (rx_jr, expected) in [(true, JrTimestamps::Prepended), (false, JrTimestamps::Off)] {
+    for (rx_jr, expected) in [(true, true), (false, false)] {
         let endpoint = endpoint_with(Protocol::Midi2, Midi1Port::No, rx_jr);
         assert_eq!(
             of(&endpoint, &table(&[])).unwrap().jr_timestamps(),
@@ -102,9 +100,8 @@ fn jr_timestamps_are_prepended_when_the_endpoint_receives_them() {
         .unwrap()
         .build()
         .unwrap();
-    assert_eq!(
-        of(&endpoint, &table(&[])).unwrap().jr_timestamps(),
-        JrTimestamps::Off,
+    assert!(
+        !of(&endpoint, &table(&[])).unwrap().jr_timestamps(),
         "the Endpoint's own timestamps are not ours to send"
     );
 }
@@ -166,7 +163,7 @@ fn the_active_protocol_is_the_channel_voice_to_send() {
     assert_eq!(
         of(&speaking(Protocol::Midi1), &none).unwrap().voice(),
         ChannelVoice::Midi1 {
-            rate: Midi1Rate::Unrestricted
+            port: Midi1Port::No
         }
     );
     assert_eq!(

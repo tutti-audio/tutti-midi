@@ -132,6 +132,7 @@ fn send_times_recovered_within_a_quarter_of_the_jitter_over_200_ppm_drift() {
 /// A timestamp whose 16 bits wrapped after the last clock is the sender time
 /// the wrap makes it, to the tick: clocks at 65 000 and 65 500 ticks, then a
 /// message at tick 1 000 (a wrap later), with no jitter and no drift.
+/// Spec: m2-104/7.2.2.1
 #[test]
 fn a_timestamp_past_the_wrap_is_the_next_wrap() {
     let mut link = Link::new(0.0, 65_000.0, Duration::ZERO);
@@ -153,6 +154,7 @@ fn a_timestamp_past_the_wrap_is_the_next_wrap() {
 
 /// A timestamp slightly behind the last clock (a message sent before it) is
 /// before it, not a wrap ahead.
+/// Spec: m2-104/7.2.2.1
 #[test]
 fn a_timestamp_behind_the_last_clock_is_not_a_wrap_ahead() {
     let mut link = Link::new(0.0, 100.0, Duration::ZERO);
@@ -174,6 +176,7 @@ fn a_timestamp_behind_the_last_clock_is_not_a_wrap_ahead() {
 
 /// Three clocks lost (a 900 ms gap, under the half wrap) leave the
 /// receiver locked, and a timestamp after the gap is mapped to the tick.
+/// Spec: m2-104/7.2.2.1
 #[test]
 fn a_gap_of_lost_clocks_under_the_limit_stays_locked() {
     let mut link = Link::new(0.0, 0.0, Duration::ZERO);
@@ -191,6 +194,7 @@ fn a_gap_of_lost_clocks_under_the_limit_stays_locked() {
 /// A silence of more than [`LOST_AFTER`] loses the clock: timestamps keep
 /// their arrival, the next clock starts the window over, and it is mapped
 /// again to the tick, with the wraps of the silence unknown and unneeded.
+/// Spec: m2-104/7.2.2.1
 #[test]
 fn a_silence_loses_the_clock_and_the_next_clock_relocks() {
     let mut link = Link::new(0.0, 7.0, Duration::ZERO);
@@ -214,6 +218,7 @@ fn a_silence_loses_the_clock_and_the_next_clock_relocks() {
 
 /// A timestamp before any clock keeps the message's arrival, typed as such
 /// (M2-104 §7.2.2.3: render as soon as possible).
+/// Spec: m2-104/7.2.2.3
 #[test]
 fn a_timestamp_before_any_clock_falls_back_to_arrival() {
     let rx = JrReceiver::new();
@@ -226,6 +231,7 @@ fn a_timestamp_before_any_clock_falls_back_to_arrival() {
 
 /// A clock that is not after the last (reordered or repeated) is ignored and
 /// leaves the mapping as it was.
+/// Spec: m2-104/7.2.2.1
 #[test]
 fn a_late_or_repeated_clock_is_ignored() {
     let mut link = Link::new(0.0, 0.0, Duration::ZERO);
@@ -240,10 +246,10 @@ fn a_late_or_repeated_clock_is_ignored() {
     assert_eq!(stale, ClockHeard::Late);
     assert_eq!(rx.resolve(link.ticks(0.35), link.arrival(0.35)), before);
     // Each ignored clock is counted, and a reset forgets the clock but not the count.
-    assert_eq!(rx.late(), Losses::lost(2));
-    assert_eq!(rx.restarts(), Losses::ZERO);
+    assert_eq!(rx.dropped(), Losses::lost(2));
+    assert_eq!(rx.restarts(), Resyncs::default());
     rx.reset();
-    assert_eq!(rx.late(), Losses::lost(2));
+    assert_eq!(rx.dropped(), Losses::lost(2));
 }
 
 /// On a link whose delay is 0 or 2 ms, both seen in the window, the render time
@@ -381,7 +387,7 @@ fn assert_relocks_after_a_jump(jump: f64) {
     }
     let (error, ..) = link.error(&rx, t + 0.05);
     assert!(error < 40e-6, "{error} s after a jump of {jump} s");
-    assert_eq!(rx.restarts(), Losses::lost(1), "the one restart is counted");
+    assert_eq!(rx.restarts(), Resyncs::new(1), "the one restart is counted");
 }
 
 /// A sender clock that jumps forward maps after its arrival, which no line of
@@ -445,6 +451,7 @@ fn the_interval_between_clocks_says_nothing_of_the_link() {
 
 /// M2-104 §7.2.2.1: a JR tick is 1/31250 s, so 31250 ticks are one second and
 /// the 16-bit wrap, 65536 ticks, is 2.097152 s.
+/// Spec: m2-104/7.2.2.1
 #[test]
 fn a_tick_at_the_spec_rate_is_its_time_in_seconds() {
     assert_eq!(JrTicks::RATE.get(), 31_250.0);

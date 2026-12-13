@@ -1,42 +1,7 @@
-//! The values of a UMP Stream identity that the spec leaves to the caller's policy: a Stream
-//! name cut for display and a random Product Instance Id.
+//! The value of a UMP Stream identity that the spec leaves to the caller's policy: a random
+//! Product Instance Id (the name cut for display is `tutti_ump::stream::Name::truncated`).
 
-use alloc::borrow::Cow;
-use alloc::string::String;
-use tutti_ump::stream::{Name, ProductInstanceId};
-use unicode_normalization::{UnicodeNormalization, is_nfc};
-
-/// The name for display: `text` composed to NFC, and cut at the last character boundary
-/// within `N` bytes when it is longer. The cut is lossy text for a reader to show, never an
-/// identity: two longer names that share a prefix share this name. A name a user typed or a
-/// peer sent goes through [`Name::new`], which refuses a longer one.
-///
-/// `None` for a leading Byte Order Mark or a NUL, which no name holds; never for length.
-///
-/// ```
-/// use tutti_midi_state::name_truncated;
-/// use tutti_ump::stream::BlockName;
-///
-/// let name: BlockName = name_truncated(&"a".repeat(200)).unwrap();
-/// assert_eq!(name.as_str(), "a".repeat(91));
-/// ```
-#[must_use]
-pub fn name_truncated<const N: usize>(text: &str) -> Option<Name<N>> {
-    let composed: Cow<'_, str> = if is_nfc(text) {
-        Cow::Borrowed(text)
-    } else {
-        Cow::Owned(text.nfc().collect::<String>())
-    };
-    let mut end = composed.len().min(N);
-    while !composed.is_char_boundary(end) {
-        end -= 1;
-    }
-    // A NUL or a Byte Order Mark in the part that is cut away still refuses the whole text.
-    if composed.contains('\0') || composed.starts_with('\u{FEFF}') {
-        return None;
-    }
-    Name::new(&composed[..end])
-}
+use tutti_ump::stream::ProductInstanceId;
 
 /// A Product Instance Id for a Device that has no serial number to give (M2-104 §7.1.5 "should
 /// declare a Product Instance Id"): the 128 `random` bits (from an OS random source) as 32

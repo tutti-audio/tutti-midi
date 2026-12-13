@@ -57,7 +57,7 @@ pub enum InquiryAction {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Step {
+enum Phase {
     /// The request was sent, the last time as the retry says.
     Asking(Retry),
     Done,
@@ -68,7 +68,7 @@ enum Step {
 pub struct IdentityInquiry {
     /// The Identity Request to every device, one SysEx7 packet on the port's Group.
     request: Ump,
-    step: Step,
+    phase: Phase,
 }
 
 impl IdentityInquiry {
@@ -90,7 +90,7 @@ impl IdentityInquiry {
             .expect("a SysEx7 part is at least one packet");
         let inquiry = Self {
             request,
-            step: Step::Asking(Retry::first(now, INQUIRY_TIMEOUT)),
+            phase: Phase::Asking(Retry::first(now, INQUIRY_TIMEOUT)),
         };
         (inquiry, InquiryAction::Send(request))
     }
@@ -99,27 +99,27 @@ impl IdentityInquiry {
     /// once it is over.
     #[must_use]
     pub fn deadline(&self) -> Option<Instant> {
-        match self.step {
-            Step::Asking(retry) => retry.deadline(),
-            Step::Done => None,
+        match self.phase {
+            Phase::Asking(retry) => retry.deadline(),
+            Phase::Done => None,
         }
     }
 
     /// Whether the inquiry has ended, with an answer or without.
     #[must_use]
     pub fn is_done(&self) -> bool {
-        self.step == Step::Done
+        self.phase == Phase::Done
     }
 
     /// The device sent an Identity Reply. Answered once: a second reply, or one
     /// after the inquiry gave up, is [`Wait`](InquiryAction::Wait).
     pub fn on_reply(&mut self, identity: DeviceIdentity) -> InquiryAction {
-        match self.step {
-            Step::Asking(_) => {
-                self.step = Step::Done;
+        match self.phase {
+            Phase::Asking(_) => {
+                self.phase = Phase::Done;
                 InquiryAction::Answered(identity)
             }
-            Step::Done => InquiryAction::Wait,
+            Phase::Done => InquiryAction::Wait,
         }
     }
 
@@ -127,18 +127,18 @@ impl IdentityInquiry {
     /// gone by since the last send, or gives up after [`INQUIRY_ATTEMPTS`].
     /// Calling it early is harmless.
     pub fn on_timeout(&mut self, now: Instant) -> InquiryAction {
-        let Step::Asking(mut retry) = self.step else {
+        let Phase::Asking(mut retry) = self.phase else {
             return InquiryAction::Wait;
         };
         if !retry.due(now) {
             return InquiryAction::Wait;
         }
         if retry.spent(INQUIRY_ATTEMPTS) {
-            self.step = Step::Done;
+            self.phase = Phase::Done;
             return InquiryAction::GaveUp;
         }
         retry.resend(now, INQUIRY_TIMEOUT);
-        self.step = Step::Asking(retry);
+        self.phase = Phase::Asking(retry);
         InquiryAction::Send(self.request)
     }
 }

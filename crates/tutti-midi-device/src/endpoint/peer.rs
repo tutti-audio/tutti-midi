@@ -12,10 +12,11 @@ use super::{inferred_block, read_block};
 /// The capabilities a peer's Endpoint Info declares. A peer that declares neither Protocol
 /// is read as a MIDI 1.0 one: the spec gives such an Endpoint none to be in.
 pub(crate) fn declared_capabilities(info: &EndpointInfoNotification) -> Capabilities {
-    let protocols = Protocols::from_bits(info.midi1, info.midi2).unwrap_or(Protocols::Midi1);
-    Capabilities::new(protocols)
-        .receiving_jr(info.rx_jr)
-        .sending_jr(info.tx_jr)
+    Capabilities::declared(info).unwrap_or_else(|| {
+        Capabilities::new(Protocols::Midi1)
+            .receiving_jr(info.rx_jr)
+            .sending_jr(info.tx_jr)
+    })
 }
 
 /// A Notification's configuration as the discoverer keeps it: a reserved Protocol is one it

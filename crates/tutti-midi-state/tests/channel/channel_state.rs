@@ -1,9 +1,10 @@
 //! Which channel state a message sets: MIDI 1.0 Detailed Specification (Control
 //! Change, Channel Mode messages), M2-104 section 7.4.
 
-use tutti_midi_state::{ChannelEffect, ChannelMode, ChannelState};
+use tutti_midi_state::{ChannelEffect, ChannelMode, ChannelState, is_panic_controller};
 use tutti_ump::{
-    BendValue, ControlValue, ControllerNumber, NoteNumber, Nrpn, Rpn, U7, U14, Voice1, Voice2,
+    BendValue, ControlValue, ControllerNumber, Message, MidiChannel, NoteNumber, Nrpn, Rpn, U7,
+    U14, Ump, Voice1, Voice2,
 };
 
 fn cc1(n: u8) -> Option<ChannelEffect> {
@@ -53,13 +54,23 @@ fn the_commands_of_the_mode_range_are_not_values() {
     }
 }
 
+/// A queue must keep the messages that end notes: All Sound Off, All Notes Off and the Omni,
+/// Mono and Poly modes (M1 Mode Messages as All Notes Off Messages), not Reset All Controllers
+/// or Local Control.
+/// Spec: m1/mode-messages-as-all-notes-off
 #[test]
-fn all_notes_off_and_omni_mono_poly_end_the_notes_and_local_control_does_not() {
+fn all_notes_off_and_omni_mono_poly_are_panics_and_local_control_is_not() {
+    let packet = |n: u8| {
+        Ump::from(Message::midi1(
+            MidiChannel::MIN,
+            Voice1::control_change(ControllerNumber::new(n).unwrap(), U7::MIN),
+        ))
+    };
     for n in [120, 123, 124, 125, 126, 127] {
-        assert!(cc1(n).unwrap().ends_notes(), "CC {n}");
+        assert!(is_panic_controller(&packet(n)), "CC {n}");
     }
     for n in [121, 122, 7] {
-        assert!(!cc1(n).unwrap().ends_notes(), "CC {n}");
+        assert!(!is_panic_controller(&packet(n)), "CC {n}");
     }
 }
 
@@ -161,14 +172,16 @@ fn the_order_of_the_state_is_the_order_a_receiver_is_told_it_in() {
 }
 
 /// RP-015 (Response to Reset All Controllers) and M2-104 Appendix B.2: Modulation
-/// and Expression (with their LSBs, M1 p.12), the pedals 64 to 67, the pressure
-/// and the bend are reset; nothing else is. Expression goes to full scale, the
+/// and Expression (with their LSBs, M1 p.12), the pedals 64 to 67, Hold 2 (RP-015's "any other
+/// controllers ... set to 0", the owner's ruling), the pressure and the bend are reset; nothing
+/// else is.
+/// Spec: rp-015/details Expression goes to full scale, the
 /// bend to the centre, the rest to 0.
 #[test]
 fn reset_all_controllers_resets_exactly_the_rp015_states_to_their_values() {
     for n in 0..=127 {
         let state = ChannelState::Controller(ControllerNumber::new(n).unwrap());
-        let reset = [1, 11, 33, 43, 64, 65, 66, 67].contains(&n);
+        let reset = [1, 11, 33, 43, 64, 65, 66, 67, 69].contains(&n);
         let value = if n == 11 {
             ControlValue::MAX
         } else {
@@ -198,5 +211,5 @@ fn reset_all_controllers_resets_exactly_the_rp015_states_to_their_values() {
     ] {
         assert_eq!(parameter.reset_value(), None);
     }
-    assert_eq!(ChannelState::RESET_ALL_CONTROLLERS.len(), 10);
+    assert_eq!(ChannelState::RESET_ALL_CONTROLLERS.len(), 11);
 }

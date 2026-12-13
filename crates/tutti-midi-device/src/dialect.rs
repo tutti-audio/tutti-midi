@@ -25,41 +25,20 @@ use tutti_midi_ci::{CiDeviceId, ProfileChannels, ProfileState, ProfileTable};
 use tutti_midi_profiles::{
     MpeChannels, MpeOverlapError, MpeZoneSpan, ProfileSpec, ProfileZone, ZoneSet,
 };
-use tutti_ump::stream::{BlockDirection, Endpoint, FunctionBlockId, Midi1Port};
-
-/// How fast a block takes MIDI 1.0 messages (M2-104 §7.1.8, the MIDI 1.0 field
-/// of Function Block Info).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Midi1Rate {
-    /// No limit declared: the block is an unrestricted MIDI 1.0 port, or not a
-    /// MIDI 1.0 port at all and so declares none.
-    Unrestricted,
-    /// The block is a MIDI 1.0 port whose bandwidth is restricted to 31.25
-    /// kb/s, the rate of a MIDI 1.0 cable.
-    Restricted,
-}
+use tutti_ump::stream::{Endpoint, FunctionBlockId, Midi1Port};
 
 /// The channel voice messages a block is sent: the Protocol of the Endpoint's
 /// active stream configuration (M2-104 §7.1.6.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ChannelVoice {
-    /// MIDI 1.0 channel voice messages, at the block's rate.
+    /// MIDI 1.0 channel voice messages, at the bandwidth the block's MIDI 1.0 field declares
+    /// (M2-104 §7.1.8: [`Midi1Port::is_restricted`] is the cable rate, 31.25 kb/s).
     Midi1 {
-        /// How fast the block takes them.
-        rate: Midi1Rate,
+        /// The block's MIDI 1.0 field; a block that is no MIDI 1.0 port declares no limit.
+        port: Midi1Port,
     },
     /// MIDI 2.0 channel voice messages.
     Midi2,
-}
-
-/// Whether what is sent carries JR Timestamps: the receive direction of the
-/// active stream configuration (M2-104 §7.1.6.3).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum JrTimestamps {
-    /// The Endpoint does not receive them.
-    Off,
-    /// The Endpoint receives them: the sender prepends them.
-    Prepended,
 }
 
 /// How a block's channels are used.
@@ -77,7 +56,7 @@ pub enum Expression {
 pub struct Dialect {
     block: FunctionBlockId,
     voice: ChannelVoice,
-    jr: JrTimestamps,
+    jr_timestamps: bool,
     expression: Expression,
 }
 
@@ -144,29 +123,19 @@ impl Dialect {
         if !declared.is_active() {
             return Err(DialectError::Inactive(block));
         }
-        if !matches!(
-            declared.direction(),
-            BlockDirection::Input | BlockDirection::Bidirectional
-        ) {
+        if !declared.receives() {
             return Err(DialectError::NotReceiving(block));
         }
         let voice = match endpoint.protocol() {
             Protocol::Midi1 => ChannelVoice::Midi1 {
-                rate: match declared.midi1() {
-                    Midi1Port::Restricted => Midi1Rate::Restricted,
-                    Midi1Port::Unrestricted | Midi1Port::No => Midi1Rate::Unrestricted,
-                },
+                port: declared.midi1(),
             },
             Protocol::Midi2 => ChannelVoice::Midi2,
         };
         Ok(Self {
             block,
             voice,
-            jr: if endpoint.active().rx_jr {
-                JrTimestamps::Prepended
-            } else {
-                JrTimestamps::Off
-            },
+            jr_timestamps: endpoint.active().rx_jr,
             expression: expression(table)?,
         })
     }
@@ -183,10 +152,10 @@ impl Dialect {
         self.voice
     }
 
-    /// Whether to prepend JR Timestamps.
+    /// Whether to prepend JR Timestamps: the Endpoint receives them (M2-104 §7.1.6.3).
     #[must_use]
-    pub const fn jr_timestamps(&self) -> JrTimestamps {
-        self.jr
+    pub const fn jr_timestamps(&self) -> bool {
+        self.jr_timestamps
     }
 
     /// How the channels are used.
