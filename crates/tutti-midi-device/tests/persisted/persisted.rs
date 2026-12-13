@@ -18,7 +18,7 @@ where
 fn an_mpe_mode_reads_back_as_written() {
     let zone = Mpe11Zone::from(Layout::new(Side::Lower, MemberCount::new(7).unwrap()));
     for mode in [
-        MpeMode::Zones(Mpe11Zones::single(zone)),
+        MpeMode::Zones(Mpe11Zones::from_zone(zone)),
         MpeMode::SingleChannelRotation {
             channel: MidiChannel::new(3).unwrap(),
         },

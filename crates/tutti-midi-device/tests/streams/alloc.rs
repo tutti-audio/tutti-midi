@@ -2,8 +2,8 @@
 //! reading runs inside `rt_alloc::in_block`, which aborts the test on an allocation or a free.
 
 use crate::rt_alloc::in_block;
+use tutti_ump::Form;
 use tutti_ump::assembler::messages;
-use tutti_ump::sysex7::Form;
 use tutti_ump::sysex7::Packet;
 use tutti_ump::{Message, MidiGroup, Ump};
 

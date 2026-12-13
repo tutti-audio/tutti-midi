@@ -7,7 +7,7 @@ use std::time::Duration;
 use tutti_network_midi::{
     AuthDelay, AuthThrottle, Client, CommandTimeout, Credentials, EndpointIdentity, EventCapacity,
     Fec, HostConfig, IdleInterval, IdleStop, LivenessTimeout, PendingTimeout, PingInterval,
-    ReorderWait, RepeatInterval, Requests, Retransmit, SessionConfig,
+    ReorderWait, RepeatInterval, RetransmitBuffer, RetransmitRequestLimit, SessionConfig,
 };
 use tutti_ump::Instant;
 
@@ -38,20 +38,24 @@ pub(crate) const MAX_QUEUED_EVENTS: EventCapacity =
 #[must_use]
 pub(crate) fn session_config() -> SessionConfig {
     SessionConfig::new(
-        Some(Fec::new(NonZeroU8::new(2).unwrap())),
-        Some(Retransmit::new(NonZeroUsize::new(256).unwrap())),
-        Some(Requests::new(NonZeroU8::new(5).unwrap())),
-        IdleInterval::new(Duration::from_millis(10)).expect("10 ms is within 1 ms to 300 ms"),
-        ReorderWait::new(Duration::from_millis(10)).expect("within 1 ms to 1 h"),
         PingInterval::new(Duration::from_millis(2_000)).expect("within 1 ms to 1 h"),
         LivenessTimeout::new(Duration::from_millis(6_000)).expect("within 1 ms to 1 h"),
-        RepeatInterval::new(Duration::from_millis(500)).expect("within 1 ms to 1 h"),
         CommandTimeout::new(Duration::from_millis(5_000)).expect("within 1 ms to 1 h"),
         PendingTimeout::new(Duration::from_millis(60_000)).expect("within 1 ms to 1 h"),
         IdleStop::new(Duration::from_millis(2_000)).expect("within 1 ms to 1 h"),
         NonZeroU16::new(256).unwrap(),
         NonZeroUsize::new(8).unwrap(),
     )
+    .fec(Some(Fec::new(NonZeroU8::new(2).unwrap())))
+    .retransmit(Some(RetransmitBuffer::new(NonZeroUsize::new(256).unwrap())))
+    .requests(Some(RetransmitRequestLimit::new(
+        NonZeroU8::new(5).unwrap(),
+    )))
+    .idle_interval(
+        IdleInterval::new(Duration::from_millis(10)).expect("10 ms is within 1 ms to 300 ms"),
+    )
+    .reorder_wait(ReorderWait::new(Duration::from_millis(10)).expect("within 1 ms to 1 h"))
+    .repeat_interval(RepeatInterval::new(Duration::from_millis(500)).expect("within 1 ms to 1 h"))
 }
 
 /// A Client that fails authentication five times is ended; the first failure is answered after

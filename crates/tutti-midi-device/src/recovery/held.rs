@@ -137,10 +137,10 @@ impl Held {
         let Ok(message) = ump.into().decode() else {
             return;
         };
-        if let Some((address, note)) = message.starts() {
+        if let Some((address, note)) = message.started_note() {
             self.keys.insert(NoteKey::new(address, note));
         }
-        if let Some((address, note)) = message.ends() {
+        if let Some((address, note)) = message.ended_note() {
             self.keys.remove(NoteKey::new(address, note));
         }
         self.controllers.fold(message);

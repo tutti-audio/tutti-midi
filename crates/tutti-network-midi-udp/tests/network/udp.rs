@@ -5,7 +5,7 @@ use std::time::Duration;
 use crate::block_on::block_on_within;
 use futures_lite::StreamExt;
 use tutti_ump::Instant;
-use tutti_ump::reserved::Field;
+use tutti_ump::reserved::MaybeReserved;
 use web_time::Instant as OsInstant;
 
 use tutti_network_midi::{
@@ -135,7 +135,10 @@ fn a_session_runs_over_two_links_from_invitation_to_bye() {
     });
     assert_eq!(
         (ended_by, reason),
-        (EndedBy::Remote, Field::from(ByeReason::UserTerminated))
+        (
+            EndedBy::Remote,
+            MaybeReserved::from(ByeReason::UserTerminated)
+        )
     );
     let (ended_by, _) = next_event(&mut client, |e| match e {
         Event::Closed {
@@ -305,7 +308,7 @@ fn dropping_a_client_link_ends_its_session_at_the_host() {
     });
     assert_eq!(
         (ended_by, reason),
-        (EndedBy::Remote, Field::from(ByeReason::PowerDown))
+        (EndedBy::Remote, MaybeReserved::from(ByeReason::PowerDown))
     );
 }
 
@@ -327,7 +330,10 @@ fn dropping_a_host_link_ends_every_session_at_its_clients() {
             } => Some((*ended_by, *reason)),
             _ => None,
         });
-        assert_eq!(closed, (EndedBy::Remote, Field::from(ByeReason::PowerDown)));
+        assert_eq!(
+            closed,
+            (EndedBy::Remote, MaybeReserved::from(ByeReason::PowerDown))
+        );
     }
 }
 
@@ -351,7 +357,7 @@ fn close_says_bye_and_a_send_after_it_fails() {
     });
     assert_eq!(
         (ended_by, reason),
-        (EndedBy::Remote, Field::from(ByeReason::PowerDown))
+        (EndedBy::Remote, MaybeReserved::from(ByeReason::PowerDown))
     );
     assert!(
         client.with(|c, now| c.send(now, &[note_on(60)])).is_err(),

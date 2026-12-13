@@ -4,7 +4,7 @@
 //! [`read`] adjusts answers that contradict each other so the result is always a valid Endpoint.
 
 use tutti_ump::MidiGroup;
-use tutti_ump::reserved::Field;
+use tutti_ump::reserved::MaybeReserved;
 use tutti_ump::stream::Protocol;
 use tutti_ump::{discovery, function_block, stream};
 
@@ -15,7 +15,7 @@ use super::{inferred_block, read_block};
 /// `reader` holds the peer's answers (`Initiator::heard`) and `ending` says how the exchange
 /// finished.
 ///
-/// - If the peer answered ([`Negotiated`](discovery::Ending::Negotiated)), the result describes
+/// - If the peer answered ([`Negotiated`](discovery::Ending::Finished)), the result describes
 ///   it, with these adjustments so that a peer with inconsistent answers still gives a usable
 ///   Endpoint:
 ///   - a Function Block field the specification does not allow (for example a UI hint its
@@ -36,7 +36,7 @@ use super::{inferred_block, read_block};
 #[must_use]
 pub fn read(reader: &discovery::Reader, ending: discovery::Ending) -> discovery::Endpoint {
     match ending {
-        discovery::Ending::Negotiated => negotiated(reader),
+        discovery::Ending::Finished => negotiated(reader),
         discovery::Ending::Unanswered | discovery::Ending::NoProtocol => None,
     }
     .unwrap_or_else(|| midi1(reader))
@@ -57,11 +57,11 @@ fn declared_capabilities(info: &stream::EndpointInfo) -> discovery::Capabilities
 /// cannot use, so it is MIDI 1.0 (ours; the spec only calls it reserved).
 const fn settle_protocol(config: stream::Configuration) -> stream::Configuration {
     match config.protocol {
-        Field::Reserved(_) => stream::Configuration {
-            protocol: Field::Value(Protocol::Midi1),
+        MaybeReserved::Reserved(_) => stream::Configuration {
+            protocol: MaybeReserved::Value(Protocol::Midi1),
             ..config
         },
-        Field::Value(_) => config,
+        MaybeReserved::Value(_) => config,
     }
 }
 

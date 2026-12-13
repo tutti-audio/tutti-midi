@@ -363,7 +363,7 @@ impl JrReceiver {
             Some(_) => {
                 // The count nearest the newest: a step under half a wrap, because the silence is.
                 let newest = self.window.newest().map(|r| r.ticks);
-                unwrapped = newest.map_or(unwrapped, |newest| ticks.near(newest));
+                unwrapped = newest.map_or(unwrapped, |newest| ticks.to_frame_near(newest));
                 if self.off_line(unwrapped, arrival) {
                     self.restart();
                     unwrapped = seed(ticks);
@@ -447,7 +447,7 @@ impl JrReceiver {
         // The count the line gives at the arrival, and the timestamp's count nearest it.
         let elapsed = (seconds_from(origin, arrival) - line.offset) / line.slope;
         let running = line.ticks0 + elapsed.to_samples(utility::Timestamp::RATE);
-        let sender = ticks.near(running);
+        let sender = ticks.to_frame_near(running);
         let host = span(line.ticks0, sender) * line.slope + line.offset;
         let sent = instant_at(origin, host).map(|at| at.min(arrival));
         match sent {

@@ -1,5 +1,5 @@
 use tutti_ump::function_block::CiVersion;
-use tutti_ump::reserved::Field;
+use tutti_ump::reserved::MaybeReserved;
 use tutti_ump::stream::Protocol;
 use tutti_ump::stream::{DiscoveryFilter, Stream, UmpVersion};
 use tutti_ump::sysex8::MaxStreams;
@@ -65,7 +65,10 @@ fn a_midi1_device_has_one_inferred_block() {
     assert_eq!(b.ui_hint(), function_block::UiHint::Both);
     assert_eq!(*b, inferred_block());
     assert!(e.static_blocks());
-    assert_eq!(e.configuration().protocol, Field::Value(Protocol::Midi1));
+    assert_eq!(
+        e.configuration().protocol,
+        MaybeReserved::Value(Protocol::Midi1)
+    );
     assert_eq!(e.name().unwrap().as_str(), "Keystep");
     assert_eq!(
         e.capabilities(),
@@ -90,7 +93,10 @@ fn a_local_endpoint_declares_one_static_block_over_its_groups() {
         e.capabilities(),
         discovery::Capabilities::new(discovery::Protocols::Both)
     );
-    assert_eq!(e.configuration().protocol, Field::Value(Protocol::Midi1));
+    assert_eq!(
+        e.configuration().protocol,
+        MaybeReserved::Value(Protocol::Midi1)
+    );
     // Endpoint Info: version 1.1, static, one block, M2 and M1 set, no JR.
     let info = answers(&mut e, discovery(info_filter()));
     assert_eq!(info[0].words(), [0xF001_0101, 0x8100_0300, 0, 0]);
@@ -101,7 +107,7 @@ fn a_local_endpoint_declares_one_static_block_over_its_groups() {
     assert!(b.active);
     assert_eq!(
         b.direction,
-        Field::Value(function_block::Direction::Bidirectional)
+        MaybeReserved::Value(function_block::Direction::Bidirectional)
     );
     assert_eq!(b.midi_ci_version, None);
     assert_eq!(
@@ -126,7 +132,10 @@ fn a_local_endpoint_declares_the_midi_ci_version_it_runs() {
     .build()
     .unwrap();
     assert_eq!(e.blocks()[0].midi_ci(), Some(ci));
-    assert_eq!(e.configuration().protocol, Field::Value(Protocol::Midi2));
+    assert_eq!(
+        e.configuration().protocol,
+        MaybeReserved::Value(Protocol::Midi2)
+    );
 }
 
 fn discovery(filter: DiscoveryFilter) -> tutti_ump::Ump {
@@ -141,7 +150,7 @@ fn discovery(filter: DiscoveryFilter) -> tutti_ump::Ump {
 fn block_discovery() -> tutti_ump::Ump {
     tutti_ump::Ump::from(Message::Stream(Stream::FunctionBlockDiscovery(
         stream::BlockDiscovery {
-            block: Field::Value(tutti_ump::stream::BlockSelect::All),
+            block: MaybeReserved::Value(tutti_ump::stream::BlockSelect::All),
             filter: tutti_ump::stream::BlockFilter {
                 info: true,
                 name: false,
@@ -184,14 +193,14 @@ fn os() -> OsFunctionBlock {
 fn read(block: OsFunctionBlock) -> function_block::Info {
     function_block::Info {
         active: block.active,
-        id: Field::from_raw(block.id),
-        direction: Field::from_raw(block.direction),
+        id: MaybeReserved::from_raw(block.id),
+        direction: MaybeReserved::from_raw(block.direction),
         ui_hint: block.ui_hint,
-        midi1: (block.midi1 != 0).then(|| Field::from_raw(block.midi1)),
-        first_group: Field::from_raw(block.first_group),
-        groups_spanned: Field::from_raw(block.groups_spanned),
+        midi1: (block.midi1 != 0).then(|| MaybeReserved::from_raw(block.midi1)),
+        first_group: MaybeReserved::from_raw(block.first_group),
+        groups_spanned: MaybeReserved::from_raw(block.groups_spanned),
         midi_ci_version: (block.midi_ci_version != 0)
-            .then(|| Field::from_raw(block.midi_ci_version)),
+            .then(|| MaybeReserved::from_raw(block.midi_ci_version)),
         max_sysex8_streams: block.max_sysex8_streams,
     }
 }

@@ -3,10 +3,10 @@
 
 use super::*;
 use crate::testing::{full, id, peer as device};
+use tutti_ump::Form;
 use tutti_ump::MidiGroup;
 use tutti_ump::discovery::Ending;
 use tutti_ump::stream::{BlockNameChunk, EndpointInfo, Stream, UmpVersion};
-use tutti_ump::sysex7::Form;
 use tutti_ump::sysex8::MaxStreams;
 
 fn declaring(blocks: u8, is_static: bool, protocols: Option<discovery::Protocols>) -> EndpointInfo {
@@ -20,7 +20,7 @@ fn declaring(blocks: u8, is_static: bool, protocols: Option<discovery::Protocols
     }
 }
 
-fn configuration(protocol: impl Into<Field<Protocol>>, rx_jr: bool, tx_jr: bool) -> Stream {
+fn configuration(protocol: impl Into<MaybeReserved<Protocol>>, rx_jr: bool, tx_jr: bool) -> Stream {
     Stream::StreamConfigurationNotification(stream::Configuration {
         protocol: protocol.into(),
         rx_jr,
@@ -32,7 +32,7 @@ fn block_info(n: u8) -> function_block::Info {
     function_block::Info {
         active: true,
         id: id(n).into(),
-        direction: Field::Value(function_block::Direction::Input),
+        direction: MaybeReserved::Value(function_block::Direction::Input),
         ui_hint: function_block::UiHint::Receiver,
         midi1: None,
         first_group: MidiGroup::new(n).unwrap().into(),
@@ -67,7 +67,7 @@ fn heard_block(blocks: u8, is_static: bool, info: function_block::Info) -> disco
 
 /// Block 0 of the Endpoint read from a peer that declared one block, `info`.
 fn block_of(is_static: bool, info: function_block::Info) -> function_block::Block {
-    let endpoint = read(&heard_block(1, is_static, info), Ending::Negotiated);
+    let endpoint = read(&heard_block(1, is_static, info), Ending::Finished);
     *endpoint.block(id(0)).unwrap()
 }
 
@@ -91,7 +91,7 @@ fn a_hint_the_direction_rules_out_is_read_as_unknown() {
         block_of(
             true,
             function_block::Info {
-                direction: Field::Value(direction),
+                direction: MaybeReserved::Value(direction),
                 ui_hint,
                 ..block_info(0)
             },
@@ -126,7 +126,9 @@ fn a_hint_the_direction_rules_out_is_read_as_unknown() {
 #[test]
 fn a_midi1_port_over_several_groups_is_read_as_a_plain_block() {
     let port = |span: u8| function_block::Info {
-        midi1: Some(Field::Value(function_block::Midi1Bandwidth::Unrestricted)),
+        midi1: Some(MaybeReserved::Value(
+            function_block::Midi1Bandwidth::Unrestricted,
+        )),
         groups_spanned: function_block::GroupSpan::new(span).unwrap().into(),
         ..block_info(0)
     };
@@ -141,10 +143,10 @@ fn a_midi1_port_over_several_groups_is_read_as_a_plain_block() {
 /// Endpoint no longer static, since a hole in a static set is not one.
 #[test]
 fn a_block_that_never_came_is_an_inactive_placeholder_and_the_endpoint_is_not_static() {
-    let endpoint = read(&heard_block(2, true, block_info(0)), Ending::Negotiated);
+    let endpoint = read(&heard_block(2, true, block_info(0)), Ending::Finished);
     assert_eq!(
         endpoint.configuration().protocol,
-        Field::Value(Protocol::Midi1)
+        MaybeReserved::Value(Protocol::Midi1)
     );
     assert_eq!(
         endpoint.block_count(),
@@ -166,7 +168,7 @@ fn a_block_that_sent_no_name_has_an_empty_one() {
     )));
     reader.push(configuration(Protocol::Midi1, false, false));
     reader.push(Stream::FunctionBlockInfo(block_info(0)));
-    let endpoint = read(&reader, Ending::Negotiated);
+    let endpoint = read(&reader, Ending::Finished);
     assert_eq!(endpoint.block(id(0)).unwrap().name().as_str(), "");
     assert!(endpoint.static_blocks());
 }
@@ -180,11 +182,11 @@ fn a_reserved_protocol_in_a_notification_is_read_as_midi1() {
         true,
         Some(discovery::Protocols::Both),
     )));
-    reader.push(configuration(Field::from_raw(9), true, true));
-    let endpoint = read(&reader, Ending::Negotiated);
+    reader.push(configuration(MaybeReserved::from_raw(9), true, true));
+    let endpoint = read(&reader, Ending::Finished);
     assert_eq!(
         endpoint.configuration().protocol,
-        Field::Value(Protocol::Midi1)
+        MaybeReserved::Value(Protocol::Midi1)
     );
 }
 
@@ -193,7 +195,7 @@ fn a_reserved_protocol_in_a_notification_is_read_as_midi1() {
 #[test]
 fn capabilities_are_widened_to_what_is_in_use() {
     let in_use = stream::Configuration {
-        protocol: Field::Value(Protocol::Midi2),
+        protocol: MaybeReserved::Value(Protocol::Midi2),
         rx_jr: true,
         tx_jr: false,
     };
@@ -204,7 +206,7 @@ fn capabilities_are_widened_to_what_is_in_use() {
         Some(discovery::Protocols::Midi1),
     )));
     reader.push(Stream::StreamConfigurationNotification(in_use));
-    let endpoint = read(&reader, Ending::Negotiated);
+    let endpoint = read(&reader, Ending::Finished);
     assert_eq!(endpoint.configuration(), in_use);
     assert_eq!(
         endpoint.capabilities(),
@@ -226,7 +228,7 @@ fn a_peer_that_declares_no_protocol_is_read_as_midi1() {
     let endpoint = read(&reader, Ending::NoProtocol);
     assert_eq!(
         endpoint.configuration().protocol,
-        Field::Value(Protocol::Midi1)
+        MaybeReserved::Value(Protocol::Midi1)
     );
     assert_eq!(
         endpoint.capabilities(),
@@ -244,7 +246,10 @@ fn a_peer_that_declares_no_protocol_is_read_as_midi1() {
 fn a_silent_peer_is_a_midi1_device_with_one_inferred_block() {
     let endpoint = read(&discovery::Reader::new(), Ending::Unanswered);
     let configuration = endpoint.configuration();
-    assert_eq!(configuration.protocol, Field::Value(Protocol::Midi1));
+    assert_eq!(
+        configuration.protocol,
+        MaybeReserved::Value(Protocol::Midi1)
+    );
     assert!(!configuration.rx_jr && !configuration.tx_jr);
     assert_eq!(
         endpoint.capabilities(),
@@ -279,7 +284,7 @@ fn a_peer_that_never_notified_its_configuration_is_midi1_with_its_name() {
     let endpoint = read(&reader, Ending::Unanswered);
     assert_eq!(
         endpoint.configuration().protocol,
-        Field::Value(Protocol::Midi1)
+        MaybeReserved::Value(Protocol::Midi1)
     );
     assert_eq!(
         endpoint.name().unwrap().as_str(),
@@ -301,7 +306,7 @@ fn an_unanswered_request_is_midi1_though_the_peer_supports_midi2() {
     let endpoint = read(&reader, Ending::Unanswered);
     assert_eq!(
         endpoint.configuration().protocol,
-        Field::Value(Protocol::Midi1)
+        MaybeReserved::Value(Protocol::Midi1)
     );
     assert!(
         endpoint
@@ -317,7 +322,7 @@ fn an_unanswered_request_is_midi1_though_the_peer_supports_midi2() {
 fn a_negotiated_ending_with_nothing_heard_is_read_as_unanswered() {
     let empty = discovery::Reader::new();
     assert_eq!(
-        read(&empty, Ending::Negotiated),
+        read(&empty, Ending::Finished),
         read(&empty, Ending::Unanswered)
     );
 }
@@ -333,7 +338,7 @@ fn a_well_formed_peer_is_read_as_it_declared() {
             filter: stream::DiscoveryFilter::ALL,
         }),
         Stream::FunctionBlockDiscovery(stream::BlockDiscovery {
-            block: Field::Value(stream::BlockSelect::All),
+            block: MaybeReserved::Value(stream::BlockSelect::All),
             filter: stream::BlockFilter::ALL,
         }),
     ] {
@@ -341,7 +346,7 @@ fn a_well_formed_peer_is_read_as_it_declared() {
             reader.push(reply);
         }
     }
-    let endpoint = read(&reader, Ending::Negotiated);
+    let endpoint = read(&reader, Ending::Finished);
     assert_eq!(endpoint, device());
     assert_eq!(endpoint.capabilities(), full());
 }

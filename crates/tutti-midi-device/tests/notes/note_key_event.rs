@@ -23,7 +23,7 @@ proptest! {
         let address = at(lane >> 4, lane & 15);
         let key = NoteKey::new(address, NoteNumber::new(note).unwrap());
         let off = key.note_off();
-        prop_assert_eq!(off.decode().unwrap().ends(), Some((address, key.note())));
+        prop_assert_eq!(off.decode().unwrap().ended_note(), Some((address, key.note())));
         prop_assert!(off.is_note_off());
         prop_assert!(off.decode().is_ok());
         let protocol = if m2 { Protocol::Midi2 } else { Protocol::Midi1 };
