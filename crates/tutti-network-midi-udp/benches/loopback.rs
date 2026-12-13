@@ -1,6 +1,6 @@
 //! Two `NetworkLink`s over loopback: the round-trip latency of one UMP and the datagrams per
 //! second, at a realistic MIDI rate and at saturation. Run with
-//! `cargo bench -p tutti-midi-network-udp`; it prints the figures and asserts nothing.
+//! `cargo bench -p tutti-network-midi-udp`; it prints the figures and asserts nothing.
 //!
 //! The client sends a UMP, the host's thread echoes it, and the client reads it back. A round trip
 //! is timed from the `with` call that sends to the stream yielding the echo, so it includes the
@@ -12,7 +12,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
-use tutti_midi_network_udp::{NetworkLink, OsNonceSource, Role, client, host_config};
+use tutti_network_midi_udp::{NetworkLink, OsNonceSource, Role, client, host_config};
 use tutti_network_midi::{Client, Credentials, EndpointIdentity, Event, Host, Transmit};
 use tutti_ump::Ump;
 use tutti_ump::stream::{EndpointName, ProductInstanceId};

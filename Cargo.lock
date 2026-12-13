@@ -916,21 +916,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tutti-midi-network-udp"
-version = "0.1.0"
-dependencies = [
- "futures-core",
- "futures-lite",
- "getrandom",
- "mdns-sd",
- "thiserror",
- "tutti-network-midi",
- "tutti-ump",
- "tutti-units",
- "web-time",
-]
-
-[[package]]
 name = "tutti-midi-set"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=a86be3187ebc5a16d6e148064eb42bd10a3177b6#a86be3187ebc5a16d6e148064eb42bd10a3177b6"
@@ -1013,6 +998,21 @@ dependencies = [
  "thiserror",
  "tutti-midi-derive",
  "tutti-midi1",
+ "tutti-ump",
+ "tutti-units",
+ "web-time",
+]
+
+[[package]]
+name = "tutti-network-midi-udp"
+version = "0.1.0"
+dependencies = [
+ "futures-core",
+ "futures-lite",
+ "getrandom",
+ "mdns-sd",
+ "thiserror",
+ "tutti-network-midi",
  "tutti-ump",
  "tutti-units",
  "web-time",

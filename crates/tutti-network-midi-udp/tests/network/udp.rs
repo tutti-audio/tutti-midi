@@ -9,7 +9,7 @@ use tutti_ump::reserved::Field;
 use tutti_units::Losses;
 use web_time::Instant;
 
-use tutti_midi_network_udp::{
+use tutti_network_midi_udp::{
     LinkLoop, MAX_QUEUED_EVENTS, NetworkLink, OsNonceSource, Role, host_config, session_config,
 };
 use tutti_network_midi::{
@@ -67,7 +67,7 @@ fn host(config: HostConfig) -> NetworkLink<Host> {
 fn client(identity: EndpointIdentity, host: std::net::SocketAddr) -> NetworkLink<Client> {
     let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     let client =
-        tutti_midi_network_udp::client(identity, Credentials::none(), host, Instant::now());
+        tutti_network_midi_udp::client(identity, Credentials::none(), host, Instant::now());
     let (link, socket_loop) = NetworkLink::new(socket, client).unwrap();
     run_on_thread(socket_loop);
     link.with(|c, now| c.connect(now));

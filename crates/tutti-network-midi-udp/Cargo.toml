@@ -1,5 +1,5 @@
 [package]
-name = "tutti-midi-network-udp"
+name = "tutti-network-midi-udp"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -28,7 +28,7 @@ tutti-ump = { workspace = true, default-features = false }
 [dev-dependencies]
 futures-lite = { workspace = true }
 
-# Prints its figures: run with `cargo bench -p tutti-midi-network-udp`.
+# Prints its figures: run with `cargo bench -p tutti-network-midi-udp`.
 [[bench]]
 name = "loopback"
 harness = false

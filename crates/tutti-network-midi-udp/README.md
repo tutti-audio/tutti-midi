@@ -1,8 +1,8 @@
-# tutti-midi-network-udp
+# tutti-network-midi-udp
 
-[![crates.io](https://img.shields.io/crates/v/tutti-midi-network-udp.svg)](https://crates.io/crates/tutti-midi-network-udp)
-[![docs.rs](https://docs.rs/tutti-midi-network-udp/badge.svg)](https://docs.rs/tutti-midi-network-udp)
-[![license](https://img.shields.io/crates/l/tutti-midi-network-udp.svg)](#license)
+[![crates.io](https://img.shields.io/crates/v/tutti-network-midi-udp.svg)](https://crates.io/crates/tutti-network-midi-udp)
+[![docs.rs](https://docs.rs/tutti-network-midi-udp/badge.svg)](https://docs.rs/tutti-network-midi-udp)
+[![license](https://img.shields.io/crates/l/tutti-network-midi-udp.svg)](#license)
 
 Network MIDI 2.0 (M2-124) over the operating system: everything that reads a clock, opens a socket or asks for random bytes, which drives the sans-IO machines of [`tutti-network-midi`](https://docs.rs/tutti-network-midi).
 

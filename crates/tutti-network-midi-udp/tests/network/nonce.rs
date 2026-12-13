@@ -1,6 +1,6 @@
 //! The nonces of the operating system.
 
-use tutti_midi_network_udp::OsNonceSource;
+use tutti_network_midi_udp::OsNonceSource;
 use tutti_network_midi::{Nonce, NonceSource};
 
 #[test]
