@@ -1,6 +1,6 @@
 //! The controllers a source leaves off their normal position, per [`GroupChannelIndex`].
 
-use crate::{GroupChannelIndex, ReleaseError};
+use crate::recovery::{GroupChannelIndex, ReleaseError};
 use tutti_midi1::controller::ControllerNumber;
 use tutti_midi1::{U7, U14, channel_voice};
 use tutti_ump::channel_voice::{BendValue, ControlValue};

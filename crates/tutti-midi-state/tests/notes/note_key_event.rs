@@ -3,9 +3,7 @@
 
 use crate::support::at;
 use proptest::prelude::*;
-use tutti_midi_state::{
-    NoteKey, Sustain, address_from_index, address_index, is_panic_controller, must_arrive,
-};
+use tutti_midi_state::recovery::{NoteKey, Sustain, is_panic_controller, must_arrive};
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_midi1::controller::ControllerNumber;
 use tutti_midi1::{MidiChannel, U7, channel_voice};
@@ -21,8 +19,8 @@ fn read(ump: &Ump) -> Option<Sustain> {
 proptest! {
     /// The Note Off of every key ends that key's note, and a pedal-up is a pedal change, up.
     #[test]
-    fn a_note_off_decodes_to_the_off_of_its_key(lane in 0..256usize, note in 0..128u8, m2 in any::<bool>()) {
-        let address = address_from_index(lane).unwrap();
+    fn a_note_off_decodes_to_the_off_of_its_key(lane in 0..=255u8, note in 0..128u8, m2 in any::<bool>()) {
+        let address = at(lane >> 4, lane & 15);
         let key = NoteKey::new(address, NoteNumber::new(note).unwrap());
         let off = key.note_off();
         prop_assert_eq!(off.decode().unwrap().ends(), Some((address, key.note())));
@@ -52,22 +50,6 @@ fn a_key_carries_its_fields() {
         (key.address(), key.note()),
         (address, NoteNumber::new(0x45).unwrap())
     );
-}
-
-/// A table index is group * 16 + channel, and `from_index` inverts it for
-/// exactly the 256 addresses there are.
-#[test]
-fn an_address_index_is_group_times_sixteen_plus_channel() {
-    for i in 0..300usize {
-        match address_from_index(i) {
-            Some(a) => {
-                assert!(i < 256);
-                assert_eq!(address_index(a), i);
-                assert_eq!((a.group.index(), a.channel.index()), (i / 16, i % 16));
-            }
-            None => assert!(i >= 256),
-        }
-    }
 }
 
 /// MIDI 2.0 reads the pedal from the 32-bit value (down from half), and the

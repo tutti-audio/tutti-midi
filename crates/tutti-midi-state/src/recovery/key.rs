@@ -1,7 +1,7 @@
 //! What a packet says about the notes it starts and ends: the keys a note names, the packets
 //! a queue must not lose, and the packets that close a held note or a sustain pedal.
 
-use crate::{address_index, channel::address_of_lane};
+use super::{address_index, address_of_lane};
 use tutti_midi1::channel_voice;
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_midi1::controller::ControllerNumber;

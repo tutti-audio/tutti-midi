@@ -3,7 +3,7 @@
 
 use alloc::boxed::Box;
 
-use crate::NoteKey;
+use super::NoteKey;
 use tutti_ump::{MidiGroup, Ump};
 use tutti_units::Messages;
 

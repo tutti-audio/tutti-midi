@@ -1,9 +1,9 @@
 use super::*;
-use crate::address_from_index;
+use crate::recovery::address_of_lane;
 use tutti_midi1::channel_voice::NoteNumber;
 
 fn key(index: usize, note: u8) -> NoteKey {
-    let address = address_from_index(index).unwrap();
+    let address = address_of_lane(index as u8);
     NoteKey::new(address, NoteNumber::new(note).unwrap())
 }
 

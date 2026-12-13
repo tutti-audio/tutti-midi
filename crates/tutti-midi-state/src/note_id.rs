@@ -22,11 +22,11 @@ pub struct NoteId(u32);
 
 impl NoteId {
     /// The largest id a `(channel, note)` pair names: channel 16, note 127.
-    pub const MAX_CHANNEL_NOTE: u32 = 15 * 128 + 127;
+    pub const MAX_CHANNEL_NOTE: Self = Self(15 * 128 + 127);
 
     /// The first id a minting allocator hands out: one above
     /// [`MAX_CHANNEL_NOTE`](Self::MAX_CHANNEL_NOTE).
-    pub const FIRST_MINTED: Self = Self(Self::MAX_CHANNEL_NOTE + 1);
+    pub const FIRST_MINTED: Self = Self(Self::MAX_CHANNEL_NOTE.0 + 1);
 
     /// The id of `note` on `channel`: `channel * 128 + note`.
     #[inline]
@@ -40,7 +40,7 @@ impl NoteId {
     #[inline]
     #[must_use]
     pub const fn channel_note(self) -> Option<(MidiChannel, NoteNumber)> {
-        if self.0 > Self::MAX_CHANNEL_NOTE {
+        if self.0 > Self::MAX_CHANNEL_NOTE.0 {
             return None;
         }
         Some((

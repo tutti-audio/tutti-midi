@@ -1,6 +1,6 @@
 //! The range-checked value this crate owns: `GroupChannelIndex` keeps the range contract.
 
-use tutti_midi_state::GroupChannelIndex;
+use tutti_midi_state::recovery::GroupChannelIndex;
 use tutti_test_support::range_contract::{RangeContract, check_range_contract, check_range_serde};
 
 /// A lane is the position in a table of 512: 256 MIDI 1.0 lanes, then 256 MIDI 2.0 ones.

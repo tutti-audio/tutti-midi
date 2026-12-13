@@ -1,5 +1,5 @@
 use super::*;
-use crate::NoteKey;
+use crate::recovery::NoteKey;
 use crate::testing::at;
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_midi1::controller::ControllerNumber;

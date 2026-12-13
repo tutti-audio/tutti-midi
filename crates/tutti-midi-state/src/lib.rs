@@ -1,7 +1,8 @@
 #![doc = include_str!("../README.md")]
-//! What an instrument and an edge read and write on top of `tutti-ump`: the
-//! protocol-neutral reading of a packet, and the held keys and controllers.
-//! The Universal System Exclusive messages and MIDI Time Code are
+//! The decisions an instrument and an edge make where the MIDI specifications leave them open,
+//! as pure values over `tutti-ump`: what to release when a link breaks ([`recovery`]), how a
+//! note is named inside the host ([`NoteId`]) and how a session treats MPE ([`MpeMode`]). The
+//! Universal System Exclusive messages and MIDI Time Code are
 //! `tutti-universal-sysex`'s, the MPE zone layout and pitch bend sensitivity `tutti-mpe`'s and the
 //! MIDI-CI MPE Profile's zones and channel counts `tutti-midi-ci-profiles`'; [`MpeMode`] is the
 //! session's choice among them.
@@ -19,15 +20,12 @@
 
 extern crate alloc;
 
-mod channel;
 mod mpe_mode;
-mod note;
+mod note_id;
+pub mod recovery;
 #[cfg(test)]
 mod testing;
 
-pub use channel::{GroupChannelIndex, address_from_index, address_index};
 pub use mpe_mode::MpeMode;
-pub use note::{
-    Held, HeldControllers, KeyBitset, KeyBitsetIter, NoteId, NoteKey, ReleaseError, Sustain,
-    is_panic_controller, must_arrive,
-};
+pub use note_id::NoteId;
+pub use recovery::{Held, HeldControllers, NoteKey};

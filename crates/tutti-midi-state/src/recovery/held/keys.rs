@@ -2,8 +2,7 @@
 
 use core::iter::FusedIterator;
 
-use crate::NoteKey;
-use crate::channel::ADDRESSES;
+use crate::recovery::{ADDRESSES, NoteKey};
 use tutti_midi_set::Set;
 use tutti_midi1::channel_voice::NoteNumber;
 
@@ -14,7 +13,7 @@ const LANES: usize = ADDRESSES;
 /// it.
 ///
 /// ```
-/// use tutti_midi_state::{KeyBitset, NoteKey};
+/// use tutti_midi_state::recovery::{KeyBitset, NoteKey};
 /// use tutti_ump::Address;
 /// use tutti_midi1::MidiChannel;
 /// use tutti_midi1::channel_voice::NoteNumber;

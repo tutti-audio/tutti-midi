@@ -30,7 +30,7 @@ fn every_pair_round_trips() {
 /// and the pairs fill `0 ..= MAX_CHANNEL_NOTE` with no gap and no repeat.
 #[test]
 fn the_id_is_the_plugin_wire_value() {
-    assert_eq!(NoteId::MAX_CHANNEL_NOTE, 2047);
+    assert_eq!(u32::from(NoteId::MAX_CHANNEL_NOTE), 2047);
     let mut seen = vec![false; 2048];
     for channel in 0..16u8 {
         for note in 0..128u8 {
@@ -48,20 +48,21 @@ fn the_id_is_the_plugin_wire_value() {
 /// one.
 #[test]
 fn a_raw_above_the_max_names_no_pair() {
-    assert_eq!(
-        NoteId::from(NoteId::MAX_CHANNEL_NOTE).channel_note(),
-        Some(pair(15, 127))
-    );
-    for raw in [NoteId::MAX_CHANNEL_NOTE + 1, 0xDEAD_0000, u32::MAX] {
+    assert_eq!(NoteId::MAX_CHANNEL_NOTE.channel_note(), Some(pair(15, 127)));
+    for raw in [
+        u32::from(NoteId::MAX_CHANNEL_NOTE) + 1,
+        0xDEAD_0000,
+        u32::MAX,
+    ] {
         assert_eq!(NoteId::from(raw).channel_note(), None, "{raw}");
     }
     assert_eq!(
         u32::from(NoteId::FIRST_MINTED),
-        NoteId::MAX_CHANNEL_NOTE + 1
+        u32::from(NoteId::MAX_CHANNEL_NOTE) + 1
     );
     assert_eq!(
         u32::from(NoteId::FIRST_MINTED.next_minted()),
-        NoteId::MAX_CHANNEL_NOTE + 2
+        u32::from(NoteId::MAX_CHANNEL_NOTE) + 2
     );
     assert_eq!(NoteId::from(u32::MAX).next_minted(), NoteId::FIRST_MINTED);
 }
