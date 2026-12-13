@@ -42,12 +42,9 @@ mod address_index;
 mod channel_state;
 mod channel_voice;
 mod group_channel_index;
-mod held;
 mod identity;
 mod mpe_mode;
-mod note_id;
-mod note_key;
-mod per_note_management;
+mod note;
 mod spans;
 mod sysex8_stream_ids;
 #[cfg(test)]
@@ -58,12 +55,13 @@ pub use address_index::{address_from_index, address_index};
 pub use channel_state::{ChannelEffect, ChannelMode, ChannelState, MonoChannels, StateValue};
 pub use channel_voice::channel_voice;
 pub use group_channel_index::GroupChannelIndex;
-pub use held::{Held, HeldControllers, KeyBitset, KeyBitsetIter, ReleaseError};
 pub use identity::{name_truncated, random_instance_id};
 pub use mpe_mode::MpeMode;
-pub use note_id::NoteId;
-pub use note_key::{NoteKey, NoteKeyEvent, NoteKeyEventError, is_panic_controller, must_arrive};
-pub use per_note_management::{PerNoteManager, PerNotePolicy};
+pub use note::{
+    Held, HeldControllers, KeyBitset, KeyBitsetIter, NoteId, NoteKey, NoteKeyEvent,
+    NoteKeyEventError, PerNoteManager, PerNotePolicy, ReleaseError, is_panic_controller,
+    must_arrive,
+};
 pub use spans::{Continuation, spans};
 pub use sysex8_stream_ids::{Sysex8Packets, Sysex8Stream, Sysex8StreamIds};
 pub use time::{flex_metronome, song_position};

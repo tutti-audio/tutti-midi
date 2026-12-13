@@ -1,6 +1,6 @@
 //! The controllers a source leaves off their normal position, per [`GroupChannelIndex`].
 
-use crate::{GroupChannelIndex, ReleaseError, note_key::switch_is_on};
+use crate::{GroupChannelIndex, ReleaseError, note::key::switch_is_on};
 use tutti_ump::{
     BendValue, ControlValue, ControllerNumber, Message, MidiGroup, Protocol, U7, U14, Ump, Voice1,
     Voice2,
