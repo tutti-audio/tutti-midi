@@ -33,7 +33,7 @@ pub struct Learned {
 }
 
 impl Learned {
-    /// Returns a value with nothing known.
+    /// A value with nothing known.
     #[must_use]
     pub const fn new() -> Self {
         Self {
@@ -42,55 +42,46 @@ impl Learned {
         }
     }
 
-    /// Returns `self` with the Device Identity the device declared.
+    /// `self` with the Device Identity the device declared.
     #[must_use]
     pub const fn identified(mut self, identity: DeviceIdentity) -> Self {
         self.identity = Some(identity);
         self
     }
 
-    /// Returns `self` with the Product Instance Id the device declared.
+    /// `self` with the Product Instance Id the device declared.
     #[must_use]
     pub const fn instanced(mut self, id: ProductInstanceId) -> Self {
         self.instance_id = Some(id);
         self
     }
 
-    /// Returns the Device Identity, if the device said one.
+    /// The Device Identity, if the device said one.
     #[must_use]
     pub const fn identity(&self) -> Option<&DeviceIdentity> {
         self.identity.as_ref()
     }
 
-    /// Returns the Product Instance Id, if the device said one.
+    /// The Product Instance Id, if the device said one.
     #[must_use]
     pub const fn instance_id(&self) -> Option<&ProductInstanceId> {
         self.instance_id.as_ref()
     }
 
-    /// Returns whether nothing is known.
+    /// Whether nothing is known.
     #[must_use]
     pub const fn is_empty(&self) -> bool {
         self.identity.is_none() && self.instance_id.is_none()
     }
 
-    /// Returns `self` with each field `other` has filled in where `self` has
-    /// none. The source that declares a whole Endpoint goes first
+    /// `self` with each field `other` has filled in where `self` has none. The source that declares a whole Endpoint goes first
     /// (`endpoint.or(peer)`); a MIDI-CI peer, which speaks for one Function
     /// Block, fills what it left.
     #[must_use]
-    pub const fn or(self, other: Self) -> Self {
+    pub fn or(self, other: Self) -> Self {
         Self {
-            identity: if self.identity.is_some() {
-                self.identity
-            } else {
-                other.identity
-            },
-            instance_id: if self.instance_id.is_some() {
-                self.instance_id
-            } else {
-                other.instance_id
-            },
+            identity: self.identity.or(other.identity),
+            instance_id: self.instance_id.or(other.instance_id),
         }
     }
 
@@ -116,8 +107,7 @@ impl Learned {
     }
 }
 
-/// Returns whether two values known on both sides are equal; `None` when either side
-/// is unknown.
+/// Whether two values known on both sides are equal; `None` when either side is unknown.
 fn both<T: PartialEq>(a: Option<T>, b: Option<T>) -> Option<bool> {
     Some(a? == b?)
 }
@@ -155,19 +145,19 @@ pub struct SavedDevice {
 }
 
 impl SavedDevice {
-    /// Returns a saved device with what it said.
+    /// A saved device with what it said.
     #[must_use]
     pub const fn new(info: DeviceInfo, learned: Learned) -> Self {
         Self { info, learned }
     }
 
-    /// Returns the listing's row, for [`DeviceTable::resolve`](crate::DeviceTable::resolve).
+    /// The listing's row, for [`DeviceTable::resolve`](crate::DeviceTable::resolve).
     #[must_use]
     pub const fn info(&self) -> &DeviceInfo {
         &self.info
     }
 
-    /// Returns what it said of itself.
+    /// What it said of itself.
     #[must_use]
     pub const fn learned(&self) -> &Learned {
         &self.learned

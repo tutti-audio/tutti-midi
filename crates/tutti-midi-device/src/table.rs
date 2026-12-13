@@ -224,25 +224,25 @@ impl DeviceTable {
     #[must_use]
     pub fn resolve(&self, saved: &DeviceInfo) -> Resolved {
         let identity = saved.id.identity();
-        let alike: Vec<&DeviceInfo> = self
+        let alike: Vec<DeviceInfo> = self
             .devices
             .range(MidiDeviceId::new(identity.clone(), 0)..)
             .take_while(|(id, _)| id.identity() == identity)
-            .map(|(_, entry)| &entry.info)
+            .map(|(_, entry)| entry.info.clone())
             .collect();
-        let owned = |infos: &[&DeviceInfo]| infos.iter().copied().cloned().collect::<Vec<_>>();
         match (identity, alike.as_slice()) {
             (_, []) => Resolved::Missing,
-            (OsEndpointIdentity::CoreMidi(_), [only]) => Resolved::Exact((*only).clone()),
+            (OsEndpointIdentity::CoreMidi(_), [only]) => Resolved::Exact(only.clone()),
             (OsEndpointIdentity::Product(_), _) => {
-                let port: Vec<&DeviceInfo> = alike
+                let port: Vec<DeviceInfo> = alike
                     .iter()
-                    .copied()
                     .filter(|d| d.name == saved.name && d.direction == saved.direction)
+                    .cloned()
                     .collect();
                 match port.as_slice() {
-                    [only] => Resolved::Exact((*only).clone()),
-                    _ => Resolved::Ambiguous(owned(if port.is_empty() { &alike } else { &port })),
+                    [only] => Resolved::Exact(only.clone()),
+                    [] => Resolved::Ambiguous(alike),
+                    _ => Resolved::Ambiguous(port),
                 }
             }
             (
@@ -252,7 +252,7 @@ impl DeviceTable {
                 | OsEndpointIdentity::WebMidi(_),
                 [only],
             ) if saved.id.ordinal() == 0 && serves(only.direction, saved.direction) => {
-                Resolved::Exact((*only).clone())
+                Resolved::Exact(only.clone())
             }
             (
                 OsEndpointIdentity::Alsa { .. }
@@ -260,9 +260,9 @@ impl DeviceTable {
                 | OsEndpointIdentity::WinMmOutput(WinMmDevice::Named { .. }),
                 [only],
             ) if saved.id.ordinal() == 0 && serves(only.direction, saved.direction) => {
-                Resolved::SameName((*only).clone())
+                Resolved::SameName(only.clone())
             }
-            _ => Resolved::Ambiguous(owned(&alike)),
+            _ => Resolved::Ambiguous(alike),
         }
     }
 
