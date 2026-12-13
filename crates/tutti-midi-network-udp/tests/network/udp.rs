@@ -3,8 +3,8 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
+use crate::block_on::block_on_within;
 use futures_lite::StreamExt;
-use tutti_midi_test_support::block_on_within;
 use tutti_ump::Field;
 use tutti_units::Losses;
 use web_time::Instant;
