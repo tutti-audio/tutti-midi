@@ -1,5 +1,6 @@
 //! [`WakerSet`]: the futures waiting on a link, each woken by the next event or the end.
 
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::task::Waker;
 
 /// The place a waiting future holds in a [`WakerSet`].
@@ -25,7 +26,7 @@ impl WakerSet {
     }
 
     /// Registers `waker` for the future that holds `slot`, which names its place from then on. A
-    /// re-poll replaces the future's own waker; a waker taken by [`take_all`](Self::take_all) is
+    /// re-poll replaces the future's own waker; a waker taken by [`take_all_into`](Self::take_all_into) is
     /// registered again under the same id.
     #[must_use = "drop it after releasing the lock"]
     pub(crate) fn register(&mut self, slot: &mut Option<WakerId>, waker: &Waker) -> Option<Waker> {
@@ -50,13 +51,45 @@ impl WakerSet {
         Some(self.wakers.swap_remove(at).1)
     }
 
-    /// Every waker registered, for the caller to wake once it holds no lock.
-    #[must_use = "wake them after releasing the lock"]
-    pub(crate) fn take_all(&mut self) -> Vec<Waker> {
-        std::mem::take(&mut self.wakers)
-            .into_iter()
-            .map(|(_, waker)| waker)
-            .collect()
+    /// Appends every waker registered to `out`, for the caller to wake once it holds no lock. The
+    /// set keeps its room, so the next registrations allocate nothing.
+    pub(crate) fn take_all_into(&mut self, out: &mut Vec<Waker>) {
+        out.extend(self.wakers.drain(..).map(|(_, waker)| waker));
+    }
+}
+
+/// The room the wakers taken out of a [`WakerSet`] are collected in, kept between turns so waking
+/// allocates nothing once it has grown to the number of waiting futures.
+#[derive(Debug, Default)]
+pub(crate) struct WakeBuffer {
+    spare: Mutex<Vec<Waker>>,
+}
+
+impl WakeBuffer {
+    pub(crate) const fn new() -> Self {
+        Self {
+            spare: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// An empty buffer, the one kept if there is one.
+    pub(crate) fn take(&self) -> Vec<Waker> {
+        std::mem::take(&mut *self.lock())
+    }
+
+    /// Wakes every waker of `wakers`, which the caller took out of the set under a lock and has
+    /// released it since, and keeps the emptied buffer's room. A waker's code runs here, so no lock
+    /// of the buffer is held while it does.
+    pub(crate) fn wake(&self, mut wakers: Vec<Waker>) {
+        wakers.drain(..).for_each(Waker::wake);
+        let mut spare = self.lock();
+        if spare.capacity() < wakers.capacity() {
+            *spare = wakers;
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Vec<Waker>> {
+        self.spare.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 

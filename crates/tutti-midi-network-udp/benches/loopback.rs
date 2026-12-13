@@ -241,10 +241,26 @@ fn pipelined(window: usize, run_for: Duration) -> Figures {
     figures(rtts, datagrams, elapsed)
 }
 
+/// What one `Transmit`'s `datagram: Vec<u8>` costs the endpoint: an allocation and a free of a
+/// datagram that carries one UMP, which a `poll_transmit` that filled a buffer of the caller's
+/// would not pay.
+fn datagram_allocation() {
+    const ROUNDS: u32 = 2_000_000;
+    let payload = [7u8; 40];
+    let start = Instant::now();
+    for _ in 0..ROUNDS {
+        let datagram = std::hint::black_box(payload.to_vec());
+        std::hint::black_box(&datagram);
+    }
+    let per = start.elapsed() / ROUNDS;
+    println!("one 40 byte datagram Vec: allocate and free {per:.1?}");
+}
+
 fn main() {
     println!("two NetworkLinks over 127.0.0.1, UMP echoed by the host");
     ping_pong(Some(Duration::from_millis(1)), Duration::from_secs(4))
         .print("realistic: 1 UMP every 1 ms");
     ping_pong(None, Duration::from_secs(3)).print("saturated: 1 in flight");
     pipelined(16, Duration::from_secs(3)).print("saturated: 16 in flight");
+    datagram_allocation();
 }

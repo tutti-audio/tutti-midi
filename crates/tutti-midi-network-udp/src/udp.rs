@@ -12,7 +12,7 @@ use tutti_units::Losses;
 use web_time::Instant;
 
 use crate::outbox::Outbox;
-use crate::wakers::{WakerId, WakerSet};
+use crate::wakers::{WakeBuffer, WakerId, WakerSet};
 use tutti_midi_network::{Event, MAX_DATAGRAM_BYTES, NetworkEndpoint};
 
 /// The longest the socket loop blocks in one read: when the endpoint has no
@@ -76,14 +76,12 @@ struct State<E> {
 
 impl<E: NetworkEndpoint> State<E> {
     /// Ends the link for good after `error` came from the socket: the stream
-    /// ends and the loop stops at its next turn. The wakers are woken by the
-    /// caller once it holds no lock.
-    #[must_use = "wake them after releasing the lock"]
-    fn fail(&mut self, error: &io::Error) -> Vec<Waker> {
+    /// ends and the loop stops at its next turn. The caller takes the wakers
+    /// ([`Shared::wakers`]) and wakes them once it holds no lock.
+    fn fail(&mut self, error: &io::Error) {
         if !matches!(self.run, Run::Ended(_)) {
             self.run = Run::Ended(LinkError::new(error));
         }
-        self.wakers.take_all()
     }
 }
 
@@ -93,6 +91,8 @@ struct Shared<E> {
     /// held or alone, never the other way round, so the order of the datagrams is the order the
     /// endpoint queued them in.
     outbox: Mutex<Outbox>,
+    /// The room the wakers of a turn are collected in.
+    wake_buffer: WakeBuffer,
 }
 
 impl<E> Shared<E> {
@@ -101,6 +101,20 @@ impl<E> Shared<E> {
     /// own calls).
     fn state(&self) -> MutexGuard<'_, State<E>> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Every waker `state` holds, in a reused buffer: [`wake`](Self::wake) them once no lock is
+    /// held.
+    #[must_use = "wake them after releasing the lock"]
+    fn wakers(&self, state: &mut State<E>) -> Vec<Waker> {
+        let mut wakers = self.wake_buffer.take();
+        state.wakers.take_all_into(&mut wakers);
+        wakers
+    }
+
+    /// Wakes what [`wakers`](Self::wakers) took.
+    fn wake(&self, wakers: Vec<Waker>) {
+        self.wake_buffer.wake(wakers);
     }
 
     /// The outbox, holding what `state`'s endpoint queued: the right to send it, in order, once the
@@ -171,6 +185,7 @@ impl<E: NetworkEndpoint + Send + 'static> NetworkLink<E> {
                 armed: Instant::now(),
             }),
             outbox: Mutex::new(Outbox::new()),
+            wake_buffer: WakeBuffer::new(),
         });
         // The guard is in the loop from the start: a loop dropped before it
         // runs still ends the stream.
@@ -223,15 +238,17 @@ impl<E: NetworkEndpoint + Send + 'static> NetworkLink<E> {
         let result = f(&mut state.endpoint, now);
         let mut outbox = self.shared.outgoing(&mut state);
         // The call may have queued an event, or ended a Session.
-        let mut wakers = state.wakers.take_all();
+        let mut wakers = self.shared.wakers(&mut state);
         let earlier = state.endpoint.deadline().is_some_and(|at| at < state.armed);
         drop(state);
         let sent = send_all(&mut outbox, &self.socket);
         drop(outbox);
         if let Err(error) = sent {
-            wakers.extend(self.shared.state().fail(&error));
+            let mut state = self.shared.state();
+            state.fail(&error);
+            state.wakers.take_all_into(&mut wakers);
         }
-        wakers.into_iter().for_each(Waker::wake);
+        self.shared.wake(wakers);
         if earlier {
             self.poke();
         }
@@ -298,12 +315,12 @@ impl<E: NetworkEndpoint + Send + 'static> NetworkLink<E> {
         state.endpoint.close_all(Instant::now());
         let mut outbox = self.shared.outgoing(&mut state);
         state.run = Run::Stopping;
-        let wakers = state.wakers.take_all();
+        let wakers = self.shared.wakers(&mut state);
         drop(state);
         // Nobody is left to tell of a Bye that cannot be sent.
         let _ = send_all(&mut outbox, &self.socket);
         drop(outbox);
-        wakers.into_iter().for_each(Waker::wake);
+        self.shared.wake(wakers);
         self.poke();
     }
 
@@ -353,9 +370,9 @@ impl<E> Drop for Ending<E> {
             if !matches!(state.run, Run::Ended(_)) {
                 state.run = Run::Ended(cause);
             }
-            state.wakers.take_all()
+            self.shared.wakers(&mut state)
         };
-        wakers.into_iter().for_each(Waker::wake);
+        self.shared.wake(wakers);
     }
 }
 
@@ -473,15 +490,13 @@ fn serve<E: NetworkEndpoint>(shared: &Shared<E>, socket: &UdpSocket) -> io::Resu
         worked |= state.endpoint.deadline().is_some_and(|at| at <= now);
         state.endpoint.on_timeout(now);
         let mut outbox = shared.outgoing(&mut state);
-        let wakers = if worked {
-            state.wakers.take_all()
-        } else {
-            Vec::new()
-        };
+        let wakers = worked.then(|| shared.wakers(&mut state));
         drop(state);
         let sent = send_all(&mut outbox, socket);
         drop(outbox);
-        wakers.into_iter().for_each(Waker::wake);
+        if let Some(wakers) = wakers {
+            shared.wake(wakers);
+        }
         sent?;
     }
 }
