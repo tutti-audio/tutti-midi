@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use tutti_network_midi::{Client, Credentials, EndpointIdentity, Event, Host};
-use tutti_network_midi_udp::{NetworkLink, OsNonceSource, Role};
+use tutti_network_midi_udp::{NetworkEvents, NetworkLink, OsNonceSource, Role};
 use tutti_ump::Ump;
 use tutti_ump::stream::{EndpointName, ProductInstanceId};
 
@@ -64,8 +64,7 @@ fn note_on(note: u8) -> Ump {
 }
 
 /// The next UMP of `link`, skipping the other events; `None` once the stream ends.
-fn next_ump<E: Role + Send + 'static>(link: &NetworkLink<E>) -> Option<Ump> {
-    let mut events = link.events();
+fn next_ump<E: Role + Send + 'static>(events: &mut NetworkEvents<E>) -> Option<Ump> {
     block_on(async {
         loop {
             match events.next().await? {
@@ -80,6 +79,7 @@ fn next_ump<E: Role + Send + 'static>(link: &NetworkLink<E>) -> Option<Ump> {
 /// A Host and a Client with an established Session, the Host echoing every UMP.
 struct Pair {
     client: NetworkLink<Client>,
+    events: NetworkEvents<Client>,
     datagrams: Arc<AtomicU64>,
     echo: Option<std::thread::JoinHandle<()>>,
 }
@@ -88,7 +88,7 @@ impl Pair {
     fn new() -> Self {
         let datagrams = Arc::new(AtomicU64::new(0));
         let host = Host::new(host_config(identity("Studio", "HOST-1")), OsNonceSource);
-        let (host, host_loop) =
+        let (host, host_loop, mut host_events) =
             NetworkLink::host(UdpSocket::bind("127.0.0.1:0").unwrap(), host).unwrap();
         std::thread::spawn(move || host_loop.run(figures::LONGEST_WAIT, figures::SHORTEST_WAIT));
         let (front, client_addr) = relay(host.local_addr().unwrap(), datagrams.clone());
@@ -98,16 +98,14 @@ impl Pair {
             front,
             web_time::Instant::now(),
         );
-        let (client, client_loop) =
+        let (client, client_loop, mut events) =
             NetworkLink::connect(UdpSocket::bind("127.0.0.1:0").unwrap(), client).unwrap();
         std::thread::spawn(move || client_loop.run(figures::LONGEST_WAIT, figures::SHORTEST_WAIT));
         client.with(|c, now| c.connect(now));
-        let mut events = client.events();
         while !matches!(block_on(events.next()), Some(Event::Established { .. })) {}
-        drop(events);
 
         let echo = std::thread::spawn(move || {
-            while let Some(packet) = next_ump(&host) {
+            while let Some(packet) = next_ump(&mut host_events) {
                 // The client's Bye may land first, with echoes still in flight.
                 if host
                     .with(|h, now| h.send(now, client_addr, &[packet]))
@@ -119,6 +117,7 @@ impl Pair {
         });
         Self {
             client,
+            events,
             datagrams,
             echo: Some(echo),
         }
@@ -178,10 +177,10 @@ fn figures(mut rtts: Vec<Duration>, datagrams: u64, elapsed: Duration) -> Figure
 /// One UMP in flight at a time, started every `period` (a busy MIDI stream is about a thousand
 /// messages a second), or back to back for `None`.
 fn ping_pong(period: Option<Duration>, run_for: Duration) -> Figures {
-    let pair = Pair::new();
+    let mut pair = Pair::new();
     for note in 0..200 {
         pair.send(note_on(note % 128));
-        next_ump(&pair.client).unwrap();
+        next_ump(&mut pair.events).unwrap();
     }
     let (start, before) = (Instant::now(), pair.datagrams());
     let mut rtts = Vec::new();
@@ -195,7 +194,7 @@ fn ping_pong(period: Option<Duration>, run_for: Duration) -> Figures {
         }
         let sent = Instant::now();
         pair.send(note_on(60));
-        next_ump(&pair.client).unwrap();
+        next_ump(&mut pair.events).unwrap();
         rtts.push(sent.elapsed());
     }
     let elapsed = start.elapsed();
@@ -206,7 +205,7 @@ fn ping_pong(period: Option<Duration>, run_for: Duration) -> Figures {
 
 /// `window` UMPs in flight at once: each echo sends the next.
 fn pipelined(window: usize, run_for: Duration) -> Figures {
-    let pair = Pair::new();
+    let mut pair = Pair::new();
     for _ in 0..window {
         pair.send(note_on(60));
     }
@@ -215,7 +214,7 @@ fn pipelined(window: usize, run_for: Duration) -> Figures {
     sent_at.extend(std::iter::repeat_n(start, window));
     let mut rtts = Vec::new();
     while start.elapsed() < run_for {
-        next_ump(&pair.client).unwrap();
+        next_ump(&mut pair.events).unwrap();
         rtts.push(sent_at.pop_front().unwrap().elapsed());
         sent_at.push_back(Instant::now());
         pair.send(note_on(60));

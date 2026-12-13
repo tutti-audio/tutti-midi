@@ -5,12 +5,13 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
+use futures_core::Stream;
 use futures_lite::StreamExt;
 use tutti_network_midi::Event;
 use tutti_units::Losses;
 use web_time::Instant;
 
-use super::super::NetworkLink;
+use super::super::{NetworkEvents, NetworkLink};
 use crate::Role;
 use block_on::block_on_within;
 
@@ -28,10 +29,9 @@ const HANG_GUARD: Duration = Duration::from_secs(30);
 
 /// The next event of `link` that `want` takes, skipping the others.
 fn next_event<E: Role + Send + 'static, T>(
-    link: &NetworkLink<E>,
+    events: &mut NetworkEvents<E>,
     mut want: impl FnMut(&Event) -> Option<T>,
 ) -> T {
-    let mut events = link.events();
     loop {
         let event = block_on_within(events.next(), HANG_GUARD)
             .expect("an event within the hang guard")
@@ -43,11 +43,11 @@ fn next_event<E: Role + Send + 'static, T>(
 }
 
 /// Binds a link over `endpoint` on loopback and runs its loop on a thread.
-fn linked<E: Role + Send + 'static>(endpoint: E) -> NetworkLink<E> {
-    let (link, socket_loop) =
+fn linked<E: Role + Send + 'static>(endpoint: E) -> (NetworkLink<E>, NetworkEvents<E>) {
+    let (link, socket_loop, events) =
         NetworkLink::over(std::net::UdpSocket::bind("127.0.0.1:0").unwrap(), endpoint).unwrap();
     std::thread::spawn(move || socket_loop.run(LONGEST_WAIT, SHORTEST_WAIT));
-    link
+    (link, events)
 }
 
 /// A [`Role`] whose `on_message` panics: its socket task ends.
@@ -80,13 +80,12 @@ impl Role for Panics {
 /// again, with the cause in `error`.
 #[test]
 fn a_stream_whose_task_ended_yields_none_and_keeps_yielding_none() {
-    let link = linked(Panics);
+    let (link, mut events) = linked(Panics);
     assert!(link.error().is_none(), "the task is running");
     std::net::UdpSocket::bind("127.0.0.1:0")
         .unwrap()
         .send_to(b"x", link.local_addr().unwrap())
         .unwrap();
-    let mut events = link.events();
     assert_eq!(block_on_within(events.next(), HANG_GUARD), Some(None));
     assert_eq!(block_on_within(events.next(), HANG_GUARD), Some(None));
     assert!(link.error().is_some());
@@ -128,7 +127,7 @@ impl Role for Flood {
 /// given at its construction); 8192 is more than any cap a test endpoint is given.
 #[test]
 fn the_link_adds_no_cap_and_no_losses_to_the_endpoints() {
-    let link = linked(Flood::default());
+    let (link, _events) = linked(Flood::default());
     let events = 8192;
     link.with(|flood, _| {
         flood.owed = events;
@@ -174,7 +173,7 @@ impl Role for Echo {
 /// own poke, which a deadline set through `with` sends, does not.
 #[test]
 fn a_zero_length_datagram_from_another_port_reaches_the_endpoint_but_the_pokes_do_not() {
-    let link = linked(Echo::default());
+    let (link, mut events) = linked(Echo::default());
     let to = link.local_addr().unwrap();
     let other = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     let other_addr = other.local_addr().unwrap();
@@ -184,14 +183,14 @@ fn a_zero_length_datagram_from_another_port_reaches_the_endpoint_but_the_pokes_d
     };
 
     other.send_to(&[], to).unwrap();
-    assert_eq!(next_event(&link, from_other), other_addr);
+    assert_eq!(next_event(&mut events, from_other), other_addr);
 
     // The poke goes out inside `with`, before the next datagram is sent, and
     // loopback keeps their order: were the poke fed to the endpoint, its
     // event would come first.
     link.with(|echo, now| echo.due = Some(now));
     other.send_to(b"x", to).unwrap();
-    assert_eq!(next_event(&link, from_other), other_addr);
+    assert_eq!(next_event(&mut events, from_other), other_addr);
 }
 
 /// A [`Role`] that reports a `Reset` when its deadline passes.
@@ -232,9 +231,9 @@ impl Role for Alarm {
 /// waits for it.
 #[test]
 fn a_deadline_that_passes_wakes_the_waiting_stream() {
-    let link = linked(Alarm::default());
+    let (link, mut events) = linked(Alarm::default());
     link.with(|alarm, now| alarm.due = Some(now + Duration::from_millis(30)));
-    let peer = next_event(&link, |e| match e {
+    let peer = next_event(&mut events, |e| match e {
         Event::Reset { peer } => Some(*peer),
         _ => None,
     });
@@ -296,7 +295,7 @@ fn datagrams_queued_by_concurrent_calls_are_sent_in_the_order_they_were_queued()
         next: 0,
         queued: VecDeque::new(),
     };
-    let link = std::sync::Arc::new(linked(endpoint));
+    let link = std::sync::Arc::new(linked(endpoint).0);
     let senders: Vec<_> = (0..THREADS)
         .map(|thread| {
             let link = link.clone();
@@ -324,4 +323,81 @@ fn datagrams_queued_by_concurrent_calls_are_sent_in_the_order_they_were_queued()
     }
     assert!(received > 0);
     assert_eq!(link.refused_sends(), Losses::ZERO);
+}
+
+/// A waker that counts its wakes.
+struct Counting(std::sync::atomic::AtomicUsize);
+
+impl std::task::Wake for Counting {
+    fn wake(self: std::sync::Arc<Self>) {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// An event queued after the stream went `Pending` wakes the waker it left, once, and the next poll
+/// yields the event.
+#[test]
+fn an_event_queued_after_the_stream_went_pending_wakes_it() {
+    use std::sync::atomic::Ordering::SeqCst;
+    use std::task::{Context, Poll, Waker};
+
+    let (link, socket_loop, mut events) = NetworkLink::over(
+        std::net::UdpSocket::bind("127.0.0.1:0").unwrap(),
+        Flood::default(),
+    )
+    .unwrap();
+    // The loop is held, unrun: dropping it would end the stream.
+    let counter = std::sync::Arc::new(Counting(std::sync::atomic::AtomicUsize::new(0)));
+    let waker = Waker::from(counter.clone());
+    let mut cx = Context::from_waker(&waker);
+    assert!(
+        std::pin::Pin::new(&mut events)
+            .poll_next(&mut cx)
+            .is_pending()
+    );
+    assert_eq!(counter.0.load(SeqCst), 0);
+
+    link.with(|flood, _| flood.owed = 1);
+    assert_eq!(
+        counter.0.load(SeqCst),
+        1,
+        "queuing the event woke the stream"
+    );
+    assert!(matches!(
+        std::pin::Pin::new(&mut events).poll_next(&mut cx),
+        Poll::Ready(Some(Event::Reset { .. }))
+    ));
+    drop(socket_loop);
+}
+
+/// A stream dropped while `Pending` releases its waker: the only clone left is the caller's.
+#[test]
+fn a_dropped_stream_leaves_no_waker_behind() {
+    use std::task::{Context, Waker};
+
+    let (link, socket_loop, mut events) = NetworkLink::over(
+        std::net::UdpSocket::bind("127.0.0.1:0").unwrap(),
+        Flood::default(),
+    )
+    .unwrap();
+    let counter = std::sync::Arc::new(Counting(std::sync::atomic::AtomicUsize::new(0)));
+    let waker = Waker::from(counter.clone());
+    let mut cx = Context::from_waker(&waker);
+    assert!(
+        std::pin::Pin::new(&mut events)
+            .poll_next(&mut cx)
+            .is_pending()
+    );
+    assert_eq!(
+        std::sync::Arc::strong_count(&counter),
+        3,
+        "the stream holds one"
+    );
+    drop(events);
+    assert_eq!(
+        std::sync::Arc::strong_count(&counter),
+        2,
+        "the stream's was dropped"
+    );
+    drop((link, socket_loop));
 }

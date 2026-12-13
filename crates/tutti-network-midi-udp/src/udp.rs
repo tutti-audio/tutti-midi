@@ -13,7 +13,6 @@ use web_time::Instant;
 
 use crate::Role;
 use crate::outbox::Outbox;
-use crate::wakers::{WakeBuffer, WakerId, WakerSet};
 use tutti_network_midi::{Client, Event, Host};
 
 /// The size past which a UDP packet should not go (M2-124 section 5.1.1).
@@ -63,8 +62,9 @@ impl Run {
 
 struct State<E> {
     endpoint: E,
-    /// The futures waiting for an event.
-    wakers: WakerSet,
+    /// The waker of the stream waiting for an event, until it is taken to be woken, replaced or
+    /// dropped. The link has one stream, so it holds one place.
+    waker: Option<Waker>,
     run: Run,
     /// When the socket loop next looks at the endpoint's clock at the latest.
     armed: Instant,
@@ -72,8 +72,8 @@ struct State<E> {
 
 impl<E: Role> State<E> {
     /// Ends the link for good after `error` came from the socket: the stream
-    /// ends and the loop stops at its next turn. The caller takes the wakers
-    /// ([`Shared::wakers`]) and wakes them once it holds no lock.
+    /// ends and the loop stops at its next turn. The caller takes the waker
+    /// ([`Shared::waker`]) and wakes it once it holds no lock.
     fn fail(&mut self, error: &io::Error) {
         if !matches!(self.run, Run::Ended(_)) {
             self.run = Run::Ended(LinkError::new(error));
@@ -87,8 +87,6 @@ struct Shared<E> {
     /// held or alone, never the other way round, so the order of the datagrams is the order the
     /// endpoint queued them in.
     outbox: Mutex<Outbox>,
-    /// The room the wakers of a turn are collected in.
-    wake_buffer: WakeBuffer,
 }
 
 impl<E> Shared<E> {
@@ -99,18 +97,11 @@ impl<E> Shared<E> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Every waker `state` holds, in a reused buffer: [`wake`](Self::wake) them once no lock is
-    /// held.
-    #[must_use = "wake them after releasing the lock"]
-    fn wakers(&self, state: &mut State<E>) -> Vec<Waker> {
-        let mut wakers = self.wake_buffer.take();
-        state.wakers.take_all_into(&mut wakers);
-        wakers
-    }
-
-    /// Wakes what [`wakers`](Self::wakers) took.
-    fn wake(&self, wakers: Vec<Waker>) {
-        self.wake_buffer.wake(wakers);
+    /// The waker `state` holds, if any: [`wake`] it once no lock is held, as a waker's code is
+    /// arbitrary.
+    #[must_use = "wake it after releasing the lock"]
+    fn waker(state: &mut State<E>) -> Option<Waker> {
+        state.waker.take()
     }
 
     /// The outbox, holding what `state`'s endpoint queued: the right to send it, in order, once the
@@ -125,6 +116,13 @@ impl<E> Shared<E> {
     }
 }
 
+/// Wakes what [`Shared::waker`] took, with no lock held.
+fn wake(waker: Option<Waker>) {
+    if let Some(waker) = waker {
+        waker.wake();
+    }
+}
+
 /// Sends what `outbox` holds through `socket`, with no state lock held.
 fn send_all(outbox: &mut Outbox, socket: &UdpSocket) -> io::Result<()> {
     outbox.send(|transmit| socket.send_to(&transmit.datagram, transmit.to).map(drop))
@@ -132,10 +130,10 @@ fn send_all(outbox: &mut Outbox, socket: &UdpSocket) -> io::Result<()> {
 
 /// A [`Role`] running over a UDP socket: a socket loop reads
 /// datagrams, keeps the endpoint's clock and sends what the endpoint queues,
-/// and the application reads the endpoint's [`Event`]s from [`events`](Self::events).
+/// and the application reads the endpoint's [`Event`]s from the link's one [`NetworkEvents`].
 ///
 /// Fed by the link's [`LinkLoop`], which [`connect`](Self::connect) or [`host`](Self::host) returns beside
-/// the link and the application runs on a thread it picks: the link has
+/// the link and its [`NetworkEvents`], and the application runs on a thread it picks: the link has
 /// nothing else to drive. The loop holds the endpoint only while it feeds it.
 /// The application hands the endpoint UMP, or ends a Session, through
 /// [`with`](Self::with), which sends what the call queued before it returns.
@@ -164,56 +162,64 @@ impl<E: Role + Send + 'static> core::fmt::Debug for NetworkLink<E> {
 }
 
 impl NetworkLink<Client> {
-    /// A Client's link over `socket`, the one source address the Host sees, and the
-    /// [`LinkLoop`] that feeds it. Nothing runs until the application calls [`LinkLoop::run`];
+    /// A Client's link over `socket`, the one source address the Host sees, the
+    /// [`LinkLoop`] that feeds it and the link's [`NetworkEvents`], its only one. Nothing runs until the application calls [`LinkLoop::run`];
     /// the Client invites the Host it was built for when told to
     /// ([`with`](Self::with), then `Client::connect`).
     ///
     /// # Errors
     ///
     /// The error from duplicating the socket.
-    pub fn connect(socket: UdpSocket, client: Client) -> io::Result<(Self, LinkLoop<Client>)> {
+    pub fn connect(
+        socket: UdpSocket,
+        client: Client,
+    ) -> io::Result<(Self, LinkLoop<Client>, NetworkEvents<Client>)> {
         Self::over(socket, client)
     }
 }
 
 impl NetworkLink<Host> {
-    /// A Host's link over `socket`, the port it listens on and sends from (M2-124 3.2), and the
-    /// [`LinkLoop`] that feeds it. Nothing runs until the application calls [`LinkLoop::run`].
+    /// A Host's link over `socket`, the port it listens on and sends from (M2-124 3.2), the
+    /// [`LinkLoop`] that feeds it and the link's [`NetworkEvents`], its only one. Nothing runs until the application calls [`LinkLoop::run`].
     ///
     /// # Errors
     ///
     /// The error from duplicating the socket.
-    pub fn host(socket: UdpSocket, host: Host) -> io::Result<(Self, LinkLoop<Host>)> {
+    pub fn host(
+        socket: UdpSocket,
+        host: Host,
+    ) -> io::Result<(Self, LinkLoop<Host>, NetworkEvents<Host>)> {
         Self::over(socket, host)
     }
 }
 
 impl<E: Role + Send + 'static> NetworkLink<E> {
     /// A link over `socket`, which is the one source address the peer sees: a
-    /// Host's listening port, a Client's own, and the [`LinkLoop`] that feeds
-    /// it. Nothing runs until the application calls [`LinkLoop::run`].
+    /// Host's listening port, a Client's own, the [`LinkLoop`] that feeds
+    /// it and the link's [`NetworkEvents`], its only one. Nothing runs until the application calls [`LinkLoop::run`].
     ///
     /// # Errors
     ///
     /// The error from duplicating the socket.
-    fn over(socket: UdpSocket, endpoint: E) -> io::Result<(Self, LinkLoop<E>)> {
+    fn over(socket: UdpSocket, endpoint: E) -> io::Result<(Self, LinkLoop<E>, NetworkEvents<E>)> {
         let task_socket = socket.try_clone()?;
         let shared = Arc::new(Shared {
             state: Mutex::new(State {
                 endpoint,
-                wakers: WakerSet::new(),
+                waker: None,
                 run: Run::Running,
                 armed: Instant::now(),
             }),
             outbox: Mutex::new(Outbox::new()),
-            wake_buffer: WakeBuffer::new(),
         });
         // The guard is in the loop from the start: a loop dropped before it
         // runs still ends the stream.
         let ending = Ending {
             shared: shared.clone(),
             cause: None,
+        };
+        let events = NetworkEvents {
+            shared: shared.clone(),
         };
         let link = Self { shared, socket };
         Ok((
@@ -222,6 +228,7 @@ impl<E: Role + Send + 'static> NetworkLink<E> {
                 ending,
                 socket: task_socket,
             },
+            events,
         ))
     }
 
@@ -251,32 +258,22 @@ impl<E: Role + Send + 'static> NetworkLink<E> {
         let result = f(&mut state.endpoint, now);
         let mut outbox = self.shared.outgoing(&mut state);
         // The call may have queued an event, or ended a Session.
-        let mut wakers = self.shared.wakers(&mut state);
+        let woken = Shared::waker(&mut state);
         let earlier = state.endpoint.deadline().is_some_and(|at| at < state.armed);
         drop(state);
         let sent = send_all(&mut outbox, &self.socket);
         drop(outbox);
-        if let Err(error) = sent {
+        let failed = sent.err().and_then(|error| {
             let mut state = self.shared.state();
             state.fail(&error);
-            state.wakers.take_all_into(&mut wakers);
-        }
-        self.shared.wake(wakers);
+            Shared::waker(&mut state)
+        });
+        wake(woken);
+        wake(failed);
         if earlier {
             self.poke();
         }
         result
-    }
-
-    /// The link's events as a [`Stream`], the oldest first.
-    ///
-    /// It ends (`None`) once the socket loop has ended and the queue is
-    /// empty; [`error`](Self::error) says why.
-    pub fn events(&self) -> NetworkEvents<'_, E> {
-        NetworkEvents {
-            link: self,
-            id: None,
-        }
     }
 
     /// Why the socket loop ended, or `None` while it runs.
@@ -328,12 +325,12 @@ impl<E: Role + Send + 'static> NetworkLink<E> {
         state.endpoint.close_all(Instant::now());
         let mut outbox = self.shared.outgoing(&mut state);
         state.run = Run::Stopping;
-        let wakers = self.shared.wakers(&mut state);
+        let woken = Shared::waker(&mut state);
         drop(state);
         // Nobody is left to tell of a Bye that cannot be sent.
         let _ = send_all(&mut outbox, &self.socket);
         drop(outbox);
-        self.shared.wake(wakers);
+        wake(woken);
         self.poke();
     }
 
@@ -378,14 +375,14 @@ impl<E> Drop for Ending<E> {
             kind: io::ErrorKind::Other,
             message: "the socket loop stopped".to_owned(),
         });
-        let wakers = {
+        let woken = {
             let mut state = self.shared.state();
             if !matches!(state.run, Run::Ended(_)) {
                 state.run = Run::Ended(cause);
             }
-            self.shared.wakers(&mut state)
+            Shared::waker(&mut state)
         };
-        self.shared.wake(wakers);
+        wake(woken);
     }
 }
 
@@ -515,70 +512,66 @@ fn serve<E: Role>(
         worked |= state.endpoint.deadline().is_some_and(|at| at <= now);
         state.endpoint.on_timeout(now);
         let mut outbox = shared.outgoing(&mut state);
-        let wakers = worked.then(|| shared.wakers(&mut state));
+        let woken = worked.then(|| Shared::waker(&mut state)).flatten();
         drop(state);
         let sent = send_all(&mut outbox, socket);
         drop(outbox);
-        if let Some(wakers) = wakers {
-            shared.wake(wakers);
-        }
+        wake(woken);
         sent?;
     }
 }
 
-/// The events of a [`NetworkLink`] as a [`Stream`]: [`NetworkLink::events`].
+/// The events of a [`NetworkLink`] as a [`Stream`]: the one [`NetworkLink::connect`] or
+/// [`NetworkLink::host`] returns beside the link, as `mpsc::channel` returns one `Receiver`. It is
+/// not `Clone`, and it owns what it needs: it does not borrow the link.
 ///
 /// Fed by the link's [`LinkLoop`]: nothing to drive. The loop wakes it when an
 /// event is queued or the loop ends. It
 /// yields the oldest queued event; once the loop has ended and the queue is
 /// empty it yields `None`, and keeps yielding it. [`NetworkLink::error`]
 /// says why the loop ended.
-///
-/// Several streams of one link share the endpoint's queue: each event goes to one of them.
 #[must_use = "a stream does nothing until it is polled"]
-pub struct NetworkEvents<'a, E: Role + Send + 'static> {
-    link: &'a NetworkLink<E>,
-    /// The id of the waker this registered, until it is woken, resolved or
-    /// dropped.
-    id: Option<WakerId>,
+pub struct NetworkEvents<E: Role + Send + 'static> {
+    shared: Arc<Shared<E>>,
 }
 
-impl<E: Role + Send + 'static> core::fmt::Debug for NetworkEvents<'_, E> {
+impl<E: Role + Send + 'static> core::fmt::Debug for NetworkEvents<E> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("NetworkEvents").finish_non_exhaustive()
     }
 }
 
-impl<E: Role + Send + 'static> Stream for NetworkEvents<'_, E> {
+impl<E: Role + Send + 'static> Stream for NetworkEvents<E> {
     type Item = Event;
 
     fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Event>> {
-        let this = self.get_mut();
-        let mut state = this.link.shared.state();
+        let mut state = self.shared.state();
         let ready = match state.endpoint.poll_event() {
             Some(event) => Some(Some(event)),
             None => matches!(state.run, Run::Ended(_)).then_some(None),
         };
-        if let Some(output) = ready {
-            let old = this.id.take().and_then(|id| state.wakers.forget(id));
-            drop(state);
-            drop(old);
-            return Poll::Ready(output);
-        }
-        // The replaced waker is dropped once the lock is released.
-        let old = state.wakers.register(&mut this.id, cx.waker());
+        // A waker replaced or forgotten is dropped once the lock is released.
+        let (old, poll) = match ready {
+            Some(output) => (state.waker.take(), Poll::Ready(output)),
+            None if state
+                .waker
+                .as_ref()
+                .is_some_and(|held| held.will_wake(cx.waker())) =>
+            {
+                (None, Poll::Pending)
+            }
+            None => (state.waker.replace(cx.waker().clone()), Poll::Pending),
+        };
         drop(state);
         drop(old);
-        Poll::Pending
+        poll
     }
 }
 
-impl<E: Role + Send + 'static> Drop for NetworkEvents<'_, E> {
+impl<E: Role + Send + 'static> Drop for NetworkEvents<E> {
     fn drop(&mut self) {
-        if let Some(id) = self.id {
-            let old = self.link.shared.state().wakers.forget(id);
-            drop(old);
-        }
+        let old = self.shared.state().waker.take();
+        drop(old);
     }
 }
 

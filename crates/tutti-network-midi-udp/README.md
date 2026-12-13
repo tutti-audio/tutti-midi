@@ -6,7 +6,7 @@
 
 Network MIDI 2.0 (M2-124) over the operating system: everything that reads a clock, opens a socket or asks for random bytes, which drives the sans-IO machines of [`tutti-network-midi`](https://docs.rs/tutti-network-midi).
 
-- `NetworkLink::connect` and `NetworkLink::host` run a `Client` or a `Host` over a `std::net::UdpSocket`, fed by the `LinkLoop` the application runs on a thread it picks; its events are a `Stream`.
+- `NetworkLink::connect` and `NetworkLink::host` run a `Client` or a `Host` over a `std::net::UdpSocket`, fed by the `LinkLoop` the application runs on a thread it picks; its one `NetworkEvents`, returned beside the link and its loop, is a `Stream`.
 - `Advertisement` and `Browser` publish and find Hosts by mDNS (DNS-SD, M2-124 section 4).
 - `OsNonceSource` is the `NonceSource` of a `Host` that issues nonces from the operating system's random bytes.
 
