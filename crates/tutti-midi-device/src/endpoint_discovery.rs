@@ -6,14 +6,16 @@
 //! (a packet to send, or the result), and time comes in as an [`Instant`]
 //! value from whoever drives it.
 //!
-//! 1. **Endpoint Discovery** (Table 4 step 2): ask for everything, fold Endpoint
+//! 1. **Endpoint Discovery** (Table 4 step 2): ask for everything, and read Endpoint
 //!    Info, Device Identity, Endpoint Name, Product Instance Id and the Stream
-//!    Configuration Notification into an [`Endpoint`].
+//!    Configuration Notification with an [`EndpointReader`].
 //! 2. **Select Protocol** (step 3): if the Notification does not match what is
 //!    wanted, narrowed to what the Endpoint supports, send a Stream
 //!    Configuration Request and wait for the Notification, which is then the
 //!    truth (§7.1.6.1 step 3: the peer may refuse any part).
-//! 3. **Function Blocks** (step 4): ask for every block's Info and Name.
+//! 3. **Function Blocks** (step 4): ask for every block's Info and Name. The
+//!    [`Endpoint`] is built when the steps end, since its Function Block count is fixed
+//!    when it is built (§7.1.2).
 //!
 //! A step that gets no answer within [`STEP_TIMEOUT`] is sent again, up to
 //! [`MAX_ATTEMPTS`] times in all. Then Discovery and Select Protocol give up
@@ -26,18 +28,15 @@ use std::time::Duration;
 
 use web_time::Instant;
 
-use bitflags::bitflags;
-use tutti_midi_set::MidiSet;
-use tutti_ump::stream::FunctionBlockId;
 use tutti_ump::stream::{
-    BlockFilter, BlockSelect, DiscoveryFilter, Stream, StreamConfig, StreamText,
-    StreamTextAssembler, UmpVersion,
+    BlockFilter, BlockSelect, Capabilities, DiscoveryFilter, Endpoint, EndpointReader,
+    FunctionBlockId, Stream, StreamConfig, UmpVersion,
 };
 use tutti_ump::{Field, Message, Protocol, Ump};
+use tutti_units::Losses;
 
 use crate::deadline::Retry;
-use crate::endpoint::{Endpoint, MAX_FUNCTION_BLOCKS};
-use tutti_ump::stream::BlockName;
+use crate::endpoint::{declared_capabilities, midi1_fallback, peer_endpoint, settle_protocol};
 
 /// How long a step waits for its answer before it is sent again.
 ///
@@ -47,9 +46,9 @@ use tutti_ump::stream::BlockName;
 pub const STEP_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// How long Function Block discovery waits for Names once every Info is in. A
-/// block with no name never sends one (§7.1.9 makes the name optional), so a Name is not
-/// something to wait for without end; when every block's Info and Name are in
-/// it ends at once. 100 ms is ours.
+/// conforming peer answers one Name per block (§7.1.9), an empty one included, so
+/// the Names follow at once and the discovery ends when the last is in; the grace is for a
+/// peer that sends none for a block with no name. 100 ms is ours.
 pub const NAME_GRACE: Duration = Duration::from_millis(100);
 
 /// How many times a step is sent in all, the first included. Ours: three
@@ -62,11 +61,12 @@ pub const MAX_ATTEMPTS: u8 = 3;
 pub enum DiscoveryEnding {
     /// The steps ran: the Endpoint's active configuration is what its last
     /// Stream Configuration Notification reported, whether or not that is what
-    /// was wanted. The Function Blocks are those that were reported.
+    /// was wanted. The Function Blocks are those that were reported, and a block
+    /// that was not or could not be read is an inactive placeholder.
     Negotiated,
     /// A step went unanswered: the peer is treated as a MIDI 1.0 device,
-    /// whatever it had said (MIDI 1.0 Protocol, no JR Timestamps, and one
-    /// inferred Function Block if none was reported).
+    /// whatever it had said (MIDI 1.0 Protocol, no JR Timestamps, and the one
+    /// inferred Function Block).
     Midi1Fallback,
 }
 
@@ -87,25 +87,17 @@ pub enum DiscoveryAction {
     Changed,
 }
 
-bitflags! {
-    /// What Discovery has heard that it cannot go on without.
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    struct Heard: u8 {
-        const INFO = 1;
-        const CONFIG = 1 << 1;
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Step {
-    Discover(Heard),
+    /// Waiting for Endpoint Info and the Stream Configuration Notification.
+    Discover,
+    /// Waiting for the Notification that answers a Stream Configuration Request.
     Request(StreamConfig),
-    /// The blocks whose Info has arrived, and whose Name has. `infos`
-    /// is when the last Info came, which starts the [`NAME_GRACE`].
-    Blocks {
-        info: MidiSet<FunctionBlockId>,
-        name: MidiSet<FunctionBlockId>,
-        infos: Option<Instant>,
+    /// Waiting for the Info of every Function Block.
+    Infos,
+    /// Every Info is in, since `since`, which starts the [`NAME_GRACE`] for the Names.
+    Names {
+        since: Instant,
     },
     Done(DiscoveryEnding),
 }
@@ -120,9 +112,10 @@ pub struct EndpointDiscovery {
     wanted: StreamConfig,
     step: Step,
     retry: Retry,
-    endpoint: Endpoint,
-    text: StreamTextAssembler,
-    block_names: [Option<BlockName>; MAX_FUNCTION_BLOCKS],
+    reader: EndpointReader,
+    /// The configuration in use as the peer last said, or as [`adopt`](Self::adopt) took it.
+    active: StreamConfig,
+    endpoint: Option<Endpoint>,
 }
 
 impl EndpointDiscovery {
@@ -148,20 +141,29 @@ impl EndpointDiscovery {
     pub fn with_wanted(wanted: StreamConfig, now: Instant) -> (Self, DiscoveryAction) {
         let connection = Self {
             wanted,
-            step: Step::Discover(Heard::empty()),
+            step: Step::Discover,
             retry: Retry::first(now, STEP_TIMEOUT),
-            endpoint: Endpoint::blank(),
-            text: StreamTextAssembler::new(),
-            block_names: [None; MAX_FUNCTION_BLOCKS],
+            reader: EndpointReader::new(),
+            active: StreamConfig::MIDI1,
+            endpoint: None,
         };
         let first = DiscoveryAction::Send(connection.packet_for_step());
         (connection, first)
     }
 
-    /// What the connection learned so far. Final once [`ending`](Self::ending).
+    /// The Endpoint the discovery learned: `None` until it [ends](Self::ending), since an
+    /// Endpoint's Function Block count is fixed when it is built.
     #[must_use]
-    pub const fn endpoint(&self) -> &Endpoint {
-        &self.endpoint
+    pub const fn endpoint(&self) -> Option<&Endpoint> {
+        self.endpoint.as_ref()
+    }
+
+    /// What the peer sent that the discovery refused or lost: a name that lost a packet, an
+    /// Endpoint Info with a reserved Function Block count, and a Function Block Info or Name
+    /// numbered outside the count the Endpoint Info declared.
+    #[must_use]
+    pub fn dropped(&self) -> Losses {
+        self.reader.dropped()
     }
 
     /// How it ended, or `None` while a step is waiting.
@@ -179,9 +181,7 @@ impl EndpointDiscovery {
     pub fn deadline(&self) -> Option<Instant> {
         match self.step {
             Step::Done(_) => None,
-            Step::Blocks {
-                infos: Some(at), ..
-            } => Some(at + NAME_GRACE),
+            Step::Names { since } => Some(since + NAME_GRACE),
             _ => self.retry.deadline(),
         }
     }
@@ -189,9 +189,13 @@ impl EndpointDiscovery {
     /// Takes `active` as the Protocol and JR Timestamps in use, for a
     /// configuration changed by the peer's own Stream Configuration Request
     /// that the owner granted: the peer's Notification that follows reads as
-    /// no change.
+    /// no change. After a [`Midi1Fallback`](DiscoveryEnding::Midi1Fallback)
+    /// ending the peer is a MIDI 1.0 device and the Endpoint stays so.
     pub fn adopt(&mut self, active: StreamConfig) {
-        self.endpoint.active = active;
+        self.active = active;
+        if self.ending() == Some(DiscoveryEnding::Negotiated) {
+            self.endpoint = peer_endpoint(&self.reader, self.active);
+        }
     }
 
     /// Folds one message from the peer. One that is not a UMP Stream message,
@@ -204,23 +208,27 @@ impl EndpointDiscovery {
     /// but a Function Block Info or Name is read only when the Endpoint did
     /// not declare its Function Blocks static (§6.1.1: a static Endpoint's
     /// blocks never change after discovery, and §7.1.8 and §7.1.9 send
-    /// change Notifications only from an Endpoint that has not declared that). A Function Block outside the count Endpoint Info declared is
-    /// never read. After a [`Midi1Fallback`](DiscoveryEnding::Midi1Fallback) ending
-    /// everything is ignored: the peer is a MIDI 1.0 device.
+    /// change Notifications only from an Endpoint that has not declared that).
+    /// A Function Block outside the count Endpoint Info declared is never read,
+    /// and the count never changes (§7.1.2). After a
+    /// [`Midi1Fallback`](DiscoveryEnding::Midi1Fallback) ending everything is
+    /// ignored: the peer is a MIDI 1.0 device.
     pub fn on_message(&mut self, message: Message, now: Instant) -> DiscoveryAction {
         let Message::Stream(stream) = message else {
             return DiscoveryAction::Wait;
         };
-        match (self.step, stream) {
-            (Step::Done(DiscoveryEnding::Negotiated), _) => self.follow(stream),
-            (Step::Done(DiscoveryEnding::Midi1Fallback), _) => DiscoveryAction::Wait,
-            (Step::Discover(heard), _) => self.discover(heard, stream, now),
-            (Step::Request(_), Stream::StreamConfigurationNotification(config)) => {
-                self.endpoint.active = settle_protocol(config);
-                self.start_blocks(now)
-            }
-            (Step::Blocks { info, name, infos }, _) => self.blocks(info, name, infos, stream, now),
-            (Step::Request(_), _) => DiscoveryAction::Wait,
+        match self.step {
+            Step::Done(DiscoveryEnding::Negotiated) => self.follow(stream),
+            Step::Done(DiscoveryEnding::Midi1Fallback) => DiscoveryAction::Wait,
+            Step::Discover => self.discover(stream, now),
+            Step::Request(_) => match stream {
+                Stream::StreamConfigurationNotification(config) => {
+                    self.hear_configuration(config);
+                    self.start_blocks(now)
+                }
+                _ => DiscoveryAction::Wait,
+            },
+            Step::Infos | Step::Names { .. } => self.blocks(stream, now),
         }
     }
 
@@ -229,11 +237,8 @@ impl EndpointDiscovery {
     /// [`MAX_ATTEMPTS`], gives up as the step says (see [`DiscoveryEnding`]). Calling it
     /// early is harmless.
     pub fn on_timeout(&mut self, now: Instant) -> DiscoveryAction {
-        if let Step::Blocks {
-            infos: Some(at), ..
-        } = self.step
-        {
-            return if now.saturating_duration_since(at) >= NAME_GRACE {
+        if let Step::Names { since } = self.step {
+            return if now.saturating_duration_since(since) >= NAME_GRACE {
                 self.end(DiscoveryEnding::Negotiated)
             } else {
                 DiscoveryAction::Wait
@@ -247,46 +252,36 @@ impl EndpointDiscovery {
             return DiscoveryAction::Send(self.packet_for_step());
         }
         match self.step {
-            Step::Blocks { .. } => self.end(DiscoveryEnding::Negotiated),
-            _ => {
-                self.endpoint.fall_back_to_midi1();
-                self.end(DiscoveryEnding::Midi1Fallback)
-            }
+            Step::Infos => self.end(DiscoveryEnding::Negotiated),
+            _ => self.end(DiscoveryEnding::Midi1Fallback),
         }
     }
 
-    fn discover(&mut self, mut heard: Heard, stream: Stream, now: Instant) -> DiscoveryAction {
+    /// Reads a Stream Configuration Notification: it is the configuration in use.
+    fn hear_configuration(&mut self, config: StreamConfig) {
+        self.active = settle_protocol(config);
+        self.reader
+            .push(Stream::StreamConfigurationNotification(config));
+    }
+
+    fn discover(&mut self, stream: Stream, now: Instant) -> DiscoveryAction {
         match stream {
-            Stream::EndpointInfo(info) => {
-                // A count above 32 is not an Endpoint (§7.1.7: the numbers are
-                // 0 to 31): the Info is refused, so it is never heard and the
-                // step ends as a silent peer's does.
-                if self.endpoint.apply_info(&info) {
-                    heard |= Heard::INFO;
-                }
+            Stream::EndpointInfo(_)
+            | Stream::DeviceIdentity(_)
+            | Stream::EndpointName(..)
+            | Stream::ProductInstanceId(..) => {
+                self.reader.push(stream);
             }
-            Stream::DeviceIdentity(identity) => self.endpoint.identity = Some(identity),
-            Stream::EndpointName(..) | Stream::ProductInstanceId(..) => {
-                match self.text.push(stream) {
-                    Some(StreamText::EndpointName(name)) => self.endpoint.name = Some(name),
-                    Some(StreamText::ProductInstanceId(id)) => {
-                        self.endpoint.instance_id = Some(id);
-                    }
-                    _ => {}
-                }
-            }
-            Stream::StreamConfigurationNotification(config) => {
-                self.endpoint.active = settle_protocol(config);
-                heard |= Heard::CONFIG;
-            }
+            Stream::StreamConfigurationNotification(config) => self.hear_configuration(config),
             _ => {}
         }
-        self.step = Step::Discover(heard);
-        if heard != Heard::all() {
+        // An Endpoint Info with a reserved count is refused by the reader, so it is never
+        // heard and the step ends as a silent peer's does.
+        let (Some(info), Some(_)) = (self.reader.info(), self.reader.configuration()) else {
             return DiscoveryAction::Wait;
-        }
-        let wanted = narrow(self.wanted, &self.endpoint);
-        if wanted == self.endpoint.active {
+        };
+        let wanted = narrow(self.wanted, declared_capabilities(info));
+        if wanted == self.active {
             return self.start_blocks(now);
         }
         self.step = Step::Request(wanted);
@@ -294,58 +289,34 @@ impl EndpointDiscovery {
     }
 
     fn start_blocks(&mut self, now: Instant) -> DiscoveryAction {
-        if self.endpoint.declared_blocks.get() == 0 {
+        if self.declared().next().is_none() {
             return self.end(DiscoveryEnding::Negotiated);
         }
-        self.step = Step::Blocks {
-            info: MidiSet::EMPTY,
-            name: MidiSet::EMPTY,
-            infos: None,
-        };
+        self.step = Step::Infos;
         self.send_step(now)
     }
 
-    fn blocks(
-        &mut self,
-        mut info: MidiSet<FunctionBlockId>,
-        mut name: MidiSet<FunctionBlockId>,
-        mut infos: Option<Instant>,
-        stream: Stream,
-        now: Instant,
-    ) -> DiscoveryAction {
+    fn blocks(&mut self, stream: Stream, now: Instant) -> DiscoveryAction {
         match stream {
-            Stream::FunctionBlockInfo(wire) => {
-                if let Some(block) = self.endpoint.read_block(&wire) {
-                    info.insert(block.id());
-                    self.endpoint.insert_block(block);
-                }
+            Stream::FunctionBlockInfo(_) | Stream::FunctionBlockName { .. } => {
+                self.reader.push(stream);
             }
-            Stream::FunctionBlockName {
-                block: Field::Value(_),
-                ..
-            } => {
-                // Each block's name assembles from its own packets (M2-104 7.1.9).
-                if let Some(StreamText::BlockName {
-                    block: Field::Value(block),
-                    name: name_text,
-                }) = self.text.push(stream)
-                    && let Some(slot) = self.block_names.get_mut(usize::from(block.get()))
-                {
-                    *slot = Some(name_text);
-                    name.insert(block);
-                }
-            }
-            Stream::StreamConfigurationNotification(config) => {
-                self.endpoint.active = settle_protocol(config);
-            }
+            Stream::StreamConfigurationNotification(config) => self.hear_configuration(config),
             _ => {}
         }
-        let declared = self.endpoint.declared_blocks;
-        if info.covers(declared) && infos.is_none() {
-            infos = Some(now);
+        if !self
+            .declared()
+            .all(|id| self.reader.block_info(id).is_some())
+        {
+            return DiscoveryAction::Wait;
         }
-        self.step = Step::Blocks { info, name, infos };
-        if info.covers(declared) && name.covers(declared) {
+        if self.step == Step::Infos {
+            self.step = Step::Names { since: now };
+        }
+        if self
+            .declared()
+            .all(|id| self.reader.block_name(id).is_some())
+        {
             self.end(DiscoveryEnding::Negotiated)
         } else {
             DiscoveryAction::Wait
@@ -356,60 +327,38 @@ impl EndpointDiscovery {
     fn follow(&mut self, stream: Stream) -> DiscoveryAction {
         match stream {
             Stream::StreamConfigurationNotification(config) => {
-                let active = settle_protocol(config);
-                if active == self.endpoint.active {
-                    return DiscoveryAction::Wait;
-                }
-                self.endpoint.active = active;
-                DiscoveryAction::Changed
+                self.hear_configuration(config);
             }
-            _ if self.endpoint.static_function_blocks => DiscoveryAction::Wait,
-            Stream::FunctionBlockInfo(wire) => {
-                let Some(mut block) = self.endpoint.read_block(&wire) else {
-                    return DiscoveryAction::Wait;
-                };
-                // The Info carries no name: the one held stays.
-                block.name = self
-                    .endpoint
-                    .function_block(block.id())
-                    .and_then(|b| b.name);
-                if self.endpoint.function_block(block.id()) == Some(&block) {
-                    return DiscoveryAction::Wait;
-                }
-                self.endpoint.insert_block(block);
-                DiscoveryAction::Changed
+            Stream::FunctionBlockInfo(_) | Stream::FunctionBlockName { .. }
+                if !self.endpoint.as_ref().is_some_and(Endpoint::is_static) =>
+            {
+                self.reader.push(stream);
             }
-            Stream::FunctionBlockName {
-                block: Field::Value(_),
-                ..
-            } => {
-                let Some(StreamText::BlockName {
-                    block: Field::Value(block),
-                    name,
-                }) = self.text.push(stream)
-                else {
-                    return DiscoveryAction::Wait;
-                };
-                let Some(Some(held)) = self.endpoint.blocks.get_mut(usize::from(block.get()))
-                else {
-                    return DiscoveryAction::Wait;
-                };
-                if held.name == Some(name) {
-                    return DiscoveryAction::Wait;
-                }
-                held.name = Some(name);
-                DiscoveryAction::Changed
-            }
-            _ => DiscoveryAction::Wait,
+            _ => return DiscoveryAction::Wait,
         }
+        let next = peer_endpoint(&self.reader, self.active);
+        if next == self.endpoint {
+            return DiscoveryAction::Wait;
+        }
+        self.endpoint = next;
+        DiscoveryAction::Changed
+    }
+
+    /// The numbers of the Function Blocks the Endpoint Info declared.
+    fn declared(&self) -> impl Iterator<Item = FunctionBlockId> {
+        let count = self
+            .reader
+            .info()
+            .and_then(|info| info.function_blocks.value())
+            .map_or(0, |count| count.get());
+        (0..count).filter_map(FunctionBlockId::new)
     }
 
     fn end(&mut self, ending: DiscoveryEnding) -> DiscoveryAction {
-        for (i, name) in self.block_names.iter().enumerate() {
-            if let (Some(name), Some(Some(block))) = (name, self.endpoint.blocks.get_mut(i)) {
-                block.name = Some(*name);
-            }
-        }
+        self.endpoint = match ending {
+            DiscoveryEnding::Negotiated => peer_endpoint(&self.reader, self.active),
+            DiscoveryEnding::Midi1Fallback => Some(midi1_fallback(&self.reader)),
+        };
         self.step = Step::Done(ending);
         DiscoveryAction::Ended(ending)
     }
@@ -422,11 +371,11 @@ impl EndpointDiscovery {
     fn packet_for_step(&self) -> Ump {
         let stream = match self.step {
             Step::Request(wanted) => Stream::StreamConfigurationRequest(wanted),
-            Step::Blocks { .. } => Stream::FunctionBlockDiscovery {
+            Step::Infos | Step::Names { .. } => Stream::FunctionBlockDiscovery {
                 block: Field::Value(BlockSelect::All),
                 filter: BlockFilter::ALL,
             },
-            Step::Discover(_) | Step::Done(_) => Stream::EndpointDiscovery {
+            Step::Discover | Step::Done(_) => Stream::EndpointDiscovery {
                 version: UmpVersion::V1_1,
                 filter: DiscoveryFilter::ALL,
             },
@@ -435,33 +384,19 @@ impl EndpointDiscovery {
     }
 }
 
-/// A Notification's configuration as the connection keeps it: a reserved
-/// Protocol is one it cannot use, so it is MIDI 1.0 (ours; the spec
-/// only calls it reserved).
-const fn settle_protocol(config: StreamConfig) -> StreamConfig {
-    match config.protocol {
-        Field::Reserved(_) => StreamConfig {
-            protocol: Field::Value(Protocol::Midi1),
-            ..config
-        },
-        Field::Value(_) => config,
-    }
-}
-
-/// `wanted` reduced to what `endpoint` supports (§7.1.2): MIDI 2.0 only when
-/// it supports it, JR only in the directions it supports.
-const fn narrow(wanted: StreamConfig, endpoint: &Endpoint) -> StreamConfig {
-    let caps = endpoint.capabilities;
-    let protocol = match (wanted.protocol, caps.midi1, caps.midi2) {
-        (Field::Value(Protocol::Midi1), true, _) | (_, true, false) => Protocol::Midi1,
-        (Field::Value(Protocol::Midi1), false, true) | (_, _, true) => Protocol::Midi2,
-        // It supports no Protocol at all: MIDI 1.0 is the one it is in.
-        (_, false, false) => Protocol::Midi1,
+/// `wanted` reduced to what `capabilities` support (§7.1.2): MIDI 2.0 only when
+/// supported, JR only in the directions supported.
+fn narrow(wanted: StreamConfig, capabilities: Capabilities) -> StreamConfig {
+    let protocols = capabilities.protocols();
+    let protocol = match wanted.protocol {
+        Field::Value(Protocol::Midi1) if protocols.contains(Protocol::Midi1) => Protocol::Midi1,
+        _ if protocols.contains(Protocol::Midi2) => Protocol::Midi2,
+        _ => Protocol::Midi1,
     };
     StreamConfig {
         protocol: Field::Value(protocol),
-        rx_jr: wanted.rx_jr && caps.rx_jr,
-        tx_jr: wanted.tx_jr && caps.tx_jr,
+        rx_jr: wanted.rx_jr && capabilities.receives_jr(),
+        tx_jr: wanted.tx_jr && capabilities.sends_jr(),
     }
 }
 

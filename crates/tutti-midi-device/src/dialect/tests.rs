@@ -1,11 +1,14 @@
 use web_time::Instant;
 
-use tutti_ump::{Field, MidiChannel, MidiGroup, Protocol};
+use tutti_ump::{MidiChannel, MidiGroup, Protocol};
 
-use tutti_ump::stream::{BlockDirection, FunctionBlockId, GroupSpan, Midi1Port, StreamConfig};
+use tutti_ump::stream::{
+    BlockDirection, Capabilities, FunctionBlock, FunctionBlockId, Midi1Bandwidth, Midi1Port,
+    Protocols,
+};
 
 use super::*;
-use crate::endpoint::{Capabilities, FunctionBlock, Supports};
+use crate::testing::{full, groups};
 use tutti_midi_ci::Initiator;
 use tutti_midi_ci::{
     CiMessage, Decoded, Muid, ProfileChannels, ProfileFormat, ProfileInitiator, ProfileTarget,
@@ -23,54 +26,36 @@ fn block_id() -> FunctionBlockId {
     FunctionBlockId::new(0).unwrap()
 }
 
+/// A MIDI 1.0 and 2.0 Endpoint in `protocol`, JR off, with block 0 over Group 1.
 fn endpoint(protocol: Protocol, direction: BlockDirection, active: bool) -> Endpoint {
-    Endpoint::new(Supports::of(Capabilities {
-        midi1: true,
-        midi2: true,
-        rx_jr: false,
-        tx_jr: false,
-    }))
-    .in_use(StreamConfig {
-        protocol: protocol.into(),
-        rx_jr: false,
-        tx_jr: false,
-    })
-    .block(
-        FunctionBlock::builder(
-            block_id(),
-            direction,
-            MidiGroup::new(0).unwrap(),
-            GroupSpan::new(1).unwrap(),
-        )
-        .active(active)
+    Endpoint::builder(Capabilities::new(Protocols::Both), protocol)
+        .block(FunctionBlock::new(direction, groups(0, 1)).active(active))
+        .unwrap()
         .build()
-        .unwrap(),
-    )
+        .unwrap()
 }
 
+/// An Endpoint in `protocol` with block 0 as `port`, JR receiving `rx_jr`.
 fn endpoint_with(protocol: Protocol, port: Midi1Port, rx_jr: bool) -> Endpoint {
-    Endpoint::new(Supports::of(Capabilities {
-        midi1: true,
-        midi2: true,
-        rx_jr: true,
-        tx_jr: true,
-    }))
-    .in_use(StreamConfig {
-        protocol: protocol.into(),
-        rx_jr,
-        tx_jr: false,
-    })
-    .block(
-        FunctionBlock::builder(
-            block_id(),
+    let block = match port {
+        Midi1Port::Unrestricted => FunctionBlock::midi1_port(
             BlockDirection::Bidirectional,
-            MidiGroup::new(0).unwrap(),
-            GroupSpan::new(1).unwrap(),
-        )
-        .midi1(port)
+            MidiGroup::MIN,
+            Midi1Bandwidth::Unrestricted,
+        ),
+        Midi1Port::Restricted => FunctionBlock::midi1_port(
+            BlockDirection::Bidirectional,
+            MidiGroup::MIN,
+            Midi1Bandwidth::Restricted,
+        ),
+        _ => FunctionBlock::new(BlockDirection::Bidirectional, groups(0, 1)),
+    };
+    Endpoint::builder(full(), protocol)
+        .receiving_jr(rx_jr)
+        .block(block)
+        .unwrap()
         .build()
-        .unwrap(),
-    )
+        .unwrap()
 }
 
 #[test]
@@ -108,12 +93,15 @@ fn jr_timestamps_are_prepended_when_the_endpoint_receives_them() {
             expected
         );
     }
-    let mut endpoint = endpoint_with(Protocol::Midi2, Midi1Port::No, false);
-    endpoint = endpoint.in_use(StreamConfig {
-        protocol: Field::Value(Protocol::Midi2),
-        rx_jr: false,
-        tx_jr: true,
-    });
+    let endpoint = Endpoint::builder(full(), Protocol::Midi2)
+        .sending_jr(true)
+        .block(FunctionBlock::new(
+            BlockDirection::Bidirectional,
+            groups(0, 1),
+        ))
+        .unwrap()
+        .build()
+        .unwrap();
     assert_eq!(
         of(&endpoint, &table(&[])).unwrap().jr_timestamps(),
         JrTimestamps::Off,
@@ -167,7 +155,7 @@ fn channel(n: u8) -> CiDeviceId {
     CiDeviceId::Channel(ch(n))
 }
 
-fn of(endpoint: &Endpoint, table: &ProfileTable) -> Result<Dialect, NoDialect> {
+fn of(endpoint: &Endpoint, table: &ProfileTable) -> Result<Dialect, DialectError> {
     Dialect::of(endpoint, block_id(), table)
 }
 
@@ -184,22 +172,6 @@ fn the_active_protocol_is_the_channel_voice_to_send() {
     assert_eq!(
         of(&speaking(Protocol::Midi2), &none).unwrap().voice(),
         ChannelVoice::Midi2
-    );
-}
-
-#[test]
-fn a_reserved_active_protocol_is_no_dialect() {
-    // A peer's Stream Configuration Notification can name one, which a
-    // discovered Endpoint keeps as it was read.
-    let mut peer = speaking(Protocol::Midi2);
-    let reserved = Field::<Protocol>::from_raw(0x03);
-    let Field::Reserved(raw) = reserved else {
-        unreachable!("3 is no Protocol")
-    };
-    peer.active.protocol = reserved;
-    assert_eq!(
-        of(&peer, &table(&[])),
-        Err(NoDialect::UnspokenProtocol(raw))
     );
 }
 
@@ -261,7 +233,7 @@ fn overlapping_mpe_profiles_are_refused() {
     let reports = table(&[(channel(0), Some(4)), (channel(3), Some(4))]);
     assert_eq!(
         of(&speaking(Protocol::Midi2), &reports),
-        Err(NoDialect::MpeOverlap(MpeOverlapError {
+        Err(DialectError::MpeOverlap(MpeOverlapError {
             held: MpeZoneSpan::new(ch(0), MpeChannels::new(4).unwrap()).unwrap(),
             added: MpeZoneSpan::new(ch(3), MpeChannels::new(4).unwrap()).unwrap(),
         }))
@@ -283,7 +255,7 @@ fn a_zone_needs_a_manager_and_a_member_and_fits_in_sixteen_channels() {
         assert!(
             matches!(
                 of(&speaking(Protocol::Midi2), &reports),
-                Err(NoDialect::MpeNotAZone { .. })
+                Err(DialectError::MpeNotAZone { .. })
             ),
             "{count} channels from {manager}"
         );
@@ -295,7 +267,7 @@ fn an_enabled_mpe_profile_of_unknown_width_is_not_guessed() {
     let reports = table(&[(channel(1), None)]);
     assert_eq!(
         of(&speaking(Protocol::Midi2), &reports),
-        Err(NoDialect::MpeChannelsUnknown(ch(1)))
+        Err(DialectError::MpeChannelsUnknown(ch(1)))
     );
 }
 
@@ -306,7 +278,7 @@ fn mpe_enabled_on_the_group_or_block_is_refused() {
         let reports = table(&[(address, Some(8))]);
         assert_eq!(
             of(&speaking(Protocol::Midi2), &reports),
-            Err(NoDialect::MpeNotOnChannel(address))
+            Err(DialectError::MpeNotOnChannel(address))
         );
     }
 }
@@ -345,21 +317,21 @@ fn a_block_that_is_unknown_inactive_or_transmit_only_is_no_dialect() {
     let other = FunctionBlockId::new(5).unwrap();
     assert_eq!(
         Dialect::of(&speaking(Protocol::Midi2), other, &none),
-        Err(NoDialect::UnknownBlock(other))
+        Err(DialectError::UnknownBlock(other))
     );
     assert_eq!(
         of(
             &endpoint(Protocol::Midi2, BlockDirection::Bidirectional, false),
             &none
         ),
-        Err(NoDialect::Inactive(block_id()))
+        Err(DialectError::Inactive(block_id()))
     );
     assert_eq!(
         of(
             &endpoint(Protocol::Midi2, BlockDirection::Output, true),
             &none
         ),
-        Err(NoDialect::NotReceiving(block_id()))
+        Err(DialectError::NotReceiving(block_id()))
     );
     assert!(
         of(
