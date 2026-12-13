@@ -109,7 +109,7 @@ impl NoteKey {
 
 /// The sustain pedal (Controller 64) of a channel going down or up, in either protocol: what a
 /// source that is cut off leaves held until the pedal comes up. It is read from a decoded
-/// [`Message`] with [`of`](Self::of).
+/// [`Message`] with [`from_message`](Self::from_message).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Sustain {
     /// The protocol of the packet: [`Protocol::Midi1`] or [`Protocol::Midi2`].
@@ -124,7 +124,7 @@ impl Sustain {
     /// The pedal change of a decoded message, or `None` when it is no Control Change of the
     /// sustain pedal, the common case of an observer reading every packet of a stream.
     #[must_use]
-    pub fn of(message: &Message) -> Option<Self> {
+    pub fn from_message(message: &Message) -> Option<Self> {
         let (protocol, address, controller, value) = match *message {
             Message::Midi1ChannelVoice(
                 address,

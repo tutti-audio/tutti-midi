@@ -13,7 +13,7 @@ use tutti_ump::{Address, Message, Ump, midi2};
 
 /// The pedal change of a packet, or `None` when it is none.
 fn read(ump: &Ump) -> Option<Sustain> {
-    Sustain::of(&ump.decode().ok()?)
+    Sustain::from_message(&ump.decode().ok()?)
 }
 
 proptest! {
