@@ -66,7 +66,7 @@ mod endpoint;
 mod endpoint_discovery;
 mod id;
 mod inquiry;
-mod jr;
+pub mod jr;
 mod learned;
 mod table;
 #[cfg(test)]
@@ -80,6 +80,6 @@ pub use endpoint_discovery::{
 };
 pub use id::{DeviceId, DeviceInfo, OsPortIdentity, PortDirection, PortHandle, WinMmPort};
 pub use inquiry::{INQUIRY_ATTEMPTS, INQUIRY_TIMEOUT, IdentityInquiry, InquiryAction};
-pub use jr::{ClockHeard, JrLock, JrReceiver, JrTime, Unmapped};
+pub use jr::JrReceiver;
 pub use learned::{Learned, Match, SavedDevice};
 pub use table::{BindPolicy, DeviceEvent, DeviceTable, OsChange, OsDevice, Resolved};

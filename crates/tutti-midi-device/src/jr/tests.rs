@@ -77,10 +77,10 @@ impl Link {
     /// The error of the send time the receiver gives a message sent at `t`,
     /// against the send time plus the least latency (which is what a
     /// receiver can know), and the outcome.
-    fn error(&mut self, rx: &JrReceiver, t: f64) -> (f64, Instant, JrTime) {
+    fn error(&mut self, rx: &JrReceiver, t: f64) -> (f64, Instant, Time) {
         let arrival = self.arrival(t);
         let time = rx.resolve(self.ticks(t), arrival);
-        let JrTime::Sent { at, .. } = time else {
+        let Time::Sent { at, .. } = time else {
             panic!("a locked receiver maps a timestamp: {time:?}");
         };
         let truth = self.send(t) + self.latency;
@@ -114,7 +114,7 @@ fn send_times_recovered_within_a_quarter_of_the_jitter_over_200_ppm_drift() {
             let sent = t + f64::from(k) * 0.007;
             let (error, arrival, time) = link.error(&rx, sent);
             worst = worst.max(error);
-            let JrTime::Sent { at, jitter: spread } = time else {
+            let Time::Sent { at, jitter: spread } = time else {
                 unreachable!()
             };
             let spread = Duration::from_secs_f64(spread.get());
@@ -145,7 +145,7 @@ fn a_timestamp_past_the_wrap_is_the_next_wrap() {
     let sent = 1_536.0 * tick;
     let arrival = link.arrival(sent);
     assert_eq!(link.ticks(sent), utility::Timestamp::new(1_000));
-    let JrTime::Sent { at, .. } = rx.resolve(utility::Timestamp::new(1_000), arrival) else {
+    let Time::Sent { at, .. } = rx.resolve(utility::Timestamp::new(1_000), arrival) else {
         panic!("locked")
     };
     let error = at.duration_since(link.send(sent));
@@ -163,7 +163,7 @@ fn a_timestamp_behind_the_last_clock_is_not_a_wrap_ahead() {
     assert_eq!(link.clock(&mut rx, 0.2), ClockHeard::Taken);
     let sent = 0.19;
     let arrival = link.arrival(0.2);
-    let JrTime::Sent { at, .. } = rx.resolve(link.ticks(sent), arrival) else {
+    let Time::Sent { at, .. } = rx.resolve(link.ticks(sent), arrival) else {
         panic!("locked")
     };
     let error = if at > link.send(sent) {
@@ -204,14 +204,14 @@ fn a_silence_loses_the_clock_and_the_next_clock_relocks() {
         let _ = link.clock(&mut rx, f64::from(k) * 0.1);
     }
     let silent = link.arrival(0.7 + 1.5);
-    assert_eq!(rx.lock(silent), JrLock::Lost);
+    assert_eq!(rx.lock(silent), Lock::Lost);
     assert_eq!(
         rx.resolve(link.ticks(2.2), silent),
-        JrTime::Arrival(Unmapped::ClockLost)
+        Time::Arrival(Unmapped::ClockLost)
     );
     // 5.0 s later, a clock of an unknown wrap.
     assert_eq!(link.clock(&mut rx, 5.0), ClockHeard::Restarted);
-    assert_eq!(rx.lock(link.arrival(5.0)), JrLock::Locked);
+    assert_eq!(rx.lock(link.arrival(5.0)), Lock::Locked);
     let (error, ..) = link.error(&rx, 5.05);
     assert!(error < 40e-6, "{error}");
 }
@@ -223,9 +223,9 @@ fn a_silence_loses_the_clock_and_the_next_clock_relocks() {
 fn a_timestamp_before_any_clock_falls_back_to_arrival() {
     let rx = JrReceiver::new();
     let now = Instant::now();
-    assert_eq!(rx.lock(now), JrLock::Waiting);
+    assert_eq!(rx.lock(now), Lock::Waiting);
     let time = rx.resolve(utility::Timestamp::new(1_234), now);
-    assert_eq!(time, JrTime::Arrival(Unmapped::NoClock));
+    assert_eq!(time, Time::Arrival(Unmapped::NoClock));
     assert_eq!(time.render_at(now), now);
 }
 
@@ -279,7 +279,7 @@ fn render_time_is_after_every_arrival_within_the_observed_delays() {
         let sent = t + f64::from(k) * 0.001;
         let arrival = link.send(sent) + link.latency + delayed(k);
         let time = rx.resolve(link.ticks(sent), arrival);
-        let JrTime::Sent { jitter: spread, .. } = time else {
+        let Time::Sent { jitter: spread, .. } = time else {
             panic!("locked: {time:?}")
         };
         let spread = Duration::from_secs_f64(spread.get());
@@ -309,7 +309,7 @@ fn a_slope_beyond_any_crystals_drift_is_not_used() {
         let _ = rx.clock(link.ticks(t), arrival);
     }
     let sent = 1.1;
-    let JrTime::Sent { at, .. } = rx.resolve(link.ticks(sent), link.send(sent) + 300 * MS) else {
+    let Time::Sent { at, .. } = rx.resolve(link.ticks(sent), link.send(sent) + 300 * MS) else {
         panic!("locked")
     };
     let error = if at > link.send(sent) {
@@ -328,7 +328,7 @@ fn a_held_timestamp_is_dropped_by_a_restart_and_by_age() {
     let mut link = Link::new(0.0, 7.0, Duration::ZERO);
     link.latency = Duration::ZERO;
     let mut rx = JrReceiver::new();
-    let none = JrTime::Arrival(Unmapped::NoTimestamp);
+    let none = Time::Arrival(Unmapped::NoTimestamp);
     assert_eq!(rx.resolve_held(link.send(0.0)), none);
     for k in 0..20 {
         let _ = link.clock(&mut rx, f64::from(k) * 0.1);
@@ -336,7 +336,7 @@ fn a_held_timestamp_is_dropped_by_a_restart_and_by_age() {
     rx.timestamp(link.ticks(0.45), link.arrival(0.45));
     assert!(matches!(
         rx.resolve_held(link.arrival(1.4)),
-        JrTime::Sent { .. }
+        Time::Sent { .. }
     ));
     assert_eq!(
         rx.resolve_held(link.arrival(1.6)),
@@ -357,9 +357,9 @@ fn reset_forgets_the_clock() {
     let mut rx = JrReceiver::new();
     let _ = link.clock(&mut rx, 0.0);
     let now = link.arrival(0.0);
-    assert_eq!(rx.lock(now), JrLock::Locked);
+    assert_eq!(rx.lock(now), Lock::Locked);
     rx.reset();
-    assert_eq!(rx.lock(now), JrLock::Waiting);
+    assert_eq!(rx.lock(now), Lock::Waiting);
 }
 
 /// A clock that jumps by `jump` seconds (the sender restarted, or was set)
@@ -438,7 +438,7 @@ fn the_interval_between_clocks_says_nothing_of_the_link() {
     }
     let sent = 0.4;
     let arrival = link.arrival(sent);
-    let JrTime::Sent { at, jitter } = rx.resolve(link.ticks(sent), arrival) else {
+    let Time::Sent { at, jitter } = rx.resolve(link.ticks(sent), arrival) else {
         panic!("locked");
     };
     let bound = Duration::from_micros(64);

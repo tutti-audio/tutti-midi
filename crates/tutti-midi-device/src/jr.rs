@@ -5,26 +5,26 @@
 //!
 //! A sender's clock counts [`utility::Timestamp::RATE`] ticks a second in 16 bits, so it wraps
 //! every 2.097 s, and a clock message arrives at least every 250 ms with the
-//! jitter of the connection. The receiver keeps the last [`WINDOW`] clock
+//! jitter of the connection. The receiver keeps the last `WINDOW` clock
 //! messages as pairs of (unwrapped sender time, arrival) and fits one line
 //! through them:
 //!
 //! - **Drift** is the slope of a least-squares fit, used once the window spans
-//!   [`DRIFT_SPAN`] and while it stays within [`MAX_DRIFT`] of 1; otherwise the
+//!   `DRIFT_SPAN` and while it stays within `MAX_DRIFT` of 1; otherwise the
 //!   sender's clock is taken as exactly [`utility::Timestamp::RATE`], since a short span or heavy
 //!   jitter would read jitter as drift.
 //! - **Offset** is the line's lowest point: a message is never sent after it
 //!   arrives, so the arrival nearest the line is the one with the least delay,
 //!   and the line through it is the sender's clock on the host's.
 //! - **Jitter** is how far the window's arrivals lie above that line, at most.
-//!   A message arrives within it of its [`JrTime::Sent`] time, so a caller that
+//!   A message arrives within it of its [`Time::Sent`] time, so a caller that
 //!   renders at the send time plus the jitter renders each message at the same
 //!   delay.
 //!
 //! The wrap is resolved against the line itself: a timestamp's 16 bits are
 //! taken to be the sender time nearest the one the line gives at the arrival
 //! of the message it times, which is right for a timestamp within half a wrap
-//! (1.048 s) of it. A sender silent for [`LOST_AFTER`] is [`JrLock::Lost`]: its
+//! (1.048 s) of it. A sender silent for `LOST_AFTER` is [`Lock::Lost`]: its
 //! timestamps are not mapped, and the next clock message starts the window
 //! over. A clock message ignored as late, and a restart of the window, are counted
 //! ([`dropped`](JrReceiver::dropped), [`restarts`](JrReceiver::restarts)).
@@ -105,7 +105,7 @@ const MIN_JITTER_TOLERANCE: Seconds = Seconds::new(0.001);
 /// Where a receiver is with a sender's clock, at an instant.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
-pub enum JrLock {
+pub enum Lock {
     /// No JR Clock message has been heard: a message is rendered as soon as it
     /// arrives (M2-104 §7.2.2.3).
     Waiting,
@@ -122,7 +122,7 @@ pub enum JrLock {
 pub enum Unmapped {
     /// The sender's clock was never heard.
     NoClock,
-    /// The sender's clock was heard, and not lately ([`JrLock::Lost`]).
+    /// The sender's clock was heard, and not lately ([`Lock::Lost`]).
     ClockLost,
     /// There is no JR Timestamp to map: none was heard, or the last is older
     /// than 1.048 s (half a wrap), which is too old for its wrap to be told.
@@ -135,7 +135,7 @@ pub enum Unmapped {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[must_use = "an `Arrival` outcome means the message keeps its arrival time"]
 #[non_exhaustive]
-pub enum JrTime {
+pub enum Time {
     /// The instant the sender sent the message at, on the host's clock, never
     /// after the message arrived.
     Sent {
@@ -150,7 +150,7 @@ pub enum JrTime {
     Arrival(Unmapped),
 }
 
-impl JrTime {
+impl Time {
     /// When to render the message: the send time plus the jitter, or `arrival`
     /// where the timestamp was not mapped.
     #[must_use]
@@ -317,11 +317,11 @@ impl JrReceiver {
     }
 
     /// Where the receiver is with the sender's clock at `now`.
-    pub fn lock(&self, now: Instant) -> JrLock {
+    pub fn lock(&self, now: Instant) -> Lock {
         match self.last_heard {
-            None => JrLock::Waiting,
-            Some(at) if silent(at, now) => JrLock::Lost,
-            Some(_) => JrLock::Locked,
+            None => Lock::Waiting,
+            Some(at) if silent(at, now) => Lock::Lost,
+            Some(_) => Lock::Locked,
         }
     }
 
@@ -403,23 +403,23 @@ impl JrReceiver {
     /// Timestamp taken. A timestamp older than 1.048 s (half a wrap) is not used: its
     /// wrap cannot be told, as a clock's cannot. One taken before the clock
     /// restarted is dropped with the window.
-    pub fn resolve_held(&self, arrival: Instant) -> JrTime {
+    pub fn resolve_held(&self, arrival: Instant) -> Time {
         match self.stamp {
             Some((ticks, at)) if !silent(at, arrival) => self.resolve(ticks, arrival),
-            _ => JrTime::Arrival(Unmapped::NoTimestamp),
+            _ => Time::Arrival(Unmapped::NoTimestamp),
         }
     }
 
     /// The host time of a message that a JR Timestamp of sender time `ticks`
     /// precedes and that arrived at `arrival`.
-    pub fn resolve(&self, ticks: utility::Timestamp, arrival: Instant) -> JrTime {
+    pub fn resolve(&self, ticks: utility::Timestamp, arrival: Instant) -> Time {
         match self.lock(arrival) {
-            JrLock::Waiting => return JrTime::Arrival(Unmapped::NoClock),
-            JrLock::Lost => return JrTime::Arrival(Unmapped::ClockLost),
-            JrLock::Locked => {}
+            Lock::Waiting => return Time::Arrival(Unmapped::NoClock),
+            Lock::Lost => return Time::Arrival(Unmapped::ClockLost),
+            Lock::Locked => {}
         }
         let (Some(origin), Some(line)) = (self.origin, self.fit) else {
-            return JrTime::Arrival(Unmapped::NoClock);
+            return Time::Arrival(Unmapped::NoClock);
         };
         // The count the line gives at the arrival, and the timestamp's count nearest it.
         let elapsed = (seconds_from(origin, arrival) - line.offset) / line.slope;
@@ -428,11 +428,11 @@ impl JrReceiver {
         let host = span(line.ticks0, sender) * line.slope + line.offset;
         let sent = instant_at(origin, host).map(|at| at.min(arrival));
         match sent {
-            Some(at) => JrTime::Sent {
+            Some(at) => Time::Sent {
                 at,
                 jitter: line.jitter,
             },
-            None => JrTime::Arrival(Unmapped::OutOfRange),
+            None => Time::Arrival(Unmapped::OutOfRange),
         }
     }
 
