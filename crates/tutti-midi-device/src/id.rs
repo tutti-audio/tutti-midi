@@ -79,6 +79,23 @@ impl OsEndpointIdentity {
         }
     }
 
+    /// Whether the identity names one device across a replug: every identity but a bare name
+    /// (ALSA's client and port, a WinMM port with no interface path), which another unit of
+    /// the same name shares.
+    pub(crate) fn names_a_unit(&self) -> bool {
+        match self {
+            Self::Product(_)
+            | Self::CoreMidi(_)
+            | Self::MidiServices(_)
+            | Self::WebMidi(_)
+            | Self::WinMmInput(WinMmDevice::Interface(_))
+            | Self::WinMmOutput(WinMmDevice::Interface(_)) => true,
+            Self::Alsa { .. }
+            | Self::WinMmInput(WinMmDevice::Named { .. })
+            | Self::WinMmOutput(WinMmDevice::Named { .. }) => false,
+        }
+    }
+
     /// A WinMM input port.
     #[must_use]
     pub fn winmm_input(device: WinMmDevice) -> Self {

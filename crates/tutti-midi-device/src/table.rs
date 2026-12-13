@@ -3,9 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use crate::id::{
-    DeviceInfo, EndpointId, MidiDeviceId, OsEndpointIdentity, PortDirection, WinMmDevice,
-};
+use crate::id::{DeviceInfo, EndpointId, MidiDeviceId, OsEndpointIdentity, PortDirection};
 
 /// One device as a backend sees it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -245,22 +243,12 @@ impl DeviceTable {
                     _ => Resolved::Ambiguous(port),
                 }
             }
-            (
-                OsEndpointIdentity::WinMmInput(WinMmDevice::Interface(_))
-                | OsEndpointIdentity::WinMmOutput(WinMmDevice::Interface(_))
-                | OsEndpointIdentity::MidiServices(_)
-                | OsEndpointIdentity::WebMidi(_),
-                [only],
-            ) if saved.id.ordinal() == 0 && serves(only.direction, saved.direction) => {
-                Resolved::Exact(only.clone())
-            }
-            (
-                OsEndpointIdentity::Alsa { .. }
-                | OsEndpointIdentity::WinMmInput(WinMmDevice::Named { .. })
-                | OsEndpointIdentity::WinMmOutput(WinMmDevice::Named { .. }),
-                [only],
-            ) if saved.id.ordinal() == 0 && serves(only.direction, saved.direction) => {
-                Resolved::SameName(only.clone())
+            (_, [only]) if saved.id.ordinal() == 0 && serves(only.direction, saved.direction) => {
+                if identity.names_a_unit() {
+                    Resolved::Exact(only.clone())
+                } else {
+                    Resolved::SameName(only.clone())
+                }
             }
             _ => Resolved::Ambiguous(alike),
         }
