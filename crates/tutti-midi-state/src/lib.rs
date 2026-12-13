@@ -47,8 +47,7 @@ pub use channel::{
 pub use channel_voice::channel_voice;
 pub use mpe_mode::MpeMode;
 pub use note::{
-    Held, HeldControllers, KeyBitset, KeyBitsetIter, NoteId, NoteKey, NoteKeyEvent,
-    NoteKeyEventError, PerNoteManager, PerNotePolicy, ReleaseError, is_panic_controller,
-    must_arrive,
+    Held, HeldControllers, KeyBitset, KeyBitsetIter, NoteId, NoteKey, NoteKeyEvent, PerNoteManager,
+    PerNotePolicy, ReleaseError, is_panic_controller, must_arrive,
 };
 pub use sysex8_stream_ids::{Sysex8Packets, Sysex8Stream, Sysex8StreamIds};

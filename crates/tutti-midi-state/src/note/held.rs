@@ -135,14 +135,14 @@ impl Held {
         let Ok(message) = ump.into().decode() else {
             return;
         };
-        match NoteKeyEvent::try_from(&message) {
-            Ok(NoteKeyEvent::On(key)) => {
+        match NoteKeyEvent::of(&message) {
+            Some(NoteKeyEvent::On(key)) => {
                 self.keys.insert(key);
             }
-            Ok(NoteKeyEvent::Off(key)) => {
+            Some(NoteKeyEvent::Off(key)) => {
                 self.keys.remove(key);
             }
-            Ok(NoteKeyEvent::Sustain { .. }) | Err(_) => {}
+            Some(NoteKeyEvent::Sustain { .. }) | None => {}
         }
         self.controllers.fold(message);
     }

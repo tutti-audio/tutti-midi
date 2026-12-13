@@ -15,6 +15,14 @@ use tutti_ump::{Address, MidiGroup, midi2};
 /// Reading a message of either protocol as a channel effect builds no table: a value
 /// controller, a mode message, Reset All Controllers and the messages that are no state.
 /// Spec: m1/mode-messages-as-all-notes-off
+fn of_midi1(voice: channel_voice::ChannelVoice) -> Option<ChannelEffect> {
+    ChannelEffect::of(&tutti_ump::Message::midi1(MidiChannel::MIN, voice))
+}
+
+fn of_midi2(voice: midi2::ChannelVoice) -> Option<ChannelEffect> {
+    ChannelEffect::of(&tutti_ump::Message::midi2(MidiChannel::MIN, voice))
+}
+
 #[test]
 fn reading_a_message_as_a_channel_effect_allocates_nothing() {
     let cc1 = |n| {
@@ -31,27 +39,23 @@ fn reading_a_message_as_a_channel_effect_allocates_nothing() {
     let mut effects = Vec::with_capacity(12);
     in_block(|| {
         for n in 0..=127 {
-            let _ = ChannelEffect::of_midi1(cc1(n));
-            let _ = ChannelEffect::of_midi2(cc2(n));
+            let _ = of_midi1(cc1(n));
+            let _ = of_midi2(cc2(n));
         }
-        effects.push(ChannelEffect::of_midi1(cc1(7)));
-        effects.push(ChannelEffect::of_midi1(cc1(121)));
-        effects.push(ChannelEffect::of_midi1(cc1(123)));
-        effects.push(ChannelEffect::of_midi2(cc2(7)));
-        effects.push(ChannelEffect::of_midi2(cc2(121)));
-        effects.push(ChannelEffect::of_midi2(midi2::ChannelVoice::PitchBend(
-            BendValue::CENTER,
-        )));
-        effects.push(ChannelEffect::of_midi2(midi2::ChannelVoice::Registered {
+        effects.push(of_midi1(cc1(7)));
+        effects.push(of_midi1(cc1(121)));
+        effects.push(of_midi1(cc1(123)));
+        effects.push(of_midi2(cc2(7)));
+        effects.push(of_midi2(cc2(121)));
+        effects.push(of_midi2(midi2::ChannelVoice::PitchBend(BendValue::CENTER)));
+        effects.push(of_midi2(midi2::ChannelVoice::Registered {
             controller: rpn,
             value: ControlValue::MIN,
         }));
-        effects.push(ChannelEffect::of_midi1(
-            channel_voice::ChannelVoice::PolyPressure {
-                note: key,
-                pressure: U7::new(1).unwrap(),
-            },
-        ));
+        effects.push(of_midi1(channel_voice::ChannelVoice::PolyPressure {
+            note: key,
+            pressure: U7::new(1).unwrap(),
+        }));
     });
     let bend = Some(ChannelEffect::Sets(ChannelState::Bend));
     assert_eq!(

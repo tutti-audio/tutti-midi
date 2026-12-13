@@ -8,15 +8,23 @@ use tutti_midi1::{MidiChannel, U7, U14, channel_voice};
 use tutti_ump::channel_voice::{BendValue, ControlValue};
 use tutti_ump::{Message, Ump, midi2};
 
+fn of_midi1(voice: channel_voice::ChannelVoice) -> Option<ChannelEffect> {
+    ChannelEffect::of(&tutti_ump::Message::midi1(MidiChannel::MIN, voice))
+}
+
+fn of_midi2(voice: midi2::ChannelVoice) -> Option<ChannelEffect> {
+    ChannelEffect::of(&tutti_ump::Message::midi2(MidiChannel::MIN, voice))
+}
+
 fn cc1(n: u8) -> Option<ChannelEffect> {
-    ChannelEffect::of_midi1(channel_voice::ChannelVoice::control_change(
+    of_midi1(channel_voice::ChannelVoice::control_change(
         ControllerNumber::new(n).unwrap(),
         U7::new(1).unwrap(),
     ))
 }
 
 fn cc2(n: u8) -> Option<ChannelEffect> {
-    ChannelEffect::of_midi2(midi2::ChannelVoice::control_change(
+    of_midi2(midi2::ChannelVoice::control_change(
         ControllerNumber::new(n).unwrap(),
         ControlValue::new(1),
     ))
@@ -89,26 +97,26 @@ fn midi2_ignores_the_controllers_it_carries_as_other_messages() {
 fn program_pressure_and_bend_set_their_state_in_both_protocols() {
     use ChannelEffect::Sets;
     assert_eq!(
-        ChannelEffect::of_midi1(channel_voice::ChannelVoice::ProgramChange(
+        of_midi1(channel_voice::ChannelVoice::ProgramChange(
             U7::new(3).unwrap()
         )),
         Some(Sets(ChannelState::Program))
     );
     assert_eq!(
-        ChannelEffect::of_midi2(midi2::ChannelVoice::ProgramChange {
+        of_midi2(midi2::ChannelVoice::ProgramChange {
             program: U7::new(3).unwrap(),
             bank: None
         }),
         Some(Sets(ChannelState::Program))
     );
     assert_eq!(
-        ChannelEffect::of_midi1(channel_voice::ChannelVoice::ChannelPressure(
+        of_midi1(channel_voice::ChannelVoice::ChannelPressure(
             U7::new(3).unwrap()
         )),
         Some(Sets(ChannelState::Pressure))
     );
     assert_eq!(
-        ChannelEffect::of_midi1(channel_voice::ChannelVoice::PitchBend(U14::new(3).unwrap())),
+        of_midi1(channel_voice::ChannelVoice::PitchBend(U14::new(3).unwrap())),
         Some(Sets(ChannelState::Bend))
     );
 }
@@ -124,14 +132,14 @@ fn a_registered_and_an_assignable_controller_are_distinct_parameters() {
         value: ControlValue::new(0),
     };
     assert_eq!(
-        ChannelEffect::of_midi2(registered),
+        of_midi2(registered),
         Some(ChannelEffect::Sets(ChannelState::Registered(Rpn::new(
             U7::new(0).unwrap(),
             U7::new(2).unwrap()
         ))))
     );
     assert_eq!(
-        ChannelEffect::of_midi2(assignable),
+        of_midi2(assignable),
         Some(ChannelEffect::Sets(ChannelState::Assignable(Nrpn::new(
             U7::new(0).unwrap(),
             U7::new(2).unwrap()
@@ -143,21 +151,21 @@ fn a_registered_and_an_assignable_controller_are_distinct_parameters() {
 fn notes_and_polyphonic_pressure_are_not_channel_state() {
     let note = NoteNumber::new(60).unwrap();
     assert_eq!(
-        ChannelEffect::of_midi1(channel_voice::ChannelVoice::note_on(
+        of_midi1(channel_voice::ChannelVoice::note_on(
             note,
             U7::new(9).unwrap()
         )),
         None
     );
     assert_eq!(
-        ChannelEffect::of_midi1(channel_voice::ChannelVoice::note_off(
+        of_midi1(channel_voice::ChannelVoice::note_off(
             note,
             U7::new(0).unwrap()
         )),
         None
     );
     assert_eq!(
-        ChannelEffect::of_midi1(channel_voice::ChannelVoice::PolyPressure {
+        of_midi1(channel_voice::ChannelVoice::PolyPressure {
             note,
             pressure: U7::new(1).unwrap()
         }),

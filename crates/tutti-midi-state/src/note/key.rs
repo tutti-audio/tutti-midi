@@ -111,7 +111,7 @@ impl NoteKey {
 /// a note on or off by its `(group, channel, note)` key, whichever protocol the packet is
 /// in, or the sustain pedal (CC 64) of a channel going down or up. A MIDI 1.0 Note On at
 /// velocity 0 is an off, a MIDI 2.0 one an on, as in [`Ump::is_note_off`]. It is read from a
-/// packet with `NoteKeyEvent::try_from(&ump)`, or from a decoded [`Message`] the same way.
+/// decoded [`Message`] with `NoteKeyEvent::of`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum NoteKeyEvent {
     /// A note starts.
@@ -129,36 +129,12 @@ pub enum NoteKeyEvent {
     },
 }
 
-/// The packet is no note on, note off or sustain pedal message.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, thiserror::Error)]
-#[error("the packet is no note on, note off or sustain pedal message")]
-#[non_exhaustive]
-pub struct NoteKeyEventError {}
-
-impl NoteKeyEventError {
-    const fn new() -> Self {
-        Self {}
-    }
-}
-
-impl TryFrom<&Ump> for NoteKeyEvent {
-    type Error = NoteKeyEventError;
-
-    /// A packet that is no key event is the common case of an observer reading every
-    /// packet of a stream, so it is an error value, never a panic.
-    fn try_from(ump: &Ump) -> Result<Self, NoteKeyEventError> {
-        ump.decode()
-            .map_err(|_| NoteKeyEventError::new())
-            .and_then(|message| Self::try_from(&message))
-    }
-}
-
-impl TryFrom<&Message> for NoteKeyEvent {
-    type Error = NoteKeyEventError;
-
-    /// The key event of a decoded message, for a reader that has decoded the packet
-    /// already.
-    fn try_from(message: &Message) -> Result<Self, NoteKeyEventError> {
+impl NoteKeyEvent {
+    /// The key event of a decoded message, or `None` when it is no note on, note off or
+    /// sustain pedal message, the common case of an observer reading every packet of a
+    /// stream.
+    #[must_use]
+    pub fn of(message: &Message) -> Option<Self> {
         let (protocol, address, fact) = match *message {
             Message::Midi1ChannelVoice(address, voice) => {
                 let fact = match voice {
@@ -172,7 +148,7 @@ impl TryFrom<&Message> for NoteKeyEvent {
                     channel_voice::ChannelVoice::ControlChange { controller, value } => {
                         Fact::Control(controller, value.into())
                     }
-                    _ => return Err(NoteKeyEventError::new()),
+                    _ => return None,
                 };
                 (Protocol::Midi1, address, fact)
             }
@@ -183,23 +159,23 @@ impl TryFrom<&Message> for NoteKeyEvent {
                     midi2::ChannelVoice::ControlChange { controller, value } => {
                         Fact::Control(controller, value)
                     }
-                    _ => return Err(NoteKeyEventError::new()),
+                    _ => return None,
                 };
                 (Protocol::Midi2, address, fact)
             }
-            _ => return Err(NoteKeyEventError::new()),
+            _ => return None,
         };
         match fact {
-            Fact::On(note) => Ok(Self::On(NoteKey::new(address, note))),
-            Fact::Off(note) => Ok(Self::Off(NoteKey::new(address, note))),
+            Fact::On(note) => Some(Self::On(NoteKey::new(address, note))),
+            Fact::Off(note) => Some(Self::Off(NoteKey::new(address, note))),
             Fact::Control(controller, value) if controller == ControllerNumber::SUSTAIN => {
-                Ok(Self::Sustain {
+                Some(Self::Sustain {
                     protocol,
                     address,
                     down: value.is_on(),
                 })
             }
-            Fact::Control(..) => Err(NoteKeyEventError::new()),
+            Fact::Control(..) => None,
         }
     }
 }

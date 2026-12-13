@@ -9,7 +9,7 @@ use tutti_midi1::channel_mode::ResetAllControllers;
 
 use tutti_midi1::channel_voice;
 
-use tutti_ump::midi2;
+use tutti_ump::{Message, midi2};
 
 /// A channel mode: a command whose setting a receiver keeps, not a value a chase
 /// restores. Each is one setting, the last message of its pair being the one in
@@ -124,8 +124,7 @@ impl ChannelState {
 /// classification a record of what a stream said and a clip's chase share.
 ///
 /// Notes, polyphonic pressure and the per-note and relative controllers are not
-/// channel state ([`of_midi1`](Self::of_midi1) and [`of_midi2`](Self::of_midi2)
-/// answer `None`): a per-note controller ends with its note (M2-104 section
+/// channel state ([`of`](Self::of) answers `None`): a per-note controller ends with its note (M2-104 section
 /// 7.4) and a relative one adds to what is there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ChannelEffect {
@@ -145,11 +144,22 @@ pub enum ChannelEffect {
 }
 
 impl ChannelEffect {
+    /// What a channel voice message of either protocol does, or `None` when it is no
+    /// channel state (a message of another type is none). A MIDI 1.0 bank select, parameter
+    /// select and data entry are controllers here: pairing them is the caller's.
+    #[must_use]
+    pub fn of(message: &Message) -> Option<Self> {
+        match *message {
+            Message::Midi1ChannelVoice(_, voice) => Self::of_midi1(voice),
+            Message::Midi2ChannelVoice(_, voice) => Self::of_midi2(voice),
+            _ => None,
+        }
+    }
+
     /// What a MIDI 1.0 channel voice message does, or `None` when it is no
     /// channel state. A bank select, a parameter select and a data entry are
     /// controllers here: pairing them is the caller's.
-    #[must_use]
-    pub fn of_midi1(voice: channel_voice::ChannelVoice) -> Option<Self> {
+    fn of_midi1(voice: channel_voice::ChannelVoice) -> Option<Self> {
         match voice {
             channel_voice::ChannelVoice::ControlChange { controller, .. } => {
                 Self::of_controller(controller)
@@ -170,8 +180,7 @@ impl ChannelEffect {
     /// What a MIDI 2.0 channel voice message does, or `None` when it is no
     /// channel state. The controllers a MIDI 2.0 stream ignores
     /// ([`receivers_ignore`]) are none.
-    #[must_use]
-    pub fn of_midi2(voice: midi2::ChannelVoice) -> Option<Self> {
+    fn of_midi2(voice: midi2::ChannelVoice) -> Option<Self> {
         match voice {
             midi2::ChannelVoice::ControlChange { controller, .. }
                 if !receivers_ignore(controller) =>
