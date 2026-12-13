@@ -104,22 +104,20 @@ impl KeyBitset {
     /// The first key, or `None` when the set is empty.
     #[must_use]
     pub fn first(&self) -> Option<NoteKey> {
-        self.at_or_after(0)
+        self.at_or_after(NoteKey::at(0)?)
     }
 
     /// The first key after `key`, which need not be in the set: a walk that may remove what
     /// it has passed.
     #[must_use]
     pub fn next_after(&self, key: NoteKey) -> Option<NoteKey> {
-        self.at_or_after(u32::from(key.index()) + 1)
+        self.at_or_after(NoteKey::at(key.index() + 1)?)
     }
 
-    /// The first key at packed position `from` or above.
-    fn at_or_after(&self, from: u32) -> Option<NoteKey> {
-        let first = (from >> 7) as usize;
-        let lane = self.lanes.get(first)?;
-        let note = NoteNumber::masked((from & 0x7f) as u8);
-        if let Some(found) = lane.iter_from(note).next() {
+    /// The first key at `from` or above.
+    fn at_or_after(&self, from: NoteKey) -> Option<NoteKey> {
+        let first = from.lane();
+        if let Some(found) = self.lanes[first].iter_from(from.note()).next() {
             return Some(NoteKey::in_lane(first, found));
         }
         (first + 1..LANES).find_map(|lane| {

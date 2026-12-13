@@ -17,7 +17,7 @@ use tutti_ump::{Data128, Message, MidiGroup, Ump};
 /// SysEx 8 Streams` of its Function Block Info, `2..=255`) takes the Stream
 /// IDs `0` to `N - 1`. `1` is one stream, ID 0, and `0` is a receiver that
 /// takes no System Exclusive 8 at all: [`open`](Self::open) never succeeds.
-/// A sender that cannot discover the receiver ([`undiscovered`](Self::undiscovered))
+/// A sender that cannot discover the receiver ([`default`](Self::default))
 /// sends one stream at a time, ID 0. [`open`](Self::open) hands out the lowest
 /// free ID and answers `None` while all are in use, so two messages never
 /// share an ID. A merger opens one stream per source it is writing, all from
@@ -39,7 +39,7 @@ use tutti_ump::{Data128, Message, MidiGroup, Ump};
 /// use tutti_ump::{Data128, Message};
 /// use tutti_ump::sysex::Sysex8StreamCount;
 ///
-/// let ids = Sysex8StreamIds::discovered(Sysex8StreamCount::new(2));
+/// let ids = Sysex8StreamIds::new(Sysex8StreamCount::new(2));
 /// let first = ids.open().unwrap();
 /// let second = ids.open().unwrap();
 /// assert!(ids.open().is_none());
@@ -59,7 +59,7 @@ use tutti_ump::{Data128, Message, MidiGroup, Ump};
 /// ```compile_fail,E0599
 /// use tutti_midi_state::Sysex8StreamIds;
 ///
-/// let ids = Sysex8StreamIds::undiscovered();
+/// let ids = Sysex8StreamIds::default();
 /// let copy = ids.clone();
 /// ```
 #[derive(Debug)]
@@ -73,19 +73,20 @@ pub struct Sysex8StreamIds {
     owed: Cell<[Option<MidiGroup>; 255]>,
 }
 
-impl Sysex8StreamIds {
+impl Default for Sysex8StreamIds {
     /// The Stream IDs of a receiver whose Function Block Info has not been
     /// discovered: one stream, ID 0.
-    #[must_use]
-    pub const fn undiscovered() -> Self {
-        Self::discovered(Sysex8StreamCount::new(1))
+    fn default() -> Self {
+        Self::new(Sysex8StreamCount::new(1))
     }
+}
 
+impl Sysex8StreamIds {
     /// The Stream IDs of a receiver that declared `max_streams` simultaneous
     /// SysEx 8 streams in its Function Block Info: `0` takes none, `1` takes
     /// one, `N` takes `N`.
     #[must_use]
-    pub const fn discovered(max_streams: Sysex8StreamCount) -> Self {
+    pub const fn new(max_streams: Sysex8StreamCount) -> Self {
         Self {
             count: max_streams,
             used: Cell::new(MidiSet::EMPTY),
@@ -155,7 +156,7 @@ impl Sysex8StreamIds {
 /// use tutti_ump::{MidiGroup};
 /// use tutti_midi_state::Sysex8StreamIds;
 ///
-/// let ids = Sysex8StreamIds::undiscovered();
+/// let ids = Sysex8StreamIds::default();
 /// let stream = ids.open().unwrap();
 /// let _first = stream.packets(MidiGroup::new(0).unwrap(), &[1]);
 /// let _second = stream.packets(MidiGroup::new(0).unwrap(), &[2]);
@@ -164,7 +165,7 @@ impl Sysex8StreamIds {
 /// ```compile_fail,E0599
 /// use tutti_midi_state::Sysex8StreamIds;
 ///
-/// let ids = Sysex8StreamIds::undiscovered();
+/// let ids = Sysex8StreamIds::default();
 /// let stream = ids.open().unwrap();
 /// let _copy = stream.clone();
 /// ```
@@ -173,7 +174,7 @@ impl Sysex8StreamIds {
 /// use tutti_midi_state::Sysex8StreamIds;
 ///
 /// let stream = {
-///     let ids = Sysex8StreamIds::undiscovered();
+///     let ids = Sysex8StreamIds::default();
 ///     ids.open().unwrap()
 /// };
 /// drop(stream);
@@ -229,7 +230,7 @@ impl<'a> Sysex8Stream<'a> {
 /// use tutti_midi_state::Sysex8StreamIds;
 /// use tutti_ump::{Data128, Message, MidiGroup, Form};
 ///
-/// let ids = Sysex8StreamIds::undiscovered();
+/// let ids = Sysex8StreamIds::default();
 /// let mut packets = ids.open().unwrap().packets(MidiGroup::MIN, &[0xFF; 14]);
 /// assert_eq!(packets.len(), 2);
 /// let Ok(Message::Data128(_, Data128::Sysex8(first))) = packets.next().unwrap().decode() else {

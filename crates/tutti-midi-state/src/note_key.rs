@@ -67,6 +67,15 @@ impl NoteKey {
         NoteKey(((lane as u16) << 7) | note.get() as u16)
     }
 
+    /// The key at packed position `index` (`0..=32767`), or `None` past the last.
+    pub(crate) const fn at(index: u16) -> Option<Self> {
+        if index < 1 << 15 {
+            Some(Self(index))
+        } else {
+            None
+        }
+    }
+
     /// Packed form, `0..=32767`.
     pub(crate) const fn index(self) -> u16 {
         self.0
@@ -133,47 +142,48 @@ impl TryFrom<&Ump> for NoteKeyEvent {
     /// A packet that is no key event is the common case of an observer reading every
     /// packet of a stream, so it is an error value, never a panic.
     fn try_from(ump: &Ump) -> Result<Self, NoteKeyEventError> {
-        let (protocol, address, voice) = match ump.decode() {
-            Ok(Message::Midi1(address, voice)) => (Protocol::Midi1, address, Voice::One(voice)),
-            Ok(Message::Midi2(address, voice)) => (Protocol::Midi2, address, Voice::Two(voice)),
+        let (protocol, address, fact) = match ump.decode() {
+            Ok(Message::Midi1(address, voice)) => {
+                let fact = match voice {
+                    Voice1::NoteOn { note, velocity } if velocity == U7::MIN => Fact::Off(note),
+                    Voice1::NoteOn { note, .. } => Fact::On(note),
+                    Voice1::NoteOff { note, .. } => Fact::Off(note),
+                    Voice1::ControlChange { controller, value } => {
+                        Fact::Control(controller, value.into())
+                    }
+                    _ => return Err(NoteKeyEventError),
+                };
+                (Protocol::Midi1, address, fact)
+            }
+            Ok(Message::Midi2(address, voice)) => {
+                let fact = match voice {
+                    Voice2::NoteOn { note, .. } => Fact::On(note),
+                    Voice2::NoteOff { note, .. } => Fact::Off(note),
+                    Voice2::ControlChange { controller, value } => Fact::Control(controller, value),
+                    _ => return Err(NoteKeyEventError),
+                };
+                (Protocol::Midi2, address, fact)
+            }
             _ => return Err(NoteKeyEventError),
         };
-        let key = |note| NoteKey::new(address, note);
-        match voice {
-            Voice::One(Voice1::NoteOn { note, velocity }) if velocity == U7::MIN => {
-                Ok(Self::Off(key(note)))
-            }
-            Voice::One(Voice1::NoteOn { note, .. }) | Voice::Two(Voice2::NoteOn { note, .. }) => {
-                Ok(Self::On(key(note)))
-            }
-            Voice::One(Voice1::NoteOff { note, .. }) | Voice::Two(Voice2::NoteOff { note, .. }) => {
-                Ok(Self::Off(key(note)))
-            }
-            Voice::One(Voice1::ControlChange { controller, value })
-                if controller == ControllerNumber::SUSTAIN =>
-            {
+        match fact {
+            Fact::On(note) => Ok(Self::On(NoteKey::new(address, note))),
+            Fact::Off(note) => Ok(Self::Off(NoteKey::new(address, note))),
+            Fact::Control(controller, value) if controller == ControllerNumber::SUSTAIN => {
                 Ok(Self::Sustain {
                     protocol,
                     address,
                     down: switch_is_on(value),
                 })
             }
-            Voice::Two(Voice2::ControlChange { controller, value })
-                if controller == ControllerNumber::SUSTAIN =>
-            {
-                Ok(Self::Sustain {
-                    protocol,
-                    address,
-                    down: switch_is_on(value),
-                })
-            }
-            _ => Err(NoteKeyEventError),
+            Fact::Control(..) => Err(NoteKeyEventError),
         }
     }
 }
 
-/// A channel voice message of either protocol.
-enum Voice {
-    One(Voice1),
-    Two(Voice2),
+/// What a channel voice message of either protocol says that a held key needs.
+enum Fact {
+    On(NoteNumber),
+    Off(NoteNumber),
+    Control(ControllerNumber, ControlValue),
 }

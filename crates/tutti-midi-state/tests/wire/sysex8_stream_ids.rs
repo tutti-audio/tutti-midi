@@ -26,8 +26,8 @@ fn start<'a>(ids: &'a Sysex8StreamIds, payload: &'a [u8]) -> Option<(Ump, Sysex8
 #[test]
 fn a_one_stream_device_uses_stream_id_0() {
     for ids in [
-        Sysex8StreamIds::undiscovered(),
-        Sysex8StreamIds::discovered(Sysex8StreamCount::new(1)),
+        Sysex8StreamIds::default(),
+        Sysex8StreamIds::new(Sysex8StreamCount::new(1)),
     ] {
         assert_eq!(ids.count(), Sysex8StreamCount::new(1));
         for ump in ids.open().unwrap().packets(G0, &[0x80; 40]) {
@@ -42,7 +42,7 @@ fn a_one_stream_device_uses_stream_id_0() {
 /// Spec: m2-104/7.8#6
 #[test]
 fn without_discovery_a_second_concurrent_stream_is_refused() {
-    let ids = Sysex8StreamIds::undiscovered();
+    let ids = Sysex8StreamIds::default();
     let (_, first) = start(&ids, &[0x80; 40]).unwrap();
     assert!(ids.open().is_none());
     drop(first.collect::<Vec<_>>());
@@ -54,7 +54,7 @@ fn without_discovery_a_second_concurrent_stream_is_refused() {
 /// Spec: m2-104/7.8#7
 #[test]
 fn n_streams_use_only_stream_ids_0_to_n_minus_1() {
-    let ids = Sysex8StreamIds::discovered(Sysex8StreamCount::new(3));
+    let ids = Sysex8StreamIds::new(Sysex8StreamCount::new(3));
     let open: Vec<_> = (0..3).map(|_| start(&ids, &[0x80; 40]).unwrap()).collect();
     assert_eq!(
         open.iter().map(|(u, _)| wire_id(*u)).collect::<Vec<_>>(),
@@ -65,7 +65,7 @@ fn n_streams_use_only_stream_ids_0_to_n_minus_1() {
     let (_, middle) = open.remove(1);
     drop(middle.collect::<Vec<_>>());
     assert_eq!(wire_id(start(&ids, &[1]).unwrap().0), 1);
-    let all = Sysex8StreamIds::discovered(Sysex8StreamCount::new(255));
+    let all = Sysex8StreamIds::new(Sysex8StreamCount::new(255));
     let streams: Vec<_> = std::iter::from_fn(|| all.open()).collect();
     assert_eq!(streams.len(), 255);
 }
@@ -75,7 +75,7 @@ fn n_streams_use_only_stream_ids_0_to_n_minus_1() {
 #[test]
 fn a_receiver_declaring_zero_streams_gets_none() {
     assert!(
-        Sysex8StreamIds::discovered(Sysex8StreamCount::new(0))
+        Sysex8StreamIds::new(Sysex8StreamCount::new(0))
             .open()
             .is_none()
     );
@@ -86,7 +86,7 @@ fn a_receiver_declaring_zero_streams_gets_none() {
 /// Spec: m2-104/7.8.1#1
 #[test]
 fn an_abort_ends_the_message_and_frees_its_id() {
-    let ids = Sysex8StreamIds::discovered(Sysex8StreamCount::new(2));
+    let ids = Sysex8StreamIds::new(Sysex8StreamCount::new(2));
     let (_, _held) = start(&ids, &[0x80; 40]).unwrap();
     let (_, packets) = start(&ids, &[0x80; 40]).unwrap();
     assert_eq!(packets.abort(), Ump([0x503F_0100, 0, 0, 0]));
@@ -99,7 +99,7 @@ fn an_abort_ends_the_message_and_frees_its_id() {
 /// Spec: m2-104/7.8.1#1
 #[test]
 fn an_unfinished_message_keeps_its_id_until_its_abort_is_taken() {
-    let ids = Sysex8StreamIds::discovered(Sysex8StreamCount::new(2));
+    let ids = Sysex8StreamIds::new(Sysex8StreamCount::new(2));
     let g5 = MidiGroup::new(5).unwrap();
     let mut packets = ids.open().unwrap().packets(g5, &[0x80; 40]);
     packets.next().unwrap();
@@ -114,7 +114,7 @@ fn an_unfinished_message_keeps_its_id_until_its_abort_is_taken() {
 /// An opened stream dropped without writing frees its ID: nothing was sent.
 #[test]
 fn an_unused_stream_frees_its_id() {
-    let ids = Sysex8StreamIds::undiscovered();
+    let ids = Sysex8StreamIds::default();
     drop(ids.open().unwrap());
     assert_eq!(wire_id(start(&ids, &[1]).unwrap().0), 0);
     drop(ids.open().unwrap().packets(G0, &[1]));
@@ -127,7 +127,7 @@ fn an_unused_stream_frees_its_id() {
 /// Spec: m2-104/7.8.1#1
 #[test]
 fn an_early_end_is_an_end_of_one_or_f_bytes_and_frees_the_id() {
-    let ids = Sysex8StreamIds::undiscovered();
+    let ids = Sysex8StreamIds::default();
     let (_, packets) = start(&ids, &[0x80; 40]).unwrap();
     assert_eq!(packets.end_early(), Ump([0x5031_0000, 0, 0, 0]));
     let (_, packets) = start(&ids, &[0x80; 40]).unwrap();
