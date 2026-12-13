@@ -1,4 +1,4 @@
-//! What a source has started: the notes it holds ([`Held`], [`KeyBitset`]) and the
+//! What a source has started: the notes it holds ([`Held`], [`NoteKeySet`]) and the
 //! controller values it has set ([`HeldControllers`]).
 
 use alloc::boxed::Box;
@@ -11,7 +11,7 @@ mod controllers;
 mod keys;
 
 pub use controllers::HeldControllers;
-pub use keys::{KeyBitset, KeyBitsetIter};
+pub use keys::{NoteKeySet, NoteKeySetIter};
 
 /// Returned by [`Held::release`] and [`HeldControllers::release`] when `accept` refused a message.
 ///
@@ -67,7 +67,7 @@ impl ReleaseError {
 /// ```
 #[derive(Clone, Default, PartialEq, Eq, Hash)]
 pub struct Held {
-    keys: Box<KeyBitset>,
+    keys: Box<NoteKeySet>,
     controllers: Box<HeldControllers>,
 }
 
@@ -91,7 +91,7 @@ impl Held {
 
     /// Returns the notes that have been started and not ended.
     #[must_use]
-    pub fn keys(&self) -> &KeyBitset {
+    pub fn keys(&self) -> &NoteKeySet {
         &self.keys
     }
 

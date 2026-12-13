@@ -79,7 +79,7 @@ impl LaneBits {
 /// [`releases`](Self::releases) and [`release`](Self::release) give the messages that put each
 /// tracked control back at rest. [`release_each`](Self::release_each) never forgets a control the
 /// receiver refused: it marks that release as pending, and
-/// [`release_owed`](Self::release_owed) sends it again. A new value from the sender cancels the
+/// [`release_pending`](Self::release_pending) sends it again. A new value from the sender cancels the
 /// pending mark.
 ///
 /// Storage is 1 KiB, one `u16` per Group and Channel, with no allocation; box it to keep it off
@@ -152,7 +152,7 @@ impl HeldControllers {
     /// Returns `true` if a release was refused by [`release_each`](Self::release_each) and has not
     /// been sent since (it is pending).
     #[must_use]
-    pub const fn has_owed_releases(&self) -> bool {
+    pub const fn has_pending_releases(&self) -> bool {
         self.owed
     }
 
@@ -333,7 +333,7 @@ impl HeldControllers {
     /// `was_pending` is `true` if an earlier call already failed to send that control's release.
     /// Return `true` when the message was sent: the control stops being tracked. Return `false`
     /// when it was not: the control stays tracked and its release is pending until
-    /// [`release_owed`](Self::release_owed) sends it. Unlike [`release`](Self::release) this goes
+    /// [`release_pending`](Self::release_pending) sends it. Unlike [`release`](Self::release) this goes
     /// on after a refusal, so `send` can count the controls it did not try. This does not
     /// allocate.
     ///
@@ -349,19 +349,19 @@ impl HeldControllers {
     ///
     /// // The receiver has no room: both releases stay pending.
     /// held.release_each(|_, _| false);
-    /// assert!(held.has_owed_releases());
+    /// assert!(held.has_pending_releases());
     /// assert_eq!(held.len(), 2);
     ///
     /// // Later it has room: both are sent and forgotten.
     /// let mut sent = Vec::new();
-    /// held.release_owed(|ump| {
+    /// held.release_pending(|ump| {
     ///     sent.push(ump);
     ///     true
     /// })
     /// .unwrap();
     /// assert_eq!(sent.len(), 2);
     /// assert!(held.is_empty());
-    /// assert!(!held.has_owed_releases());
+    /// assert!(!held.has_pending_releases());
     /// ```
     pub fn release_each(&mut self, mut send: impl FnMut(Ump, bool) -> bool) {
         if self.len == 0 {
@@ -391,7 +391,10 @@ impl HeldControllers {
     /// # Errors
     ///
     /// [`ReleaseError`] when `send` refused one, with how many it took first.
-    pub fn release_owed(&mut self, mut send: impl FnMut(Ump) -> bool) -> Result<(), ReleaseError> {
+    pub fn release_pending(
+        &mut self,
+        mut send: impl FnMut(Ump) -> bool,
+    ) -> Result<(), ReleaseError> {
         if !self.owed {
             return Ok(());
         }

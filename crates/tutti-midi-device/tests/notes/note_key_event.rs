@@ -3,7 +3,7 @@
 
 use crate::support::at;
 use proptest::prelude::*;
-use tutti_midi_device::recovery::{NoteKey, Sustain, is_panic_controller, must_arrive};
+use tutti_midi_device::recovery::{NoteKey, Sustain, ends_notes, must_arrive};
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_midi1::controller::ControllerNumber;
 use tutti_midi1::{MidiChannel, U7, channel_voice};
@@ -139,7 +139,7 @@ fn panic_controllers_are_120_and_123_to_127_in_either_protocol() {
                 let address = at(group, channel);
                 for cc in 0..=127 {
                     assert_eq!(
-                        is_panic_controller(&control_change(protocol, address, cc)),
+                        ends_notes(&control_change(protocol, address, cc)),
                         matches!(cc, 120 | 123..=127),
                         "{protocol:?} CC {cc}"
                     );
@@ -168,7 +168,7 @@ fn panic_controllers_are_120_and_123_to_127_in_either_protocol() {
         ),
     ];
     for packet in packets {
-        assert!(!is_panic_controller(&Ump::from(packet)), "{packet:?}");
+        assert!(!ends_notes(&Ump::from(packet)), "{packet:?}");
     }
 }
 
@@ -208,9 +208,9 @@ fn all_notes_off_and_omni_mono_poly_are_panics_and_local_control_is_not() {
         ))
     };
     for n in [120, 123, 124, 125, 126, 127] {
-        assert!(is_panic_controller(&packet(n)), "CC {n}");
+        assert!(ends_notes(&packet(n)), "CC {n}");
     }
     for n in [121, 122, 7] {
-        assert!(!is_panic_controller(&packet(n)), "CC {n}");
+        assert!(!ends_notes(&packet(n)), "CC {n}");
     }
 }

@@ -168,7 +168,7 @@ fn folding_and_releasing_held_controllers_allocates_nothing() {
             sent_each += 1;
             false
         });
-        let owed = held.release_owed(|_| {
+        let owed = held.release_pending(|_| {
             sent_owed += 1;
             true
         });

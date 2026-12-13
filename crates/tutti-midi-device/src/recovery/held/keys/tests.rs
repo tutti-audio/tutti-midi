@@ -9,7 +9,7 @@ fn key(index: usize, note: u8) -> NoteKey {
 
 #[test]
 fn a_key_is_in_the_set_once_and_the_set_counts_keys() {
-    let mut set = KeyBitset::new();
+    let mut set = NoteKeySet::new();
     let k = key(17, 60);
     assert!(set.insert(k));
     assert!(!set.insert(k));
@@ -21,7 +21,7 @@ fn a_key_is_in_the_set_once_and_the_set_counts_keys() {
 
 #[test]
 fn the_keys_come_back_in_key_order_across_every_word() {
-    let mut set = KeyBitset::new();
+    let mut set = NoteKeySet::new();
     let keys = [key(255, 127), key(0, 0), key(200, 64), key(0, 1)];
     for k in keys {
         set.insert(k);
@@ -33,7 +33,7 @@ fn the_keys_come_back_in_key_order_across_every_word() {
 
 #[test]
 fn next_after_walks_the_keys_while_they_are_removed() {
-    let mut set = KeyBitset::new();
+    let mut set = NoteKeySet::new();
     let keys = [key(0, 5), key(9, 127), key(255, 127)];
     for k in keys {
         set.insert(k);
@@ -52,7 +52,7 @@ fn next_after_walks_the_keys_while_they_are_removed() {
 
 #[test]
 fn a_union_counts_the_keys_both_hold_once() {
-    let (mut a, mut b) = (KeyBitset::new(), KeyBitset::new());
+    let (mut a, mut b) = (NoteKeySet::new(), NoteKeySet::new());
     let shared = key(3, 10);
     a.insert(shared);
     b.insert(shared);
@@ -66,8 +66,8 @@ fn a_union_counts_the_keys_both_hold_once() {
 /// **`len` is the keys the iterator yields** after each insert, remove, union and clear.
 #[test]
 fn the_length_equals_the_keys_iterated() {
-    let (mut a, mut b) = (KeyBitset::new(), KeyBitset::new());
-    let check = |set: &KeyBitset| {
+    let (mut a, mut b) = (NoteKeySet::new(), NoteKeySet::new());
+    let check = |set: &NoteKeySet| {
         assert_eq!(set.len(), set.iter().count());
         assert_eq!(set.iter().len(), set.len());
     };

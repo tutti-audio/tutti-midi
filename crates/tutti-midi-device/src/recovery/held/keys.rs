@@ -1,4 +1,4 @@
-//! [`KeyBitset`]: a bit per [`NoteKey`], the notes a source holds.
+//! [`NoteKeySet`]: a bit per [`NoteKey`], the notes a source holds.
 
 use core::iter::FusedIterator;
 
@@ -13,13 +13,13 @@ const LANES: usize = ADDRESSES;
 /// The set is stored inline, so a value this large is best kept in a `Box`.
 ///
 /// ```
-/// use tutti_midi_device::recovery::{KeyBitset, NoteKey};
+/// use tutti_midi_device::recovery::{NoteKeySet, NoteKey};
 /// use tutti_ump::Address;
 /// use tutti_midi1::MidiChannel;
 /// use tutti_midi1::channel_voice::NoteNumber;
 /// use tutti_ump::stream::Protocol;
 ///
-/// let mut held = KeyBitset::new();
+/// let mut held = NoteKeySet::new();
 /// let key = NoteKey::new(Address::from(MidiChannel::new(0).unwrap()), NoteNumber::new(60).unwrap());
 /// assert!(held.insert(key));
 /// assert!(!held.insert(key));
@@ -28,18 +28,18 @@ const LANES: usize = ADDRESSES;
 /// assert!(held.is_empty());
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct KeyBitset {
+pub struct NoteKeySet {
     /// The notes of each Group and Channel, in lane order.
     lanes: [Set<NoteNumber>; LANES],
 }
 
-impl Default for KeyBitset {
+impl Default for NoteKeySet {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl KeyBitset {
+impl NoteKeySet {
     /// The empty set.
     #[must_use]
     pub const fn new() -> Self {
@@ -84,8 +84,8 @@ impl KeyBitset {
 
     /// The keys, in key order.
     #[must_use]
-    pub fn iter(&self) -> KeyBitsetIter<'_> {
-        KeyBitsetIter {
+    pub fn iter(&self) -> NoteKeySetIter<'_> {
+        NoteKeySetIter {
             set: self,
             next: self.first(),
             left: self.len(),
@@ -118,24 +118,24 @@ impl KeyBitset {
     }
 }
 
-impl<'a> IntoIterator for &'a KeyBitset {
+impl<'a> IntoIterator for &'a NoteKeySet {
     type Item = NoteKey;
-    type IntoIter = KeyBitsetIter<'a>;
+    type IntoIter = NoteKeySetIter<'a>;
 
-    fn into_iter(self) -> KeyBitsetIter<'a> {
+    fn into_iter(self) -> NoteKeySetIter<'a> {
         self.iter()
     }
 }
 
-/// The keys of a [`KeyBitset`], in key order ([`KeyBitset::iter`]).
+/// The keys of a [`NoteKeySet`], in key order ([`NoteKeySet::iter`]).
 #[derive(Clone, Debug)]
-pub struct KeyBitsetIter<'a> {
-    set: &'a KeyBitset,
+pub struct NoteKeySetIter<'a> {
+    set: &'a NoteKeySet,
     next: Option<NoteKey>,
     left: usize,
 }
 
-impl Iterator for KeyBitsetIter<'_> {
+impl Iterator for NoteKeySetIter<'_> {
     type Item = NoteKey;
 
     fn next(&mut self) -> Option<NoteKey> {
@@ -150,9 +150,9 @@ impl Iterator for KeyBitsetIter<'_> {
     }
 }
 
-impl ExactSizeIterator for KeyBitsetIter<'_> {}
+impl ExactSizeIterator for NoteKeySetIter<'_> {}
 
-impl FusedIterator for KeyBitsetIter<'_> {}
+impl FusedIterator for NoteKeySetIter<'_> {}
 
 #[cfg(test)]
 mod tests;

@@ -20,17 +20,17 @@ use tutti_ump::{Address, Message, Ump, midi2};
 /// # Examples
 ///
 /// ```
-/// use tutti_midi_device::recovery::is_panic_controller;
+/// use tutti_midi_device::recovery::ends_notes;
 /// use tutti_ump::Ump;
 ///
 /// let all_notes_off = Ump::masked([0x20B0_7B00, 0, 0, 0]); // MIDI 1.0, controller 123
 /// let reset_all_controllers = Ump::masked([0x20B0_7900, 0, 0, 0]); // controller 121
-/// assert!(is_panic_controller(&all_notes_off));
-/// assert!(!is_panic_controller(&reset_all_controllers));
+/// assert!(ends_notes(&all_notes_off));
+/// assert!(!ends_notes(&reset_all_controllers));
 /// ```
 #[inline]
 #[must_use]
-pub fn is_panic_controller(ump: &Ump) -> bool {
+pub fn ends_notes(ump: &Ump) -> bool {
     match ump.decode() {
         Ok(
             Message::Midi1ChannelVoice(
@@ -44,7 +44,7 @@ pub fn is_panic_controller(ump: &Ump) -> bool {
 }
 
 /// Returns `true` for a packet that, if lost, can leave a note sounding forever: a Note Off
-/// ([`Ump::is_note_off`]) or a message for which [`is_panic_controller`] is `true`.
+/// ([`Ump::is_note_off`]) or a message for which [`ends_notes`] is `true`.
 ///
 /// A queue that is full and has to discard something should keep these and discard other packets
 /// first. This only classifies the packet; nothing here delivers it.
@@ -61,7 +61,7 @@ pub fn is_panic_controller(ump: &Ump) -> bool {
 #[inline]
 #[must_use]
 pub fn must_arrive(ump: &Ump) -> bool {
-    ump.is_note_off() || is_panic_controller(ump)
+    ump.is_note_off() || ends_notes(ump)
 }
 
 /// Identifies one note by its Group, Channel and note number, packed into 15 bits.

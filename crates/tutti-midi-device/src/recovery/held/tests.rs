@@ -239,7 +239,7 @@ fn a_controller_is_held_from_its_midpoint_and_let_go_back_at_normal() {
 
 /// **A refused release is owed until it is paid, and a new value forgets it**:
 /// three controllers held, the second refused, so it and the third are owed
-/// and still held; a `release_owed` that takes one and refuses the next leaves the last
+/// and still held; a `release_pending` that takes one and refuses the next leaves the last
 /// owed; a release the source then supersedes is no longer owed.
 #[test]
 fn a_refused_release_is_owed_until_paid_and_a_new_value_forgets_it() {
@@ -263,18 +263,18 @@ fn a_refused_release_is_owed_until_paid_and_a_new_value_forgets_it() {
         offered.len() < 2
     });
     assert_eq!(offered, [false, false, false]);
-    assert!(held.has_owed_releases());
+    assert!(held.has_pending_releases());
     assert_eq!(held.releases().count(), 2);
     let mut taken = 0;
     let refused = held
-        .release_owed(|_| {
+        .release_pending(|_| {
             taken += 1;
             taken < 2
         })
         .unwrap_err();
     assert_eq!(refused, ReleaseError::new(Messages::new(1)));
     assert_eq!(held.releases().count(), 1);
-    assert!(held.has_owed_releases());
+    assert!(held.has_pending_releases());
     held.observe(
         Message::midi1(
             address,
@@ -285,10 +285,10 @@ fn a_refused_release_is_owed_until_paid_and_a_new_value_forgets_it() {
         )
         .into(),
     );
-    held.release_owed(|_| unreachable!("nothing is owed now"))
+    held.release_pending(|_| unreachable!("nothing is owed now"))
         .unwrap();
     assert!(held.is_empty());
-    assert!(!held.has_owed_releases());
+    assert!(!held.has_pending_releases());
 }
 
 /// **A key forgotten sends nothing and is no longer held**: the release after
