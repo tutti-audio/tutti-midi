@@ -73,7 +73,7 @@ mod table;
 mod testing;
 
 pub use endpoint::{
-    MidiIdentity, inferred_block, initial_protocol, local_endpoint, midi1_device, received_block,
+    inferred_block, initial_protocol, local_endpoint, midi1_device, received_block,
 };
 pub use endpoint_discovery::{
     DiscoveryAction, DiscoveryEnding, EndpointDiscovery, MAX_ATTEMPTS, NAME_GRACE, STEP_TIMEOUT,

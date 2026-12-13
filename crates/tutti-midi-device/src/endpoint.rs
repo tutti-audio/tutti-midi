@@ -8,27 +8,11 @@
 //! ([`initial_protocol`]) and how a Function Block a device or an OS reports is read when
 //! it does not hold together ([`received_block`]).
 
-use tutti_midi1::identity::DeviceIdentity;
 use tutti_ump::MidiGroup;
 use tutti_ump::function_block::CiVersion;
 use tutti_ump::stream::Protocol;
-use tutti_ump::stream::{BlockName, EndpointName, ProductInstanceId};
+use tutti_ump::stream::{BlockName, EndpointName};
 use tutti_ump::{discovery, function_block};
-
-/// Who an application is to its peers: the Device Identity, the Endpoint Name
-/// and the Product Instance Id it declares (M2-104 §7.1.3 to §7.1.5), the parts
-/// an [`discovery::Endpoint`] built from [`local_endpoint`] takes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct MidiIdentity {
-    /// The Device Identity (M2-104 §7.1.3), which MIDI-CI Discovery also
-    /// announces.
-    pub device: DeviceIdentity,
-    /// The Endpoint Name (M2-104 §7.1.4).
-    pub name: EndpointName,
-    /// The Product Instance Id (M2-104 §7.1.5), if there is one.
-    pub instance: Option<ProductInstanceId>,
-}
 
 /// The Protocol an Endpoint of `capabilities` starts in: MIDI 1.0 when it supports it,
 /// else MIDI 2.0. The spec names no initial Protocol; this is ours.

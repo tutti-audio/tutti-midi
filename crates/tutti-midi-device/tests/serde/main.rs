@@ -8,6 +8,5 @@
 static ALLOC: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
 
 mod device;
-mod identity;
 mod learned;
 mod product_id;
