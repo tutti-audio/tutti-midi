@@ -10,7 +10,7 @@ This crate does no input or output. It holds data and answers questions about it
 
 - `recovery` records the notes, pedals and pitch bend a sender has switched on, so you can end them when its connection drops and nothing keeps sounding.
 - `identity` lists the devices the operating system reports and matches a device you saved earlier against that list.
-- `bridging` builds the UMP Endpoint description your application presents, reads the one a peer sends and names the MPE mode.
+- `endpoint` builds the UMP Endpoint description your application presents and reads the one a peer sends.
 - `clock` converts the JR Timestamps of an incoming stream to times on your own clock.
 
 It builds on [`tutti-midi1`](https://docs.rs/tutti-midi1), [`tutti-ump`](https://docs.rs/tutti-ump), [`tutti-mpe`](https://docs.rs/tutti-mpe), [`tutti-midi-set`](https://docs.rs/tutti-midi-set), [`tutti-units`](https://docs.rs/tutti-units) and [`tutti-music`](https://docs.rs/tutti-music), so you can use it on its own.
