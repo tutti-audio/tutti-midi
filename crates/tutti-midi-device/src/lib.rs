@@ -2,7 +2,7 @@
 //! The pure core of MIDI device detection.
 //!
 //! What a peer declares about itself becomes values the rest of tutti shares:
-//! [`Dialect::of`] reads an [`Endpoint`] and a `tutti_midi_ci::ProfileTable` and says
+//! [`Dialect::of`] reads an [`Endpoint`](tutti_ump::stream::Endpoint) and a `tutti_midi_ci::ProfileTable` and says
 //! what to send to a Function Block (MIDI 1.0 or MIDI 2.0 channel voice, and the MPE
 //! zones enabled on it). The MIDI-CI codec and state machines are `tutti-midi-ci`.
 //!
@@ -35,9 +35,11 @@
 //! ));
 //! ```
 
-//! The UMP [`Endpoint`] and [`EndpointDiscovery`] are the other half: an endpoint's declared
-//! state with its answers ([`Endpoint::reply`]), and the discoverer's steps over
-//! received messages and time as a value (M2-104 §7.1, M2-100 Table 4).
+//! The UMP [`Endpoint`](tutti_ump::stream::Endpoint) is `tutti-ump`'s: what it declares and
+//! answers ([`Endpoint::respond`](tutti_ump::stream::Endpoint::respond)). This crate holds
+//! what tutti decides about one ([`local_endpoint`], [`midi1_device`], [`initial_protocol`],
+//! [`received_block`]) and [`EndpointDiscovery`], the discoverer's steps over received
+//! messages and time as a value (M2-104 §7.1, M2-100 Table 4).
 //!
 //! ```
 //! use std::time::Duration;
@@ -68,14 +70,12 @@ mod inquiry;
 mod jr;
 mod learned;
 mod table;
+#[cfg(test)]
+mod testing;
 
 pub use dialect::{ChannelVoice, Dialect, Expression, JrTimestamps, Midi1Rate, NoDialect};
-#[cfg(feature = "serde")]
-pub use endpoint::NotAnEndpoint;
 pub use endpoint::{
-    BlockError, BlockField, Capabilities, ChangeError, Configuration, Endpoint, EndpointChange,
-    EndpointReply, FunctionBlock, FunctionBlockBuilder, MAX_FUNCTION_BLOCKS, MidiIdentity,
-    NoProtocol, Supports,
+    MidiIdentity, inferred_block, initial_protocol, local_endpoint, midi1_device, received_block,
 };
 pub use endpoint_discovery::{
     DiscoveryAction, DiscoveryEnding, EndpointDiscovery, MAX_ATTEMPTS, NAME_GRACE, STEP_TIMEOUT,

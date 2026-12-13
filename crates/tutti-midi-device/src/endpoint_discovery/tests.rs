@@ -1,17 +1,17 @@
 use std::time::Duration;
 use web_time::Instant;
 
-use tutti_ump::ManufacturerId;
 use tutti_ump::stream::{
-    BlockDirection, DeviceIdentity, FunctionBlockCount, FunctionBlockId, FunctionBlockInfo,
-    GroupSpan, Midi1Port, SoftwareRevision, Stream, StreamConfig, UiHint,
+    BlockDirection, Capabilities, Endpoint, EndpointName, FunctionBlock, FunctionBlockCount,
+    FunctionBlockInfo, GroupSpan, Midi1Port, Protocols, Stream, StreamConfig, UiHint,
 };
 use tutti_ump::sysex::Sysex8StreamCount;
-use tutti_ump::{CiVersion, Form, Message, MidiGroup, Protocol, U7, Ump};
+use tutti_ump::{CiVersion, Form, Message, MidiGroup, Protocol, Ump};
+use tutti_units::Losses;
 
 use super::*;
-use crate::endpoint::{Capabilities, Endpoint, FunctionBlock, FunctionBlockBuilder, Supports};
-use tutti_ump::stream::{BlockName, EndpointName, ProductInstanceId};
+use crate::midi1_device;
+use crate::testing::{answers, full, id, peer as device};
 
 fn at(base: Instant, ms: u64) -> Instant {
     base + Duration::from_millis(ms)
@@ -25,12 +25,10 @@ fn stream(s: Stream) -> Message {
     Message::Stream(s)
 }
 
-const FULL: Capabilities = Capabilities {
-    midi1: true,
-    midi2: true,
-    rx_jr: true,
-    tx_jr: true,
-};
+/// The Endpoint a discovery that has ended learned.
+fn learned(discovery: &EndpointDiscovery) -> &Endpoint {
+    discovery.endpoint().expect("the discovery ended")
+}
 
 /// The Endpoint Discovery a new connection says to send.
 fn discovery_of(first: DiscoveryAction) -> Ump {
@@ -38,42 +36,6 @@ fn discovery_of(first: DiscoveryAction) -> Ump {
         panic!("a new connection sends its Discovery first, not {first:?}")
     };
     discovery
-}
-
-fn id(n: u8) -> FunctionBlockId {
-    FunctionBlockId::new(n).unwrap()
-}
-
-fn block(n: u8, first: u8, span: u8, name: &str) -> FunctionBlockBuilder {
-    FunctionBlock::builder(
-        id(n),
-        BlockDirection::Bidirectional,
-        MidiGroup::new(first).unwrap(),
-        GroupSpan::new(span).unwrap(),
-    )
-    .name(BlockName::new(name).unwrap())
-}
-
-/// A MIDI 2.0 device with every optional part and two blocks.
-fn device() -> Endpoint {
-    let u = |n| U7::new(n).unwrap();
-    Endpoint::new(Supports::of(FULL))
-        .identified(DeviceIdentity {
-            manufacturer: ManufacturerId::new(0xA109).unwrap(),
-            family: [u(1), u(2)],
-            model: [u(3), u(4)],
-            revision: SoftwareRevision::from([u(5), u(6), u(7), u(8)]),
-        })
-        .named(EndpointName::new("A long endpoint name of 40 characters!").unwrap())
-        .instanced(ProductInstanceId::new("SERIAL-0123456789-ABCDEFGHIJ").unwrap())
-        .static_blocks(true)
-        .block(block(0, 0, 1, "Keys").build().unwrap())
-        .block(
-            block(1, 1, 2, "A function block name past thirteen bytes")
-                .midi_ci(CiVersion::new(2).unwrap(), Sysex8StreamCount::new(2))
-                .build()
-                .unwrap(),
-        )
 }
 
 /// What a connection sent, answered by `peer` until it stops sending.
@@ -86,10 +48,8 @@ fn run(
     let mut sent = vec![first];
     let mut packet = first;
     loop {
-        let mut replies: Vec<Ump> = Vec::new();
-        let _ = peer.reply(msg(packet), &mut replies);
         let mut next = None;
-        for reply in replies {
+        for reply in answers(peer, packet) {
             match connection.on_message(msg(reply), now) {
                 DiscoveryAction::Send(p) => {
                     sent.push(p);
@@ -103,6 +63,26 @@ fn run(
             Some(p) => packet = p,
             None => return (DiscoveryAction::Wait, sent),
         }
+    }
+}
+
+/// What `peer` answers to `stream`.
+fn ask(peer: &mut Endpoint, stream: Stream) -> Vec<Ump> {
+    peer.respond(stream).into_iter().collect()
+}
+
+/// An Endpoint Discovery that asks for the Endpoint Info and, as set, the name and the
+/// Stream Configuration.
+fn discovery_asking(name: bool, configuration: bool) -> Stream {
+    Stream::EndpointDiscovery {
+        version: UmpVersion::V1_1,
+        filter: DiscoveryFilter {
+            endpoint_info: true,
+            device_identity: false,
+            endpoint_name: name,
+            product_instance_id: false,
+            stream_configuration: configuration,
+        },
     }
 }
 
@@ -136,64 +116,47 @@ fn the_happy_path_reaches_midi2_with_jr() {
     // The peer now holds the configuration it was asked for, and the
     // discoverer has learned everything the peer declared, names included.
     assert_eq!(
-        c.endpoint().active(),
+        learned(&c).active(),
         StreamConfig {
             protocol: Field::Value(Protocol::Midi2),
             rx_jr: true,
             tx_jr: true
         }
     );
-    assert_eq!(*c.endpoint(), peer);
+    assert_eq!(learned(&c).clone(), peer);
     assert_eq!(
-        c.endpoint().name().unwrap().as_str(),
+        learned(&c).name().unwrap().as_str(),
         "A long endpoint name of 40 characters!"
     );
     assert_eq!(
-        c.endpoint()
-            .function_block(id(1))
-            .unwrap()
-            .name()
-            .unwrap()
-            .as_str(),
+        learned(&c).block(id(1)).unwrap().block_name().as_str(),
         "A function block name past thirteen bytes"
     );
     assert_eq!(
-        c.endpoint()
-            .function_block(id(1))
-            .unwrap()
-            .midi_ci_version(),
+        learned(&c).block(id(1)).unwrap().ci_version(),
         Some(CiVersion::new(2).unwrap())
     );
 }
 
 // A peer that supports only MIDI 1.0 gets no Stream Configuration Request: what
-// it reports already is what is wanted. Its one block has no name, so the
-// connection ends when the NAME_GRACE after its Info has passed.
+// it reports already is what is wanted. Its one block has no name, and a conforming
+// peer answers it with an empty one (§7.1.9), so the connection ends without the grace.
 #[test]
 fn a_midi1_peer_is_not_asked_to_change() {
     let t0 = Instant::now();
     let (mut c, first) = EndpointDiscovery::new(t0);
     let first = discovery_of(first);
-    let mut peer = Endpoint::midi1_device(EndpointName::new("Keystep"));
+    let mut peer = midi1_device(EndpointName::new("Keystep"));
     let (end, sent) = run(&mut c, &mut peer, first, t0);
-    assert_eq!(end, DiscoveryAction::Wait);
+    assert_eq!(end, DiscoveryAction::Ended(DiscoveryEnding::Negotiated));
     assert!(
         sent.iter().all(|p| (p.0[0] >> 16) & 0x3FF != 0x05),
         "no Stream Configuration Request"
     );
     assert_eq!(sent[1].0, [0xF010_FF03, 0, 0, 0]);
-    assert_eq!(c.deadline(), Some(at(t0, 100)));
-    assert_eq!(c.on_timeout(at(t0, 99)), DiscoveryAction::Wait);
-    assert_eq!(
-        c.on_timeout(at(t0, 100)),
-        DiscoveryAction::Ended(DiscoveryEnding::Negotiated)
-    );
-    assert_eq!(
-        c.endpoint().active().protocol,
-        Field::Value(Protocol::Midi1)
-    );
-    assert_eq!(c.endpoint().name().unwrap().as_str(), "Keystep");
-    assert_eq!(c.endpoint().function_blocks().count(), 1);
+    assert_eq!(learned(&c).active().protocol, Field::Value(Protocol::Midi1));
+    assert_eq!(learned(&c).name().unwrap().as_str(), "Keystep");
+    assert_eq!(learned(&c).blocks().len(), 1);
 }
 
 // Each part the peer lacks is dropped from the request (§7.1.6.1 step 2 asks
@@ -203,27 +166,27 @@ fn the_request_asks_only_for_what_the_peer_supports() {
     let t0 = Instant::now();
     let (mut c, first) = EndpointDiscovery::new(t0);
     let first = discovery_of(first);
-    let mut peer = Endpoint::new(Supports::of(Capabilities {
-        midi1: true,
-        midi2: true,
-        rx_jr: true,
-        tx_jr: false,
-    }));
+    let mut peer = Endpoint::builder(
+        Capabilities::new(Protocols::Both).receiving_jr(true),
+        Protocol::Midi1,
+    )
+    .build()
+    .unwrap();
     let (_, sent) = run(&mut c, &mut peer, first, t0);
     assert_eq!(sent[1].0, [0xF005_0202, 0, 0, 0]);
-    assert_eq!(c.endpoint().active(), peer.active());
+    assert_eq!(learned(&c).active(), peer.active());
     // And the other direction.
     let (mut c, first) = EndpointDiscovery::new(t0);
     let first = discovery_of(first);
-    let mut peer = Endpoint::new(Supports::of(Capabilities {
-        midi1: true,
-        midi2: true,
-        rx_jr: false,
-        tx_jr: true,
-    }));
+    let mut peer = Endpoint::builder(
+        Capabilities::new(Protocols::Both).sending_jr(true),
+        Protocol::Midi1,
+    )
+    .build()
+    .unwrap();
     let (_, sent) = run(&mut c, &mut peer, first, t0);
     assert_eq!(sent[1].0, [0xF005_0201, 0, 0, 0]);
-    assert_eq!(c.endpoint().active(), peer.active());
+    assert_eq!(learned(&c).active(), peer.active());
 }
 
 #[test]
@@ -244,17 +207,17 @@ fn a_wanted_midi1_is_requested_of_a_midi2_peer() {
     let (mut c, first) = EndpointDiscovery::with_wanted(wanted, t0);
     let first = discovery_of(first);
     let mut peer = device();
-    let _ = peer.reply(
-        stream(Stream::StreamConfigurationRequest(StreamConfig {
+    let _ = ask(
+        &mut peer,
+        Stream::StreamConfigurationRequest(StreamConfig {
             protocol: Field::Value(Protocol::Midi2),
             rx_jr: true,
             tx_jr: true,
-        })),
-        &mut Vec::<Ump>::new(),
+        }),
     );
     let (_, sent) = run(&mut c, &mut peer, first, t0);
     assert_eq!(sent[1].0, [0xF005_0100, 0, 0, 0]);
-    assert_eq!(c.endpoint().active(), wanted);
+    assert_eq!(learned(&c).active(), wanted);
 }
 
 // A peer already in the wanted configuration is not asked again: what the
@@ -270,14 +233,11 @@ fn a_peer_already_configured_is_not_asked() {
         rx_jr: true,
         tx_jr: true,
     };
-    let _ = peer.reply(
-        stream(Stream::StreamConfigurationRequest(configured)),
-        &mut Vec::<Ump>::new(),
-    );
+    let _ = ask(&mut peer, Stream::StreamConfigurationRequest(configured));
     let (end, sent) = run(&mut c, &mut peer, first, t0);
     assert_eq!(end, DiscoveryAction::Ended(DiscoveryEnding::Negotiated));
     assert_eq!(sent.len(), 2);
-    assert_eq!(c.endpoint().active(), configured);
+    assert_eq!(learned(&c).active(), configured);
 }
 
 fn notification(protocol: impl Into<Field<Protocol>>, rx_jr: bool, tx_jr: bool) -> Message {
@@ -292,21 +252,8 @@ fn notification(protocol: impl Into<Field<Protocol>>, rx_jr: bool, tx_jr: bool) 
 /// replies by hand, so it has sent its Stream Configuration Request.
 fn requested(t0: Instant) -> EndpointDiscovery {
     let (mut c, _) = EndpointDiscovery::new(t0);
-    let mut peer = Endpoint::new(Supports::of(FULL));
-    let mut replies: Vec<Ump> = Vec::new();
-    let _ = peer.reply(
-        stream(Stream::EndpointDiscovery {
-            version: UmpVersion::V1_1,
-            filter: tutti_ump::stream::DiscoveryFilter {
-                endpoint_info: true,
-                device_identity: false,
-                endpoint_name: false,
-                product_instance_id: false,
-                stream_configuration: true,
-            },
-        }),
-        &mut replies,
-    );
+    let mut peer = Endpoint::builder(full(), Protocol::Midi1).build().unwrap();
+    let replies = ask(&mut peer, discovery_asking(false, true));
     let actions: Vec<DiscoveryAction> = replies
         .into_iter()
         .map(|r| c.on_message(msg(r), t0))
@@ -327,7 +274,7 @@ fn a_notification_of_another_protocol_is_reported_as_it_is() {
     let a = c.on_message(notification(Protocol::Midi1, false, true), at(t0, 5));
     assert_eq!(a, DiscoveryAction::Ended(DiscoveryEnding::Negotiated));
     assert_eq!(
-        c.endpoint().active(),
+        learned(&c).active(),
         StreamConfig {
             protocol: Field::Value(Protocol::Midi1),
             rx_jr: false,
@@ -341,10 +288,7 @@ fn a_reserved_protocol_in_a_notification_is_midi1() {
     let t0 = Instant::now();
     let mut c = requested(t0);
     c.on_message(notification(Field::from_raw(9), true, true), t0);
-    assert_eq!(
-        c.endpoint().active().protocol,
-        Field::Value(Protocol::Midi1)
-    );
+    assert_eq!(learned(&c).active().protocol, Field::Value(Protocol::Midi1));
 }
 
 // Only a Notification answers the Request (§7.1.6.2: not before it arrives).
@@ -383,15 +327,12 @@ fn a_silent_peer_ends_as_midi1_after_the_retries() {
     );
     assert_eq!(c.ending(), Some(DiscoveryEnding::Midi1Fallback));
 
-    let e = c.endpoint();
+    let e = learned(&c);
     assert_eq!(e.active().protocol, Field::Value(Protocol::Midi1));
     assert!(!e.active().rx_jr && !e.active().tx_jr);
-    assert!(e.capabilities().midi1 && !e.capabilities().midi2);
-    assert_eq!(e.function_blocks().count(), 1);
-    assert_eq!(
-        e.function_block(id(0)).unwrap().midi1(),
-        Midi1Port::Unrestricted
-    );
+    assert_eq!(e.capabilities(), Capabilities::new(Protocols::Midi1));
+    assert_eq!(e.blocks().len(), 1);
+    assert_eq!(e.block(id(0)).unwrap().midi1(), Midi1Port::Unrestricted);
     assert_eq!(c.on_timeout(at(t0, 9000)), DiscoveryAction::Wait);
 }
 
@@ -417,20 +358,7 @@ fn a_peer_that_never_notifies_its_configuration_is_midi1() {
     let t0 = Instant::now();
     let (mut c, _) = EndpointDiscovery::new(t0);
     let mut peer = device();
-    let mut replies: Vec<Ump> = Vec::new();
-    let _ = peer.reply(
-        stream(Stream::EndpointDiscovery {
-            version: UmpVersion::V1_1,
-            filter: tutti_ump::stream::DiscoveryFilter {
-                endpoint_info: true,
-                device_identity: false,
-                endpoint_name: true,
-                product_instance_id: false,
-                stream_configuration: false,
-            },
-        }),
-        &mut replies,
-    );
+    let replies = ask(&mut peer, discovery_asking(true, false));
     for r in replies {
         assert_eq!(c.on_message(msg(r), t0), DiscoveryAction::Wait);
     }
@@ -440,12 +368,9 @@ fn a_peer_that_never_notifies_its_configuration_is_midi1() {
         c.on_timeout(at(t0, 3000)),
         DiscoveryAction::Ended(DiscoveryEnding::Midi1Fallback)
     );
+    assert_eq!(learned(&c).active().protocol, Field::Value(Protocol::Midi1));
     assert_eq!(
-        c.endpoint().active().protocol,
-        Field::Value(Protocol::Midi1)
-    );
-    assert_eq!(
-        c.endpoint().name().unwrap().as_str(),
+        learned(&c).name().unwrap().as_str(),
         "A long endpoint name of 40 characters!"
     );
 }
@@ -465,11 +390,13 @@ fn an_unanswered_request_falls_back_to_midi1() {
         c.on_timeout(at(t0, 3000)),
         DiscoveryAction::Ended(DiscoveryEnding::Midi1Fallback)
     );
-    assert_eq!(
-        c.endpoint().active().protocol,
-        Field::Value(Protocol::Midi1)
+    assert_eq!(learned(&c).active().protocol, Field::Value(Protocol::Midi1));
+    assert!(
+        learned(&c)
+            .capabilities()
+            .protocols()
+            .contains(Protocol::Midi2)
     );
-    assert!(c.endpoint().capabilities().midi2);
 }
 
 /// A connection that wants MIDI 1.0 from a peer that declares `n` blocks and
@@ -547,15 +474,31 @@ fn missing_function_blocks_end_the_connection_with_what_came() {
         c.on_timeout(at(t0, 3000)),
         DiscoveryAction::Ended(DiscoveryEnding::Negotiated)
     );
+    assert_eq!(learned(&c).active().protocol, Field::Value(Protocol::Midi1));
+    // The block that never came is an inactive placeholder, which leaves the Endpoint no
+    // longer static: a hole in a static set is not one.
+    let learned = learned(&c);
+    assert_eq!(learned.block_count(), FunctionBlockCount::new(2).unwrap());
+    assert!(learned.block(id(0)).unwrap().is_active());
+    assert!(!learned.block(id(1)).unwrap().is_active());
+    assert!(!learned.is_static());
+}
+
+// A peer that sends no Name for a block with no name gets the grace after the last
+// Info, and the connection then ends with what it has.
+#[test]
+fn a_peer_that_sends_no_name_ends_after_the_grace() {
+    let t0 = Instant::now();
+    let mut c = in_blocks(t0, 1);
+    assert_eq!(c.on_message(info_of(0), at(t0, 20)), DiscoveryAction::Wait);
+    assert_eq!(c.deadline(), Some(at(t0, 120)));
+    assert_eq!(c.on_timeout(at(t0, 119)), DiscoveryAction::Wait);
     assert_eq!(
-        c.endpoint().active().protocol,
-        Field::Value(Protocol::Midi1)
+        c.on_timeout(at(t0, 120)),
+        DiscoveryAction::Ended(DiscoveryEnding::Negotiated)
     );
-    assert_eq!(c.endpoint().function_blocks().count(), 1);
-    assert_eq!(
-        c.endpoint().declared_function_blocks(),
-        FunctionBlockCount::new(2).unwrap()
-    );
+    assert_eq!(learned(&c).block(id(0)).unwrap().block_name().as_str(), "");
+    assert_eq!(c.deadline(), None);
 }
 
 // A Name that follows its block's Info within the grace is kept, and when every
@@ -574,21 +517,11 @@ fn a_name_within_the_grace_is_kept() {
     let a = c.on_message(block_name_packet(1, Form::Complete, b"one"), at(t0, 20));
     assert_eq!(a, DiscoveryAction::Ended(DiscoveryEnding::Negotiated));
     assert_eq!(
-        c.endpoint()
-            .function_block(id(0))
-            .unwrap()
-            .name()
-            .unwrap()
-            .as_str(),
+        learned(&c).block(id(0)).unwrap().block_name().as_str(),
         "zero"
     );
     assert_eq!(
-        c.endpoint()
-            .function_block(id(1))
-            .unwrap()
-            .name()
-            .unwrap()
-            .as_str(),
+        learned(&c).block(id(1)).unwrap().block_name().as_str(),
         "one"
     );
 }
@@ -602,14 +535,12 @@ fn a_reply_after_settling_is_ignored() {
     c.on_timeout(at(t0, 1000));
     c.on_timeout(at(t0, 2000));
     c.on_timeout(at(t0, 3000));
-    let before = *c.endpoint();
+    let before = learned(&c).clone();
     let mut peer = device();
-    let mut replies: Vec<Ump> = Vec::new();
-    let _ = peer.reply(msg(first), &mut replies);
-    for r in replies {
+    for r in answers(&mut peer, first) {
         assert_eq!(c.on_message(msg(r), at(t0, 3100)), DiscoveryAction::Wait);
     }
-    assert_eq!(*c.endpoint(), before);
+    assert_eq!(learned(&c).clone(), before);
     assert_eq!(c.ending(), Some(DiscoveryEnding::Midi1Fallback));
 }
 
@@ -621,21 +552,15 @@ fn a_notification_after_a_negotiated_ending_is_followed() {
     let t0 = Instant::now();
     let (mut c, first) = EndpointDiscovery::new(t0);
     let first = discovery_of(first);
-    let mut peer = Endpoint::midi1_device(None);
-    run(&mut c, &mut peer, first, t0);
-    assert_eq!(
-        c.on_timeout(at(t0, 100)),
-        DiscoveryAction::Ended(DiscoveryEnding::Negotiated)
-    );
-    assert_eq!(
-        c.endpoint().active().protocol,
-        Field::Value(Protocol::Midi1)
-    );
+    let mut peer = midi1_device(None);
+    let (end, _) = run(&mut c, &mut peer, first, t0);
+    assert_eq!(end, DiscoveryAction::Ended(DiscoveryEnding::Negotiated));
+    assert_eq!(learned(&c).active().protocol, Field::Value(Protocol::Midi1));
     assert_eq!(
         c.on_message(notification(Protocol::Midi2, true, false), t0),
         DiscoveryAction::Changed
     );
-    let active = c.endpoint().active();
+    let active = learned(&c).active();
     assert_eq!(active.protocol, Field::Value(Protocol::Midi2));
     assert!(active.rx_jr && !active.tx_jr);
     assert_eq!(
@@ -673,7 +598,7 @@ fn info_moved(n: u8, first_group: u8) -> Message {
 fn static_function_blocks_ignore_a_later_info_and_name() {
     let t0 = Instant::now();
     let mut c = ended_with_blocks(t0, 2, true);
-    let before = *c.endpoint();
+    let before = learned(&c).clone();
     assert_eq!(
         c.on_message(info_moved(1, 9), at(t0, 50)),
         DiscoveryAction::Wait
@@ -682,7 +607,7 @@ fn static_function_blocks_ignore_a_later_info_and_name() {
         c.on_message(block_name_packet(1, Form::Complete, b"new"), at(t0, 50)),
         DiscoveryAction::Wait
     );
-    assert_eq!(*c.endpoint(), before);
+    assert_eq!(learned(&c).clone(), before);
 }
 
 // §7.1.8 and §7.1.9: an Endpoint that has not declared its blocks static sends
@@ -696,10 +621,10 @@ fn function_blocks_that_are_not_static_follow_a_later_info_and_name() {
         c.on_message(info_moved(1, 9), at(t0, 50)),
         DiscoveryAction::Changed
     );
-    let moved = c.endpoint().function_block(id(1)).unwrap();
-    assert_eq!(moved.first_group().get(), 9);
+    let moved = learned(&c).block(id(1)).unwrap();
+    assert_eq!(moved.groups().first().get(), 9);
     // The Info carries no name: the one held stays.
-    assert_eq!(moved.name().map(BlockName::as_str), Some("old"));
+    assert_eq!(moved.block_name().as_str(), "old");
     // The same Info again changes nothing.
     assert_eq!(
         c.on_message(info_moved(1, 9), at(t0, 60)),
@@ -710,21 +635,10 @@ fn function_blocks_that_are_not_static_follow_a_later_info_and_name() {
         DiscoveryAction::Changed
     );
     assert_eq!(
-        c.endpoint()
-            .function_block(id(1))
-            .unwrap()
-            .name()
-            .map(BlockName::as_str),
-        Some("new")
+        learned(&c).block(id(1)).unwrap().block_name().as_str(),
+        "new"
     );
-    assert_eq!(
-        c.endpoint()
-            .function_block(id(0))
-            .unwrap()
-            .first_group()
-            .get(),
-        0
-    );
+    assert_eq!(learned(&c).block(id(0)).unwrap().groups().first().get(), 0);
 }
 
 // §7.1.7: the numbers are `0..NFB`, NFB being what Endpoint Info declared. An
@@ -735,11 +649,7 @@ fn a_block_outside_the_declared_count_is_not_read() {
     let t0 = Instant::now();
     let mut c = in_blocks_declaring(t0, 2, false);
     c.on_message(info_of(5), t0);
-    assert_eq!(
-        c.endpoint().declared_function_blocks(),
-        FunctionBlockCount::new(2).unwrap()
-    );
-    assert_eq!(c.endpoint().function_blocks().count(), 0);
+    assert_eq!(c.dropped(), Losses::lost(1));
     c.on_message(info_of(0), t0);
     c.on_message(info_of(1), t0);
     c.on_message(block_name_packet(0, Form::Complete, b"a"), t0);
@@ -748,7 +658,8 @@ fn a_block_outside_the_declared_count_is_not_read() {
         DiscoveryAction::Ended(DiscoveryEnding::Negotiated)
     );
     assert_eq!(c.on_message(info_of(6), at(t0, 10)), DiscoveryAction::Wait);
-    assert_eq!(c.endpoint().function_blocks().count(), 2);
+    assert_eq!(c.dropped(), Losses::lost(2));
+    assert_eq!(learned(&c).blocks().len(), 2);
 }
 
 // §7.1.7: Function Block numbers are 0 to 31, so an Endpoint Info that declares
@@ -770,23 +681,30 @@ fn a_declared_count_above_32_is_refused() {
         c.on_message(notification(Protocol::Midi2, false, false), t0),
         DiscoveryAction::Wait
     );
-    assert_eq!(
-        c.endpoint().declared_function_blocks(),
-        FunctionBlockCount::new(0).unwrap()
-    );
+    assert_eq!(c.dropped(), Losses::lost(1));
     c.on_timeout(at(t0, 1000));
     c.on_timeout(at(t0, 2000));
     assert_eq!(
         c.on_timeout(at(t0, 3000)),
         DiscoveryAction::Ended(DiscoveryEnding::Midi1Fallback)
     );
-    // 32 is the most there are, and is heard.
+    // 32 is the most there are, and is heard: with the Notification it is asked for MIDI 2.0.
     let (mut c, _) = EndpointDiscovery::new(t0);
-    c.on_message(info(32), t0);
+    assert_eq!(c.on_message(info(32), t0), DiscoveryAction::Wait);
     assert_eq!(
-        c.endpoint().declared_function_blocks(),
-        FunctionBlockCount::new(32).unwrap()
+        c.on_message(notification(Protocol::Midi1, false, false), t0),
+        DiscoveryAction::Send(Ump([0xF005_0200, 0, 0, 0]))
     );
+    assert_eq!(c.dropped(), Losses::ZERO);
+}
+
+/// Block 0 of the Endpoint a connection learned when the peer, declaring `n` blocks, sent
+/// `info` for it and then its (empty) name.
+fn read_block(mut c: EndpointDiscovery, t0: Instant, info: Message) -> FunctionBlock {
+    c.on_message(info, t0);
+    let ended = c.on_message(block_name_packet(0, Form::Complete, b""), t0);
+    assert_eq!(ended, DiscoveryAction::Ended(DiscoveryEnding::Negotiated));
+    *learned(&c).block(id(0)).unwrap()
 }
 
 // §7.1.8: a static Endpoint has no inactive Function Blocks, each having
@@ -802,12 +720,10 @@ fn a_static_endpoints_inactive_block_is_read_active() {
         info.active = false;
         stream(Stream::FunctionBlockInfo(info))
     };
-    let mut c = in_blocks_declaring(t0, 1, true);
-    c.on_message(inactive(0), t0);
-    assert!(c.endpoint().function_block(id(0)).unwrap().active());
-    let mut c = in_blocks_declaring(t0, 1, false);
-    c.on_message(inactive(0), t0);
-    assert!(!c.endpoint().function_block(id(0)).unwrap().active());
+    let block = read_block(in_blocks_declaring(t0, 1, true), t0, inactive(0));
+    assert!(block.is_active());
+    let block = read_block(in_blocks_declaring(t0, 1, false), t0, inactive(0));
+    assert!(!block.is_active());
 }
 
 // §7.1.8: a hint the direction rules out is read as undeclared, and the block
@@ -821,21 +737,24 @@ fn a_hint_the_direction_rules_out_is_read_as_unknown() {
         };
         info.direction = direction;
         info.ui_hint = ui_hint;
-        let mut c = in_blocks(t0, 1);
-        c.on_message(stream(Stream::FunctionBlockInfo(info)), t0);
-        c.endpoint().function_block(id(0)).map(|b| b.ui_hint())
+        read_block(
+            in_blocks(t0, 1),
+            t0,
+            stream(Stream::FunctionBlockInfo(info)),
+        )
+        .hint()
     };
     assert_eq!(
         hinted(Field::Value(BlockDirection::Output), UiHint::Receiver),
-        Some(UiHint::Unknown)
+        UiHint::Unknown
     );
     assert_eq!(
         hinted(Field::Value(BlockDirection::Input), UiHint::Sender),
-        Some(UiHint::Unknown)
+        UiHint::Unknown
     );
     assert_eq!(
         hinted(Field::Value(BlockDirection::Output), UiHint::Sender),
-        Some(UiHint::Sender)
+        UiHint::Sender
     );
 }
 
@@ -852,16 +771,12 @@ fn a_midi1_port_over_several_groups_is_read_as_a_plain_block() {
         info.groups_spanned = GroupSpan::new(span).unwrap().into();
         stream(Stream::FunctionBlockInfo(info))
     };
-    let mut c = in_blocks(t0, 1);
-    c.on_message(info(2), t0);
     assert_eq!(
-        c.endpoint().function_block(id(0)).unwrap().midi1(),
+        read_block(in_blocks(t0, 1), t0, info(2)).midi1(),
         Midi1Port::No
     );
-    let mut c = in_blocks(t0, 1);
-    c.on_message(info(1), t0);
     assert_eq!(
-        c.endpoint().function_block(id(0)).unwrap().midi1(),
+        read_block(in_blocks(t0, 1), t0, info(1)).midi1(),
         Midi1Port::Unrestricted
     );
 }
@@ -872,25 +787,18 @@ fn name_packet(form: Form, text: &[u8]) -> Message {
     stream(Stream::EndpointName(form, b))
 }
 
-// §7.1.4: a name arrives as a Start, Continues and an End. A Continue or End with
-// no Start before it, and a Start that is interrupted by another, do not make a
-// name.
+// §7.1.4: a name arrives as a Start, Continues and an End. A packet with no Start before it
+// is no name, and what the discovery refuses it counts, once.
 #[test]
-fn names_are_reassembled_from_several_packets() {
+fn a_name_packet_that_lost_its_start_is_counted() {
     let t0 = Instant::now();
     let (mut c, _) = EndpointDiscovery::new(t0);
     c.on_message(name_packet(Form::End, b"orphan"), t0);
-    assert!(c.endpoint().name().is_none());
-    c.on_message(name_packet(Form::Start, b"abandoned name"), t0);
-    c.on_message(name_packet(Form::Start, b"first, abcdef "), t0);
-    c.on_message(name_packet(Form::Continue, b"second part!!!"), t0);
-    assert!(c.endpoint().name().is_none());
-    c.on_message(name_packet(Form::End, b"end"), t0);
-    assert_eq!(
-        c.endpoint().name().unwrap().as_str(),
-        "first, abcdef second part!!!end"
-    );
+    assert_eq!(c.dropped(), Losses::lost(1));
+    c.on_message(name_packet(Form::Continue, b"orphan"), t0);
+    assert_eq!(c.dropped(), Losses::lost(2));
 }
+
 // Function Block Name packets of two blocks may interleave (M2-104 7.1, 7.1.9):
 // each name assembles from its own block's packets only.
 #[test]
@@ -907,13 +815,7 @@ fn block_names_of_two_blocks_do_not_mix() {
         c.on_message(block_name_packet(1, Form::End, b"end"), t0),
         DiscoveryAction::Ended(DiscoveryEnding::Negotiated)
     );
-    let name = |n| {
-        c.endpoint()
-            .function_block(id(n))
-            .unwrap()
-            .name()
-            .map(BlockName::as_str)
-    };
-    assert_eq!(name(0), Some("0123456789abcdef"));
-    assert_eq!(name(1), Some("ABCDEFGHIJKLMend"));
+    let name = |n| learned(&c).block(id(n)).unwrap().block_name().as_str();
+    assert_eq!(name(0), "0123456789abcdef");
+    assert_eq!(name(1), "ABCDEFGHIJKLMend");
 }

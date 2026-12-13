@@ -934,14 +934,12 @@ name = "tutti-midi-device"
 version = "0.1.0"
 dependencies = [
  "assert_no_alloc",
- "bitflags",
  "proptest",
  "serde",
  "serde_json",
  "thiserror",
  "tutti-midi-ci",
  "tutti-midi-profiles",
- "tutti-midi-set",
  "tutti-midi-state",
  "tutti-midi-sysex",
  "tutti-midi-test-support",

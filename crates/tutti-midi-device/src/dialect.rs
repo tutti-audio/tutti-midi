@@ -19,15 +19,14 @@
 //! travel on, the first Group of the block. Several zones are several enabled
 //! Profiles on channels that do not overlap (M2-120 §3.4).
 
-use tutti_ump::{Field, MidiChannel, Protocol, Reserved};
+use tutti_ump::{MidiChannel, Protocol};
 
+use crate::endpoint::protocol_in;
+use tutti_midi_ci::{CiDeviceId, ProfileChannels, ProfileState, ProfileTable};
 use tutti_midi_profiles::{
     MpeChannels, MpeOverlapError, MpeZoneSpan, ProfileSpec, ProfileZone, ZoneSet,
 };
-use tutti_ump::stream::{BlockDirection, FunctionBlockId, Midi1Port};
-
-use crate::endpoint::Endpoint;
-use tutti_midi_ci::{CiDeviceId, ProfileChannels, ProfileState, ProfileTable};
+use tutti_ump::stream::{BlockDirection, Endpoint, FunctionBlockId, Midi1Port};
 
 /// How fast a block takes MIDI 1.0 messages (M2-104 §7.1.8, the MIDI 1.0 field
 /// of Function Block Info).
@@ -96,9 +95,6 @@ pub enum NoDialect {
     /// The block only transmits.
     #[error("Function Block {} does not receive", .0.get())]
     NotReceiving(FunctionBlockId),
-    /// The active Protocol is neither MIDI 1.0 nor MIDI 2.0: a reserved value.
-    #[error("the active Protocol {0:?} carries no channel voice messages")]
-    UnspokenProtocol(Reserved),
     /// The MPE Profile is enabled on the Group or the Function Block as a
     /// whole: it is a Profile of channels (M2-120 §3.1).
     #[error("the MPE Profile is enabled on {0:?}, not on a channel")]
@@ -132,7 +128,7 @@ impl Dialect {
     /// # Errors
     ///
     /// [`NoDialect`] for a block the Endpoint does not have, or has inactive or
-    /// transmit-only; for a reserved active Protocol; and for an MPE Profile
+    /// transmit-only; and for an MPE Profile
     /// whose report is not a zone. One bad MPE report refuses the whole
     /// Dialect: the Profiles may not overlap (M2-120 §3.4), so a report that
     /// breaks that or the zone layout means the peer's channel state is not
@@ -143,9 +139,9 @@ impl Dialect {
         table: &ProfileTable,
     ) -> Result<Self, NoDialect> {
         let declared = endpoint
-            .function_block(block)
+            .block(block)
             .ok_or(NoDialect::UnknownBlock(block))?;
-        if !declared.active() {
+        if !declared.is_active() {
             return Err(NoDialect::Inactive(block));
         }
         if !matches!(
@@ -154,15 +150,14 @@ impl Dialect {
         ) {
             return Err(NoDialect::NotReceiving(block));
         }
-        let voice = match endpoint.active().protocol {
-            Field::Value(Protocol::Midi1) => ChannelVoice::Midi1 {
+        let voice = match protocol_in(endpoint.active()) {
+            Protocol::Midi1 => ChannelVoice::Midi1 {
                 rate: match declared.midi1() {
                     Midi1Port::Restricted => Midi1Rate::Restricted,
                     Midi1Port::Unrestricted | Midi1Port::No => Midi1Rate::Unrestricted,
                 },
             },
-            Field::Value(Protocol::Midi2) => ChannelVoice::Midi2,
-            Field::Reserved(reserved) => return Err(NoDialect::UnspokenProtocol(reserved)),
+            Protocol::Midi2 => ChannelVoice::Midi2,
         };
         Ok(Self {
             block,

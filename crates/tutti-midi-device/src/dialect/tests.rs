@@ -1,11 +1,14 @@
 use web_time::Instant;
 
-use tutti_ump::{Field, MidiChannel, MidiGroup, Protocol};
+use tutti_ump::{MidiChannel, MidiGroup, Protocol};
 
-use tutti_ump::stream::{BlockDirection, FunctionBlockId, GroupSpan, Midi1Port, StreamConfig};
+use tutti_ump::stream::{
+    BlockDirection, Capabilities, FunctionBlock, FunctionBlockId, Midi1Bandwidth, Midi1Port,
+    Protocols,
+};
 
 use super::*;
-use crate::endpoint::{Capabilities, FunctionBlock, Supports};
+use crate::testing::{full, groups};
 use tutti_midi_ci::Initiator;
 use tutti_midi_ci::{
     CiMessage, Decoded, Muid, ProfileChannels, ProfileFormat, ProfileInitiator, ProfileTarget,
@@ -23,54 +26,36 @@ fn block_id() -> FunctionBlockId {
     FunctionBlockId::new(0).unwrap()
 }
 
+/// A MIDI 1.0 and 2.0 Endpoint in `protocol`, JR off, with block 0 over Group 1.
 fn endpoint(protocol: Protocol, direction: BlockDirection, active: bool) -> Endpoint {
-    Endpoint::new(Supports::of(Capabilities {
-        midi1: true,
-        midi2: true,
-        rx_jr: false,
-        tx_jr: false,
-    }))
-    .in_use(StreamConfig {
-        protocol: protocol.into(),
-        rx_jr: false,
-        tx_jr: false,
-    })
-    .block(
-        FunctionBlock::builder(
-            block_id(),
-            direction,
-            MidiGroup::new(0).unwrap(),
-            GroupSpan::new(1).unwrap(),
-        )
-        .active(active)
+    Endpoint::builder(Capabilities::new(Protocols::Both), protocol)
+        .block(FunctionBlock::new(direction, groups(0, 1)).active(active))
+        .unwrap()
         .build()
-        .unwrap(),
-    )
+        .unwrap()
 }
 
+/// An Endpoint in `protocol` with block 0 as `port`, JR receiving `rx_jr`.
 fn endpoint_with(protocol: Protocol, port: Midi1Port, rx_jr: bool) -> Endpoint {
-    Endpoint::new(Supports::of(Capabilities {
-        midi1: true,
-        midi2: true,
-        rx_jr: true,
-        tx_jr: true,
-    }))
-    .in_use(StreamConfig {
-        protocol: protocol.into(),
-        rx_jr,
-        tx_jr: false,
-    })
-    .block(
-        FunctionBlock::builder(
-            block_id(),
+    let block = match port {
+        Midi1Port::Unrestricted => FunctionBlock::midi1_port(
             BlockDirection::Bidirectional,
-            MidiGroup::new(0).unwrap(),
-            GroupSpan::new(1).unwrap(),
-        )
-        .midi1(port)
+            MidiGroup::MIN,
+            Midi1Bandwidth::Unrestricted,
+        ),
+        Midi1Port::Restricted => FunctionBlock::midi1_port(
+            BlockDirection::Bidirectional,
+            MidiGroup::MIN,
+            Midi1Bandwidth::Restricted,
+        ),
+        _ => FunctionBlock::new(BlockDirection::Bidirectional, groups(0, 1)),
+    };
+    Endpoint::builder(full(), protocol)
+        .receiving_jr(rx_jr)
+        .block(block)
+        .unwrap()
         .build()
-        .unwrap(),
-    )
+        .unwrap()
 }
 
 #[test]
@@ -108,12 +93,15 @@ fn jr_timestamps_are_prepended_when_the_endpoint_receives_them() {
             expected
         );
     }
-    let mut endpoint = endpoint_with(Protocol::Midi2, Midi1Port::No, false);
-    endpoint = endpoint.in_use(StreamConfig {
-        protocol: Field::Value(Protocol::Midi2),
-        rx_jr: false,
-        tx_jr: true,
-    });
+    let endpoint = Endpoint::builder(full(), Protocol::Midi2)
+        .sending_jr(true)
+        .block(FunctionBlock::new(
+            BlockDirection::Bidirectional,
+            groups(0, 1),
+        ))
+        .unwrap()
+        .build()
+        .unwrap();
     assert_eq!(
         of(&endpoint, &table(&[])).unwrap().jr_timestamps(),
         JrTimestamps::Off,
@@ -184,22 +172,6 @@ fn the_active_protocol_is_the_channel_voice_to_send() {
     assert_eq!(
         of(&speaking(Protocol::Midi2), &none).unwrap().voice(),
         ChannelVoice::Midi2
-    );
-}
-
-#[test]
-fn a_reserved_active_protocol_is_no_dialect() {
-    // A peer's Stream Configuration Notification can name one, which a
-    // discovered Endpoint keeps as it was read.
-    let mut peer = speaking(Protocol::Midi2);
-    let reserved = Field::<Protocol>::from_raw(0x03);
-    let Field::Reserved(raw) = reserved else {
-        unreachable!("3 is no Protocol")
-    };
-    peer.active.protocol = reserved;
-    assert_eq!(
-        of(&peer, &table(&[])),
-        Err(NoDialect::UnspokenProtocol(raw))
     );
 }
 
