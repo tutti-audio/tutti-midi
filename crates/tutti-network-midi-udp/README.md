@@ -8,7 +8,7 @@ Sends and receives Network MIDI 2.0 (M2-124) over UDP.
 
 [`tutti-network-midi`](https://docs.rs/tutti-network-midi) implements the protocol (Sessions, invitations, retransmission) without touching the network. This crate connects it to real sockets.
 
-- `NetworkLink::connect` and `NetworkLink::host` run a `Client` or a `Host` over a `std::net::UdpSocket`. Each returns the link, a `LinkLoop` you run on a thread of your own, and a `NetworkEvents` stream of what happens on the link.
+- `NetworkLink::connect` and `NetworkLink::host` run a `Client` or a `Host` over a `std::net::UdpSocket`. Each returns the link and a `LinkLoop` you run on a thread of your own. You send MIDI and start or end Sessions with `NetworkLink::with`, and read what happens with `NetworkLink::next_event`, which never waits.
 - `Advertisement` and `Browser` publish and find Hosts on the local network by mDNS (DNS-SD, M2-124 section 4).
 - `OsNonceSource` supplies a `Host` with random nonces from the operating system. A nonce is a one-time value used when a Client authenticates (M2-124, CryptoNonce).
 

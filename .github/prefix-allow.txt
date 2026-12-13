@@ -1,6 +1,5 @@
 # Public types that carry a family prefix (check-prefixes.sh). `crate Name reason`: a spec citation keeps
 # a name that is the spec's own term; `pending` waits on its crate's round and only leaves this list.
 tutti-midi-device JrReceiver M2-104 Jitter Reduction (JR) Timestamps: the spec's term for the clock this receives
-tutti-network-midi-udp NetworkEvents M2-124 Network MIDI 2.0: the events of one network session
 tutti-network-midi-udp NetworkLink M2-124 Network MIDI 2.0: the link of a Client or Host to its peer
 tutti-midi-device MpeMode M1-100-UM "MPE Mode": the spec's term

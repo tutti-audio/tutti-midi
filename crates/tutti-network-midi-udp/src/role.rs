@@ -2,7 +2,7 @@
 //! link runs through the same calls.
 
 use std::net::SocketAddr;
-use tutti_network_midi::{Client, Event, Host, Transmit};
+use tutti_network_midi::{ByeReason, Client, Event, Host, Transmit};
 use tutti_ump::Instant;
 use tutti_units::Losses;
 
@@ -25,8 +25,9 @@ pub trait Role: sealed::Sealed {
     fn dropped(&self) -> Losses;
     /// Returns the time at which [`on_timeout`](Self::on_timeout) next has work to do, if any.
     fn deadline(&self) -> Option<Instant>;
-    /// Ends every Session by sending a Bye.
-    fn close_all(&mut self, now: Instant);
+    /// Ends every Session with a Bye whose reason is Power Down (M2-124 6.16, Table 27): the one
+    /// of a Client, or one for each Session a Host holds, a pending Invitation included.
+    fn power_down(&mut self, now: Instant);
 }
 
 /// The private supertrait that keeps the roles to the crate's own.
@@ -55,8 +56,8 @@ impl Role for Client {
     fn deadline(&self) -> Option<Instant> {
         Client::deadline(self)
     }
-    fn close_all(&mut self, now: Instant) {
-        Client::close_all(self, now);
+    fn power_down(&mut self, now: Instant) {
+        Client::close(self, now, ByeReason::PowerDown);
     }
 }
 
@@ -79,7 +80,10 @@ impl Role for Host {
     fn deadline(&self) -> Option<Instant> {
         Host::deadline(self)
     }
-    fn close_all(&mut self, now: Instant) {
-        Host::close_all(self, now);
+    fn power_down(&mut self, now: Instant) {
+        let peers: Vec<SocketAddr> = Host::sessions(self).collect();
+        for peer in peers {
+            Host::close(self, now, peer, ByeReason::PowerDown);
+        }
     }
 }

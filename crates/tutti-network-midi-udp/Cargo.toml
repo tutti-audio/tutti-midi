@@ -19,7 +19,7 @@ web-time = { workspace = true }
 thiserror = { workspace = true, features = ["std"] }
 getrandom = { workspace = true }
 mdns-sd = { workspace = true }
-# `Stream`: `Browser` and a link's `NetworkEvents` are ones.
+# `Stream`: `Browser` is one.
 futures-core = { workspace = true }
 tutti-network-midi = { workspace = true }
 tutti-units = { workspace = true, default-features = false }

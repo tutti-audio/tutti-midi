@@ -2,21 +2,20 @@
 //!
 //! # Examples
 //!
-//! Connect a Client to a Host and read the first event. Nothing is sent or received until the
+//! Connect a Client to a Host, send a note and close. Nothing is sent or received until the
 //! [`LinkLoop`] runs, so it gets a thread of its own:
 //!
 //! ```no_run
 //! use std::net::UdpSocket;
 //! use std::num::{NonZeroU16, NonZeroU8, NonZeroUsize};
 //! use std::time::Duration;
-//! use futures_lite::StreamExt;
 //! use tutti_network_midi::{
 //!     Client, CommandTimeout, Credentials, EndpointIdentity, Event, EventCapacity,
 //!     Fec, IdleInterval, IdleStop, LivenessTimeout, PendingTimeout, PingInterval, ReorderWait,
 //!     RepeatInterval, RetransmitBuffer, RetransmitRequestLimit, SessionConfig,
 //! };
 //! use tutti_network_midi_udp::NetworkLink;
-//! use tutti_ump::Instant;
+//! use tutti_ump::{Instant, Ump};
 //! use tutti_ump::stream::{EndpointName, ProductInstanceId};
 //!
 //! // M2-124 gives few of the session figures, so the application chooses them.
@@ -54,18 +53,30 @@
 //!
 //! // Bind the socket the Host will see as the Client's address.
 //! let socket = UdpSocket::bind("0.0.0.0:0")?;
-//! let (link, link_loop, mut events) = NetworkLink::connect(socket, client)?;
+//! let (link, link_loop) = NetworkLink::connect(socket, client);
 //!
 //! // The loop blocks while it runs: give it a thread. It waits for datagrams for at most 100 ms
 //! // at a time, which is also how late it notices that the link was closed.
-//! std::thread::spawn(move || link_loop.run(ms(100), ms(1)));
+//! let runner = std::thread::spawn(move || link_loop.run(ms(100), ms(1)));
 //!
-//! // Start the Session, then wait for the Host's answer.
-//! link.with(|client, now| client.connect(now));
-//! if let Some(Event::Established { .. }) = futures_lite::future::block_on(events.next()) {
-//!     // The Session is open: send MIDI with `link.with(|client, now| client.send(now, &packets))`.
+//! // Start the Session, then read events until the Host's answer arrives.
+//! link.with(|client, now| client.connect(now))?;
+//! loop {
+//!     match link.next_event() {
+//!         Some(Event::Established { .. }) => break,
+//!         Some(_) => {}
+//!         None => std::thread::sleep(ms(5)),
+//!     }
 //! }
-//! # Ok::<(), std::io::Error>(())
+//!
+//! // The Session is open: send MIDI.
+//! let note_on = Ump::masked([0x4090_0000 | (60 << 8), 0x8000_0000, 0, 0]);
+//! link.with(|client, now| client.send(now, &[note_on]))??;
+//!
+//! // Closing sends a Bye and makes the loop return `Ok`.
+//! link.close();
+//! runner.join().unwrap()?;
+//! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
 //! A Host is built the same way with [`NetworkLink::host`] and a
@@ -83,10 +94,9 @@
 
 pub mod mdns;
 mod nonce;
-mod outbox;
 mod role;
 mod udp;
 
 pub use nonce::OsNonceSource;
 pub use role::Role;
-pub use udp::{LinkError, LinkLoop, NetworkEvents, NetworkLink, PendingEvents};
+pub use udp::{LinkLoop, NetworkLink};
