@@ -135,32 +135,33 @@ impl HeldControllers {
     /// [`observe`](Self::observe) for a packet already decoded.
     #[inline]
     pub(crate) fn fold(&mut self, message: Message) {
-        let (protocol, address, bit, off_normal) = match message {
-            Message::Midi1(a, Voice1::ControlChange { controller, value }) => {
-                if controller == ControllerNumber::RESET_ALL {
-                    self.reset_lane(GroupChannelIndex::at(Protocol::Midi1, a));
-                    return;
-                }
-                let Some(bit) = pedal_bit(controller) else {
-                    return;
-                };
-                (Protocol::Midi1, a, bit, switch_is_on(value))
+        let (protocol, address, fact) = match message {
+            Message::Midi1(address, Voice1::ControlChange { controller, value }) => (
+                Protocol::Midi1,
+                address,
+                Fact::Control(controller, value.into()),
+            ),
+            Message::Midi1(address, Voice1::PitchBend(b)) => {
+                (Protocol::Midi1, address, Fact::Bend(b != U14::CENTER))
             }
-            Message::Midi1(a, Voice1::PitchBend(b)) => (Protocol::Midi1, a, BEND, b != U14::CENTER),
-            Message::Midi2(a, Voice2::ControlChange { controller, value }) => {
-                if controller == ControllerNumber::RESET_ALL {
-                    self.reset_lane(GroupChannelIndex::at(Protocol::Midi2, a));
-                    return;
-                }
-                let Some(bit) = pedal_bit(controller) else {
-                    return;
-                };
-                (Protocol::Midi2, a, bit, switch_is_on(value))
+            Message::Midi2(address, Voice2::ControlChange { controller, value }) => {
+                (Protocol::Midi2, address, Fact::Control(controller, value))
             }
-            Message::Midi2(a, Voice2::PitchBend(v)) => {
-                (Protocol::Midi2, a, BEND, v != BendValue::CENTER)
+            Message::Midi2(address, Voice2::PitchBend(v)) => {
+                (Protocol::Midi2, address, Fact::Bend(v != BendValue::CENTER))
             }
             _ => return,
+        };
+        let (bit, off_normal) = match fact {
+            Fact::Control(controller, _) if controller == ControllerNumber::RESET_ALL => {
+                self.reset_lane(GroupChannelIndex::at(protocol, address));
+                return;
+            }
+            Fact::Control(controller, value) => match pedal_bit(controller) {
+                Some(bit) => (bit, switch_is_on(value)),
+                None => return,
+            },
+            Fact::Bend(off_centre) => (BEND, off_centre),
         };
         let lane = GroupChannelIndex::at(protocol, address);
         let state = &mut self.lanes[lane.index()];
@@ -332,6 +333,13 @@ impl HeldControllers {
             Ok(())
         }
     }
+}
+
+/// What a channel voice message of either protocol says that a held controller needs.
+enum Fact {
+    Control(ControllerNumber, ControlValue),
+    /// The pitch bend, and whether it is off centre.
+    Bend(bool),
 }
 
 fn pedal_bit(controller: ControllerNumber) -> Option<u8> {
