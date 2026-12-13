@@ -18,9 +18,9 @@ pub trait Role: sealed::Sealed {
     /// Handles the passing of time up to `now`, for retransmissions and timeouts.
     fn on_timeout(&mut self, now: Instant);
     /// Returns the next datagram to send, or `None` if none is queued.
-    fn poll_transmit(&mut self) -> Option<Transmit>;
+    fn next_transmit(&mut self) -> Option<Transmit>;
     /// Returns the next event, or `None` if none is queued.
-    fn poll_event(&mut self) -> Option<Event>;
+    fn next_event(&mut self) -> Option<Event>;
     /// Returns how many events and packets were discarded.
     fn dropped(&self) -> Losses;
     /// Returns the time at which [`on_timeout`](Self::on_timeout) next has work to do, if any.
@@ -43,11 +43,11 @@ impl Role for Client {
     fn on_timeout(&mut self, now: Instant) {
         Client::on_timeout(self, now);
     }
-    fn poll_transmit(&mut self) -> Option<Transmit> {
-        Client::poll_transmit(self)
+    fn next_transmit(&mut self) -> Option<Transmit> {
+        Client::next_transmit(self)
     }
-    fn poll_event(&mut self) -> Option<Event> {
-        Client::poll_event(self)
+    fn next_event(&mut self) -> Option<Event> {
+        Client::next_event(self)
     }
     fn dropped(&self) -> Losses {
         Client::dropped(self)
@@ -67,11 +67,11 @@ impl Role for Host {
     fn on_timeout(&mut self, now: Instant) {
         Host::on_timeout(self, now);
     }
-    fn poll_transmit(&mut self) -> Option<Transmit> {
-        Host::poll_transmit(self)
+    fn next_transmit(&mut self) -> Option<Transmit> {
+        Host::next_transmit(self)
     }
-    fn poll_event(&mut self) -> Option<Event> {
-        Host::poll_event(self)
+    fn next_event(&mut self) -> Option<Event> {
+        Host::next_event(self)
     }
     fn dropped(&self) -> Losses {
         Host::dropped(self)

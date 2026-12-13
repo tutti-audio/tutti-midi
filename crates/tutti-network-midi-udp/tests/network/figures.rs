@@ -1,5 +1,5 @@
 //! The figures the tests and the bench run their endpoints with. M2-124 gives a few bounds and
-//! leaves the rest to the application, so the crate has no defaults and every endpoint is built
+//! leaves the rest to the application, so every endpoint is built
 //! from figures its caller chose; these are the caller's.
 
 use std::num::{NonZeroU8, NonZeroU16, NonZeroUsize};

@@ -241,7 +241,7 @@ fn a_host_sends_from_the_port_it_listens_on() {
         now,
     );
     laptop.connect(now);
-    let invitation = laptop.poll_transmit().unwrap();
+    let invitation = laptop.next_transmit().unwrap();
     peer.send_to(&invitation.datagram, invitation.to).unwrap();
     let mut reply = [0u8; 2048];
     let (len, source) = peer.recv_from(&mut reply).unwrap();

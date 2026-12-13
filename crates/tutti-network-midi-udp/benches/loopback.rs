@@ -226,7 +226,7 @@ fn pipelined(window: usize, run_for: Duration) -> Figures {
 }
 
 /// What one `Transmit`'s `datagram: Vec<u8>` costs the endpoint: an allocation and a free of a
-/// datagram that carries one UMP, which a `poll_transmit` that filled a buffer of the caller's
+/// datagram that carries one UMP, which a `next_transmit` that filled a buffer of the caller's
 /// would not pay.
 fn datagram_allocation() {
     const ROUNDS: u32 = 2_000_000;

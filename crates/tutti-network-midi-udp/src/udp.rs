@@ -148,7 +148,7 @@ impl<E> Shared<E> {
         E: Role,
     {
         let mut outbox = self.outbox.lock().unwrap_or_else(PoisonError::into_inner);
-        outbox.take_from(|| state.endpoint.poll_transmit());
+        outbox.take_from(|| state.endpoint.next_transmit());
         outbox
     }
 }
@@ -618,7 +618,7 @@ impl<E: Role + Send + 'static> Stream for NetworkEvents<E> {
 
     fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Event>> {
         let mut state = self.shared.state();
-        let ready = match state.endpoint.poll_event() {
+        let ready = match state.endpoint.next_event() {
             Some(event) => Some(Some(event)),
             None => matches!(state.run, Run::Ended(_)).then_some(None),
         };
@@ -666,7 +666,7 @@ impl<E: Role + Send + 'static> Iterator for PendingEvents<'_, E> {
     type Item = Event;
 
     fn next(&mut self) -> Option<Event> {
-        self.link.shared.state().endpoint.poll_event()
+        self.link.shared.state().endpoint.next_event()
     }
 }
 

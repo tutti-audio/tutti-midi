@@ -61,10 +61,10 @@ impl Role for Panics {
         panic!("the endpoint refuses every datagram");
     }
     fn on_timeout(&mut self, _: Instant) {}
-    fn poll_transmit(&mut self) -> Option<tutti_network_midi::Transmit> {
+    fn next_transmit(&mut self) -> Option<tutti_network_midi::Transmit> {
         None
     }
-    fn poll_event(&mut self) -> Option<Event> {
+    fn next_event(&mut self) -> Option<Event> {
         None
     }
     fn dropped(&self) -> Losses {
@@ -91,7 +91,7 @@ fn a_stream_whose_task_ended_yields_none_and_keeps_yielding_none() {
     assert!(link.error().is_some());
 }
 
-/// A [`Role`] that yields `owed` events, one per `poll_event`, and reports `lost` as
+/// A [`Role`] that yields `owed` events, one per `next_event`, and reports `lost` as
 /// its losses.
 #[derive(Debug, Default)]
 struct Flood {
@@ -104,10 +104,10 @@ impl crate::role::sealed::Sealed for Flood {}
 impl Role for Flood {
     fn on_message(&mut self, _: std::net::SocketAddr, _: &[u8], _: Instant) {}
     fn on_timeout(&mut self, _: Instant) {}
-    fn poll_transmit(&mut self) -> Option<tutti_network_midi::Transmit> {
+    fn next_transmit(&mut self) -> Option<tutti_network_midi::Transmit> {
         None
     }
-    fn poll_event(&mut self) -> Option<Event> {
+    fn next_event(&mut self) -> Option<Event> {
         self.owed = self.owed.checked_sub(1)?;
         Some(Event::Reset {
             peer: "127.0.0.1:9".parse().unwrap(),
@@ -154,10 +154,10 @@ impl Role for Echo {
     fn on_timeout(&mut self, _: Instant) {
         self.due = None;
     }
-    fn poll_transmit(&mut self) -> Option<tutti_network_midi::Transmit> {
+    fn next_transmit(&mut self) -> Option<tutti_network_midi::Transmit> {
         None
     }
-    fn poll_event(&mut self) -> Option<Event> {
+    fn next_event(&mut self) -> Option<Event> {
         self.heard.pop_front()
     }
     fn dropped(&self) -> Losses {
@@ -212,10 +212,10 @@ impl Role for Alarm {
             });
         }
     }
-    fn poll_transmit(&mut self) -> Option<tutti_network_midi::Transmit> {
+    fn next_transmit(&mut self) -> Option<tutti_network_midi::Transmit> {
         None
     }
-    fn poll_event(&mut self) -> Option<Event> {
+    fn next_event(&mut self) -> Option<Event> {
         self.rang.pop_front()
     }
     fn dropped(&self) -> Losses {
@@ -266,10 +266,10 @@ impl crate::role::sealed::Sealed for Numbered {}
 impl Role for Numbered {
     fn on_message(&mut self, _: std::net::SocketAddr, _: &[u8], _: Instant) {}
     fn on_timeout(&mut self, _: Instant) {}
-    fn poll_transmit(&mut self) -> Option<tutti_network_midi::Transmit> {
+    fn next_transmit(&mut self) -> Option<tutti_network_midi::Transmit> {
         self.queued.pop_front()
     }
-    fn poll_event(&mut self) -> Option<Event> {
+    fn next_event(&mut self) -> Option<Event> {
         None
     }
     fn dropped(&self) -> Losses {
