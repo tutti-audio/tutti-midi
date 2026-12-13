@@ -45,6 +45,8 @@ tutti-midi-profiles = { git = "https://github.com/tutti-audio/tutti-midi-spec", 
 tutti-midi-network = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "2b9e921df0e593c188a8f808a284795166572d6d", version = "0.1.0" }
 tutti-midi-test-support = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "2b9e921df0e593c188a8f808a284795166572d6d" }
 tutti-midi-state = { path = "crates/tutti-midi-state", version = "0.1.0" }
+# Pinned to the revision of the tutti-rt repository the other tutti crates resolve to; not on crates.io yet.
+tutti-rt-scope = { git = "https://github.com/tutti-audio/tutti-rt", rev = "e171a49205c8e6baa01b6cf001bcd1dcbaf64c2b", version = "0.1.0" }
 web-time = "1.1"
 assert_no_alloc = { version = "1.1.2", default-features = false }
 futures-core = { version = "0.3.34", default-features = false }

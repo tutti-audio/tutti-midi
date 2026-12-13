@@ -1,21 +1,31 @@
 //! The held-note and Per-Note Management state allocate nothing once built (their documented
-//! guarantee), run under `assert_no_alloc`, which aborts the test on an allocation.
+//! guarantee): each test builds and warms up its state outside a block, then drives the call under
+//! test inside `rt_alloc::in_block`, which aborts the test on an allocation or a free.
 
-use crate::support::cc1;
-use assert_no_alloc::assert_no_alloc;
-use tutti_midi_state::{Held, PerNoteManager, PerNotePolicy};
+use crate::rt_alloc::in_block;
+use crate::support::{at, cc1};
+use tutti_midi_state::{Held, HeldControllers, NoteKey, PerNoteManager, PerNotePolicy};
 use tutti_ump::{
-    Address, BendValue, ControlValue, ControllerNumber, Message, MidiChannel, MidiGroup,
-    NoteNumber, NoteVelocity, PerNoteManagement, U7, U14, Ump, Voice1, Voice2,
+    Address, BendValue, ControlValue, ControllerNumber, Message, MidiGroup, NoteNumber,
+    NoteVelocity, PerNoteManagement, U7, U14, Ump, Voice1, Voice2,
 };
 
-const A: Address = Address {
-    group: MidiGroup::MIN,
-    channel: MidiChannel::MIN,
-};
+const A: Address = at(0, 0);
 
 fn note(number: u8) -> NoteNumber {
     NoteNumber::new(number).unwrap()
+}
+
+fn note_on1(address: Address, number: u8) -> Ump {
+    Message::midi1(
+        address,
+        Voice1::note_on(note(number), U7::new(100).unwrap()),
+    )
+    .into()
+}
+
+fn note_off2(address: Address, number: u8) -> Ump {
+    Message::midi2(address, Voice2::note_off(note(number), NoteVelocity::MIN)).into()
 }
 
 /// Every key and controller observed is released once: two keys (one in each protocol), the
@@ -38,7 +48,7 @@ fn observing_and_releasing_held_state_allocates_nothing() {
         .into(),
     ];
     let mut released = 0;
-    assert_no_alloc(|| {
+    in_block(|| {
         for ump in input {
             held.observe(ump);
         }
@@ -49,6 +59,109 @@ fn observing_and_releasing_held_state_allocates_nothing() {
         assert_eq!(all, Ok(()));
     });
     assert_eq!(released, 7);
+    assert!(held.is_empty());
+}
+
+/// A Note On starts its key and a Note Off ends it, in either protocol (a MIDI 1.0 Note On at
+/// velocity 0 is a Note Off, MIDI 1.0 Detailed Specification, Note On); the keys of every
+/// address and the 128 notes of one fit the table built before the block.
+#[test]
+fn note_on_and_off_across_every_key_allocates_nothing() {
+    let mut held = Held::new();
+    let silent: Ump = Message::midi1(A, Voice1::note_on(note(0), U7::new(0).unwrap())).into();
+    in_block(|| {
+        for group in 0..16 {
+            for channel in 0..16 {
+                let address = at(group, channel);
+                for number in [0, 60, 127] {
+                    held.observe(note_on1(address, number));
+                }
+            }
+        }
+        held.observe(note_on1(A, 0));
+        held.observe(silent);
+        for group in 0..16 {
+            for channel in 0..16 {
+                let address = at(group, channel);
+                for number in [0, 60, 127] {
+                    held.observe(note_off2(address, number));
+                }
+            }
+        }
+    });
+    assert!(held.is_empty());
+}
+
+/// Forgetting a key sends no Note Off and answers whether it was held; releasing one Group
+/// takes only that Group's keys and stops at the first the receiver refuses, which stays
+/// held.
+#[test]
+fn forgetting_keys_and_releasing_one_group_allocates_nothing() {
+    let mut held = Held::new();
+    let g1 = at(1, 0);
+    let key = |address, number| NoteKey::new(address, note(number));
+    let (mut forgot, mut forgot_again, mut taken) = (false, true, 0);
+    held.observe(note_on1(A, 60));
+    held.observe(note_on1(A, 61));
+    held.observe(note_on1(g1, 62));
+    held.observe(note_on1(g1, 63));
+    in_block(|| {
+        forgot = held.forget_key(key(A, 60));
+        forgot_again = held.forget_key(key(A, 60));
+        // Group 1's first key is taken; the second is refused.
+        let refused = held.release(Some(MidiGroup::new(1).unwrap()), |_| {
+            taken += 1;
+            taken == 1
+        });
+        assert!(refused.is_err());
+    });
+    assert!(forgot);
+    assert!(!forgot_again);
+    assert_eq!(taken, 2);
+    assert_eq!(
+        held.keys().len(),
+        2,
+        "Group 0's key 61 and Group 1's key 63 stay held"
+    );
+}
+
+/// RP-015: Reset All Controllers returns the pedals and the bend of its channel to normal; the
+/// held set folds a message in and releases a controller in all three ways (taken at once, refused
+/// and owed, then re-sent) without a table beyond the one it holds.
+/// Spec: rp-015/details#1
+#[test]
+fn folding_and_releasing_held_controllers_allocates_nothing() {
+    let mut held = HeldControllers::new();
+    let mut other = HeldControllers::new();
+    other.observe(cc1(3, ControllerNumber::SOFT_PEDAL, 127));
+    let bend: Ump = Message::midi2(at(2, 5), Voice2::PitchBend(BendValue::MIN)).into();
+    let (mut sent_each, mut sent_owed) = (0, 0);
+    in_block(|| {
+        for channel in 0..16 {
+            held.observe(cc1(channel, ControllerNumber::SUSTAIN, 127));
+            held.observe(cc1(channel, ControllerNumber::HOLD_2, 127));
+        }
+        held.observe(bend);
+        held.union_with(&other);
+        // A new value of a held pedal, then Reset All Controllers on channel 1.
+        held.observe(cc1(0, ControllerNumber::SUSTAIN, 100));
+        held.observe(cc1(1, ControllerNumber::RESET_ALL, 0));
+        // Every release is refused: all stay held and owed.
+        held.release_each(|_, _| {
+            sent_each += 1;
+            false
+        });
+        let owed = held.release_owed(|_| {
+            sent_owed += 1;
+            true
+        });
+        assert_eq!(owed, Ok(()));
+        let all = held.release(None, |_| true);
+        assert_eq!(all, Ok(()));
+        held.clear();
+    });
+    assert!(sent_each > 0);
+    assert_eq!(sent_each, sent_owed);
     assert!(held.is_empty());
 }
 
@@ -68,7 +181,7 @@ fn per_note_management_allocates_nothing() {
         value: BendValue::CENTER,
     };
     let (mut owed_attached, mut owed_every) = (0, 0);
-    assert_no_alloc(|| {
+    in_block(|| {
         for message in [on(60), bend, off(60), on(60)] {
             owed_attached += usize::from(attached.before(A, &message).is_some());
         }
