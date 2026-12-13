@@ -401,3 +401,96 @@ fn a_dropped_stream_leaves_no_waker_behind() {
     );
     drop((link, socket_loop));
 }
+
+/// A waker that reads the link when it is woken or dropped: either, run under the link's lock,
+/// would lock it again on the same thread.
+struct ReadsTheLink {
+    link: std::sync::Weak<NetworkLink<Flood>>,
+    done: std::sync::mpsc::Sender<&'static str>,
+}
+
+impl ReadsTheLink {
+    fn read(&self, what: &'static str) {
+        if let Some(link) = self.link.upgrade() {
+            let _ = link.error();
+            let _ = self.done.send(what);
+        }
+    }
+}
+
+impl std::task::Wake for ReadsTheLink {
+    fn wake(self: std::sync::Arc<Self>) {
+        self.read("woken");
+    }
+}
+
+impl Drop for ReadsTheLink {
+    fn drop(&mut self) {
+        self.read("dropped");
+    }
+}
+
+/// The stream's waker is replaced, woken and dropped with no lock of the link held: a waker
+/// whose code locks the link again completes each time. Run under the lock, it would deadlock,
+/// which the hang guard turns into a failure.
+#[test]
+fn a_waker_runs_with_no_lock_of_the_link_held() {
+    use std::sync::{Arc, Weak, mpsc};
+    use std::task::{Context, Poll, Waker};
+
+    let (link, socket_loop, events) = NetworkLink::over(
+        std::net::UdpSocket::bind("127.0.0.1:0").unwrap(),
+        Flood::default(),
+    )
+    .unwrap();
+    let link = Arc::new(link);
+    let (done, said) = mpsc::channel();
+    let driver = {
+        let link = Arc::clone(&link);
+        std::thread::spawn(move || {
+            let mut events = events;
+            let weak = Arc::downgrade(&link);
+            let reads = |weak: &Weak<NetworkLink<Flood>>| {
+                Waker::from(Arc::new(ReadsTheLink {
+                    link: weak.clone(),
+                    done: done.clone(),
+                }))
+            };
+            let mut poll = |waker: Waker| {
+                let mut cx = Context::from_waker(&waker);
+                std::pin::Pin::new(&mut events).poll_next(&mut cx)
+            };
+            // Each waker's last clone is the stream's once `poll` returns.
+            assert!(poll(reads(&weak)).is_pending());
+            // Replaced: the first waker is dropped.
+            assert!(poll(reads(&weak)).is_pending());
+            // Woken: the second waker, by an event queued after the stream went Pending, and
+            // dropped after its wake.
+            link.with(|flood, _| flood.owed = 1);
+            assert!(matches!(poll(reads(&weak)), Poll::Ready(Some(_))));
+            // Forgotten: the fourth waker goes with the stream.
+            assert!(poll(reads(&weak)).is_pending());
+            drop(poll);
+            drop(events);
+        })
+    };
+    let mut heard = Vec::new();
+    while heard.len() < 5 {
+        match said.recv_timeout(HANG_GUARD) {
+            Ok(what) => heard.push(what),
+            Err(error) => {
+                // The driver holds the link's lock for good: dropping the link would wait on it.
+                std::mem::forget((link, socket_loop));
+                panic!("a waker did not complete ({error}): {heard:?}");
+            }
+        }
+    }
+    driver.join().unwrap();
+    heard.sort_unstable();
+    assert_eq!(
+        heard,
+        ["dropped", "dropped", "dropped", "dropped", "woken"],
+        "four wakers dropped and one woken"
+    );
+    drop((link, socket_loop));
+}
