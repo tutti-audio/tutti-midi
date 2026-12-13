@@ -19,6 +19,7 @@ use tutti_midi_network::{
 
 /// Why finding or publishing a Host over mDNS fails.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum MdnsError {
     /// The mDNS daemon failed.
     #[error("the mDNS daemon failed")]

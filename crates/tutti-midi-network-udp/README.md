@@ -8,6 +8,7 @@ Network MIDI 2.0 (M2-124) over the operating system: everything that reads a clo
 
 - `NetworkLink` runs a `NetworkEndpoint` (a `Client` or a `Host`) over a `std::net::UdpSocket`, fed by the `LinkLoop` the application runs on a thread it picks; its events are a `Stream`.
 - `Advertisement` and `Browser` publish and find Hosts by mDNS (DNS-SD, M2-124 section 4).
+- `session_config`, `auth_throttle`, `host_config` and `client` are the figures a link runs with when the application has no reason to choose others (`tutti-midi-network` has no defaults).
 - `OsNonceSource` is the `NonceSource` of a `Host` that issues nonces from the operating system's random bytes.
 
 It needs `std` and a network, so it does not build for `wasm32-unknown-unknown`. It builds on [`tutti-midi-network`](https://docs.rs/tutti-midi-network), [`tutti-ump`](https://docs.rs/tutti-ump) and [`tutti-units`](https://docs.rs/tutti-units).

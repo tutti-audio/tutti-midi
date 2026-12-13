@@ -311,10 +311,12 @@ fn pending_takes_only_what_is_queued_and_does_not_wait() {
     assert_eq!(host.pending().count(), 0, "a taken event is not read again");
 }
 
-/// A [`NetworkEndpoint`] that yields `owed` events, one per `poll_event`.
+/// A [`NetworkEndpoint`] that yields `owed` events, one per `poll_event`, and reports `lost` as
+/// its losses.
 #[derive(Debug, Default)]
 struct Flood {
     owed: usize,
+    lost: u64,
 }
 
 impl NetworkEndpoint for Flood {
@@ -330,7 +332,7 @@ impl NetworkEndpoint for Flood {
         })
     }
     fn losses(&self) -> Losses {
-        Losses::ZERO
+        Losses::lost(self.lost)
     }
     fn deadline(&self) -> Option<Instant> {
         None
@@ -338,15 +340,19 @@ impl NetworkEndpoint for Flood {
     fn close_all(&mut self, _: Instant) {}
 }
 
-/// Events past the link's queue bound are counted lost, exactly the excess,
-/// and the queue keeps its bound.
+/// The link keeps no queue of its own: every event the endpoint yields is read, however many,
+/// and the losses are the endpoint's alone (the cap that drops an event is the endpoint's,
+/// given at its construction).
 #[test]
-fn events_past_the_queue_bound_are_counted_lost_exactly() {
+fn the_link_adds_no_cap_and_no_losses_to_the_endpoints() {
     let link = linked(Flood::default());
-    let excess = 7;
-    link.with(|flood, _| flood.owed = MAX_QUEUED_EVENTS.get() + excess);
-    assert_eq!(link.losses(), Losses::lost(excess as u64));
-    assert_eq!(link.pending().count(), MAX_QUEUED_EVENTS.get());
+    let events = 2 * MAX_QUEUED_EVENTS.get();
+    link.with(|flood, _| {
+        flood.owed = events;
+        flood.lost = 7;
+    });
+    assert_eq!(link.pending().count(), events);
+    assert_eq!(link.losses(), Losses::lost(7));
 }
 
 /// Dropping a Client's link sends its Bye: the Host sees the Session end
@@ -445,6 +451,51 @@ fn a_zero_length_datagram_from_another_port_reaches_the_endpoint_but_the_pokes_d
     link.with(|echo, now| echo.due = Some(now));
     other.send_to(b"x", to).unwrap();
     assert_eq!(next_event(&link, from_other), other_addr);
+}
+
+/// A [`NetworkEndpoint`] that reports a `Reset` when its deadline passes.
+#[derive(Debug, Default)]
+struct Alarm {
+    due: Option<Instant>,
+    rang: VecDeque<Event>,
+}
+
+impl NetworkEndpoint for Alarm {
+    fn on_message(&mut self, _: std::net::SocketAddr, _: &[u8], _: Instant) {}
+    fn on_timeout(&mut self, now: Instant) {
+        if self.due.is_some_and(|due| due <= now) {
+            self.due = None;
+            self.rang.push_back(Event::Reset {
+                peer: "127.0.0.1:9".parse().unwrap(),
+            });
+        }
+    }
+    fn poll_transmit(&mut self) -> Option<tutti_midi_network::Transmit> {
+        None
+    }
+    fn poll_event(&mut self) -> Option<Event> {
+        self.rang.pop_front()
+    }
+    fn losses(&self) -> Losses {
+        Losses::ZERO
+    }
+    fn deadline(&self) -> Option<Instant> {
+        self.due
+    }
+    fn close_all(&mut self, _: Instant) {}
+}
+
+/// An event an endpoint raises when its deadline passes, with no datagram, wakes the stream that
+/// waits for it.
+#[test]
+fn a_deadline_that_passes_wakes_the_waiting_stream() {
+    let link = linked(Alarm::default());
+    link.with(|alarm, now| alarm.due = Some(now + Duration::from_millis(30)));
+    let peer = next_event(&link, |e| match e {
+        Event::Reset { peer } => Some(*peer),
+        _ => None,
+    });
+    assert_eq!(peer, "127.0.0.1:9".parse().unwrap());
 }
 
 /// Closing a link says Bye to its peer and ends its Session: the peer sees the Bye

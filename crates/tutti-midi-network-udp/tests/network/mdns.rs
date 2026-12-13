@@ -1,7 +1,10 @@
 //! Publishing a Host over mDNS.
 
-use tutti_midi_network::InstanceNameError;
-use tutti_midi_network_udp::{Advertisement, MdnsError};
+use mdns_sd::{ResolvedService, ServiceInfo, TxtProperty};
+use tutti_midi_network::{
+    DiscoveryError, InstanceNameError, KEY_ENDPOINT_NAME, KEY_PRODUCT_INSTANCE_ID, SERVICE_TYPE,
+};
+use tutti_midi_network_udp::{Advertisement, FoundHost, MdnsError};
 
 use crate::sim::identity;
 
@@ -13,5 +16,105 @@ fn advertising_an_identity_whose_instance_name_passes_63_octets_is_refused_befor
     assert!(matches!(
         Advertisement::start(&identity(&"n".repeat(21), &id), "host", &[], 5004),
         Err(MdnsError::InstanceName(InstanceNameError { octets: 64 }))
+    ));
+}
+
+/// A resolved service of the Host type with `properties` and `addresses`, as the daemon reports
+/// one.
+fn resolved(addresses: &[&str], properties: Vec<TxtProperty>) -> ResolvedService {
+    ServiceInfo::new(
+        SERVICE_TYPE,
+        "DEV-1-Keys",
+        "keys.local.",
+        addresses,
+        5004,
+        properties,
+    )
+    .unwrap()
+    .as_resolved_service()
+}
+
+fn txt(key: &str, value: &[u8]) -> TxtProperty {
+    TxtProperty::from((key, value))
+}
+
+/// Spec: m2-124/4.4#1
+#[test]
+fn a_resolved_service_is_a_host_with_its_identity_and_sorted_addresses() {
+    let service = resolved(
+        &["192.0.2.9", "192.0.2.7"],
+        vec![
+            txt(KEY_ENDPOINT_NAME, b"Keys"),
+            txt(KEY_PRODUCT_INSTANCE_ID, b"DEV-1"),
+        ],
+    );
+    let host = FoundHost::from_service(&service).unwrap();
+    assert_eq!(host.identity, identity("Keys", "DEV-1"));
+    assert_eq!(
+        host.addresses,
+        vec![
+            "192.0.2.7:5004".parse().unwrap(),
+            "192.0.2.9:5004".parse().unwrap()
+        ]
+    );
+}
+
+/// Spec: m2-124/4.4#1
+#[test]
+fn a_service_without_a_required_txt_key_is_refused_naming_the_key() {
+    let service = resolved(&["192.0.2.7"], vec![txt(KEY_PRODUCT_INSTANCE_ID, b"DEV-1")]);
+    assert!(matches!(
+        FoundHost::from_service(&service),
+        Err(MdnsError::MissingKey(KEY_ENDPOINT_NAME))
+    ));
+}
+
+/// Spec: m2-124/4.4#1
+#[test]
+fn a_txt_value_that_is_not_utf8_is_refused_naming_the_key() {
+    let service = resolved(
+        &["192.0.2.7"],
+        vec![
+            txt(KEY_ENDPOINT_NAME, &[0xFF, 0xFE]),
+            txt(KEY_PRODUCT_INSTANCE_ID, b"DEV-1"),
+        ],
+    );
+    assert!(matches!(
+        FoundHost::from_service(&service),
+        Err(MdnsError::Utf8 {
+            key: KEY_ENDPOINT_NAME,
+            ..
+        })
+    ));
+}
+
+/// Spec: m2-124/4.4#1
+#[test]
+fn txt_values_that_are_no_identity_are_refused_with_the_discovery_error() {
+    let service = resolved(
+        &["192.0.2.7"],
+        vec![
+            txt(KEY_ENDPOINT_NAME, b""),
+            txt(KEY_PRODUCT_INSTANCE_ID, b"DEV-1"),
+        ],
+    );
+    assert!(matches!(
+        FoundHost::from_service(&service),
+        Err(MdnsError::Txt(DiscoveryError::Empty(KEY_ENDPOINT_NAME)))
+    ));
+}
+
+#[test]
+fn a_service_with_no_address_is_no_host() {
+    let service = resolved(
+        &[],
+        vec![
+            txt(KEY_ENDPOINT_NAME, b"Keys"),
+            txt(KEY_PRODUCT_INSTANCE_ID, b"DEV-1"),
+        ],
+    );
+    assert!(matches!(
+        FoundHost::from_service(&service),
+        Err(MdnsError::NoAddress)
     ));
 }

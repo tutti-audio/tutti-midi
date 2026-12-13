@@ -15,10 +15,11 @@ mod defaults;
 mod mdns;
 mod nonce;
 mod udp;
+mod wakers;
 
 pub use defaults::{
     MAX_QUEUED_EVENTS, MAX_SESSIONS, auth_throttle, client, host_config, session_config,
 };
 pub use mdns::{Advertisement, Browser, FoundHost, HostEvent, MdnsError, PendingHosts};
 pub use nonce::OsNonceSource;
-pub use udp::{LinkEnded, LinkLoop, NetworkEvents, NetworkLink, PendingEvents};
+pub use udp::{LinkError, LinkLoop, NetworkEvents, NetworkLink, PendingEvents};

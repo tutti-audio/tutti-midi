@@ -2,7 +2,6 @@
 //! [`LinkLoop`] the application runs on a thread of its choice.
 
 use futures_core::Stream;
-use std::collections::VecDeque;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::pin::Pin;
@@ -12,7 +11,7 @@ use std::time::Duration;
 use tutti_units::Losses;
 use web_time::Instant;
 
-use crate::MAX_QUEUED_EVENTS;
+use crate::wakers::{WakerId, WakerSet};
 use tutti_midi_network::{Event, MAX_DATAGRAM_BYTES, NetworkEndpoint};
 
 /// The longest the socket loop blocks in one read: when the endpoint has no
@@ -27,12 +26,12 @@ const WAIT_MIN: Duration = Duration::from_millis(1);
 /// loop could not carry on past.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("the network link's socket failed ({kind:?}): {message}")]
-pub struct LinkEnded {
+pub struct LinkError {
     kind: io::ErrorKind,
     message: String,
 }
 
-impl LinkEnded {
+impl LinkError {
     fn new(error: &io::Error) -> Self {
         Self {
             kind: error.kind(),
@@ -47,21 +46,30 @@ impl LinkEnded {
     }
 }
 
+/// Where a link's socket loop is in its life.
+enum Run {
+    /// The loop serves the endpoint.
+    Running,
+    /// The link was closed: the loop leaves at its next turn.
+    Stopping,
+    /// The loop is over, for the reason given: the stream ends once the endpoint's events are
+    /// read.
+    Ended(LinkError),
+}
+
+impl Run {
+    fn is_running(&self) -> bool {
+        matches!(self, Self::Running)
+    }
+}
+
 struct State<E> {
     endpoint: E,
-    /// Events taken from the endpoint and not yet read, at most
-    /// [`MAX_QUEUED_EVENTS`].
-    events: VecDeque<Event>,
-    /// Events that found `events` full, each one [lost](Losses::lost).
-    losses: Losses,
     /// Datagrams dropped because the OS refused them for their destination.
-    sends_failed: u64,
-    /// The futures waiting for an event, each woken by the next one or the
-    /// end, under the id its [`NetworkEvents`] holds.
-    wakers: Vec<(u64, Waker)>,
-    next_id: u64,
-    ended: Option<LinkEnded>,
-    stop: bool,
+    sends_failed: Losses,
+    /// The futures waiting for an event.
+    wakers: WakerSet,
+    run: Run,
     /// When the socket loop next looks at the endpoint's clock at the latest.
     armed: Instant,
 }
@@ -79,7 +87,7 @@ impl<E: NetworkEndpoint> State<E> {
         while let Some(transmit) = self.endpoint.poll_transmit() {
             match socket.send_to(&transmit.datagram, transmit.to) {
                 Ok(_) => {}
-                Err(e) if is_per_destination(e.kind()) => self.sends_failed += 1,
+                Err(e) if is_per_destination(e.kind()) => self.sends_failed += Losses::lost(1),
                 Err(e) => return Err(e),
             }
         }
@@ -91,42 +99,10 @@ impl<E: NetworkEndpoint> State<E> {
     /// caller once it holds no lock.
     #[must_use = "wake them after releasing the lock"]
     fn fail(&mut self, error: &io::Error) -> Vec<Waker> {
-        self.ended.get_or_insert_with(|| LinkEnded::new(error));
-        self.stop = true;
-        self.take_wakers()
-    }
-
-    /// Moves the endpoint's events into the queue; the wakers returned are
-    /// woken by the caller once it holds no lock.
-    #[must_use = "wake them after releasing the lock"]
-    fn collect(&mut self) -> Vec<Waker> {
-        let mut any = false;
-        while let Some(event) = self.endpoint.poll_event() {
-            any = true;
-            if self.events.len() < MAX_QUEUED_EVENTS.get() {
-                self.events.push_back(event);
-            } else {
-                self.losses += Losses::lost(1);
-            }
+        if !matches!(self.run, Run::Ended(_)) {
+            self.run = Run::Ended(LinkError::new(error));
         }
-        if any { self.take_wakers() } else { Vec::new() }
-    }
-}
-
-impl<E> State<E> {
-    fn take_wakers(&mut self) -> Vec<Waker> {
-        std::mem::take(&mut self.wakers)
-            .into_iter()
-            .map(|(_, waker)| waker)
-            .collect()
-    }
-
-    /// Removes the waker registered under `id`; the caller drops it once it
-    /// holds no lock, since a waker's drop can run arbitrary code.
-    #[must_use = "drop it after releasing the lock"]
-    fn forget(&mut self, id: u64) -> Option<Waker> {
-        let at = self.wakers.iter().position(|(held, _)| *held == id)?;
-        Some(self.wakers.swap_remove(at).1)
+        self.wakers.take_all()
     }
 }
 
@@ -171,9 +147,9 @@ impl<E> Shared<E> {
 /// The application hands the endpoint UMP, or ends a Session, through
 /// [`with`](Self::with), which sends what the call queued before it returns.
 ///
-/// The link's queue holds at most [`MAX_QUEUED_EVENTS`] events: one that finds
-/// it full is counted in [`losses`](Self::losses) and dropped, never
-/// waited on.
+/// The link holds no queue of its own: the events are the endpoint's, held at
+/// most as many as its cap and counted in [`losses`](Self::losses) when it
+/// drops one.
 ///
 /// Dropping the link stops the loop: [`LinkLoop::run`] leaves its read within
 /// 100 ms of the drop (at once when the poke it is sent lands) and returns,
@@ -207,13 +183,9 @@ impl<E: NetworkEndpoint + Send + 'static> NetworkLink<E> {
         let shared = Arc::new(Shared {
             state: Mutex::new(State {
                 endpoint,
-                events: VecDeque::new(),
-                losses: Losses::ZERO,
-                sends_failed: 0,
-                wakers: Vec::new(),
-                next_id: 0,
-                ended: None,
-                stop: false,
+                sends_failed: Losses::ZERO,
+                wakers: WakerSet::new(),
+                run: Run::Running,
                 armed: Instant::now(),
             }),
         });
@@ -270,7 +242,8 @@ impl<E: NetworkEndpoint + Send + 'static> NetworkLink<E> {
             Ok(()) => Vec::new(),
             Err(error) => state.fail(&error),
         };
-        wakers.extend(state.collect());
+        // The call may have queued an event, or ended a Session.
+        wakers.extend(state.wakers.take_all());
         let earlier = state.endpoint.deadline().is_some_and(|at| at < state.armed);
         drop(state);
         wakers.into_iter().for_each(Waker::wake);
@@ -293,8 +266,11 @@ impl<E: NetworkEndpoint + Send + 'static> NetworkLink<E> {
 
     /// Why the socket loop ended, or `None` while it runs.
     #[must_use]
-    pub fn failure(&self) -> Option<LinkEnded> {
-        self.shared.state().ended.clone()
+    pub fn failure(&self) -> Option<LinkError> {
+        match &self.shared.state().run {
+            Run::Ended(ended) => Some(ended.clone()),
+            Run::Running | Run::Stopping => None,
+        }
     }
 
     /// The events queued now, taken as iterated; never blocks.
@@ -302,20 +278,19 @@ impl<E: NetworkEndpoint + Send + 'static> NetworkLink<E> {
         PendingEvents { link: self }
     }
 
-    /// The events dropped before the application read them: those that found
-    /// the link's queue full ([lost](Losses::lost)), and those the endpoint
-    /// dropped ([`NetworkEndpoint::losses`]).
+    /// The events dropped before the application read them
+    /// ([`NetworkEndpoint::losses`]).
     #[must_use]
     pub fn losses(&self) -> Losses {
-        let state = self.shared.state();
-        state.losses + state.endpoint.losses()
+        self.shared.state().endpoint.losses()
     }
 
-    /// How many datagrams (not events: one carries several) were dropped
-    /// because the OS refused them for their destination (the peer's host or
-    /// network is unreachable, its port refuses, its address is unusable).
+    /// The datagrams (not events: one carries several) dropped because the OS
+    /// refused them for their destination (the peer's host or network is
+    /// unreachable, its port refuses, its address is unusable), each
+    /// [lost](Losses::lost).
     #[must_use]
-    pub fn sends_failed(&self) -> u64 {
+    pub fn sends_failed(&self) -> Losses {
         self.shared.state().sends_failed
     }
 
@@ -329,14 +304,14 @@ impl<E: NetworkEndpoint + Send + 'static> NetworkLink<E> {
     pub fn close(&self) {
         let wakers = {
             let mut state = self.shared.state();
-            if state.stop {
+            if !state.run.is_running() {
                 return;
             }
             state.endpoint.close_all(Instant::now());
             // Nobody is left to tell of a Bye that cannot be sent.
             let _ = state.flush(&self.socket);
-            state.stop = true;
-            state.take_wakers()
+            state.run = Run::Stopping;
+            state.wakers.take_all()
         };
         wakers.into_iter().for_each(Waker::wake);
         self.poke();
@@ -374,19 +349,21 @@ fn poke_addr(mut local: SocketAddr) -> SocketAddr {
 /// without running.
 struct Ending<E> {
     shared: Arc<Shared<E>>,
-    cause: Option<LinkEnded>,
+    cause: Option<LinkError>,
 }
 
 impl<E> Drop for Ending<E> {
     fn drop(&mut self) {
-        let cause = self.cause.take().unwrap_or_else(|| LinkEnded {
+        let cause = self.cause.take().unwrap_or_else(|| LinkError {
             kind: io::ErrorKind::Other,
             message: "the socket loop stopped".to_owned(),
         });
         let wakers = {
             let mut state = self.shared.state();
-            state.ended.get_or_insert(cause);
-            state.take_wakers()
+            if !matches!(state.run, Run::Ended(_)) {
+                state.run = Run::Ended(cause);
+            }
+            state.wakers.take_all()
         };
         wakers.into_iter().for_each(Waker::wake);
     }
@@ -418,7 +395,7 @@ impl<E: NetworkEndpoint + Send + 'static> LinkLoop<E> {
     /// [`NetworkLink::failure`] says why.
     pub fn run(mut self) {
         if let Err(error) = serve(&self.ending.shared, &self.socket) {
-            self.ending.cause = Some(LinkEnded::new(&error));
+            self.ending.cause = Some(LinkError::new(&error));
         }
     }
 }
@@ -431,7 +408,7 @@ fn serve<E: NetworkEndpoint>(shared: &Shared<E>, socket: &UdpSocket) -> io::Resu
     loop {
         let wait = {
             let mut state = shared.state();
-            if state.stop {
+            if !state.run.is_running() {
                 return Ok(());
             }
             let now = Instant::now();
@@ -462,21 +439,29 @@ fn serve<E: NetworkEndpoint>(shared: &Shared<E>, socket: &UdpSocket) -> io::Resu
         let mut state = shared.state();
         // The link was dropped while the loop read: its Bye is sent, and
         // nothing is handled after it.
-        if state.stop {
+        if !state.run.is_running() {
             return Ok(());
         }
+        // One reading of the clock serves the whole turn.
+        let now = Instant::now();
         // A zero-length datagram from the socket's own port is the link's
         // poke: it wakes the read and is not the endpoint's to see.
+        let mut worked = false;
         if let Some((len, from)) = received
             && !(len == 0 && from.port() == local.port())
         {
-            state
-                .endpoint
-                .on_message(from, &buffer[..len], Instant::now());
+            state.endpoint.on_message(from, &buffer[..len], now);
+            worked = true;
         }
-        state.endpoint.on_timeout(Instant::now());
+        // An event comes only of a datagram or of a deadline that is due.
+        worked |= state.endpoint.deadline().is_some_and(|at| at <= now);
+        state.endpoint.on_timeout(now);
         let flushed = state.flush(socket);
-        let wakers = state.collect();
+        let wakers = if worked {
+            state.wakers.take_all()
+        } else {
+            Vec::new()
+        };
         drop(state);
         wakers.into_iter().for_each(Waker::wake);
         flushed?;
@@ -491,13 +476,13 @@ fn serve<E: NetworkEndpoint>(shared: &Shared<E>, socket: &UdpSocket) -> io::Resu
 /// empty it yields `None`, and keeps yielding it. [`NetworkLink::failure`]
 /// says why the loop ended.
 ///
-/// Several streams of one link share its queue: each event goes to one of them.
+/// Several streams of one link share the endpoint's queue: each event goes to one of them.
 #[must_use = "a stream does nothing until it is polled"]
 pub struct NetworkEvents<'a, E: NetworkEndpoint + Send + 'static> {
     link: &'a NetworkLink<E>,
     /// The id of the waker this registered, until it is woken, resolved or
     /// dropped.
-    id: Option<u64>,
+    id: Option<WakerId>,
 }
 
 impl<E: NetworkEndpoint + Send + 'static> core::fmt::Debug for NetworkEvents<'_, E> {
@@ -512,31 +497,18 @@ impl<E: NetworkEndpoint + Send + 'static> Stream for NetworkEvents<'_, E> {
     fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Event>> {
         let this = self.get_mut();
         let mut state = this.link.shared.state();
-        let ready = match state.events.pop_front() {
+        let ready = match state.endpoint.poll_event() {
             Some(event) => Some(Some(event)),
-            None => state.ended.is_some().then_some(None),
+            None => matches!(state.run, Run::Ended(_)).then_some(None),
         };
         if let Some(output) = ready {
-            let old = this.id.take().and_then(|id| state.forget(id));
+            let old = this.id.take().and_then(|id| state.wakers.forget(id));
             drop(state);
             drop(old);
             return Poll::Ready(output);
         }
-        // A re-poll replaces this future's own waker; a waker already taken by a
-        // wake is registered again under the same id.
-        let id = *this.id.get_or_insert_with(|| {
-            state.next_id += 1;
-            state.next_id
-        });
         // The replaced waker is dropped once the lock is released.
-        let old = match state.wakers.iter_mut().find(|(held, _)| *held == id) {
-            Some((_, waker)) if waker.will_wake(cx.waker()) => None,
-            Some((_, waker)) => Some(std::mem::replace(waker, cx.waker().clone())),
-            None => {
-                state.wakers.push((id, cx.waker().clone()));
-                None
-            }
-        };
+        let old = state.wakers.register(&mut this.id, cx.waker());
         drop(state);
         drop(old);
         Poll::Pending
@@ -546,7 +518,7 @@ impl<E: NetworkEndpoint + Send + 'static> Stream for NetworkEvents<'_, E> {
 impl<E: NetworkEndpoint + Send + 'static> Drop for NetworkEvents<'_, E> {
     fn drop(&mut self) {
         if let Some(id) = self.id {
-            let old = self.link.shared.state().forget(id);
+            let old = self.link.shared.state().wakers.forget(id);
             drop(old);
         }
     }
@@ -568,6 +540,6 @@ impl<E: NetworkEndpoint + Send + 'static> Iterator for PendingEvents<'_, E> {
     type Item = Event;
 
     fn next(&mut self) -> Option<Event> {
-        self.link.shared.state().events.pop_front()
+        self.link.shared.state().endpoint.poll_event()
     }
 }
