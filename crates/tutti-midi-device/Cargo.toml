@@ -3,7 +3,7 @@ name = "tutti-midi-device"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "The sans-IO policy of a MIDI application: held notes and controllers to release when a link breaks, which device is which, how a UMP Endpoint is bridged and read, and the clock of a sender's JR Timestamps"
+description = "Device tables, stuck-note recovery, UMP Endpoint descriptions and JR Timestamp mapping for MIDI 1.0 and 2.0 applications. Does no I/O."
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
@@ -16,9 +16,9 @@ workspace = true
 
 [features]
 default = []
-# `Serialize`/`Deserialize` on the values an app stores: `MidiDeviceId`, `DeviceInfo`, `OsEndpointIdentity`,
-# `SavedDevice`, `Learned`, `Endpoint`, `FunctionBlock`, `MidiIdentity`, `Capabilities` and
-# `Supports`; a checked type reads back through its check.
+# `Serialize`/`Deserialize` for `DeviceId`, `DeviceInfo`, `OsPortIdentity`, `WinMmPort`,
+# `PortDirection`, `Learned`, `SavedDevice`, `MpeMode` and `GroupChannelIndex`; a checked type
+# reads back through its check.
 serde = ["dep:serde", "tutti-ump/serde", "tutti-midi1/serde", "tutti-mpe/serde"]
 
 [dependencies]

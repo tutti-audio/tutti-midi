@@ -6,18 +6,18 @@ use super::address_index::{ADDRESSES, address_index, address_of_lane};
 use tutti_ump::Address;
 use tutti_ump::stream::Protocol;
 
-/// A channel of one protocol: the position of a (protocol, Group, Channel) in a
-/// table of 512 entries, MIDI 1.0 lanes first.
+/// A number from 0 to 511 identifying one Channel of one Group in one protocol, for indexing
+/// arrays of per-channel state. MIDI 1.0 channels are 0 to 255 and MIDI 2.0 channels 256 to 511.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Unit)]
 #[cfg_attr(feature = "serde", unit(Serde))]
 #[unit(range(min = 0, max = 511))]
 pub struct GroupChannelIndex(u16);
 
 impl GroupChannelIndex {
-    /// How many lanes there are: two protocols, sixteen Groups, sixteen Channels.
+    /// The number of values: 512 (two protocols, sixteen Groups, sixteen Channels).
     pub const COUNT: usize = 2 * ADDRESSES;
 
-    /// The lane of `address` in `protocol`.
+    /// Returns the index of `address` in `protocol`.
     #[must_use]
     pub const fn at(protocol: Protocol, address: Address) -> Self {
         match protocol {
@@ -26,7 +26,7 @@ impl GroupChannelIndex {
         }
     }
 
-    /// Every lane, in table order.
+    /// Returns an iterator over every index in order.
     ///
     /// ```
     /// use tutti_midi_device::recovery::GroupChannelIndex;
@@ -39,7 +39,7 @@ impl GroupChannelIndex {
         (0..Self::COUNT as u16).map(GroupChannelIndex)
     }
 
-    /// The table position, `0..`[`COUNT`](Self::COUNT).
+    /// Returns the index as a `usize`, from 0 to [`COUNT`](Self::COUNT) minus 1.
     #[must_use]
     pub const fn index(self) -> usize {
         self.0 as usize

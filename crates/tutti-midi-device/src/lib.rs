@@ -1,16 +1,9 @@
 #![doc = include_str!("../README.md")]
-//! The sans-IO policy of a MIDI application, one module per concern: [`recovery`] (what to
-//! release when a link breaks), [`identity`] (which device is which), [`bridging`] (the UMP
-//! Endpoint an application presents and reads, and the MPE mode) and [`clock`] (the JR
-//! Timestamps of a sender).
+//! A MIDI backend reports what the operating system says as an [`OsChange`];
+//! [`DeviceTable::apply`] returns the [`DeviceEvent`] that change causes, or `None` when it
+//! alters nothing.
 //!
-//! A state machine extends the caller's `out` with the actions it takes, none when it has
-//! nothing to do; the time it wants to be called again is its `deadline()`.
-//!
-//! A backend reports what the OS says as an [`OsChange`]; [`DeviceTable::apply`]
-//! returns the [`DeviceEvent`] that change causes, or `None` when it alters
-//! nothing. The table holds no OS handle, thread or clock, so every transition
-//! is a plain test.
+//! Tracking devices as the operating system reports them:
 //!
 //! ```
 //! use tutti_midi_device::{DeviceEvent, DeviceTable, OsChange};
@@ -34,12 +27,12 @@
 //!     Some(DeviceEvent::Removed(_))
 //! ));
 //! ```
-
-//! The UMP [`Endpoint`](tutti_ump::discovery::Endpoint) is `tutti-ump`'s: what it declares and
-//! answers ([`Endpoint::respond`](tutti_ump::discovery::Endpoint::respond)), and the
-//! [`Initiator`](tutti_ump::discovery::Initiator) that asks a peer what it is. This crate holds
-//! what tutti decides about one ([`bridging::endpoint::local_builder`], [`bridging::endpoint::midi1_device`]) and how
-//! it reads what an initiator heard ([`bridging::endpoint::peer::read`]).
+//!
+//! A UMP Endpoint describes what a MIDI 2.0 device is and can do
+//! ([`tutti_ump::discovery::Endpoint`]). This crate builds the one your application presents
+//! ([`bridging::endpoint::local_builder`]), the one a plain MIDI 1.0 device is treated as
+//! ([`bridging::endpoint::midi1_device`]) and the one a peer turns out to be from its answers to
+//! your discovery requests ([`bridging::endpoint::peer::read`]).
 
 #![forbid(unsafe_code)]
 

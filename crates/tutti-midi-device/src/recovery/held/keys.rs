@@ -8,9 +8,9 @@ use tutti_midi1::channel_voice::NoteNumber;
 
 const LANES: usize = ADDRESSES;
 
-/// A set of [`NoteKey`]s: one bit for each of the 32768 packed keys, 4 KiB, kept in
-/// key order. It holds no allocation: a caller that wants it off the stack boxes
-/// it.
+/// A set of [`NoteKey`]s stored as one bit per possible key (4 KiB). Iteration is in key order.
+///
+/// The set is stored inline, so a value this large is best kept in a `Box`.
 ///
 /// ```
 /// use tutti_midi_device::recovery::{KeyBitset, NoteKey};
@@ -48,12 +48,12 @@ impl KeyBitset {
         }
     }
 
-    /// Adds `key`; whether it was not there.
+    /// Adds `key`. Returns `true` if it was not already in the set.
     pub fn insert(&mut self, key: NoteKey) -> bool {
         self.lanes[key.lane()].insert(key.note())
     }
 
-    /// Removes `key`; whether it was there.
+    /// Removes `key`. Returns `true` if it was in the set.
     pub fn remove(&mut self, key: NoteKey) -> bool {
         self.lanes[key.lane()].remove(key.note())
     }
@@ -98,8 +98,8 @@ impl KeyBitset {
         self.at_or_after(NoteKey::at(0)?)
     }
 
-    /// The first key after `key`, which need not be in the set: a walk that may remove what
-    /// it has passed.
+    /// Returns the first key after `key`, which need not be in the set. It does not borrow the set
+    /// between calls, so you can remove keys while walking.
     #[must_use]
     pub fn next_after(&self, key: NoteKey) -> Option<NoteKey> {
         self.at_or_after(NoteKey::at(key.index() + 1)?)

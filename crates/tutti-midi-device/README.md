@@ -4,18 +4,20 @@
 [![docs.rs](https://docs.rs/tutti-midi-device/badge.svg)](https://docs.rs/tutti-midi-device)
 [![license](https://img.shields.io/crates/l/tutti-midi-device.svg)](#license)
 
-This crate holds the sans-IO policy of a MIDI application: the decisions the MIDI specifications leave open, as pure values and state machines. It makes no OS call, starts no thread and reads no clock (the time is an argument).
+Tracks the MIDI devices, notes and clocks an application has to handle as connections come and go.
 
-- `recovery`: the held notes and controllers to release when a link breaks, `NoteKey`, `Sustain`, and the messages that must arrive.
-- `identity`: which device is which: the table of devices the OS reports, their identities and the saved listing.
-- `bridging`: how a UMP Endpoint is presented and how a peer's declaration is read, and the `MpeMode` a session chooses.
-- `clock`: the clock of a sender's JR Timestamps.
+This crate does no input or output. It holds data and answers questions about it, so it works with any MIDI backend. It reads no clock: code that depends on time takes the current time as a `tutti_ump::Instant` argument.
+
+- `recovery` records the notes, pedals and pitch bend a sender has switched on, so you can end them when its connection drops and nothing keeps sounding.
+- `identity` lists the devices the operating system reports and matches a device you saved earlier against that list.
+- `bridging` builds the UMP Endpoint description your application presents, reads the one a peer sends and names the MPE mode.
+- `clock` converts the JR Timestamps of an incoming stream to times on your own clock.
 
 It builds on [`tutti-midi1`](https://docs.rs/tutti-midi1), [`tutti-ump`](https://docs.rs/tutti-ump), [`tutti-mpe`](https://docs.rs/tutti-mpe), [`tutti-midi-set`](https://docs.rs/tutti-midi-set), [`tutti-units`](https://docs.rs/tutti-units) and [`tutti-music`](https://docs.rs/tutti-music), so you can use it on its own.
 
 ## Features
 
-- `serde`: `Serialize` and `Deserialize` on the values an app stores; a checked type reads back through its check.
+- `serde`: `Serialize` and `Deserialize` for `DeviceId`, `DeviceInfo`, `OsPortIdentity`, `WinMmPort`, `PortDirection`, `Learned`, `SavedDevice`, `MpeMode` and `GroupChannelIndex`. A type with a valid range is checked when it is read back.
 
 Part of [tutti-midi](https://github.com/tutti-audio/tutti-midi): MIDI 2.0 crates for Rust.
 

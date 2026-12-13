@@ -1,10 +1,10 @@
-//! Recovery when a link breaks: what a source holds down, and which messages a queue that must
-//! drop one keeps.
+//! Ends the notes, pedals and pitch bends that a MIDI sender left on.
 //!
-//! [`Held`] folds in what a source sent (the notes it started, a pedal or bend off its normal
-//! position) and releases what it left held. [`NoteKey`] names a held note by its Group, Channel
-//! and Note Number, whichever protocol carried it. [`must_arrive`] and [`is_panic_controller`]
-//! are the messages whose loss leaves a sound hanging, and [`Sustain`] reads the sustain pedal.
+//! When a connection drops, the sender cannot send its Note Offs, so a receiver would keep sounding.
+//! [`Held`] remembers what a sender has switched on and builds the messages that switch it off.
+//! [`must_arrive`] and [`is_panic_controller`] pick out the messages a full queue should drop last.
+//! [`NoteKey`] identifies a note by its Group, Channel and note number, and [`Sustain`] reads a
+//! change of the sustain pedal.
 
 mod address_index;
 mod group_channel_index;

@@ -1,5 +1,5 @@
 //! What a packet says about the notes it starts and ends: the keys a note names, the packets
-//! a queue must not lose, and the packets that close a held note or a sustain pedal.
+//! a full queue should keep, and the packets that close a held note or a sustain pedal.
 
 use super::{address_index, address_of_lane};
 use tutti_midi1::channel_voice;
@@ -9,18 +9,25 @@ use tutti_ump::channel_voice::{ControlValue, NoteVelocity};
 use tutti_ump::stream::Protocol;
 use tutti_ump::{Address, Message, Ump, midi2};
 
-/// Whether this is a channel-mode panic: a Control Change (a MIDI 1.0 or
-/// MIDI 2.0 channel-voice packet) of a controller that ends every sounding
-/// note ([`ControllerNumber::ends_notes`]).
+/// Returns `true` if `ump` is a Control Change that stops every sounding note on its channel.
 ///
-/// With a note-off ([`Ump::is_note_off`]) these are the packets whose loss leaves a sound
-/// hanging: a queue that must drop an event keeps them in preference to any other. The
-/// panics are All Sound Off (120), which silences every sounding note (MIDI 1.0 Detailed
-/// Specification, Channel Mode Messages, All Sound Off), and the messages the specification
-/// says "also function as All Notes Off": All Notes Off (123), Omni Off (124), Omni On
-/// (125), Mono Mode On (126) and Poly Mode On (127) (Mode Messages as All Notes Off
-/// Messages). Reset All Controllers (121) and Local Control (122) end no note and are not
-/// panics.
+/// These are All Sound Off (controller 120), All Notes Off (123) and the Mode messages that also
+/// act as All Notes Off: Omni Off (124), Omni On (125), Mono Mode On (126) and Poly Mode On (127)
+/// (MIDI 1.0 Detailed Specification, Channel Mode Messages). Reset All Controllers (121) and
+/// Local Control (122) end no note, so they return `false`. MIDI 1.0 and MIDI 2.0 Control Change
+/// packets are both recognised ([`ControllerNumber::ends_notes`] decides).
+///
+/// # Examples
+///
+/// ```
+/// use tutti_midi_device::recovery::is_panic_controller;
+/// use tutti_ump::Ump;
+///
+/// let all_notes_off = Ump::masked([0x20B0_7B00, 0, 0, 0]); // MIDI 1.0, controller 123
+/// let reset_all_controllers = Ump::masked([0x20B0_7900, 0, 0, 0]); // controller 121
+/// assert!(is_panic_controller(&all_notes_off));
+/// assert!(!is_panic_controller(&reset_all_controllers));
+/// ```
 #[inline]
 #[must_use]
 pub fn is_panic_controller(ump: &Ump) -> bool {
@@ -36,24 +43,49 @@ pub fn is_panic_controller(ump: &Ump) -> bool {
     }
 }
 
-/// Whether losing this packet can leave a sound hanging: a note-off
-/// ([`Ump::is_note_off`]) or a channel-mode panic
-/// ([`is_panic_controller`]).
+/// Returns `true` for a packet that, if lost, can leave a note sounding forever: a Note Off
+/// ([`Ump::is_note_off`]) or a message for which [`is_panic_controller`] is `true`.
+///
+/// A queue that is full and has to discard something should keep these and discard other packets
+/// first. This only classifies the packet; nothing here delivers it.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_midi_device::recovery::must_arrive;
+/// use tutti_ump::Ump;
+///
+/// assert!(must_arrive(&Ump::masked([0x2080_3c40, 0, 0, 0]))); // MIDI 1.0 Note Off
+/// assert!(!must_arrive(&Ump::masked([0x2090_3c64, 0, 0, 0]))); // MIDI 1.0 Note On
+/// ```
 #[inline]
 #[must_use]
 pub fn must_arrive(ump: &Ump) -> bool {
     ump.is_note_off() || is_panic_controller(ump)
 }
 
-/// A held-note key: group, channel and note, packed in 15 bits. M2-104
-/// identifies a note by these three whichever protocol carries it (Appendix
-/// D.3 translates the two field for field), so a MIDI 1.0 note and a MIDI 2.0
-/// note on one group, channel and note are one key.
+/// Identifies one note by its Group, Channel and note number, packed into 15 bits.
+///
+/// A MIDI 1.0 note and a MIDI 2.0 note with the same three values are the same key, because
+/// MIDI 2.0 translates between the two field for field (M2-104 Appendix D.3).
+///
+/// # Examples
+///
+/// ```
+/// use tutti_midi_device::recovery::NoteKey;
+/// use tutti_midi1::MidiChannel;
+/// use tutti_midi1::channel_voice::NoteNumber;
+/// use tutti_ump::{Address, Ump};
+///
+/// let address = Address::from(MidiChannel::new(0).unwrap());
+/// let key = NoteKey::new(address, NoteNumber::new(60).unwrap());
+/// assert_eq!(key.note_off(), Ump::masked([0x4080_3c00, 0, 0, 0]));
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct NoteKey(u16);
 
 impl NoteKey {
-    /// The key of `note` on `address`.
+    /// Returns the key of `note` at `address`.
     #[must_use]
     pub const fn new(address: Address, note: NoteNumber) -> Self {
         Self::in_lane(address_index(address), note)
@@ -84,20 +116,20 @@ impl NoteKey {
         (self.0 >> 7) as usize
     }
 
-    /// The Group and Channel.
+    /// Returns the Group and Channel.
     #[must_use]
     pub const fn address(self) -> Address {
         address_of_lane((self.0 >> 7) as u8)
     }
 
-    /// The note number.
+    /// Returns the note number.
     #[must_use]
     pub const fn note(self) -> NoteNumber {
         NoteNumber::masked((self.0 & 0x7f) as u8)
     }
 
-    /// The Note Off of the key: a MIDI 2.0 Note Off at velocity 0, whatever protocol the
-    /// note was started in (the key names none).
+    /// Returns a MIDI 2.0 Note Off, velocity 0, for this note. A key does not record which
+    /// protocol started the note, so the result is always MIDI 2.0.
     #[must_use]
     pub fn note_off(self) -> Ump {
         Ump::from(Message::midi2(
@@ -107,22 +139,22 @@ impl NoteKey {
     }
 }
 
-/// The sustain pedal (Controller 64) of a channel going down or up, in either protocol: what a
-/// source that is cut off leaves held until the pedal comes up. It is read from a decoded
-/// [`Message`] with [`from_message`](Self::from_message).
+/// A change of the sustain pedal (Control Change 64) in a MIDI 1.0 or MIDI 2.0 message.
+///
+/// Read one with [`Sustain::from_message`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Sustain {
     /// The protocol of the packet: [`Protocol::Midi1`] or [`Protocol::Midi2`].
     pub protocol: Protocol,
     /// The Group and Channel.
     pub address: Address,
-    /// Pedal down (value at least half).
+    /// `true` when the pedal is pressed, that is when its value is in the upper half of the range.
     pub down: bool,
 }
 
 impl Sustain {
-    /// The pedal change of a decoded message, or `None` when it is no Control Change of the
-    /// sustain pedal, the common case of an observer reading every packet of a stream.
+    /// Returns the pedal change `message` carries, or `None` if it is not a sustain Control
+    /// Change. Cheap enough to call on every message of a stream.
     #[must_use]
     pub fn from_message(message: &Message) -> Option<Self> {
         let (protocol, address, controller, value) = match *message {

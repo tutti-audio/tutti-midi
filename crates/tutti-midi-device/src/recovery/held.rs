@@ -13,7 +13,10 @@ mod keys;
 pub use controllers::HeldControllers;
 pub use keys::{KeyBitset, KeyBitsetIter};
 
-/// A receiver refused a release: what it took stays ended, the rest stays held.
+/// Returned by [`Held::release`] and [`HeldControllers::release`] when `accept` refused a message.
+///
+/// Every message `accept` took is already forgotten; the rest are still tracked, so call `release`
+/// again when the receiver has room.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, thiserror::Error)]
 #[error("a release was refused after {} were taken", .taken.get())]
 #[non_exhaustive]
@@ -28,34 +31,28 @@ impl ReleaseError {
     }
 }
 
-/// What a source has started and not ended: the notes down and the controllers
-/// (the hold pedals and the pitch bend) off their normal position. Whoever sits
-/// on a source's edge folds every message the source sent into it
-/// ([`observe`](Self::observe)) and, when the source ends, lets go of what it
-/// held as the messages that end it ([`release`](Self::release)).
+/// The notes, pedals and pitch bend that one MIDI sender has switched on and not yet switched off.
 ///
-/// **What a release sends, and why not All Notes Off.** Per held key a MIDI
-/// 2.0 Note Off at velocity 0, whatever protocol started the note; then, for each hold pedal
-/// (CC 64, 66, 67, 69) that is down a pedal-up and for each pitch bend off
-/// centre a centred bend, in the protocol it was sent in. Nothing channelwide
-/// (CC 120, 121, 123): a channel is shared, because several sources merge into
-/// one listener's fan-in, so a channelwide message from one source would end
-/// another's notes and reset another's wheel. MIDI 1.0 Detailed Specification
-/// 4.2.1 also says that recognising All Notes Off is not required of a
-/// receiver and that notes should first be turned off by individual Note-Off
-/// messages (p. 24), so the individual offs are what every receiver
-/// understands. The notes come first and the controllers after, because a pedal
-/// that is down holds a note through a Note Off or All Notes Off until it is
-/// released (Appendix A-5), so the pedal-up lets go of the notes just ended;
-/// p. 31 (Stop) and RP-015 (Reset All Controllers) name the pedals and the
-/// pitch wheel as what returns to its normal position.
+/// Pass every message the sender transmits to [`observe`](Self::observe). When the sender goes
+/// away (a cable is pulled, a network session ends) call [`release`](Self::release). It produces
+/// the messages that switch everything back off: a MIDI 2.0 Note Off for each sounding note, a
+/// pedal-up for each pedal that is down (controllers 64 to 67 and 69) and a centred pitch bend
+/// for each bend that is off centre, the last two in the protocol they were sent in.
 ///
-/// A release may be asked for one Group: a Group is one cable of a device
-/// (M2-104 section 2.1.2, Appendix B.1), and what Active Sensing or a System
-/// Reset says of a cable is about that cable's Group.
+/// [`new`](Self::new) allocates about 5 KiB of tables (4 KiB of notes and 1 KiB of controllers);
+/// nothing else allocates.
 ///
-/// The tables are boxed, 4 KiB of keys and 1 KiB of controllers, allocated in
-/// [`new`](Self::new). Nothing else allocates.
+/// # Why release does not send All Notes Off
+///
+/// Several senders can share a channel, so a channel-wide message from one would also end the
+/// notes and reset the pitch bend of the others. The MIDI 1.0 Detailed Specification (4.2.1) also
+/// says a receiver need not understand All Notes Off and that notes should first be turned off by
+/// individual Note-Off messages. Notes are released before controllers because a pedal that is
+/// down keeps a note sounding after its Note Off (Appendix A-5), so the pedal-up lets go of the
+/// notes just ended. RP-015 (Reset All Controllers) names the pedals and the pitch bend
+/// as what returns to its normal position.
+///
+/// # Examples
 ///
 /// ```
 /// use tutti_midi_device::Held;
@@ -84,52 +81,57 @@ impl core::fmt::Debug for Held {
 }
 
 impl Held {
-    /// Nothing held. Control thread: allocates.
+    /// Creates a `Held` that tracks nothing.
+    ///
+    /// This allocates the tables (about 5 KiB); no other method allocates.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// The notes down.
+    /// Returns the notes that have been started and not ended.
     #[must_use]
     pub fn keys(&self) -> &KeyBitset {
         &self.keys
     }
 
-    /// Forgets `key` without sending its Note Off: the source's note is gone by
-    /// some other way (a device reset on its Group). Whether it was held.
+    /// Stops tracking `key` without producing a Note Off, for a note that ended some other way,
+    /// for example because the sender reset its Group.
+    ///
+    /// Returns `true` if it was tracked.
     pub fn remove(&mut self, key: NoteKey) -> bool {
         self.keys.remove(key)
     }
 
-    /// The controllers off their normal position.
+    /// Returns the pedals and pitch bends that are away from rest.
     #[must_use]
     pub fn controllers(&self) -> &HeldControllers {
         &self.controllers
     }
 
-    /// Whether nothing is held.
+    /// Returns `true` if no note, pedal or pitch bend is tracked.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.keys.is_empty() && self.controllers.is_empty()
     }
 
-    /// Forgets everything held, sending nothing.
+    /// Stops tracking everything and produces no messages.
     pub fn clear(&mut self) {
         self.keys.clear();
         self.controllers.clear();
     }
 
-    /// Adds everything `other` holds.
+    /// Also tracks everything `other` tracks, to combine the senders that feed one input.
     pub fn union_with(&mut self, other: &Self) {
         self.keys.union_with(&other.keys);
         self.controllers.union_with(&other.controllers);
     }
 
-    /// Folds in a message the source sent. A note on starts its key (and a
-    /// note off ends it, a MIDI 1.0 Note On at velocity 0 included); a pedal
-    /// or bend off its normal position is held, and back at it is let go.
-    /// Anything else changes nothing.
+    /// Updates the record from a message the sender transmitted.
+    ///
+    /// A Note On starts tracking its note; a Note Off (or a MIDI 1.0 Note On with velocity 0)
+    /// stops it. A pedal that goes down or a pitch bend that leaves the centre is tracked until
+    /// it returns. Any other message, and a packet that does not decode, is ignored.
     #[inline]
     pub fn observe(&mut self, ump: impl Into<Ump>) {
         let Ok(message) = ump.into().decode() else {
@@ -144,16 +146,52 @@ impl Held {
         self.controllers.fold(message);
     }
 
-    /// Hands `accept` the message that ends each thing held (all of `group`'s
-    /// Group, or every Group's for `None`): each note's Note Off in key order,
-    /// then each controller's return, and forgets what `accept` takes
-    /// (`true`). Stops at the first it refuses (`false`), which stays held with
-    /// everything after it, so a receiver with no room now is asked again.
-    /// Allocates nothing.
+    /// Passes `accept` each message that switches off something still tracked, notes first (in
+    /// key order) and then controllers, and stops tracking what `accept` takes by returning `true`.
+    ///
+    /// `group` limits this to one Group, which is one cable of a UMP device (M2-104 2.1.2);
+    /// `None` releases every Group. If `accept` returns `false` (for example because its queue is
+    /// full) the call stops, and that message and every later one stay tracked, so you can call
+    /// it again. This does not allocate.
     ///
     /// # Errors
     ///
     /// [`ReleaseError`] when `accept` refused one, with how many it took first.
+    ///
+    /// # Examples
+    ///
+    /// A queue with room for one message refuses the second; a later call finishes the job:
+    ///
+    /// ```
+    /// use tutti_midi_device::Held;
+    /// use tutti_ump::Ump;
+    ///
+    /// let mut held = Held::new();
+    /// held.observe(Ump::masked([0x2090_3c64, 0, 0, 0])); // Note On, key 60
+    /// held.observe(Ump::masked([0x2090_4064, 0, 0, 0])); // Note On, key 64
+    ///
+    /// let mut queue = Vec::new();
+    /// let refused = held
+    ///     .release(None, |ump| {
+    ///         if queue.is_empty() {
+    ///             queue.push(ump);
+    ///             true
+    ///         } else {
+    ///             false
+    ///         }
+    ///     })
+    ///     .unwrap_err();
+    /// assert_eq!(refused.taken.get(), 1);
+    /// assert!(!held.is_empty());
+    ///
+    /// held.release(None, |ump| {
+    ///     queue.push(ump);
+    ///     true
+    /// })
+    /// .unwrap();
+    /// assert_eq!(queue.len(), 2);
+    /// assert!(held.is_empty());
+    /// ```
     pub fn release(
         &mut self,
         group: Option<MidiGroup>,

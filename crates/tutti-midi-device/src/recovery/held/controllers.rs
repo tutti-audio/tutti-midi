@@ -1,4 +1,4 @@
-//! The controllers a source leaves off their normal position, per [`GroupChannelIndex`].
+//! The pedals and pitch bend a sender leaves away from rest, per [`GroupChannelIndex`].
 
 use crate::recovery::{GroupChannelIndex, ReleaseError};
 use tutti_midi1::controller::ControllerNumber;
@@ -22,8 +22,8 @@ const BEND: u8 = 5;
 /// How many controllers a lane holds: the pedals and the bend.
 const CONTROLS: u8 = BEND + 1;
 
-/// What one lane (a [`GroupChannelIndex`]) holds, per control: which are held, and which of
-/// those have a release that is owed. The one place that packs the two flags into a word.
+/// What one lane (a [`GroupChannelIndex`]) holds, per control: which are tracked, and which of
+/// those have a release the receiver refused. The one place that packs the two flags into a word.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 struct LaneBits(u16);
 
@@ -65,24 +65,27 @@ impl LaneBits {
     }
 }
 
-/// Which controllers are off their normal position, per [`GroupChannelIndex`]: the five
-/// pedals and the pitch bend. 1 KiB, one `u16` per lane, and no
-/// allocation; a caller that wants it off the stack boxes it.
+/// The pedals and pitch bend that a sender has moved away from rest.
 ///
-/// A message is folded in with [`observe`](Self::observe): Reset All Controllers (CC 121)
-/// forgets the lane's five pedals and its bend (RP-015 lists pedals 64 to 67 and the bend,
-/// then sets "any other controllers that a device can respond to" to 0, which takes in Hold 2,
-/// a hold switch); a pedal at or past
-/// the middle of its range (MIDI 1.0 Detailed Specification, Control Change
-/// messages: 0 to 63 off, 64 to 127 on; MIDI 2.0 the upper half of the 32-bit
-/// range) or a bend off centre is held, and back at its normal position it is
-/// let go. The message that returns each one to normal is what
-/// [`releases`](Self::releases), [`release`](Self::release) and the other
-/// releases hand out. A per-note controller (MIDI 2.0) ends with its note
-/// (M2-104 section 7.4), so none is tracked.
+/// Five pedals (sustain 64, portamento 65, sostenuto 66, soft pedal 67 and Hold 2, 69) and the
+/// pitch bend are tracked separately for each Group and Channel, in MIDI 1.0 and MIDI 2.0
+/// packets. A pedal counts as down from the middle of its range upward (MIDI 1.0 Detailed
+/// Specification, Control Change messages: 0 to 63 off, 64 to 127 on; MIDI 2.0 the upper half of
+/// the 32-bit range) and a bend as moved when it is not centred. Reset All Controllers (CC 121)
+/// clears the channel it arrives on (RP-015 lists pedals 64 to 67 and the bend, and sets "any
+/// other controllers that a device can respond to" to 0, which takes in Hold 2). A per-note
+/// controller (MIDI 2.0) ends with its note (M2-104 7.4), so none is tracked.
 ///
-/// A release a caller was refused can be owed: the controller stays held, marked,
-/// until [`release_owed`](Self::release_owed) takes it; a new value for it forgets the mark.
+/// [`releases`](Self::releases) and [`release`](Self::release) give the messages that put each
+/// tracked control back at rest. [`release_each`](Self::release_each) never forgets a control the
+/// receiver refused: it marks that release as pending, and
+/// [`release_owed`](Self::release_owed) sends it again. A new value from the sender cancels the
+/// pending mark.
+///
+/// Storage is 1 KiB, one `u16` per Group and Channel, with no allocation; box it to keep it off
+/// the stack.
+///
+/// # Examples
 ///
 /// ```
 /// use tutti_midi_device::HeldControllers;
@@ -146,20 +149,21 @@ impl HeldControllers {
         self.len == 0
     }
 
-    /// Whether some release is owed ([`release_each`](Self::release_each) was refused).
+    /// Returns `true` if a release was refused by [`release_each`](Self::release_each) and has not
+    /// been sent since (it is pending).
     #[must_use]
     pub const fn has_owed_releases(&self) -> bool {
         self.owed
     }
 
-    /// Forgets everything held.
+    /// Stops tracking every control and drops every pending release.
     pub fn clear(&mut self) {
         self.lanes.fill(LaneBits::default());
         self.len = 0;
         self.owed = false;
     }
 
-    /// Adds every controller `other` holds, and what it owes.
+    /// Also tracks every control `other` tracks, with its pending releases.
     pub fn union_with(&mut self, other: &Self) {
         for (a, b) in self.lanes.iter_mut().zip(&other.lanes) {
             *a = a.union(*b);
@@ -168,9 +172,9 @@ impl HeldControllers {
         self.owed |= other.owed;
     }
 
-    /// Folds in a message the source sent: a pedal or bend off its normal
-    /// position is held, back at it is forgotten, and a new value supersedes a
-    /// release still owed. Anything else changes nothing.
+    /// Updates the record from a message the sender transmitted: a pedal pressed or a bend moved
+    /// off centre is tracked, one that returns to rest is not. A new value also cancels a pending
+    /// release for that control. Any other message is ignored.
     #[inline]
     pub fn observe(&mut self, ump: Ump) {
         if let Ok(message) = ump.decode() {
@@ -276,8 +280,8 @@ impl HeldControllers {
             })
     }
 
-    /// The messages that return each held controller to its normal position,
-    /// in lane and control order.
+    /// Returns the messages that put each tracked pedal and pitch bend back at rest, in Group
+    /// and Channel order.
     pub fn releases(&self) -> impl Iterator<Item = Ump> + '_ {
         self.held()
             .map(|(lane, control)| Self::reset(lane, control))
@@ -289,11 +293,10 @@ impl HeldControllers {
         state.set(control, false);
     }
 
-    /// Hands `accept` the message that returns each controller that is held
-    /// (all of `group`'s, or every Group's for `None`) to its normal position,
-    /// in lane and control order, and forgets the ones it takes (`true`). Stops at
-    /// the first `accept` refuses (`false`): that one and the rest stay held.
-    /// Allocates nothing.
+    /// Passes `accept` the message that puts each tracked control back at rest (in `group`, or in
+    /// every Group for `None`), in Group and Channel order, and stops tracking the ones it takes
+    /// by returning `true`. The call stops at the first message `accept` refuses with `false`:
+    /// that control and the rest stay tracked. This does not allocate.
     ///
     /// # Errors
     ///
@@ -325,11 +328,41 @@ impl HeldControllers {
         Ok(())
     }
 
-    /// Hands `send` the message that returns each held controller to its normal
-    /// position, in lane and control order, with whether its release was already owed:
-    /// `true` forgets it, `false` leaves it held and owed to
-    /// [`release_owed`](Self::release_owed). `send` is called for every held controller, so it
-    /// can count the ones it did not try. Allocates nothing.
+    /// Calls `send(message, was_pending)` for every tracked control, in Group and Channel order.
+    ///
+    /// `was_pending` is `true` if an earlier call already failed to send that control's release.
+    /// Return `true` when the message was sent: the control stops being tracked. Return `false`
+    /// when it was not: the control stays tracked and its release is pending until
+    /// [`release_owed`](Self::release_owed) sends it. Unlike [`release`](Self::release) this goes
+    /// on after a refusal, so `send` can count the controls it did not try. This does not
+    /// allocate.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_midi_device::HeldControllers;
+    /// use tutti_ump::Ump;
+    ///
+    /// let mut held = HeldControllers::new();
+    /// held.observe(Ump::masked([0x20B0_407F, 0, 0, 0])); // sustain down, channel 0
+    /// held.observe(Ump::masked([0x20B1_407F, 0, 0, 0])); // sustain down, channel 1
+    ///
+    /// // The receiver has no room: both releases stay pending.
+    /// held.release_each(|_, _| false);
+    /// assert!(held.has_owed_releases());
+    /// assert_eq!(held.len(), 2);
+    ///
+    /// // Later it has room: both are sent and forgotten.
+    /// let mut sent = Vec::new();
+    /// held.release_owed(|ump| {
+    ///     sent.push(ump);
+    ///     true
+    /// })
+    /// .unwrap();
+    /// assert_eq!(sent.len(), 2);
+    /// assert!(held.is_empty());
+    /// assert!(!held.has_owed_releases());
+    /// ```
     pub fn release_each(&mut self, mut send: impl FnMut(Ump, bool) -> bool) {
         if self.len == 0 {
             return;
@@ -350,9 +383,10 @@ impl HeldControllers {
         }
     }
 
-    /// Hands `send` the message of each owed release, in lane and control order, and
-    /// forgets the ones it takes (`true`). Stops at the first it refuses
-    /// (`false`): that one and the rest stay owed. Allocates nothing.
+    /// Passes `send` the message of each pending release (one [`release_each`](Self::release_each)
+    /// was refused), in Group and Channel order, and stops tracking the ones it takes by
+    /// returning `true`. The call stops at the first `send` refuses with `false`: that one and
+    /// the rest stay pending. This does not allocate.
     ///
     /// # Errors
     ///
