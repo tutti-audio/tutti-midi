@@ -12,12 +12,12 @@
 //! use tutti_ump::Ump;
 //! use tutti_ump::stream::{EndpointName, ProductInstanceId};
 //!
-//! let identity = EndpointIdentity::new(
-//!     EndpointName::new("Laptop").unwrap(),
-//!     ProductInstanceId::new("LAPTOP-1").unwrap(),
-//! )
-//! .unwrap();
-//! let (link, link_loop) = NetworkLink::connect("192.168.1.20:5673".parse().unwrap(), identity)?;
+//! # let identity = EndpointIdentity::new(
+//! #     EndpointName::new("Laptop").unwrap(),
+//! #     ProductInstanceId::new("LAPTOP-1").unwrap(),
+//! # )
+//! # .unwrap();
+//! let (link, link_loop) = NetworkLink::connect("192.168.1.20:5673", identity)?;
 //! let runner = std::thread::spawn(move || link_loop.run());
 //!
 //! // Read events until the Host's answer arrives.
@@ -45,21 +45,19 @@
 //!
 //! ```no_run
 //! use std::net::UdpSocket;
-//! use std::num::NonZeroU8;
 //! use tutti_network_midi::EndpointIdentity;
-//! use tutti_network_midi::ump_data::Fec;
 //! use tutti_network_midi_udp::Builder;
 //! use tutti_ump::stream::{EndpointName, ProductInstanceId};
 //!
-//! let identity = EndpointIdentity::new(
-//!     EndpointName::new("Laptop").unwrap(),
-//!     ProductInstanceId::new("LAPTOP-1").unwrap(),
-//! )
-//! .unwrap();
+//! # let identity = EndpointIdentity::new(
+//! #     EndpointName::new("Laptop").unwrap(),
+//! #     ProductInstanceId::new("LAPTOP-1").unwrap(),
+//! # )
+//! # .unwrap();
 //! let (link, link_loop) = Builder::new()
-//!     .fec(Some(Fec::new(NonZeroU8::new(2).unwrap())))
+//!     .fec(Some(2))
 //!     .socket(UdpSocket::bind("0.0.0.0:0")?)
-//!     .connect("192.168.1.20:5673".parse().unwrap(), identity)?;
+//!     .connect("192.168.1.20:5673", identity)?;
 //! # drop((link, link_loop));
 //! # Ok::<(), std::io::Error>(())
 //! ```

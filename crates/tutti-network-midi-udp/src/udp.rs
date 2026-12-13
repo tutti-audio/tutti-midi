@@ -2,7 +2,7 @@
 //! [`LinkLoop`] the application runs on a thread of its choice.
 
 use std::io;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use tutti_ump::Instant;
@@ -189,7 +189,8 @@ impl<E: Role + Send + 'static> core::fmt::Debug for NetworkLink<E> {
 
 impl NetworkLink<Client> {
     /// Creates a Client link that invites the Host at `host_addr` as `identity`, and sends the
-    /// Invitation.
+    /// Invitation. `host_addr` is anything [`UdpSocket::connect`] takes, such as
+    /// `"192.168.1.20:5673"`; the first address it resolves to is the Host's.
     ///
     /// The link binds a UDP socket to an ephemeral port of the address family of `host_addr`,
     /// which is the address the Host sees. It counts time from its own origin, which it takes
@@ -201,9 +202,10 @@ impl NetworkLink<Client> {
     ///
     /// # Errors
     ///
-    /// The error from binding the socket or sending the Invitation.
+    /// [`InvalidInput`](io::ErrorKind::InvalidInput) if `host_addr` yields no address; otherwise
+    /// the error from resolving it, binding the socket or sending the Invitation.
     pub fn connect(
-        host_addr: SocketAddr,
+        host_addr: impl ToSocketAddrs,
         identity: EndpointIdentity,
     ) -> io::Result<(Self, LinkLoop<Client>)> {
         Builder::new().connect(host_addr, identity)
@@ -223,7 +225,9 @@ impl NetworkLink<Client> {
 }
 
 impl NetworkLink<Host> {
-    /// Creates a Host link that listens on `bind_addr` as `identity`.
+    /// Creates a Host link that listens on `bind_addr` as `identity`. `bind_addr` is anything
+    /// [`UdpSocket::bind`] takes, such as `"0.0.0.0:5673"`; the first address it yields that
+    /// binds is the Host's.
     ///
     /// Every Invitation is reported as an [`Event::Invitation`] that waits for the application:
     /// answer it with [`accept`](Self::accept) or [`reject`](Self::reject). A Host that
@@ -239,9 +243,10 @@ impl NetworkLink<Host> {
     ///
     /// # Errors
     ///
-    /// The error from binding the socket.
+    /// [`InvalidInput`](io::ErrorKind::InvalidInput) if `bind_addr` yields no address; otherwise
+    /// the error from binding the socket.
     pub fn host(
-        bind_addr: SocketAddr,
+        bind_addr: impl ToSocketAddrs,
         identity: EndpointIdentity,
     ) -> io::Result<(Self, LinkLoop<Host>)> {
         Builder::new().host(bind_addr, identity)

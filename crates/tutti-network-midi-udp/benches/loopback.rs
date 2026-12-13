@@ -85,7 +85,7 @@ impl Pair {
     fn new() -> Self {
         let udp_packets = Arc::new(AtomicU64::new(0));
         let (host, host_loop) = builder()
-            .host("127.0.0.1:0".parse().unwrap(), identity("Studio", "HOST-1"))
+            .host("127.0.0.1:0", identity("Studio", "HOST-1"))
             .unwrap();
         std::thread::spawn(move || host_loop.run());
         let (front, client_addr) = relay(host.local_addr().unwrap(), udp_packets.clone());

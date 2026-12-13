@@ -279,12 +279,12 @@ fn a_send_the_socket_cannot_make_is_a_socket_error() {
     )
     .unwrap();
     let host_addr: SocketAddr = "[::1]:9".parse().unwrap();
-    let events = EventCapacity::new(NonZeroUsize::new(16).unwrap());
+    let events = EventCapacity::new(16).unwrap();
     let new_client = |now| {
         Client::new(
             identity,
             Credentials::default(),
-            builder::default_session(),
+            Builder::new().session().unwrap(),
             host_addr,
             events,
             now,
@@ -307,7 +307,7 @@ fn a_send_the_socket_cannot_make_is_a_socket_error() {
             Admission::Open,
             NonZeroUsize::new(1).unwrap(),
             events,
-            builder::default_session(),
+            Builder::new().session().unwrap(),
             AuthThrottle::new(
                 NonZeroU8::new(1).unwrap(),
                 AuthFailureDelay::new(Duration::from_millis(100)).unwrap(),
@@ -343,7 +343,7 @@ fn a_send_with_no_session_is_an_endpoint_error() {
     )
     .unwrap();
     let note = tutti_ump::Ump::masked([0x4090_3C00, 0x8000_0000, 0, 0]);
-    let (host, _loop) = NetworkLink::host("127.0.0.1:0".parse().unwrap(), identity).unwrap();
+    let (host, _loop) = NetworkLink::host("127.0.0.1:0", identity).unwrap();
     let peer = "127.0.0.1:9".parse().unwrap();
     assert!(matches!(
         host.send(peer, &[note]),
@@ -353,7 +353,7 @@ fn a_send_with_no_session_is_an_endpoint_error() {
             }
         ))
     ));
-    let (client, _loop) = NetworkLink::connect("127.0.0.1:9".parse().unwrap(), identity).unwrap();
+    let (client, _loop) = NetworkLink::connect("127.0.0.1:9", identity).unwrap();
     assert!(matches!(
         client.send(&[note]),
         Err(Error::Endpoint(

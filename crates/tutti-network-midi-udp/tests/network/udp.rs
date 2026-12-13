@@ -67,9 +67,7 @@ fn seen_as<E: Role + Send + 'static>(link: &NetworkLink<E>) -> SocketAddr {
 
 /// A Host link on loopback that runs `builder`'s figures.
 fn host_with(builder: Builder, identity: EndpointIdentity) -> NetworkLink<Host> {
-    let (link, socket_loop) = builder
-        .host("127.0.0.1:0".parse().unwrap(), identity)
-        .unwrap();
+    let (link, socket_loop) = builder.host("127.0.0.1:0", identity).unwrap();
     run_on_thread(socket_loop);
     link
 }
@@ -260,7 +258,7 @@ fn a_host_sends_from_the_port_it_listens_on() {
         Credentials::default(),
         session_config(),
         host.local_addr().unwrap(),
-        EventCapacity::new(NonZeroUsize::new(4096).unwrap()),
+        EventCapacity::new(4096).unwrap(),
         now,
     );
     laptop.connect(now);
@@ -402,7 +400,7 @@ fn close_says_bye_and_a_send_after_it_fails() {
 #[test]
 fn the_loop_returns_ok_once_its_link_is_dropped() {
     let (link, socket_loop) = builder()
-        .host("127.0.0.1:0".parse().unwrap(), identity("Studio", "HOST-1"))
+        .host("127.0.0.1:0", identity("Studio", "HOST-1"))
         .unwrap();
     let runner = run_on_thread(socket_loop);
     drop(link);
@@ -467,9 +465,7 @@ fn a_bye_is_repeated_until_its_bye_reply_arrives_and_then_run_returns() {
     let peer = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     peer.set_read_timeout(Some(HANG_GUARD)).unwrap();
     let (link, socket_loop) = builder()
-        .repeat_delay(
-            tutti_network_midi::config::RepeatDelay::new(Duration::from_millis(10)).unwrap(),
-        )
+        .repeat_delay(Duration::from_millis(10))
         .connect(peer.local_addr().unwrap(), identity("Laptop", "CLIENT-1"))
         .unwrap();
     let runner = run_on_thread(socket_loop);
@@ -505,12 +501,8 @@ fn a_bye_is_repeated_until_its_bye_reply_arrives_and_then_run_returns() {
 fn an_unanswered_bye_ends_the_loop_when_the_repeat_timeout_passes() {
     let peer = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     let (link, socket_loop) = builder()
-        .repeat_delay(
-            tutti_network_midi::config::RepeatDelay::new(Duration::from_millis(10)).unwrap(),
-        )
-        .repeat_timeout(
-            tutti_network_midi::config::RepeatTimeout::new(Duration::from_millis(100)).unwrap(),
-        )
+        .repeat_delay(Duration::from_millis(10))
+        .repeat_timeout(Duration::from_millis(100))
         .connect(peer.local_addr().unwrap(), identity("Laptop", "CLIENT-1"))
         .unwrap();
     let runner = run_on_thread(socket_loop);
@@ -572,8 +564,7 @@ fn a_host_closes_one_session_and_sends_to_a_client_that_is_established() {
 /// Spec: m2-124/6.4#1
 #[test]
 fn a_default_host_admits_a_client_only_when_the_application_accepts() {
-    let (host, host_loop) =
-        NetworkLink::host("127.0.0.1:0".parse().unwrap(), identity("Studio", "HOST-1")).unwrap();
+    let (host, host_loop) = NetworkLink::host("127.0.0.1:0", identity("Studio", "HOST-1")).unwrap();
     run_on_thread(host_loop);
     let (client, client_loop) =
         NetworkLink::connect(host.local_addr().unwrap(), identity("Laptop", "CLIENT-1")).unwrap();
@@ -601,8 +592,7 @@ fn a_default_host_admits_a_client_only_when_the_application_accepts() {
 /// Spec: m2-124/6.16#1
 #[test]
 fn a_host_that_declines_an_invitation_tells_the_client_the_user_did_not_accept() {
-    let (host, host_loop) =
-        NetworkLink::host("127.0.0.1:0".parse().unwrap(), identity("Studio", "HOST-1")).unwrap();
+    let (host, host_loop) = NetworkLink::host("127.0.0.1:0", identity("Studio", "HOST-1")).unwrap();
     run_on_thread(host_loop);
     let (client, client_loop) =
         NetworkLink::connect(host.local_addr().unwrap(), identity("Laptop", "CLIENT-1")).unwrap();
@@ -625,4 +615,25 @@ fn a_host_that_declines_an_invitation_tells_the_client_the_user_did_not_accept()
             MaybeReserved::from(bye::Reason::UserDidNotAccept)
         )
     );
+}
+
+/// A builder's `max_sessions` reaches the Host: with one Session allowed, the second Client is
+/// turned away with Bye "Too many opened sessions" (M2-124 section 8, Table 27).
+/// Spec: m2-124/8#4
+#[test]
+fn a_max_sessions_override_turns_the_second_client_away() {
+    let host = host_with(builder().max_sessions(1), identity("Studio", "HOST-1"));
+    let address = host.local_addr().unwrap();
+    let first = client(identity("Laptop", "CLIENT-1"), address);
+    established(&first);
+    let second = client(identity("Tablet", "CLIENT-2"), address);
+    let reason = next_event(&second, |e| match e {
+        Event::Closed { reason, .. } => Some(*reason),
+        _ => None,
+    });
+    assert_eq!(
+        reason,
+        MaybeReserved::from(bye::Reason::TooManyOpenedSessions)
+    );
+    assert_eq!(host.with(|h, _| h.session_count()).unwrap(), 1);
 }

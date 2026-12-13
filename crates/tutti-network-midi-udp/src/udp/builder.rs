@@ -1,8 +1,9 @@
 //! [`Builder`]: the figures a link needs before it exists.
 
+use std::error::Error;
 use std::io;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
-use std::num::{NonZeroU8, NonZeroU16, NonZeroUsize};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs, UdpSocket};
+use std::num::TryFromIntError;
 use std::time::Duration;
 use tutti_network_midi::authentication::{Admission, Credentials};
 use tutti_network_midi::config::{
@@ -11,36 +12,62 @@ use tutti_network_midi::config::{
 };
 use tutti_network_midi::ump_data::{Fec, IdleInterval, RetransmitBuffer, RetransmitRequestLimit};
 use tutti_network_midi::{Client, EndpointIdentity, Host, HostConfig, SessionConfig};
+use tutti_units::{OutOfRange, RangeChecked};
 
 use super::{Clock, LinkLoop, NetworkLink, Waits};
 use crate::OsNonceSource;
 
-const EVENTS: NonZeroUsize = NonZeroUsize::new(4096).unwrap();
-const MAX_SESSIONS: NonZeroUsize = NonZeroUsize::new(16).unwrap();
-const AUTH_FAILURES: NonZeroU8 = NonZeroU8::new(5).unwrap();
-
-/// The session figures of a new [`Builder`]. Each is this crate's choice, as M2-124 gives no
-/// figure, except where the specification's own default of [`SessionConfig::new`] stands.
-pub(super) fn default_session() -> SessionConfig {
-    let ms = Duration::from_millis;
-    SessionConfig::new(
-        PingInterval::new(ms(2_000)).expect("2 s is within 1 ms..=1 h"),
-        PingTimeout::new(ms(6_000)).expect("6 s is within 1 ms..=1 h"),
-        RepeatTimeout::new(ms(5_000)).expect("5 s is within 1 ms..=1 h"),
-        PendingTimeout::new(ms(60_000)).expect("60 s is within 1 ms..=1 h"),
-        IdleIntervalLimit::new(ms(2_000)).expect("2 s is within 1 ms..=1 h"),
-        NonZeroU16::new(256).expect("256 is not zero"),
-        NonZeroUsize::new(8).expect("8 is not zero"),
-    )
+const fn ms(millis: u64) -> Duration {
+    Duration::from_millis(millis)
 }
 
-/// The throttle of a new [`Builder`]: the 100 ms of M2-124 section 6.7 and this crate's five
-/// failures.
-fn default_auth_throttle() -> AuthThrottle {
-    AuthThrottle::new(
-        AUTH_FAILURES,
-        AuthFailureDelay::new(Duration::from_millis(100)).expect("100 ms is within 1 ms..=1 h"),
-    )
+/// A figure the builder refused: its setting and the rule it broke, with the error of the
+/// range-checked type underneath.
+#[derive(Debug, thiserror::Error)]
+#[error("{setting}: {rule}")]
+struct Refused {
+    setting: &'static str,
+    rule: &'static str,
+    #[source]
+    source: Box<dyn Error + Send + Sync>,
+}
+
+/// `raw` as the range-checked `T` of `setting`, or an [`InvalidInput`](io::ErrorKind::InvalidInput)
+/// error that names the setting and `T`'s range and keeps the type's own error as its source.
+fn checked<T>(setting: &'static str, raw: T::Raw) -> io::Result<T>
+where
+    T: RangeChecked + TryFrom<T::Raw, Error = OutOfRange<T>> + 'static,
+    OutOfRange<T>: Error + Send + Sync,
+{
+    T::try_from(raw).map_err(|source| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            Refused {
+                setting,
+                rule: T::RANGE,
+                source: Box::new(source),
+            },
+        )
+    })
+}
+
+/// `raw` as the `NonZero` type `N` of `setting`, or an
+/// [`InvalidInput`](io::ErrorKind::InvalidInput) error that names the setting and keeps the
+/// conversion's error as its source.
+fn non_zero<N, R>(setting: &'static str, raw: R) -> io::Result<N>
+where
+    N: TryFrom<R, Error = TryFromIntError>,
+{
+    N::try_from(raw).map_err(|source| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            Refused {
+                setting,
+                rule: "at least 1",
+                source: Box::new(source),
+            },
+        )
+    })
 }
 
 /// Chooses the figures of a [`NetworkLink`] before it exists, then makes it with
@@ -54,7 +81,14 @@ fn default_auth_throttle() -> AuthThrottle {
 /// Where M2-124 gives a figure or a recommendation the default is that figure, and the method
 /// cites it. Where it gives none, the method says "this crate's choice; M2-124 gives no figure".
 /// Forward error correction, retransmission and Retransmit Requests are off by default, as in
-/// [`SessionConfig::new`]: turn them on for a network that loses UDP packets.
+/// [`SessionConfig::new`]: turn them on for a network that loses UDP packets, and off again with
+/// `None`.
+///
+/// A timer takes a [`Duration`] and a count takes its plain integer. Nothing is checked until
+/// [`connect`](Self::connect) or [`host`](Self::host): a timer outside the range of its type
+/// (1 ms to 1 h, or the limit its method names) or a count of zero fails there with an
+/// [`InvalidInput`](io::ErrorKind::InvalidInput) error whose message names the setting and its
+/// range, and whose [`source`](Error::source) is the type's own error.
 ///
 /// # Examples
 ///
@@ -62,35 +96,46 @@ fn default_auth_throttle() -> AuthThrottle {
 /// 50 ms at a time:
 ///
 /// ```no_run
-/// use std::num::{NonZeroU8, NonZeroUsize};
 /// use std::time::Duration;
 /// use tutti_network_midi::EndpointIdentity;
-/// use tutti_network_midi::ump_data::{Fec, RetransmitBuffer, RetransmitRequestLimit};
 /// use tutti_network_midi_udp::Builder;
 /// use tutti_ump::stream::{EndpointName, ProductInstanceId};
 ///
-/// let identity = EndpointIdentity::new(
-///     EndpointName::new("Laptop").unwrap(),
-///     ProductInstanceId::new("LAPTOP-1").unwrap(),
-/// )
-/// .unwrap();
+/// # let identity = EndpointIdentity::new(
+/// #     EndpointName::new("Laptop").unwrap(),
+/// #     ProductInstanceId::new("LAPTOP-1").unwrap(),
+/// # )
+/// # .unwrap();
 /// let (link, link_loop) = Builder::new()
-///     .fec(Some(Fec::new(NonZeroU8::new(2).unwrap())))
-///     .retransmit_buffer(Some(RetransmitBuffer::new(NonZeroUsize::new(512).unwrap())))
-///     .retransmit_request_limit(Some(RetransmitRequestLimit::new(NonZeroU8::new(5).unwrap())))
+///     .fec(Some(2))
+///     .retransmit_buffer(Some(512))
+///     .retransmit_request_limit(Some(5))
 ///     .longest_wait(Duration::from_millis(50))
-///     .connect("192.168.1.20:5673".parse().unwrap(), identity)?;
+///     .connect("192.168.1.20:5673", identity)?;
 /// # drop((link, link_loop));
 /// # Ok::<(), std::io::Error>(())
 /// ```
 #[derive(Debug)]
 pub struct Builder {
-    session: SessionConfig,
-    events: EventCapacity,
+    ping_interval: Duration,
+    ping_timeout: Duration,
+    repeat_delay: Duration,
+    repeat_timeout: Duration,
+    pending_timeout: Duration,
+    idle_interval: Duration,
+    idle_interval_limit: Duration,
+    retransmit_request_delay: Duration,
+    out_of_order_window: u16,
+    outstanding_pings: usize,
+    fec: Option<u8>,
+    retransmit_buffer: Option<usize>,
+    retransmit_request_limit: Option<u8>,
+    event_capacity: usize,
     credentials: Credentials,
     admission: Admission,
-    max_sessions: NonZeroUsize,
-    auth_throttle: AuthThrottle,
+    max_sessions: usize,
+    max_auth_failures: u8,
+    auth_failure_delay: Duration,
     waits: Waits,
     socket: Option<UdpSocket>,
 }
@@ -106,15 +151,28 @@ impl Builder {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            session: default_session(),
-            events: EventCapacity::new(EVENTS),
+            ping_interval: ms(2_000),
+            ping_timeout: ms(6_000),
+            repeat_delay: ms(300),
+            repeat_timeout: ms(5_000),
+            pending_timeout: ms(60_000),
+            idle_interval: ms(300),
+            idle_interval_limit: ms(2_000),
+            retransmit_request_delay: ms(10),
+            out_of_order_window: 256,
+            outstanding_pings: 8,
+            fec: None,
+            retransmit_buffer: None,
+            retransmit_request_limit: None,
+            event_capacity: 4096,
             credentials: Credentials::default(),
             admission: Admission::Invitation,
-            max_sessions: MAX_SESSIONS,
-            auth_throttle: default_auth_throttle(),
+            max_sessions: 16,
+            max_auth_failures: 5,
+            auth_failure_delay: ms(100),
             waits: Waits {
-                longest: Duration::from_millis(100),
-                shortest: Duration::from_millis(1),
+                longest: ms(100),
+                shortest: ms(1),
             },
             socket: None,
         }
@@ -124,8 +182,8 @@ impl Builder {
     ///
     /// The default is 2 s: this crate's choice; M2-124 gives no figure.
     #[must_use]
-    pub fn ping_interval(mut self, interval: PingInterval) -> Self {
-        self.session = self.session.ping_interval(interval);
+    pub fn ping_interval(mut self, interval: Duration) -> Self {
+        self.ping_interval = interval;
         self
     }
 
@@ -134,8 +192,8 @@ impl Builder {
     ///
     /// The default is 6 s: this crate's choice; M2-124 gives no figure.
     #[must_use]
-    pub fn ping_timeout(mut self, timeout: PingTimeout) -> Self {
-        self.session = self.session.ping_timeout(timeout);
+    pub fn ping_timeout(mut self, timeout: Duration) -> Self {
+        self.ping_timeout = timeout;
         self
     }
 
@@ -145,8 +203,8 @@ impl Builder {
     /// The default is 300 ms, the shortest delay M2-124 section 6.2 recommends ("a delay between
     /// 300ms and 2 seconds").
     #[must_use]
-    pub fn repeat_delay(mut self, interval: RepeatDelay) -> Self {
-        self.session = self.session.repeat_delay(interval);
+    pub fn repeat_delay(mut self, interval: Duration) -> Self {
+        self.repeat_delay = interval;
         self
     }
 
@@ -156,8 +214,8 @@ impl Builder {
     ///
     /// The default is 5 s: this crate's choice; M2-124 gives no figure.
     #[must_use]
-    pub fn repeat_timeout(mut self, timeout: RepeatTimeout) -> Self {
-        self.session = self.session.repeat_timeout(timeout);
+    pub fn repeat_timeout(mut self, timeout: Duration) -> Self {
+        self.repeat_timeout = timeout;
         self
     }
 
@@ -167,8 +225,8 @@ impl Builder {
     ///
     /// The default is 60 s: this crate's choice; M2-124 gives no figure.
     #[must_use]
-    pub fn pending_timeout(mut self, timeout: PendingTimeout) -> Self {
-        self.session = self.session.pending_timeout(timeout);
+    pub fn pending_timeout(mut self, timeout: Duration) -> Self {
+        self.pending_timeout = timeout;
         self
     }
 
@@ -177,8 +235,8 @@ impl Builder {
     ///
     /// The default is 300 ms, the longest M2-124 section 7.2.1 allows.
     #[must_use]
-    pub fn idle_interval(mut self, interval: IdleInterval) -> Self {
-        self.session = self.session.idle_interval(interval);
+    pub fn idle_interval(mut self, interval: Duration) -> Self {
+        self.idle_interval = interval;
         self
     }
 
@@ -187,8 +245,8 @@ impl Builder {
     ///
     /// The default is 2 s: this crate's choice; M2-124 gives no figure.
     #[must_use]
-    pub fn idle_interval_limit(mut self, limit: IdleIntervalLimit) -> Self {
-        self.session = self.session.idle_interval_limit(limit);
+    pub fn idle_interval_limit(mut self, limit: Duration) -> Self {
+        self.idle_interval_limit = limit;
         self
     }
 
@@ -197,8 +255,8 @@ impl Builder {
     ///
     /// The default is 10 ms, the delay M2-124 section 7.2.3 suggests.
     #[must_use]
-    pub fn retransmit_request_delay(mut self, delay: RetransmitRequestDelay) -> Self {
-        self.session = self.session.retransmit_request_delay(delay);
+    pub fn retransmit_request_delay(mut self, delay: Duration) -> Self {
+        self.retransmit_request_delay = delay;
         self
     }
 
@@ -207,8 +265,8 @@ impl Builder {
     ///
     /// The default is 256: this crate's choice; M2-124 gives no figure.
     #[must_use]
-    pub fn out_of_order_window(mut self, window: NonZeroU16) -> Self {
-        self.session = self.session.out_of_order_window(window);
+    pub fn out_of_order_window(mut self, window: u16) -> Self {
+        self.out_of_order_window = window;
         self
     }
 
@@ -217,8 +275,8 @@ impl Builder {
     ///
     /// The default is 8: this crate's choice; M2-124 gives no figure.
     #[must_use]
-    pub fn outstanding_pings(mut self, count: NonZeroUsize) -> Self {
-        self.session = self.session.outstanding_pings(count);
+    pub fn outstanding_pings(mut self, count: usize) -> Self {
+        self.outstanding_pings = count;
         self
     }
 
@@ -228,8 +286,8 @@ impl Builder {
     /// The default is `None`, off, as in [`SessionConfig::new`]. M2-124 section 7.2.2 recommends
     /// two repeats where it is on.
     #[must_use]
-    pub fn fec(mut self, fec: Option<Fec>) -> Self {
-        self.session = self.session.fec(fec);
+    pub fn fec(mut self, repeats: Option<u8>) -> Self {
+        self.fec = repeats;
         self
     }
 
@@ -238,8 +296,8 @@ impl Builder {
     ///
     /// The default is `None`, off, as in [`SessionConfig::new`].
     #[must_use]
-    pub fn retransmit_buffer(mut self, buffer: Option<RetransmitBuffer>) -> Self {
-        self.session = self.session.retransmit_buffer(buffer);
+    pub fn retransmit_buffer(mut self, commands: Option<usize>) -> Self {
+        self.retransmit_buffer = commands;
         self
     }
 
@@ -248,8 +306,8 @@ impl Builder {
     ///
     /// The default is `None`, off, as in [`SessionConfig::new`].
     #[must_use]
-    pub fn retransmit_request_limit(mut self, limit: Option<RetransmitRequestLimit>) -> Self {
-        self.session = self.session.retransmit_request_limit(limit);
+    pub fn retransmit_request_limit(mut self, requests: Option<u8>) -> Self {
+        self.retransmit_request_limit = requests;
         self
     }
 
@@ -259,8 +317,8 @@ impl Builder {
     ///
     /// The default is 4096: this crate's choice; M2-124 gives no figure.
     #[must_use]
-    pub fn event_capacity(mut self, capacity: EventCapacity) -> Self {
-        self.events = capacity;
+    pub fn event_capacity(mut self, events: usize) -> Self {
+        self.event_capacity = events;
         self
     }
 
@@ -293,20 +351,29 @@ impl Builder {
     ///
     /// The default is 16: this crate's choice; M2-124 gives no figure.
     #[must_use]
-    pub fn max_sessions(mut self, max_sessions: NonZeroUsize) -> Self {
+    pub fn max_sessions(mut self, max_sessions: usize) -> Self {
         self.max_sessions = max_sessions;
         self
     }
 
-    /// Sets how a Host delays and finally refuses a Client that answers a challenge wrongly
-    /// (M2-124 section 6.7). Only [`host`](Self::host) uses it.
+    /// Sets how many failed answers to a challenge a Host takes from a Client before it refuses
+    /// the Invitation (M2-124 section 6.7). Only [`host`](Self::host) uses it. Zero is refused
+    /// where the link is made.
     ///
-    /// The default refuses a Client after 5 failures, delaying the first answer by 100 ms and
-    /// each later one by twice as long. The 100 ms is M2-124 section 6.7's suggestion; the 5 is
-    /// this crate's choice; M2-124 gives no figure.
+    /// The default is 5: this crate's choice; M2-124 gives no figure.
     #[must_use]
-    pub fn auth_throttle(mut self, throttle: AuthThrottle) -> Self {
-        self.auth_throttle = throttle;
+    pub fn max_auth_failures(mut self, failures: u8) -> Self {
+        self.max_auth_failures = failures;
+        self
+    }
+
+    /// Sets how long a Host delays its answer to a Client's first failed answer to a challenge;
+    /// each later failure doubles it (M2-124 section 6.7). Only [`host`](Self::host) uses it.
+    ///
+    /// The default is 100 ms, the figure M2-124 section 6.7 suggests.
+    #[must_use]
+    pub fn auth_failure_delay(mut self, delay: Duration) -> Self {
+        self.auth_failure_delay = delay;
         self
     }
 
@@ -344,20 +411,27 @@ impl Builder {
     /// Makes a Client link that invites the Host at `host_addr` as `identity`, and sends the
     /// Invitation.
     ///
-    /// Unless [`socket`](Self::socket) gave one, the link binds a UDP socket to an ephemeral
-    /// port of the address family of `host_addr`. It counts time from its own origin, which it
+    /// `host_addr` is anything [`UdpSocket::connect`] takes, such as `"192.168.1.20:5673"` or
+    /// `("studio.local", 5673)`. A name is resolved here and the first address it yields is
+    /// the Host's. Unless [`socket`](Self::socket) gave one, the link binds a UDP socket to an
+    /// ephemeral port of that address's family. It counts time from its own origin, which it
     /// takes here. Returns the link and the [`LinkLoop`] to run on a thread.
     ///
     /// # Errors
     ///
-    /// [`InvalidInput`](io::ErrorKind::InvalidInput) if the shortest wait is zero, otherwise
-    /// the error from binding the socket or sending the Invitation.
+    /// [`InvalidInput`](io::ErrorKind::InvalidInput) if a figure is out of its range (the
+    /// message names the setting and the range, and the source is the type's own error), if the
+    /// shortest wait is zero, or if `host_addr` yields no address; otherwise the error from
+    /// resolving the name, binding the socket or sending the Invitation.
     pub fn connect(
         self,
-        host_addr: SocketAddr,
+        host_addr: impl ToSocketAddrs,
         identity: EndpointIdentity,
     ) -> io::Result<(NetworkLink<Client>, LinkLoop<Client>)> {
+        let session = self.session()?;
+        let events = self.events()?;
         self.check()?;
+        let host_addr = host_addr.to_socket_addrs()?.next().ok_or_else(no_address)?;
         let socket = match self.socket {
             Some(socket) => socket,
             None => UdpSocket::bind(SocketAddr::new(unspecified_of(host_addr), 0))?,
@@ -366,9 +440,9 @@ impl Builder {
         let client = Client::new(
             identity,
             self.credentials,
-            self.session,
+            session,
             host_addr,
-            self.events,
+            events,
             clock.now(),
         );
         let (link, link_loop) = NetworkLink::over(socket, clock, client, self.waits);
@@ -379,19 +453,30 @@ impl Builder {
     /// Makes a Host link that listens on `bind_addr` as `identity`, with CryptoNonces from the
     /// operating system ([`OsNonceSource`]).
     ///
-    /// Unless [`socket`](Self::socket) gave one, the link binds a UDP socket to `bind_addr`; a
-    /// given socket is used as it is and `bind_addr` is ignored. It counts time from its own
-    /// origin, which it takes here. Returns the link and the [`LinkLoop`] to run on a thread.
+    /// `bind_addr` is anything [`UdpSocket::bind`] takes, such as `"0.0.0.0:5673"`: the link
+    /// binds the first address it yields that binds. Unless [`socket`](Self::socket) gave one,
+    /// the link binds a UDP socket to it; a given socket is used as it is and `bind_addr` is
+    /// ignored. It counts time from its own origin, which it takes here. Returns the link and
+    /// the [`LinkLoop`] to run on a thread.
     ///
     /// # Errors
     ///
-    /// [`InvalidInput`](io::ErrorKind::InvalidInput) if the shortest wait is zero, otherwise
-    /// the error from binding the socket.
+    /// [`InvalidInput`](io::ErrorKind::InvalidInput) if a figure is out of its range (the
+    /// message names the setting and the range, and the source is the type's own error), if the
+    /// shortest wait is zero, or if `bind_addr` yields no address; otherwise the error from
+    /// binding the socket.
     pub fn host(
         self,
-        bind_addr: SocketAddr,
+        bind_addr: impl ToSocketAddrs,
         identity: EndpointIdentity,
     ) -> io::Result<(NetworkLink<Host>, LinkLoop<Host>)> {
+        let session = self.session()?;
+        let events = self.events()?;
+        let max_sessions = non_zero("max_sessions", self.max_sessions)?;
+        let auth_throttle = AuthThrottle::new(
+            non_zero("max_auth_failures", self.max_auth_failures)?,
+            checked::<AuthFailureDelay>("auth_failure_delay", self.auth_failure_delay)?,
+        );
         self.check()?;
         let socket = match self.socket {
             Some(socket) => socket,
@@ -400,13 +485,56 @@ impl Builder {
         let config = HostConfig::new(
             identity,
             self.admission,
-            self.max_sessions,
-            self.events,
-            self.session,
-            self.auth_throttle,
+            max_sessions,
+            events,
+            session,
+            auth_throttle,
         );
         let host = Host::new(config, OsNonceSource);
         Ok(NetworkLink::over(socket, Clock::new(), host, self.waits))
+    }
+
+    /// The session figures, each checked against its type's range.
+    pub(super) fn session(&self) -> io::Result<SessionConfig> {
+        Ok(SessionConfig::new(
+            checked::<PingInterval>("ping_interval", self.ping_interval)?,
+            checked::<PingTimeout>("ping_timeout", self.ping_timeout)?,
+            checked::<RepeatTimeout>("repeat_timeout", self.repeat_timeout)?,
+            checked::<PendingTimeout>("pending_timeout", self.pending_timeout)?,
+            checked::<IdleIntervalLimit>("idle_interval_limit", self.idle_interval_limit)?,
+            non_zero("out_of_order_window", self.out_of_order_window)?,
+            non_zero("outstanding_pings", self.outstanding_pings)?,
+        )
+        .fec(
+            self.fec
+                .map(|repeats| checked::<Fec>("fec", repeats))
+                .transpose()?,
+        )
+        .retransmit_buffer(
+            self.retransmit_buffer
+                .map(|commands| checked::<RetransmitBuffer>("retransmit_buffer", commands))
+                .transpose()?,
+        )
+        .retransmit_request_limit(
+            self.retransmit_request_limit
+                .map(|requests| {
+                    checked::<RetransmitRequestLimit>("retransmit_request_limit", requests)
+                })
+                .transpose()?,
+        )
+        .idle_interval(checked::<IdleInterval>(
+            "idle_interval",
+            self.idle_interval,
+        )?)
+        .retransmit_request_delay(checked::<RetransmitRequestDelay>(
+            "retransmit_request_delay",
+            self.retransmit_request_delay,
+        )?)
+        .repeat_delay(checked::<RepeatDelay>("repeat_delay", self.repeat_delay)?))
+    }
+
+    fn events(&self) -> io::Result<EventCapacity> {
+        checked("event_capacity", self.event_capacity)
     }
 
     /// Refuses figures the loop cannot run with.
@@ -414,11 +542,19 @@ impl Builder {
         if self.waits.shortest.is_zero() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "the shortest wait of the loop must not be zero",
+                "shortest_wait: the socket refuses a zero read timeout, so it must not be zero",
             ));
         }
         Ok(())
     }
+}
+
+/// What std answers when a name resolves to no address.
+fn no_address() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidInput,
+        "could not resolve to any addresses",
+    )
 }
 
 /// The unspecified address of `addr`'s family, which a socket binds to take whichever local
