@@ -142,7 +142,7 @@ fn send_all(outbox: &mut Outbox, socket: &UdpSocket) -> io::Result<()> {
 /// datagrams, keeps the endpoint's clock and sends what the endpoint queues,
 /// and the application reads the endpoint's [`Event`]s from [`events`](Self::events).
 ///
-/// Fed by the link's [`LinkLoop`], which [`new`](Self::new) returns beside
+/// Fed by the link's [`LinkLoop`], which [`connect`](Self::connect) or [`host`](Self::host) returns beside
 /// the link and the application runs on a thread it picks: the link has
 /// nothing else to drive. The loop holds the endpoint only while it feeds it.
 /// The application hands the endpoint UMP, or ends a Session, through
