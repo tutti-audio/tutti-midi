@@ -422,6 +422,29 @@ impl HeldControllers {
     }
 }
 
+/// Returns `true` if `ump` puts a control [`HeldControllers`] tracks back at rest: one of its
+/// pedals set below the middle of its range, or the pitch bend set to its centre, in either
+/// protocol.
+pub(crate) fn returns_control_to_rest(ump: &Ump) -> bool {
+    match ump.decode() {
+        Ok(Message::Midi1ChannelVoice(
+            _,
+            channel_voice::ChannelVoice::ControlChange { controller, value },
+        )) => pedal_bit(controller).is_some() && !ControlValue::from(value).is_on(),
+        Ok(Message::Midi2ChannelVoice(
+            _,
+            midi2::ChannelVoice::ControlChange { controller, value },
+        )) => pedal_bit(controller).is_some() && !value.is_on(),
+        Ok(Message::Midi1ChannelVoice(_, channel_voice::ChannelVoice::PitchBend(bend))) => {
+            bend == U14::CENTER
+        }
+        Ok(Message::Midi2ChannelVoice(_, midi2::ChannelVoice::PitchBend(bend))) => {
+            bend == BendValue::CENTER
+        }
+        _ => false,
+    }
+}
+
 /// What a channel voice message of either protocol says that a held controller needs.
 enum Fact {
     Control(ControllerNumber, ControlValue),

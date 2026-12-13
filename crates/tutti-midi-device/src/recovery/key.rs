@@ -1,6 +1,7 @@
 //! What a packet says about the notes it starts and ends: the keys a note names, the packets
-//! a full queue should keep, and the packets that close a held note or a sustain pedal.
+//! a full queue should keep, and the packets that put a held note, pedal or pitch bend back at rest.
 
+use super::held::returns_control_to_rest;
 use super::{address_index, address_of_lane};
 use tutti_midi1::channel_voice;
 use tutti_midi1::channel_voice::NoteNumber;
@@ -43,8 +44,11 @@ pub fn ends_notes(ump: &Ump) -> bool {
     }
 }
 
-/// Returns `true` for a packet that, if lost, can leave a note sounding forever: a Note Off
-/// ([`Ump::is_note_off`]) or a message for which [`ends_notes`] is `true`.
+/// Returns `true` for a packet that, if lost, can leave a note, a pedal or the pitch bend away
+/// from rest: a Note Off ([`Ump::is_note_off`]), a message for which [`ends_notes`] is `true`, a
+/// Control Change that sets sustain, portamento, sostenuto, soft pedal or Hold 2 below the middle
+/// of its range, or a Pitch Bend at its centre, in either protocol. The pedals and the bend are
+/// the controls [`HeldControllers`](crate::HeldControllers) tracks.
 ///
 /// A queue that is full and has to discard something should keep these and discard other packets
 /// first. This only classifies the packet; nothing here delivers it.
@@ -52,16 +56,18 @@ pub fn ends_notes(ump: &Ump) -> bool {
 /// # Examples
 ///
 /// ```
-/// use tutti_midi_device::recovery::must_arrive;
+/// use tutti_midi_device::recovery::is_release;
 /// use tutti_ump::Ump;
 ///
-/// assert!(must_arrive(&Ump::masked([0x2080_3c40, 0, 0, 0]))); // MIDI 1.0 Note Off
-/// assert!(!must_arrive(&Ump::masked([0x2090_3c64, 0, 0, 0]))); // MIDI 1.0 Note On
+/// assert!(is_release(&Ump::masked([0x2080_3c40, 0, 0, 0]))); // MIDI 1.0 Note Off
+/// assert!(!is_release(&Ump::masked([0x2090_3c64, 0, 0, 0]))); // MIDI 1.0 Note On
+/// assert!(is_release(&Ump::masked([0x20B0_4000, 0, 0, 0]))); // MIDI 1.0 sustain pedal up
+/// assert!(!is_release(&Ump::masked([0x20B0_407F, 0, 0, 0]))); // MIDI 1.0 sustain pedal down
 /// ```
 #[inline]
 #[must_use]
-pub fn must_arrive(ump: &Ump) -> bool {
-    ump.is_note_off() || ends_notes(ump)
+pub fn is_release(ump: &Ump) -> bool {
+    ump.is_note_off() || ends_notes(ump) || returns_control_to_rest(ump)
 }
 
 /// Identifies one note by its Group, Channel and note number, packed into 15 bits.

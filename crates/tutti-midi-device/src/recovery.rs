@@ -2,7 +2,7 @@
 //!
 //! When a connection drops, the sender cannot send its Note Offs, so a receiver would keep sounding.
 //! [`Held`] remembers what a sender has switched on and builds the messages that switch it off.
-//! [`must_arrive`] and [`ends_notes`] pick out the messages a full queue should drop last.
+//! [`is_release`] and [`ends_notes`] pick out the messages a full queue should drop last.
 //! [`NoteKey`] identifies a note by its Group, Channel and note number, and [`Sustain`] reads a
 //! change of the sustain pedal.
 
@@ -14,4 +14,4 @@ mod key;
 pub(crate) use address_index::{ADDRESSES, address_index, address_of_lane};
 pub use group_channel_index::GroupChannelIndex;
 pub use held::{Held, HeldControllers, NoteKeySet, NoteKeySetIter, ReleaseError};
-pub use key::{NoteKey, Sustain, ends_notes, must_arrive};
+pub use key::{NoteKey, Sustain, ends_notes, is_release};

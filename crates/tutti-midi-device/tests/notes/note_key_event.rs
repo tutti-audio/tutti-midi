@@ -1,13 +1,14 @@
 //! The sustain pedal of a packet, the closing packets that read back as the notes they close,
-//! and the packets that must arrive.
+//! and the packets that are releases.
 
 use crate::support::at;
 use proptest::prelude::*;
-use tutti_midi_device::recovery::{NoteKey, Sustain, ends_notes, must_arrive};
+use tutti_midi_device::HeldControllers;
+use tutti_midi_device::recovery::{NoteKey, Sustain, ends_notes, is_release};
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_midi1::controller::ControllerNumber;
-use tutti_midi1::{MidiChannel, U7, channel_voice};
-use tutti_ump::channel_voice::{ControlValue, NoteVelocity};
+use tutti_midi1::{MidiChannel, U7, U14, channel_voice};
+use tutti_ump::channel_voice::{BendValue, ControlValue, NoteVelocity};
 use tutti_ump::stream::Protocol;
 use tutti_ump::{Address, Message, Ump, midi2};
 
@@ -172,26 +173,25 @@ fn panic_controllers_are_120_and_123_to_127_in_either_protocol() {
     }
 }
 
-/// What must arrive is a note-off or a panic controller, and nothing else: a
-/// note-on and Mod Wheel (CC 1) may be lost.
+/// A note-off and a panic controller are releases; a note-on and Mod Wheel (CC 1) are not.
 #[test]
-fn only_note_offs_and_panics_must_arrive() {
+fn note_offs_and_panics_are_releases_and_note_ons_are_not() {
     let address = at(0, 0);
     let note = NoteNumber::new(60).unwrap();
     let velocity = U7::new(64).unwrap();
-    assert!(must_arrive(&Ump::from(Message::midi1(
+    assert!(is_release(&Ump::from(Message::midi1(
         address,
         channel_voice::ChannelVoice::note_off(note, velocity)
     ))));
-    assert!(must_arrive(&NoteKey::new(address, note).note_off()));
-    assert!(!must_arrive(&Ump::from(Message::midi1(
+    assert!(is_release(&NoteKey::new(address, note).note_off()));
+    assert!(!is_release(&Ump::from(Message::midi1(
         address,
         channel_voice::ChannelVoice::note_on(note, velocity)
     ))));
     for protocol in [Protocol::Midi1, Protocol::Midi2] {
-        assert!(must_arrive(&control_change(protocol, address, 123)));
-        assert!(must_arrive(&control_change(protocol, address, 120)));
-        assert!(!must_arrive(&control_change(protocol, address, 1)));
+        assert!(is_release(&control_change(protocol, address, 123)));
+        assert!(is_release(&control_change(protocol, address, 120)));
+        assert!(!is_release(&control_change(protocol, address, 1)));
     }
 }
 
@@ -212,5 +212,113 @@ fn all_notes_off_and_omni_mono_poly_are_panics_and_local_control_is_not() {
     }
     for n in [121, 122, 7] {
         assert!(!ends_notes(&packet(n)), "CC {n}");
+    }
+}
+
+/// A Control Change of `value` (7-bit in MIDI 1.0, upper bits in MIDI 2.0) on `controller`.
+fn pedal(protocol: Protocol, controller: ControllerNumber, down: bool) -> Ump {
+    let address = at(1, 2);
+    Ump::from(match protocol {
+        Protocol::Midi1 => Message::midi1(
+            address,
+            channel_voice::ChannelVoice::control_change(
+                controller,
+                if down { U7::MAX } else { U7::MIN },
+            ),
+        ),
+        Protocol::Midi2 => Message::midi2(
+            address,
+            midi2::ChannelVoice::control_change(
+                controller,
+                if down {
+                    ControlValue::MAX
+                } else {
+                    ControlValue::MIN
+                },
+            ),
+        ),
+    })
+}
+
+/// A Pitch Bend at its centre or at its lowest value.
+fn bend(protocol: Protocol, centred: bool) -> Ump {
+    let address = at(1, 2);
+    Ump::from(match protocol {
+        Protocol::Midi1 => Message::midi1(
+            address,
+            channel_voice::ChannelVoice::PitchBend(if centred { U14::CENTER } else { U14::MIN }),
+        ),
+        Protocol::Midi2 => Message::midi2(
+            address,
+            midi2::ChannelVoice::PitchBend(if centred {
+                BendValue::CENTER
+            } else {
+                BendValue::MIN
+            }),
+        ),
+    })
+}
+
+/// The pedals `HeldControllers` tracks: sustain, portamento, sostenuto, soft pedal and Hold 2.
+const TRACKED_PEDALS: [ControllerNumber; 5] = [
+    ControllerNumber::SUSTAIN,
+    ControllerNumber::PORTAMENTO_SWITCH,
+    ControllerNumber::SOSTENUTO,
+    ControllerNumber::SOFT_PEDAL,
+    ControllerNumber::HOLD_2,
+];
+
+/// **A pedal going up is a release**: a lost pedal-up leaves the pedal held at the receiver
+/// (MIDI 1.0 Detailed Specification, Control Change messages: 0 to 63 is off). The pedal going
+/// down is not a release, and nor is an untracked controller such as Legato (68) set to 0.
+#[test]
+fn a_tracked_pedal_going_up_is_a_release_and_going_down_is_not() {
+    for protocol in [Protocol::Midi1, Protocol::Midi2] {
+        for controller in TRACKED_PEDALS {
+            assert!(
+                is_release(&pedal(protocol, controller, false)),
+                "{protocol:?} {controller:?} up"
+            );
+            assert!(
+                !is_release(&pedal(protocol, controller, true)),
+                "{protocol:?} {controller:?} down"
+            );
+        }
+        let legato = ControllerNumber::new(68).unwrap();
+        assert!(
+            !is_release(&pedal(protocol, legato, false)),
+            "{protocol:?} legato up"
+        );
+    }
+}
+
+/// **A pitch bend back at its centre is a release**: a lost bend-to-centre leaves the receiver
+/// bent. A bend away from the centre is not.
+#[test]
+fn a_pitch_bend_returning_to_centre_is_a_release_and_a_bend_away_is_not() {
+    for protocol in [Protocol::Midi1, Protocol::Midi2] {
+        assert!(is_release(&bend(protocol, true)), "{protocol:?} centred");
+        assert!(
+            !is_release(&bend(protocol, false)),
+            "{protocol:?} off centre"
+        );
+    }
+}
+
+/// Every message `HeldControllers` sends to put a tracked control at rest is a release, so the
+/// predicate covers exactly the controls the record tracks.
+#[test]
+fn every_release_a_held_controller_sends_is_a_release() {
+    for protocol in [Protocol::Midi1, Protocol::Midi2] {
+        let mut held = HeldControllers::new();
+        for controller in TRACKED_PEDALS {
+            held.observe(pedal(protocol, controller, true));
+        }
+        held.observe(bend(protocol, false));
+        let releases: Vec<Ump> = held.releases().collect();
+        assert_eq!(releases.len(), TRACKED_PEDALS.len() + 1, "{protocol:?}");
+        for release in releases {
+            assert!(is_release(&release), "{protocol:?} {release:?}");
+        }
     }
 }

@@ -11,6 +11,7 @@ mod controllers;
 mod keys;
 
 pub use controllers::HeldControllers;
+pub(crate) use controllers::returns_control_to_rest;
 pub use keys::{NoteKeySet, NoteKeySetIter};
 
 /// Returned by [`Held::release`] and [`HeldControllers::release`] when `accept` refused a message.
