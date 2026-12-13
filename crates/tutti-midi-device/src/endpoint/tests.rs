@@ -1035,7 +1035,7 @@ fn a_block_with_no_sysex8_gives_a_sender_no_stream() {
 #[test]
 fn a_merger_without_discovery_sends_one_stream_at_a_time() {
     let sources = [vec![0x80; 30], vec![0x81; 30], vec![0x82; 20]];
-    let (on_wire, done) = merge(&Sysex8StreamIds::undiscovered(), &sources);
+    let (on_wire, done) = merge(&Sysex8StreamIds::default(), &sources);
     assert!(on_wire.iter().all(|&id| id == 0));
     assert_eq!(done, sources);
 }

@@ -404,10 +404,10 @@ impl FunctionBlock {
     /// The SysEx 8 Stream IDs a sender may use towards this block: its
     /// [`max_sysex8_streams`](Self::max_sysex8_streams), where `0` is a block
     /// that takes no System Exclusive 8 and `1` is one stream. A sender that
-    /// has not discovered the block uses [`Sysex8StreamIds::undiscovered`].
+    /// has not discovered the block uses [`Sysex8StreamIds::default`].
     #[must_use]
     pub const fn sysex8_streams(&self) -> Sysex8StreamIds {
-        Sysex8StreamIds::discovered(self.max_sysex8_streams)
+        Sysex8StreamIds::new(self.max_sysex8_streams)
     }
 
     /// Its name, when it has one.
