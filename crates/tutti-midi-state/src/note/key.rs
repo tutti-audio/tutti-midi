@@ -2,9 +2,9 @@
 //! a queue must not lose, and the packets that close a held note or a sustain pedal.
 
 use crate::{address_index, channel::address_of_lane};
+use tutti_midi1::channel_voice;
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_midi1::controller::ControllerNumber;
-use tutti_midi1::{U7, channel_voice};
 use tutti_ump::channel_voice::{ControlValue, NoteVelocity};
 use tutti_ump::stream::Protocol;
 use tutti_ump::{Address, Message, Ump, midi2};
@@ -107,82 +107,44 @@ impl NoteKey {
     }
 }
 
-/// The held-key fact of a packet, for an observer that must close what a stream opened:
-/// a note on or off by its `(group, channel, note)` key, whichever protocol the packet is
-/// in, or the sustain pedal (CC 64) of a channel going down or up. A MIDI 1.0 Note On at
-/// velocity 0 is an off, a MIDI 2.0 one an on, as in [`Ump::is_note_off`]. It is read from a
-/// decoded [`Message`] with `NoteKeyEvent::of`.
+/// The sustain pedal (Controller 64) of a channel going down or up, in either protocol: what a
+/// source that is cut off leaves held until the pedal comes up. It is read from a decoded
+/// [`Message`] with [`of`](Self::of).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum NoteKeyEvent {
-    /// A note starts.
-    On(NoteKey),
-    /// A note ends.
-    Off(NoteKey),
-    /// The sustain pedal of a channel changes.
-    Sustain {
-        /// The protocol of the packet: [`Protocol::Midi1`] or [`Protocol::Midi2`].
-        protocol: Protocol,
-        /// The Group and Channel.
-        address: Address,
-        /// Pedal down (value at least half).
-        down: bool,
-    },
+pub struct Sustain {
+    /// The protocol of the packet: [`Protocol::Midi1`] or [`Protocol::Midi2`].
+    pub protocol: Protocol,
+    /// The Group and Channel.
+    pub address: Address,
+    /// Pedal down (value at least half).
+    pub down: bool,
 }
 
-impl NoteKeyEvent {
-    /// The key event of a decoded message, or `None` when it is no note on, note off or
-    /// sustain pedal message, the common case of an observer reading every packet of a
-    /// stream.
+impl Sustain {
+    /// The pedal change of a decoded message, or `None` when it is no Control Change of the
+    /// sustain pedal, the common case of an observer reading every packet of a stream.
     #[must_use]
     pub fn of(message: &Message) -> Option<Self> {
-        let (protocol, address, fact) = match *message {
-            Message::Midi1ChannelVoice(address, voice) => {
-                let fact = match voice {
-                    channel_voice::ChannelVoice::NoteOn { note, velocity }
-                        if velocity == U7::MIN =>
-                    {
-                        Fact::Off(note)
-                    }
-                    channel_voice::ChannelVoice::NoteOn { note, .. } => Fact::On(note),
-                    channel_voice::ChannelVoice::NoteOff { note, .. } => Fact::Off(note),
-                    channel_voice::ChannelVoice::ControlChange { controller, value } => {
-                        Fact::Control(controller, value.into())
-                    }
-                    _ => return None,
-                };
-                (Protocol::Midi1, address, fact)
-            }
-            Message::Midi2ChannelVoice(address, voice) => {
-                let fact = match voice {
-                    midi2::ChannelVoice::NoteOn { note, .. } => Fact::On(note),
-                    midi2::ChannelVoice::NoteOff { note, .. } => Fact::Off(note),
-                    midi2::ChannelVoice::ControlChange { controller, value } => {
-                        Fact::Control(controller, value)
-                    }
-                    _ => return None,
-                };
-                (Protocol::Midi2, address, fact)
-            }
+        let (protocol, address, controller, value) = match *message {
+            Message::Midi1ChannelVoice(
+                address,
+                channel_voice::ChannelVoice::ControlChange { controller, value },
+            ) => (
+                Protocol::Midi1,
+                address,
+                controller,
+                ControlValue::from(value),
+            ),
+            Message::Midi2ChannelVoice(
+                address,
+                midi2::ChannelVoice::ControlChange { controller, value },
+            ) => (Protocol::Midi2, address, controller, value),
             _ => return None,
         };
-        match fact {
-            Fact::On(note) => Some(Self::On(NoteKey::new(address, note))),
-            Fact::Off(note) => Some(Self::Off(NoteKey::new(address, note))),
-            Fact::Control(controller, value) if controller == ControllerNumber::SUSTAIN => {
-                Some(Self::Sustain {
-                    protocol,
-                    address,
-                    down: value.is_on(),
-                })
-            }
-            Fact::Control(..) => None,
-        }
+        (controller == ControllerNumber::SUSTAIN).then(|| Self {
+            protocol,
+            address,
+            down: value.is_on(),
+        })
     }
-}
-
-/// What a channel voice message of either protocol says that a held key needs.
-enum Fact {
-    On(NoteNumber),
-    Off(NoteNumber),
-    Control(ControllerNumber, ControlValue),
 }

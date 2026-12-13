@@ -6,4 +6,4 @@ mod key;
 
 pub use held::{Held, HeldControllers, KeyBitset, KeyBitsetIter, ReleaseError};
 pub use id::NoteId;
-pub use key::{NoteKey, NoteKeyEvent, is_panic_controller, must_arrive};
+pub use key::{NoteKey, Sustain, is_panic_controller, must_arrive};

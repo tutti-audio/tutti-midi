@@ -43,6 +43,6 @@ pub use channel::{GroupChannelIndex, address_from_index, address_index};
 pub use channel_voice::channel_voice;
 pub use mpe_mode::MpeMode;
 pub use note::{
-    Held, HeldControllers, KeyBitset, KeyBitsetIter, NoteId, NoteKey, NoteKeyEvent, ReleaseError,
+    Held, HeldControllers, KeyBitset, KeyBitsetIter, NoteId, NoteKey, ReleaseError, Sustain,
     is_panic_controller, must_arrive,
 };

@@ -3,7 +3,7 @@
 
 use alloc::boxed::Box;
 
-use crate::{NoteKey, NoteKeyEvent};
+use crate::NoteKey;
 use tutti_ump::{MidiGroup, Ump};
 use tutti_units::Messages;
 
@@ -135,14 +135,11 @@ impl Held {
         let Ok(message) = ump.into().decode() else {
             return;
         };
-        match NoteKeyEvent::of(&message) {
-            Some(NoteKeyEvent::On(key)) => {
-                self.keys.insert(key);
-            }
-            Some(NoteKeyEvent::Off(key)) => {
-                self.keys.remove(key);
-            }
-            Some(NoteKeyEvent::Sustain { .. }) | None => {}
+        if let Some((address, note)) = message.starts() {
+            self.keys.insert(NoteKey::new(address, note));
+        }
+        if let Some((address, note)) = message.ends() {
+            self.keys.remove(NoteKey::new(address, note));
         }
         self.controllers.fold(message);
     }
