@@ -5,15 +5,17 @@ use std::time::Duration;
 
 use futures_lite::StreamExt;
 use tutti_midi_test_support::block_on_within;
+use tutti_ump::Field;
 use tutti_units::Losses;
 use web_time::Instant;
 
 use tutti_midi_network::{
-    Admission, AuthMethods, ByeReason, Client, Command, Credentials, DatagramBuilder, EndedBy,
-    EndpointIdentity, Event, Host, HostConfig, Invitation, MAX_QUEUED_EVENTS, NetworkEndpoint,
-    SessionConfig, SessionState, parse,
+    Admission, AuthMethods, ByeReason, Client, Command, Commands, Credentials, DatagramBuilder,
+    EndedBy, EndpointIdentity, Event, Host, HostConfig, Invitation, NetworkEndpoint, SessionState,
 };
-use tutti_midi_network_udp::{LinkLoop, NetworkLink, OsNonceSource};
+use tutti_midi_network_udp::{
+    LinkLoop, MAX_QUEUED_EVENTS, NetworkLink, OsNonceSource, host_config,
+};
 
 use crate::sim::{identity, note_on};
 
@@ -64,13 +66,8 @@ fn host(config: HostConfig) -> NetworkLink<Host> {
 /// A Client link that has invited the Host at `host`.
 fn client(identity: EndpointIdentity, host: std::net::SocketAddr) -> NetworkLink<Client> {
     let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
-    let client = Client::new(
-        identity,
-        Credentials::none(),
-        SessionConfig::default(),
-        host,
-        Instant::now(),
-    );
+    let client =
+        tutti_midi_network_udp::client(identity, Credentials::none(), host, Instant::now());
     let (link, socket_loop) = NetworkLink::new(socket, client).unwrap();
     run_on_thread(socket_loop);
     link.with(|c, now| c.connect(now));
@@ -83,7 +80,7 @@ fn client(identity: EndpointIdentity, host: std::net::SocketAddr) -> NetworkLink
 /// Spec: m2-124/6.4#1, m2-124/6.5#1, m2-124/6.16#1, m2-124/2.2#1, m2-124/3.3#1
 #[test]
 fn a_session_runs_over_two_links_from_invitation_to_bye() {
-    let mut config = HostConfig::new(identity("Studio", "HOST-1"));
+    let mut config = host_config(identity("Studio", "HOST-1"));
     config.admission = Admission::Confirm;
     let host = host(config);
     let client = client(identity("Laptop", "CLIENT-1"), host.local_addr().unwrap());
@@ -129,7 +126,7 @@ fn a_session_runs_over_two_links_from_invitation_to_bye() {
     });
     assert_eq!(
         (ended_by, reason),
-        (EndedBy::Remote, ByeReason::UserTerminated)
+        (EndedBy::Remote, Field::from(ByeReason::UserTerminated))
     );
     let (ended_by, _) = next_event(&client, |e| match e {
         Event::Closed {
@@ -147,8 +144,8 @@ fn a_session_runs_over_two_links_from_invitation_to_bye() {
 #[test]
 fn a_device_serves_a_client_and_is_a_client_of_another_host_on_two_ports() {
     let device = identity("Workbench", "DEV-1");
-    let other_host = host(HostConfig::new(identity("Studio", "HOST-1")));
-    let device_host = host(HostConfig::new(device));
+    let other_host = host(host_config(identity("Studio", "HOST-1")));
+    let device_host = host(host_config(device));
     let device_client = client(device, other_host.local_addr().unwrap());
     let visitor = client(
         identity("Laptop", "CLIENT-1"),
@@ -174,7 +171,7 @@ fn a_device_serves_a_client_and_is_a_client_of_another_host_on_two_ports() {
 #[test]
 fn a_device_with_two_endpoints_runs_a_host_for_each_on_its_own_port_and_name() {
     let (keys, synth) = (identity("Keys", "DEV-1"), identity("Synth", "DEV-1"));
-    let hosts = [keys, synth].map(|id| host(HostConfig::new(id)));
+    let hosts = [keys, synth].map(|id| host(host_config(id)));
     let clients = hosts
         .each_ref()
         .map(|h| client(identity("Laptop", "CLIENT-1"), h.local_addr().unwrap()));
@@ -196,7 +193,7 @@ fn a_device_with_two_endpoints_runs_a_host_for_each_on_its_own_port_and_name() {
 /// Spec: m2-124/3.2#1
 #[test]
 fn a_host_holds_the_one_port_it_bound_for_its_whole_life() {
-    let host = host(HostConfig::new(identity("Studio", "HOST-1")));
+    let host = host(host_config(identity("Studio", "HOST-1")));
     let address = host.local_addr().unwrap();
     assert_ne!(address.port(), 0, "a dedicated, bound port");
     let client = client(identity("Laptop", "CLIENT-1"), address);
@@ -214,12 +211,12 @@ fn a_host_holds_the_one_port_it_bound_for_its_whole_life() {
 /// Spec: m2-124/3.2#2
 #[test]
 fn a_host_sends_from_the_port_it_listens_on() {
-    let host = host(HostConfig::new(identity("Studio", "HOST-1")));
+    let host = host(host_config(identity("Studio", "HOST-1")));
     let peer = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     peer.set_read_timeout(Some(HANG_GUARD)).unwrap();
     let mut invitation = DatagramBuilder::new();
     invitation.push(&Command::Invitation(Invitation {
-        methods: AuthMethods::NONE,
+        methods: AuthMethods::empty(),
         identity: identity("Laptop", "CLIENT-1"),
     }));
     peer.send_to(&invitation.finish(), host.local_addr().unwrap())
@@ -227,7 +224,10 @@ fn a_host_sends_from_the_port_it_listens_on() {
     let mut reply = [0u8; 2048];
     let (len, source) = peer.recv_from(&mut reply).unwrap();
     assert_eq!(source, host.local_addr().unwrap());
-    let commands: Vec<_> = parse(&reply[..len]).unwrap().map(Result::unwrap).collect();
+    let commands: Vec<_> = Commands::new(&reply[..len])
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
     assert!(matches!(&commands[..], [Command::Accepted(_)]));
 }
 
@@ -237,7 +237,7 @@ fn a_host_sends_from_the_port_it_listens_on() {
 /// Spec: m2-124/2.2#2, m2-124/2.2#3, m2-124/3.3#6
 #[test]
 fn a_second_session_to_one_host_runs_from_a_different_client_port() {
-    let host = host(HostConfig::new(identity("Studio", "HOST-1")));
+    let host = host(host_config(identity("Studio", "HOST-1")));
     let first = client(identity("Laptop", "CLIENT-1"), host.local_addr().unwrap());
     let second = client(identity("Tablet", "CLIENT-2"), host.local_addr().unwrap());
     established(&first);
@@ -292,7 +292,7 @@ fn a_stream_whose_task_ended_yields_none_and_keeps_yielding_none() {
 /// has nothing, and what a Session queued is taken once.
 #[test]
 fn pending_takes_only_what_is_queued_and_does_not_wait() {
-    let host = host(HostConfig::new(identity("Studio", "HOST-1")));
+    let host = host(host_config(identity("Studio", "HOST-1")));
     assert_eq!(host.pending().count(), 0, "nothing queued, nothing awaited");
     let client = client(identity("Laptop", "CLIENT-1"), host.local_addr().unwrap());
     // Wait for the Host's Established, which leaves nothing else queued ahead
@@ -344,9 +344,9 @@ impl NetworkEndpoint for Flood {
 fn events_past_the_queue_bound_are_counted_lost_exactly() {
     let link = linked(Flood::default());
     let excess = 7;
-    link.with(|flood, _| flood.owed = MAX_QUEUED_EVENTS + excess);
+    link.with(|flood, _| flood.owed = MAX_QUEUED_EVENTS.get() + excess);
     assert_eq!(link.losses(), Losses::lost(excess as u64));
-    assert_eq!(link.pending().count(), MAX_QUEUED_EVENTS);
+    assert_eq!(link.pending().count(), MAX_QUEUED_EVENTS.get());
 }
 
 /// Dropping a Client's link sends its Bye: the Host sees the Session end
@@ -354,7 +354,7 @@ fn events_past_the_queue_bound_are_counted_lost_exactly() {
 /// Spec: m2-124/6.16#1
 #[test]
 fn dropping_a_client_link_ends_its_session_at_the_host() {
-    let host = host(HostConfig::new(identity("Studio", "HOST-1")));
+    let host = host(host_config(identity("Studio", "HOST-1")));
     let client = client(identity("Laptop", "CLIENT-1"), host.local_addr().unwrap());
     established(&host);
     established(&client);
@@ -365,14 +365,17 @@ fn dropping_a_client_link_ends_its_session_at_the_host() {
         } => Some((*ended_by, *reason)),
         _ => None,
     });
-    assert_eq!((ended_by, reason), (EndedBy::Remote, ByeReason::PowerDown));
+    assert_eq!(
+        (ended_by, reason),
+        (EndedBy::Remote, Field::from(ByeReason::PowerDown))
+    );
 }
 
 /// Dropping a Host's link sends a Bye to each Client it serves.
 /// Spec: m2-124/6.16#1
 #[test]
 fn dropping_a_host_link_ends_every_session_at_its_clients() {
-    let host = host(HostConfig::new(identity("Studio", "HOST-1")));
+    let host = host(host_config(identity("Studio", "HOST-1")));
     let clients = ["CLIENT-1", "CLIENT-2"]
         .map(|id| client(identity("Laptop", id), host.local_addr().unwrap()));
     for c in &clients {
@@ -386,7 +389,7 @@ fn dropping_a_host_link_ends_every_session_at_its_clients() {
             } => Some((*ended_by, *reason)),
             _ => None,
         });
-        assert_eq!(closed, (EndedBy::Remote, ByeReason::PowerDown));
+        assert_eq!(closed, (EndedBy::Remote, Field::from(ByeReason::PowerDown)));
     }
 }
 
@@ -450,7 +453,7 @@ fn a_zero_length_datagram_from_another_port_reaches_the_endpoint_but_the_pokes_d
 /// Spec: m2-124/6.16#1
 #[test]
 fn close_says_bye_and_a_send_after_it_fails() {
-    let host = host(HostConfig::new(identity("Studio", "HOST-1")));
+    let host = host(host_config(identity("Studio", "HOST-1")));
     let client = client(identity("Laptop", "CLIENT-1"), host.local_addr().unwrap());
     established(&host);
     established(&client);
@@ -462,7 +465,10 @@ fn close_says_bye_and_a_send_after_it_fails() {
         } => Some((*ended_by, *reason)),
         _ => None,
     });
-    assert_eq!((ended_by, reason), (EndedBy::Remote, ByeReason::PowerDown));
+    assert_eq!(
+        (ended_by, reason),
+        (EndedBy::Remote, Field::from(ByeReason::PowerDown))
+    );
     assert!(
         client.with(|c, now| c.send(now, &[note_on(60)])).is_err(),
         "no Session is established after a close"

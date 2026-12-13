@@ -86,7 +86,7 @@ impl KeyBitset {
     /// Adds every key of `other`.
     pub fn union_with(&mut self, other: &Self) {
         for (a, b) in self.lanes.iter_mut().zip(&other.lanes) {
-            a.union_with(*b);
+            *a |= *b;
         }
         self.len = self.lanes.iter().map(|lane| lane.len() as u32).sum();
     }
@@ -119,7 +119,7 @@ impl KeyBitset {
         let first = (from >> 7) as usize;
         let lane = self.lanes.get(first)?;
         let note = NoteNumber::masked((from & 0x7f) as u8);
-        if let Some(found) = lane.next_from(note) {
+        if let Some(found) = lane.iter_from(note).next() {
             return Some(NoteKey::in_lane(first, found));
         }
         (first + 1..LANES).find_map(|lane| {

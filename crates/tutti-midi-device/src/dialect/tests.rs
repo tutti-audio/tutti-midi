@@ -10,6 +10,7 @@ use tutti_midi_ci::Initiator;
 use tutti_midi_ci::{
     CiMessage, Decoded, Muid, ProfileChannels, ProfileFormat, ProfileInitiator, ProfileTarget,
 };
+use tutti_midi_profiles::{ProfileSpec, ProfileZone};
 
 const OURS: u32 = 0x0100_0001;
 const PEER: u32 = 0x0200_0002;
@@ -139,10 +140,11 @@ fn target(address: CiDeviceId, channels: u16) -> ProfileTarget {
 /// The table of a peer that reported each `(address, channels)` as an enabled
 /// MPE Profile, in a version 2 report, or in a version 1 one for `None`.
 fn table(reports: &[(CiDeviceId, Option<u16>)]) -> ProfileTable {
-    let (mut peer, _) = ProfileInitiator::new(
+    let mut peer = ProfileInitiator::new(
         Muid::new(OURS).unwrap(),
         Muid::new(PEER).unwrap(),
         Instant::now(),
+        &mut Vec::new(),
     );
     for &(address, channels) in reports {
         peer.on_message(
@@ -152,9 +154,10 @@ fn table(reports: &[(CiDeviceId, Option<u16>)]) -> ProfileTable {
                     Some(channels) => ProfileFormat::current(target(address, channels)),
                     None => ProfileFormat::Version1 { address },
                 },
-                profile: ProfileId::MPE,
+                profile: ProfileZone::PROFILE,
             }),
             Instant::now(),
+            &mut Vec::new(),
         );
     }
     peer.table().clone()
@@ -311,18 +314,20 @@ fn mpe_enabled_on_the_group_or_block_is_refused() {
 #[test]
 fn a_disabled_mpe_profile_is_no_zone() {
     // M2-102 §7.3.3: a supported Profile that is not enabled does not apply.
-    let (mut peer, _) = ProfileInitiator::new(
+    let mut peer = ProfileInitiator::new(
         Muid::new(OURS).unwrap(),
         Muid::new(PEER).unwrap(),
         Instant::now(),
+        &mut Vec::new(),
     );
     peer.on_message(
         &Decoded::Message(CiMessage::ProfileDisabled {
             source: Muid::new(PEER).unwrap(),
             format: ProfileFormat::current(target(channel(0), 8)),
-            profile: ProfileId::MPE,
+            profile: ProfileZone::PROFILE,
         }),
         Instant::now(),
+        &mut Vec::new(),
     );
     assert_eq!(
         *of(&speaking(Protocol::Midi2), peer.table())

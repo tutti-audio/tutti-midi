@@ -209,14 +209,6 @@ impl ChannelEffect {
     }
 }
 
-/// The 32-bit value that carries `msb` in its top 7 bits and zero below: the form of a
-/// Control Change 126's channel count and an MPE Configuration Message's member count
-/// (M2-104 sections 7.4.6.1 and 7.4.7.1). `tutti-ump` has the word of a [`RegisteredData`]
-/// but no conversion to a [`ControlValue`].
-pub(crate) fn msb_value(msb: U7) -> ControlValue {
-    ControlValue::new(RegisteredData::new(msb, U7::MIN).to_word())
-}
-
 /// The channel count M of Mono Mode On, Control Change 126 (MIDI 1.0
 /// Detailed Specification, Channel Mode Messages, Omni-Off/Mono): `1..=16`
 /// channels from the Basic Channel, or `0`, which assigns every voice the
@@ -244,7 +236,7 @@ impl MonoChannels {
     /// other 25 zero.
     #[must_use]
     pub fn to_value(self) -> ControlValue {
-        msb_value(U7::masked(self.0))
+        RegisteredData::new(U7::masked(self.0), U7::MIN).into()
     }
 
     /// The count in a MIDI 1.0 Control Change 126's data byte, or `None` for a

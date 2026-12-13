@@ -76,7 +76,7 @@ pub use endpoint::NotAnEndpoint;
 pub use endpoint::{
     BlockError, BlockField, Capabilities, ChangeError, Configuration, Endpoint, EndpointChange,
     EndpointReply, FunctionBlock, FunctionBlockBuilder, MAX_FUNCTION_BLOCKS, MidiIdentity,
-    NoProtocol, Supports, UMP_VERSION,
+    NoProtocol, Supports,
 };
 pub use endpoint_discovery::{
     DiscoveryAction, DiscoveryEnding, EndpointDiscovery, MAX_ATTEMPTS, NAME_GRACE, STEP_TIMEOUT,

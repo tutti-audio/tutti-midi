@@ -17,9 +17,10 @@ workspace = true
 [features]
 default = []
 # serde for the values a project saves: the per-note policies.
-serde = ["dep:serde", "tutti-ump/serde"]
+serde = ["dep:serde", "tutti-ump/serde", "tutti-midi-mpe/serde"]
 
 [dependencies]
+tutti-midi-mpe = { workspace = true }
 tutti-midi-set = { workspace = true }
 tutti-units = { workspace = true }
 tutti-music = { workspace = true }

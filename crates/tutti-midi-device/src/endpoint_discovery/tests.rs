@@ -296,7 +296,7 @@ fn requested(t0: Instant) -> EndpointDiscovery {
     let mut replies: Vec<Ump> = Vec::new();
     let _ = peer.reply(
         stream(Stream::EndpointDiscovery {
-            version: UMP_VERSION,
+            version: UmpVersion::V1_1,
             filter: tutti_ump::stream::DiscoveryFilter {
                 endpoint_info: true,
                 device_identity: false,
@@ -420,7 +420,7 @@ fn a_peer_that_never_notifies_its_configuration_is_midi1() {
     let mut replies: Vec<Ump> = Vec::new();
     let _ = peer.reply(
         stream(Stream::EndpointDiscovery {
-            version: UMP_VERSION,
+            version: UmpVersion::V1_1,
             filter: tutti_ump::stream::DiscoveryFilter {
                 endpoint_info: true,
                 device_identity: false,
@@ -489,7 +489,7 @@ fn in_blocks_declaring(t0: Instant, n: u8, is_static: bool) -> EndpointDiscovery
     c.on_message(
         stream(Stream::EndpointInfo(
             tutti_ump::stream::EndpointInfoNotification {
-                version: UMP_VERSION,
+                version: UmpVersion::V1_1,
                 static_function_blocks: is_static,
                 function_blocks: FunctionBlockCount::new(n).unwrap().into(),
                 midi2: true,

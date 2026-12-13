@@ -21,12 +21,13 @@
 
 use tutti_ump::{Field, MidiChannel, Protocol, Reserved};
 
-use tutti_midi_mpe::{MpeChannels, MpeZoneSpan};
-use tutti_midi_profiles::{MpeOverlapError, MpeZoneSet};
+use tutti_midi_profiles::{
+    MpeChannels, MpeOverlapError, MpeZoneSpan, ProfileSpec, ProfileZone, ZoneSet,
+};
 use tutti_ump::stream::{BlockDirection, FunctionBlockId, Midi1Port};
 
 use crate::endpoint::Endpoint;
-use tutti_midi_ci::{CiDeviceId, ProfileChannels, ProfileId, ProfileState, ProfileTable};
+use tutti_midi_ci::{CiDeviceId, ProfileChannels, ProfileState, ProfileTable};
 
 /// How fast a block takes MIDI 1.0 messages (M2-104 §7.1.8, the MIDI 1.0 field
 /// of Function Block Info).
@@ -70,7 +71,7 @@ pub enum Expression {
     Channelized,
     /// The MPE Profile is enabled on these zones; the channels outside them are
     /// channels.
-    Mpe(MpeZoneSet),
+    Mpe(ZoneSet<MpeZoneSpan>),
 }
 
 /// What to send to one Function Block.
@@ -206,9 +207,9 @@ impl Dialect {
 /// follows what a peer enabled and skips the rest wants
 /// [`mpe_zones`](tutti_midi_profiles::mpe_zones).
 fn expression(table: &ProfileTable) -> Result<Expression, NoDialect> {
-    let mut zones: Option<MpeZoneSet> = None;
+    let mut zones: Option<ZoneSet<MpeZoneSpan>> = None;
     for address in table.addresses() {
-        let Some(entry) = table.get(address, ProfileId::MPE) else {
+        let Some(entry) = table.get(address, ProfileZone::PROFILE) else {
             continue;
         };
         if entry.state() != ProfileState::Enabled {
@@ -229,7 +230,7 @@ fn expression(table: &ProfileTable) -> Result<Expression, NoDialect> {
                 channels: reported,
             })?;
         zones = Some(match zones {
-            None => MpeZoneSet::single(zone),
+            None => ZoneSet::single(zone),
             Some(held) => held.with(zone)?,
         });
     }

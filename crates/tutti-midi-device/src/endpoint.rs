@@ -22,9 +22,6 @@ use tutti_ump::stream::{BlockName, EndpointName, NameError, ProductInstanceId};
 /// How many Function Blocks an Endpoint holds (M2-104 §7.1.7: numbers `0..=31`).
 pub const MAX_FUNCTION_BLOCKS: usize = 32;
 
-/// The UMP version this core speaks (M2-104 Table 5: 1.1).
-pub const UMP_VERSION: UmpVersion = UmpVersion { major: 1, minor: 1 };
-
 /// Who an application is to its peers: the Device Identity, the Endpoint Name
 /// and the Product Instance Id it declares (M2-104 §7.1.3 to §7.1.5), the parts
 /// an [`Endpoint`] built with [`Endpoint::local`] takes.
@@ -636,14 +633,8 @@ pub struct Endpoint {
     pub(crate) blocks: [Option<FunctionBlock>; MAX_FUNCTION_BLOCKS],
 }
 
-const MIDI1_NO_JR: StreamConfig = StreamConfig {
-    protocol: Field::Value(Protocol::Midi1),
-    rx_jr: false,
-    tx_jr: false,
-};
-
 impl Endpoint {
-    /// An Endpoint of UMP version [`UMP_VERSION`] with these capabilities, no
+    /// An Endpoint of UMP version [`UmpVersion::V1_1`] with these capabilities, no
     /// Function Block and no name.
     ///
     /// It starts in the MIDI 1.0 Protocol (MIDI 2.0 when that is all it
@@ -664,7 +655,7 @@ impl Endpoint {
             Field::Value(Protocol::Midi1)
         };
         Self {
-            version: UMP_VERSION,
+            version: UmpVersion::V1_1,
             capabilities,
             active: StreamConfig {
                 protocol,
@@ -869,7 +860,7 @@ impl Endpoint {
     /// granted whole, so the owner of the port can switch to the Protocol and JR
     /// Timestamps now active.
     ///
-    /// The requester's UMP version is compared with [`UMP_VERSION`]
+    /// The requester's UMP version is compared with [`UmpVersion::V1_1`]
     /// (§7.1.1). The same version, or a higher one, is answered with the
     /// fields of 1.1: the five filter bits, with its appended fields and
     /// reserved bits not read. A lower one is read as that version defines
@@ -881,7 +872,7 @@ impl Endpoint {
             return EndpointReply::Ignored;
         };
         match stream {
-            Stream::EndpointDiscovery { version, .. } if version < UMP_VERSION => {
+            Stream::EndpointDiscovery { version, .. } if version < UmpVersion::V1_1 => {
                 EndpointReply::Ignored
             }
             Stream::EndpointDiscovery { filter, .. } => {
@@ -1157,7 +1148,7 @@ impl Endpoint {
     /// in the MIDI 1.0 Protocol with no JR Timestamps, and with the inferred
     /// block if no block is known.
     pub(crate) fn fall_back_to_midi1(&mut self) {
-        self.active = MIDI1_NO_JR;
+        self.active = StreamConfig::MIDI1;
         self.capabilities.midi1 = true;
         if self.function_blocks().next().is_none() {
             self.declared_blocks = FunctionBlockCount::new(0).unwrap();

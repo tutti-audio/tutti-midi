@@ -3,7 +3,8 @@
 //! protocol-neutral reading of a packet, the channel state, the held keys and controllers and the
 //! Per-Note Management policy. The Universal System Exclusive messages and MIDI Time Code are
 //! `tutti-midi-sysex`'s, the MPE zone layout and pitch bend sensitivity `tutti-midi-mpe`'s and the
-//! MIDI-CI MPE Profile `tutti-midi-profiles`'.
+//! MIDI-CI MPE Profile's zones and channel counts `tutti-midi-profiles`'; [`MpeMode`] is the
+//! session's choice among them.
 //!
 //! The translation between MIDI 1.0 and MIDI 2.0 is `tutti-ump`'s: `Voice2::from(voice1)`
 //! and [`Message::to_midi1_bytes`](tutti_ump::Message::to_midi1_bytes) are the stateless
@@ -43,6 +44,7 @@ mod channel_voice;
 mod group_channel_index;
 mod held;
 mod identity;
+mod mpe_mode;
 mod note_id;
 mod note_key;
 mod per_note_management;
@@ -56,6 +58,7 @@ pub use channel_voice::channel_voice;
 pub use group_channel_index::GroupChannelIndex;
 pub use held::{Held, HeldControllers, KeyBitset, KeyBitsetIter};
 pub use identity::{name_truncated, random_instance_id};
+pub use mpe_mode::MpeMode;
 pub use note_id::NoteId;
 pub use note_key::{NoteKey, NoteKeyEvent, NoteKeyEventError, is_panic_controller, must_arrive};
 pub use per_note_management::{PerNoteManager, PerNotePolicy};

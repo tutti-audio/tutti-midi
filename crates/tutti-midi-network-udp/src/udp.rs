@@ -12,7 +12,8 @@ use std::time::Duration;
 use tutti_units::Losses;
 use web_time::Instant;
 
-use tutti_midi_network::{Event, MAX_DATAGRAM_BYTES, MAX_QUEUED_EVENTS, NetworkEndpoint};
+use crate::MAX_QUEUED_EVENTS;
+use tutti_midi_network::{Event, MAX_DATAGRAM_BYTES, NetworkEndpoint};
 
 /// The longest the socket loop blocks in one read: when the endpoint has no
 /// deadline of its own, and the bound on how late a stop is seen.
@@ -76,7 +77,7 @@ impl<E: NetworkEndpoint> State<E> {
     /// endpoint still holds stays queued.
     fn flush(&mut self, socket: &UdpSocket) -> io::Result<()> {
         while let Some(transmit) = self.endpoint.poll_transmit() {
-            match socket.send_to(&transmit.payload, transmit.to) {
+            match socket.send_to(&transmit.datagram, transmit.to) {
                 Ok(_) => {}
                 Err(e) if is_per_destination(e.kind()) => self.sends_failed += 1,
                 Err(e) => return Err(e),
@@ -102,7 +103,7 @@ impl<E: NetworkEndpoint> State<E> {
         let mut any = false;
         while let Some(event) = self.endpoint.poll_event() {
             any = true;
-            if self.events.len() < MAX_QUEUED_EVENTS {
+            if self.events.len() < MAX_QUEUED_EVENTS.get() {
                 self.events.push_back(event);
             } else {
                 self.losses += Losses::lost(1);

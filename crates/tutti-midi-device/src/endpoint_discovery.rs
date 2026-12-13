@@ -31,12 +31,12 @@ use tutti_midi_set::MidiSet;
 use tutti_ump::stream::FunctionBlockId;
 use tutti_ump::stream::{
     BlockFilter, BlockSelect, DiscoveryFilter, Stream, StreamConfig, StreamText,
-    StreamTextAssembler,
+    StreamTextAssembler, UmpVersion,
 };
 use tutti_ump::{Field, Message, Protocol, Ump};
 
 use crate::deadline::Retry;
-use crate::endpoint::{Endpoint, MAX_FUNCTION_BLOCKS, UMP_VERSION};
+use crate::endpoint::{Endpoint, MAX_FUNCTION_BLOCKS};
 use tutti_ump::stream::BlockName;
 
 /// How long a step waits for its answer before it is sent again.
@@ -424,20 +424,11 @@ impl EndpointDiscovery {
             Step::Request(wanted) => Stream::StreamConfigurationRequest(wanted),
             Step::Blocks { .. } => Stream::FunctionBlockDiscovery {
                 block: Field::Value(BlockSelect::All),
-                filter: BlockFilter {
-                    info: true,
-                    name: true,
-                },
+                filter: BlockFilter::ALL,
             },
             Step::Discover(_) | Step::Done(_) => Stream::EndpointDiscovery {
-                version: UMP_VERSION,
-                filter: DiscoveryFilter {
-                    endpoint_info: true,
-                    device_identity: true,
-                    endpoint_name: true,
-                    product_instance_id: true,
-                    stream_configuration: true,
-                },
+                version: UmpVersion::V1_1,
+                filter: DiscoveryFilter::ALL,
             },
         };
         Ump::from(Message::Stream(stream))

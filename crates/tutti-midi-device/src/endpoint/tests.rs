@@ -11,13 +11,7 @@ use tutti_ump::{
 use super::*;
 use tutti_ump::stream::{BlockName, EndpointName, ProductInstanceId};
 
-const ALL: DiscoveryFilter = DiscoveryFilter {
-    endpoint_info: true,
-    device_identity: true,
-    endpoint_name: true,
-    product_instance_id: true,
-    stream_configuration: true,
-};
+const ALL: DiscoveryFilter = DiscoveryFilter::ALL;
 const NONE: DiscoveryFilter = DiscoveryFilter {
     endpoint_info: false,
     device_identity: false,
@@ -88,7 +82,7 @@ fn ask(endpoint: &mut Endpoint, stream: Stream) -> Vec<Ump> {
 
 fn discovery(filter: DiscoveryFilter) -> Stream {
     Stream::EndpointDiscovery {
-        version: UMP_VERSION,
+        version: UmpVersion::V1_1,
         filter,
     }
 }
@@ -613,7 +607,7 @@ fn a_local_endpoint_declares_one_static_block_over_its_groups() {
         GroupSpan::new(4).unwrap(),
         None,
     );
-    assert_eq!(e.version(), UMP_VERSION);
+    assert_eq!(e.version(), UmpVersion::V1_1);
     assert_eq!(
         e.capabilities(),
         Capabilities {
