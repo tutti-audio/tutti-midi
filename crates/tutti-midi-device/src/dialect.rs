@@ -85,7 +85,8 @@ pub struct Dialect {
 /// Why a block has no dialect to send in, or why what the peer declares for
 /// it cannot be a dialect.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-pub enum NoDialect {
+#[non_exhaustive]
+pub enum DialectError {
     /// The Endpoint has no Function Block with that number.
     #[error("the Endpoint has no Function Block {}", .0.get())]
     UnknownBlock(FunctionBlockId),
@@ -127,7 +128,7 @@ impl Dialect {
     ///
     /// # Errors
     ///
-    /// [`NoDialect`] for a block the Endpoint does not have, or has inactive or
+    /// [`DialectError`] for a block the Endpoint does not have, or has inactive or
     /// transmit-only; and for an MPE Profile
     /// whose report is not a zone. One bad MPE report refuses the whole
     /// Dialect: the Profiles may not overlap (M2-120 §3.4), so a report that
@@ -137,18 +138,18 @@ impl Dialect {
         endpoint: &Endpoint,
         block: FunctionBlockId,
         table: &ProfileTable,
-    ) -> Result<Self, NoDialect> {
+    ) -> Result<Self, DialectError> {
         let declared = endpoint
             .block(block)
-            .ok_or(NoDialect::UnknownBlock(block))?;
+            .ok_or(DialectError::UnknownBlock(block))?;
         if !declared.is_active() {
-            return Err(NoDialect::Inactive(block));
+            return Err(DialectError::Inactive(block));
         }
         if !matches!(
             declared.direction(),
             BlockDirection::Input | BlockDirection::Bidirectional
         ) {
-            return Err(NoDialect::NotReceiving(block));
+            return Err(DialectError::NotReceiving(block));
         }
         let voice = match protocol_in(endpoint.active()) {
             Protocol::Midi1 => ChannelVoice::Midi1 {
@@ -201,7 +202,7 @@ impl Dialect {
 /// understood (building a [`Dialect`]) wants this reading; a caller that
 /// follows what a peer enabled and skips the rest wants
 /// [`mpe_zones`](tutti_midi_profiles::mpe_zones).
-fn expression(table: &ProfileTable) -> Result<Expression, NoDialect> {
+fn expression(table: &ProfileTable) -> Result<Expression, DialectError> {
     let mut zones: Option<ZoneSet<MpeZoneSpan>> = None;
     for address in table.addresses() {
         let Some(entry) = table.get(address, ProfileZone::PROFILE) else {
@@ -211,16 +212,16 @@ fn expression(table: &ProfileTable) -> Result<Expression, NoDialect> {
             continue;
         }
         let CiDeviceId::Channel(manager) = address else {
-            return Err(NoDialect::MpeNotOnChannel(address));
+            return Err(DialectError::MpeNotOnChannel(address));
         };
         let reported = entry
             .channels()
-            .ok_or(NoDialect::MpeChannelsUnknown(manager))?;
+            .ok_or(DialectError::MpeChannelsUnknown(manager))?;
         let zone = u8::try_from(reported.get())
             .ok()
             .and_then(MpeChannels::new)
             .and_then(|channels| MpeZoneSpan::new(manager, channels))
-            .ok_or(NoDialect::MpeNotAZone {
+            .ok_or(DialectError::MpeNotAZone {
                 manager,
                 channels: reported,
             })?;

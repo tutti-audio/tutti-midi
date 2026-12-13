@@ -155,7 +155,7 @@ fn channel(n: u8) -> CiDeviceId {
     CiDeviceId::Channel(ch(n))
 }
 
-fn of(endpoint: &Endpoint, table: &ProfileTable) -> Result<Dialect, NoDialect> {
+fn of(endpoint: &Endpoint, table: &ProfileTable) -> Result<Dialect, DialectError> {
     Dialect::of(endpoint, block_id(), table)
 }
 
@@ -233,7 +233,7 @@ fn overlapping_mpe_profiles_are_refused() {
     let reports = table(&[(channel(0), Some(4)), (channel(3), Some(4))]);
     assert_eq!(
         of(&speaking(Protocol::Midi2), &reports),
-        Err(NoDialect::MpeOverlap(MpeOverlapError {
+        Err(DialectError::MpeOverlap(MpeOverlapError {
             held: MpeZoneSpan::new(ch(0), MpeChannels::new(4).unwrap()).unwrap(),
             added: MpeZoneSpan::new(ch(3), MpeChannels::new(4).unwrap()).unwrap(),
         }))
@@ -255,7 +255,7 @@ fn a_zone_needs_a_manager_and_a_member_and_fits_in_sixteen_channels() {
         assert!(
             matches!(
                 of(&speaking(Protocol::Midi2), &reports),
-                Err(NoDialect::MpeNotAZone { .. })
+                Err(DialectError::MpeNotAZone { .. })
             ),
             "{count} channels from {manager}"
         );
@@ -267,7 +267,7 @@ fn an_enabled_mpe_profile_of_unknown_width_is_not_guessed() {
     let reports = table(&[(channel(1), None)]);
     assert_eq!(
         of(&speaking(Protocol::Midi2), &reports),
-        Err(NoDialect::MpeChannelsUnknown(ch(1)))
+        Err(DialectError::MpeChannelsUnknown(ch(1)))
     );
 }
 
@@ -278,7 +278,7 @@ fn mpe_enabled_on_the_group_or_block_is_refused() {
         let reports = table(&[(address, Some(8))]);
         assert_eq!(
             of(&speaking(Protocol::Midi2), &reports),
-            Err(NoDialect::MpeNotOnChannel(address))
+            Err(DialectError::MpeNotOnChannel(address))
         );
     }
 }
@@ -317,21 +317,21 @@ fn a_block_that_is_unknown_inactive_or_transmit_only_is_no_dialect() {
     let other = FunctionBlockId::new(5).unwrap();
     assert_eq!(
         Dialect::of(&speaking(Protocol::Midi2), other, &none),
-        Err(NoDialect::UnknownBlock(other))
+        Err(DialectError::UnknownBlock(other))
     );
     assert_eq!(
         of(
             &endpoint(Protocol::Midi2, BlockDirection::Bidirectional, false),
             &none
         ),
-        Err(NoDialect::Inactive(block_id()))
+        Err(DialectError::Inactive(block_id()))
     );
     assert_eq!(
         of(
             &endpoint(Protocol::Midi2, BlockDirection::Output, true),
             &none
         ),
-        Err(NoDialect::NotReceiving(block_id()))
+        Err(DialectError::NotReceiving(block_id()))
     );
     assert!(
         of(

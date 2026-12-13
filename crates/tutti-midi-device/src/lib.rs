@@ -73,7 +73,7 @@ mod table;
 #[cfg(test)]
 mod testing;
 
-pub use dialect::{ChannelVoice, Dialect, Expression, JrTimestamps, Midi1Rate, NoDialect};
+pub use dialect::{ChannelVoice, Dialect, DialectError, Expression, JrTimestamps, Midi1Rate};
 pub use endpoint::{
     MidiIdentity, inferred_block, initial_protocol, local_endpoint, midi1_device, received_block,
 };
