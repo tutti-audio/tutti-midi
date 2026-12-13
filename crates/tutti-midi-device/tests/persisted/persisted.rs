@@ -1,7 +1,7 @@
 //! The values a project saves read back through their checks: what is written
 //! reads back equal, and a document that names no value is refused with its text.
 
-use tutti_midi_state::MpeMode;
+use tutti_midi_device::MpeMode;
 use tutti_midi1::MidiChannel;
 use tutti_mpe::zone::{Layout, Side};
 use tutti_mpe::{MemberCount, Mpe11Zone, Mpe11Zones};

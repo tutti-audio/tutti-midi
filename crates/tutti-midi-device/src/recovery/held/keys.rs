@@ -13,7 +13,7 @@ const LANES: usize = ADDRESSES;
 /// it.
 ///
 /// ```
-/// use tutti_midi_state::recovery::{KeyBitset, NoteKey};
+/// use tutti_midi_device::recovery::{KeyBitset, NoteKey};
 /// use tutti_ump::Address;
 /// use tutti_midi1::MidiChannel;
 /// use tutti_midi1::channel_voice::NoteNumber;

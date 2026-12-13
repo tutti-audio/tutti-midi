@@ -76,3 +76,11 @@ pub(crate) fn answers(peer: &mut discovery::Endpoint, packet: Ump) -> Vec<Ump> {
     };
     peer.respond(stream).into_iter().flatten().collect()
 }
+
+/// The address of `channel` on `group`.
+pub(crate) const fn at(group: u8, channel: u8) -> tutti_ump::Address {
+    tutti_ump::Address {
+        group: MidiGroup::new(group).unwrap(),
+        channel: tutti_midi1::MidiChannel::new(channel).unwrap(),
+    }
+}

@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use tutti_midi_state::NoteId;
+use tutti_midi_device::NoteId;
 use tutti_midi1::MidiChannel;
 use tutti_midi1::channel_voice::NoteNumber;
 

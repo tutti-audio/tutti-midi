@@ -10,8 +10,7 @@ The policy and I/O half of the MIDI 2.0 crates for Rust: what an application doe
 
 | Crate | What it is |
 |---|---|
-| [`tutti-midi-state`](crates/tutti-midi-state) | Held keys and controllers, note keys, channel state, Per-Note Management and SysEx8 stream allocation. |
-| [`tutti-midi-device`](crates/tutti-midi-device) | Keeps track of MIDI devices and the UMP Endpoints they declare, and says what changed. |
+| [`tutti-midi-device`](crates/tutti-midi-device) | The sans-IO policy: held notes and controllers to release when a link breaks, which device is which, how a UMP Endpoint is bridged and read, and the clock of a sender's JR Timestamps. |
 | [`tutti-network-midi-udp`](crates/tutti-network-midi-udp) | Network MIDI 2.0 over the operating system: the UDP socket loop, mDNS discovery and OS random nonces. Needs `std` and a network; not for `wasm32-unknown-unknown`. |
 
 ## Dependencies

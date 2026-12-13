@@ -40,11 +40,20 @@
 
 #![forbid(unsafe_code)]
 
+extern crate alloc;
+
 pub mod devices;
+
 pub mod endpoint;
 pub mod jr;
+mod mpe_mode;
+mod note_id;
+pub mod recovery;
 #[cfg(test)]
 mod testing;
 
 pub use devices::{DeviceEvent, DeviceId, DeviceInfo, DeviceTable, OsChange};
 pub use jr::JrReceiver;
+pub use mpe_mode::MpeMode;
+pub use note_id::NoteId;
+pub use recovery::{Held, HeldControllers, NoteKey};

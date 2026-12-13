@@ -4,7 +4,7 @@
 
 use crate::rt_alloc::in_block;
 use crate::support::{at, cc1};
-use tutti_midi_state::{Held, HeldControllers, NoteKey};
+use tutti_midi_device::{Held, HeldControllers, NoteKey};
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_midi1::controller::ControllerNumber;
 use tutti_midi1::{U7, U14, channel_voice};

@@ -58,7 +58,7 @@ impl ReleaseError {
 /// [`new`](Self::new). Nothing else allocates.
 ///
 /// ```
-/// use tutti_midi_state::Held;
+/// use tutti_midi_device::Held;
 /// use tutti_ump::Ump;
 ///
 /// let mut held = Held::new();

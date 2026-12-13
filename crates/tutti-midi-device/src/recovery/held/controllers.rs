@@ -85,7 +85,7 @@ impl LaneBits {
 /// until [`release_owed`](Self::release_owed) takes it; a new value for it forgets the mark.
 ///
 /// ```
-/// use tutti_midi_state::HeldControllers;
+/// use tutti_midi_device::HeldControllers;
 /// use tutti_midi1::controller::ControllerNumber;
 /// use tutti_ump::{Message, Ump};
 /// use tutti_midi1::{MidiChannel, U7, channel_voice};

@@ -2,7 +2,7 @@
 //! Reset All Controllers.
 
 use crate::support::{at, cc1};
-use tutti_midi_state::HeldControllers;
+use tutti_midi_device::HeldControllers;
 use tutti_midi1::controller::ControllerNumber;
 use tutti_midi1::{U7, U14, channel_voice};
 use tutti_ump::channel_voice::{BendValue, ControlValue};

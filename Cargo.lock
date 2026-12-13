@@ -905,8 +905,13 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+ "tutti-midi-device",
+ "tutti-midi-set",
  "tutti-midi-testing",
  "tutti-midi1",
+ "tutti-mpe",
+ "tutti-music",
+ "tutti-rt-scope",
  "tutti-test-support",
  "tutti-ump",
  "tutti-units",
@@ -920,26 +925,6 @@ source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=55072250ad47193
 dependencies = [
  "tutti-midi1",
  "tutti-ump",
-]
-
-[[package]]
-name = "tutti-midi-state"
-version = "0.1.0"
-dependencies = [
- "proptest",
- "serde",
- "serde_json",
- "thiserror",
- "tutti-midi-set",
- "tutti-midi-state",
- "tutti-midi-testing",
- "tutti-midi1",
- "tutti-mpe",
- "tutti-music",
- "tutti-rt-scope",
- "tutti-test-support",
- "tutti-ump",
- "tutti-units",
 ]
 
 [[package]]

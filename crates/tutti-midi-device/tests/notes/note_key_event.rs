@@ -3,7 +3,7 @@
 
 use crate::support::at;
 use proptest::prelude::*;
-use tutti_midi_state::recovery::{NoteKey, Sustain, is_panic_controller, must_arrive};
+use tutti_midi_device::recovery::{NoteKey, Sustain, is_panic_controller, must_arrive};
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_midi1::controller::ControllerNumber;
 use tutti_midi1::{MidiChannel, U7, channel_voice};
