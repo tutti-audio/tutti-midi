@@ -11,6 +11,12 @@ use tutti_network_midi::{
 };
 use web_time::Instant;
 
+/// The longest a socket loop blocks in one read.
+pub(crate) const LONGEST_WAIT: Duration = Duration::from_millis(100);
+
+/// The shortest a socket loop blocks in one read.
+pub(crate) const SHORTEST_WAIT: Duration = Duration::from_millis(1);
+
 /// How many Clients a Host serves at once.
 pub(crate) const MAX_SESSIONS: NonZeroUsize = NonZeroUsize::new(16).unwrap();
 

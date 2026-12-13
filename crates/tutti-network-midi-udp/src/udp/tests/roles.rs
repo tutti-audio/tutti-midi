@@ -17,6 +17,12 @@ use block_on::block_on_within;
 #[path = "../../../tests/network/block_on.rs"]
 mod block_on;
 
+/// The longest the test loops block in one read.
+const LONGEST_WAIT: Duration = Duration::from_millis(100);
+
+/// The shortest the test loops block in one read.
+const SHORTEST_WAIT: Duration = Duration::from_millis(1);
+
 /// A hang guard: a wait that ends in time never reaches it.
 const HANG_GUARD: Duration = Duration::from_secs(30);
 
@@ -40,7 +46,7 @@ fn next_event<E: Role + Send + 'static, T>(
 fn linked<E: Role + Send + 'static>(endpoint: E) -> NetworkLink<E> {
     let (link, socket_loop) =
         NetworkLink::over(std::net::UdpSocket::bind("127.0.0.1:0").unwrap(), endpoint).unwrap();
-    std::thread::spawn(move || socket_loop.run());
+    std::thread::spawn(move || socket_loop.run(LONGEST_WAIT, SHORTEST_WAIT));
     link
 }
 

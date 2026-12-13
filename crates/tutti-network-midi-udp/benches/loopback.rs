@@ -90,7 +90,7 @@ impl Pair {
         let host = Host::new(host_config(identity("Studio", "HOST-1")), OsNonceSource);
         let (host, host_loop) =
             NetworkLink::host(UdpSocket::bind("127.0.0.1:0").unwrap(), host).unwrap();
-        std::thread::spawn(move || host_loop.run());
+        std::thread::spawn(move || host_loop.run(figures::LONGEST_WAIT, figures::SHORTEST_WAIT));
         let (front, client_addr) = relay(host.local_addr().unwrap(), datagrams.clone());
         let client = client(
             identity("Laptop", "CLIENT-1"),
@@ -100,7 +100,7 @@ impl Pair {
         );
         let (client, client_loop) =
             NetworkLink::connect(UdpSocket::bind("127.0.0.1:0").unwrap(), client).unwrap();
-        std::thread::spawn(move || client_loop.run());
+        std::thread::spawn(move || client_loop.run(figures::LONGEST_WAIT, figures::SHORTEST_WAIT));
         client.with(|c, now| c.connect(now));
         let mut events = client.events();
         while !matches!(block_on(events.next()), Some(Event::Established { .. })) {}

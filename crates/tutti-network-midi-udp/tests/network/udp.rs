@@ -13,7 +13,7 @@ use tutti_network_midi::{
 };
 use tutti_network_midi_udp::{LinkLoop, NetworkLink, OsNonceSource, Role};
 
-use crate::figures::{MAX_QUEUED_EVENTS, host_config, session_config};
+use crate::figures::{LONGEST_WAIT, MAX_QUEUED_EVENTS, SHORTEST_WAIT, host_config, session_config};
 use crate::sim::{identity, note_on};
 
 /// A hang guard: a wait that ends in time never reaches it.
@@ -23,7 +23,7 @@ const HANG_GUARD: Duration = Duration::from_secs(30);
 fn run_on_thread<E: Role + Send + 'static>(
     socket_loop: LinkLoop<E>,
 ) -> std::thread::JoinHandle<()> {
-    std::thread::spawn(move || socket_loop.run())
+    std::thread::spawn(move || socket_loop.run(LONGEST_WAIT, SHORTEST_WAIT))
 }
 
 /// The next event of `link` that `want` takes, skipping the others.

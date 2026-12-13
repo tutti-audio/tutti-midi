@@ -19,14 +19,6 @@ use tutti_network_midi::{Client, Event, Host};
 /// The size past which a UDP packet should not go (M2-124 section 5.1.1).
 const MAX_DATAGRAM_BYTES: usize = 1400;
 
-/// The longest the socket loop blocks in one read: when the endpoint has no
-/// deadline of its own, and the bound on how late a stop is seen.
-const IDLE_WAIT_MAX: Duration = Duration::from_millis(100);
-
-/// The shortest the socket loop blocks in one read: a socket read timeout of
-/// zero means forever.
-const WAIT_MIN: Duration = Duration::from_millis(1);
-
 /// Why a [`NetworkLink`]'s socket loop ended: the socket's error, which the
 /// loop could not carry on past.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -417,12 +409,19 @@ impl<E: Role + Send + 'static> core::fmt::Debug for LinkLoop<E> {
 
 impl<E: Role + Send + 'static> LinkLoop<E> {
     /// Feeds the link until it is closed or dropped, or the socket fails, then
-    /// returns. It blocks in a read of at most 100 ms at a time, so the
-    /// application runs it on a thread of its own. However it ends (a panic in
-    /// the endpoint included), the link's stream ends and
-    /// [`NetworkLink::error`] says why.
-    pub fn run(mut self) {
-        if let Err(error) = serve(&self.ending.shared, &self.socket) {
+    /// returns. It blocks in a read of at most `longest_wait` at a time (when the endpoint has
+    /// no deadline of its own, and the bound on how late a stop is seen) and at least
+    /// `shortest_wait`, so the application runs it on a thread of its own. M2-124 gives neither
+    /// figure. `shortest_wait` is not zero: a socket read timeout of zero is refused, which ends
+    /// the loop with the socket's error. However it ends (a panic in the endpoint included), the
+    /// link's stream ends and [`NetworkLink::error`] says why.
+    pub fn run(mut self, longest_wait: Duration, shortest_wait: Duration) {
+        if let Err(error) = serve(
+            &self.ending.shared,
+            &self.socket,
+            longest_wait,
+            shortest_wait,
+        ) {
             self.ending.cause = Some(LinkError::new(&error));
         }
     }
@@ -449,7 +448,12 @@ impl ReadTimeout {
     }
 }
 
-fn serve<E: Role>(shared: &Shared<E>, socket: &UdpSocket) -> io::Result<()> {
+fn serve<E: Role>(
+    shared: &Shared<E>,
+    socket: &UdpSocket,
+    longest_wait: Duration,
+    shortest_wait: Duration,
+) -> io::Result<()> {
     let local = socket.local_addr()?;
     // Room for the largest datagram: a longer one is cut and its trailing
     // commands refused, never read past the buffer.
@@ -465,9 +469,9 @@ fn serve<E: Role>(shared: &Shared<E>, socket: &UdpSocket) -> io::Result<()> {
             let wait = state
                 .endpoint
                 .deadline()
-                .map_or(IDLE_WAIT_MAX, |at| at.saturating_duration_since(now))
-                .min(IDLE_WAIT_MAX)
-                .max(WAIT_MIN);
+                .map_or(longest_wait, |at| at.saturating_duration_since(now))
+                .min(longest_wait)
+                .max(shortest_wait);
             state.armed = now + wait;
             wait
         };
