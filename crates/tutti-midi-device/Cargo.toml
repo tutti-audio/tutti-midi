@@ -22,7 +22,6 @@ default = []
 serde = ["dep:serde", "tutti-ump/serde", "tutti-midi1/serde", "tutti-mpe/serde"]
 
 [dependencies]
-web-time = { workspace = true }
 thiserror = { workspace = true, features = ["std"] }
 tutti-mpe = { workspace = true }
 tutti-midi-set = { workspace = true }

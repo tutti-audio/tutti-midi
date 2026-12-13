@@ -4,8 +4,9 @@ use std::time::Duration;
 
 use crate::block_on::block_on_within;
 use futures_lite::StreamExt;
+use tutti_ump::Instant;
 use tutti_ump::reserved::Field;
-use web_time::Instant;
+use web_time::Instant as OsInstant;
 
 use tutti_network_midi::{
     Admission, ByeReason, Client, Credentials, EndedBy, EndpointIdentity, Event, Host, HostConfig,
@@ -74,7 +75,8 @@ fn host(config: HostConfig) -> Peer<Host> {
 /// A Client link that has invited the Host at `host`.
 fn client(identity: EndpointIdentity, host: std::net::SocketAddr) -> Peer<Client> {
     let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
-    let client = crate::figures::client(identity, Credentials::none(), host, Instant::now());
+    let client =
+        crate::figures::client(identity, Credentials::none(), host, Instant::from_micros(0));
     let (link, socket_loop, events) = NetworkLink::connect(socket, client).unwrap();
     run_on_thread(socket_loop);
     link.with(|c, now| c.connect(now));
@@ -226,7 +228,7 @@ fn a_host_sends_from_the_port_it_listens_on() {
     let host = host(host_config(identity("Studio", "HOST-1")));
     let peer = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     peer.set_read_timeout(Some(HANG_GUARD)).unwrap();
-    let now = Instant::now();
+    let now = Instant::from_micros(0);
     let mut laptop = Client::new(
         identity("Laptop", "CLIENT-1"),
         Credentials::none(),
@@ -241,7 +243,7 @@ fn a_host_sends_from_the_port_it_listens_on() {
     let mut reply = [0u8; 2048];
     let (len, source) = peer.recv_from(&mut reply).unwrap();
     assert_eq!(source, host.local_addr().unwrap());
-    laptop.on_message(source, &reply[..len], Instant::now());
+    laptop.on_message(source, &reply[..len], Instant::from_micros(1));
     assert_eq!(laptop.state(), SessionState::Established);
 }
 
@@ -275,9 +277,9 @@ fn pending_takes_only_what_is_queued_and_does_not_wait() {
     established(&mut client);
     client.with(|c, now| c.send(now, &[note_on(60)])).unwrap();
     let mut got = Vec::new();
-    let hang_guard = Instant::now() + HANG_GUARD;
+    let hang_guard = OsInstant::now() + HANG_GUARD;
     while got.is_empty() {
-        assert!(Instant::now() < hang_guard, "the UMP never arrived");
+        assert!(OsInstant::now() < hang_guard, "the UMP never arrived");
         got.extend(host.pending());
         std::thread::yield_now();
     }

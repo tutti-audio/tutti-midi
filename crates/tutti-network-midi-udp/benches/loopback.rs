@@ -96,7 +96,7 @@ impl Pair {
             identity("Laptop", "CLIENT-1"),
             Credentials::none(),
             front,
-            web_time::Instant::now(),
+            tutti_ump::Instant::from_micros(0),
         );
         let (client, client_loop, mut events) =
             NetworkLink::connect(UdpSocket::bind("127.0.0.1:0").unwrap(), client).unwrap();

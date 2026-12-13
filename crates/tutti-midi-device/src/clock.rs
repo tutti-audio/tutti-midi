@@ -35,9 +35,7 @@
 
 use std::time::Duration;
 
-use web_time::Instant;
-
-use tutti_ump::utility;
+use tutti_ump::{Instant, utility};
 use tutti_units::{Frame, Losses, Resyncs, Samples, Seconds};
 
 mod fit;

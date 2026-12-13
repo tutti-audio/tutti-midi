@@ -8,8 +8,8 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
+use tutti_ump::Instant;
 use tutti_units::Losses;
-use web_time::Instant;
 
 use crate::Role;
 use crate::outbox::Outbox;
@@ -81,7 +81,42 @@ impl<E: Role> State<E> {
     }
 }
 
+/// The link's clock: the OS clock read through `web_time`, and the one place its instants become
+/// the endpoint's [`Instant`]s and back. An endpoint's instant is the microseconds since `origin`,
+/// taken when the link is made, so every instant the link hands out shares that one origin.
+#[derive(Clone, Copy, Debug)]
+struct Clock {
+    origin: web_time::Instant,
+}
+
+impl Clock {
+    fn new() -> Self {
+        Self {
+            origin: web_time::Instant::now(),
+        }
+    }
+
+    /// The instant the link's endpoint knows `at` by; microseconds past `u64::MAX` saturate.
+    fn to_instant(self, at: web_time::Instant) -> Instant {
+        let micros = at.saturating_duration_since(self.origin).as_micros();
+        Instant::from_micros(u64::try_from(micros).unwrap_or(u64::MAX))
+    }
+
+    /// The OS instant of an endpoint's `deadline`, or `None` where it is past what the OS clock
+    /// holds.
+    fn to_os(self, deadline: Instant) -> Option<web_time::Instant> {
+        self.origin
+            .checked_add(Duration::from_micros(deadline.as_micros()))
+    }
+
+    /// The link's current instant.
+    fn now(self) -> Instant {
+        self.to_instant(web_time::Instant::now())
+    }
+}
+
 struct Shared<E> {
+    clock: Clock,
     state: Mutex<State<E>>,
     /// What the endpoint queued and the socket has not taken. Locked only while the state lock is
     /// held or alone, never the other way round, so the order of the datagrams is the order the
@@ -203,12 +238,14 @@ impl<E: Role + Send + 'static> NetworkLink<E> {
     /// The error from duplicating the socket.
     fn over(socket: UdpSocket, endpoint: E) -> io::Result<(Self, LinkLoop<E>, NetworkEvents<E>)> {
         let task_socket = socket.try_clone()?;
+        let clock = Clock::new();
         let shared = Arc::new(Shared {
+            clock,
             state: Mutex::new(State {
                 endpoint,
                 waker: None,
                 run: Run::Running,
-                armed: Instant::now(),
+                armed: clock.now(),
             }),
             outbox: Mutex::new(Outbox::new()),
         });
@@ -254,7 +291,7 @@ impl<E: Role + Send + 'static> NetworkLink<E> {
     /// [`error`](Self::error) says why.
     pub fn with<R>(&self, f: impl FnOnce(&mut E, Instant) -> R) -> R {
         let mut state = self.shared.state();
-        let now = Instant::now();
+        let now = self.shared.clock.now();
         let result = f(&mut state.endpoint, now);
         let mut outbox = self.shared.outgoing(&mut state);
         // The call may have queued an event, or ended a Session.
@@ -274,6 +311,13 @@ impl<E: Role + Send + 'static> NetworkLink<E> {
             self.poke();
         }
         result
+    }
+
+    /// The link's current time: the instant [`with`](Self::with) hands its closure, on the one
+    /// origin of this link.
+    #[must_use]
+    pub fn now(&self) -> Instant {
+        self.shared.clock.now()
     }
 
     /// Why the socket loop ended, or `None` while it runs.
@@ -322,7 +366,7 @@ impl<E: Role + Send + 'static> NetworkLink<E> {
         if !state.run.is_running() {
             return;
         }
-        state.endpoint.close_all(Instant::now());
+        state.endpoint.close_all(self.shared.clock.now());
         let mut outbox = self.shared.outgoing(&mut state);
         state.run = Run::Stopping;
         let woken = Shared::waker(&mut state);
@@ -452,6 +496,7 @@ fn serve<E: Role>(
     shortest_wait: Duration,
 ) -> io::Result<()> {
     let local = socket.local_addr()?;
+    let clock = shared.clock;
     // Room for the largest datagram: a longer one is cut and its trailing
     // commands refused, never read past the buffer.
     let mut buffer = vec![0; 2 * MAX_DATAGRAM_BYTES];
@@ -462,14 +507,15 @@ fn serve<E: Role>(
             if !state.run.is_running() {
                 return Ok(());
             }
-            let now = Instant::now();
+            let os_now = web_time::Instant::now();
             let wait = state
                 .endpoint
                 .deadline()
-                .map_or(longest_wait, |at| at.saturating_duration_since(now))
+                .and_then(|at| clock.to_os(at))
+                .map_or(longest_wait, |at| at.saturating_duration_since(os_now))
                 .min(longest_wait)
                 .max(shortest_wait);
-            state.armed = now + wait;
+            state.armed = clock.to_instant(os_now + wait);
             wait
         };
         if timeout.needs(wait) {
@@ -498,7 +544,7 @@ fn serve<E: Role>(
             return Ok(());
         }
         // One reading of the clock serves the whole turn.
-        let now = Instant::now();
+        let now = clock.now();
         // A zero-length datagram from the socket's own port is the link's
         // poke: it wakes the read and is not the endpoint's to see.
         let mut worked = false;

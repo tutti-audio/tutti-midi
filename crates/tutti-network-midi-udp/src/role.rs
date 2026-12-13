@@ -3,8 +3,8 @@
 
 use std::net::SocketAddr;
 use tutti_network_midi::{Client, Event, Host, Transmit};
+use tutti_ump::Instant;
 use tutti_units::Losses;
-use web_time::Instant;
 
 /// What the socket loop drives: a [`Client`] or a [`Host`], whose machines take a datagram, the
 /// time, and answer with datagrams to send and events to read.

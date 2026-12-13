@@ -8,8 +8,8 @@ use std::time::Duration;
 use futures_core::Stream;
 use futures_lite::StreamExt;
 use tutti_network_midi::Event;
+use tutti_ump::Instant;
 use tutti_units::Losses;
-use web_time::Instant;
 
 use super::super::{NetworkEvents, NetworkLink};
 use crate::Role;

@@ -9,7 +9,7 @@ use tutti_network_midi::{
     Fec, HostConfig, IdleInterval, IdleStop, LivenessTimeout, PendingTimeout, PingInterval,
     ReorderWait, RepeatInterval, Requests, Retransmit, SessionConfig,
 };
-use web_time::Instant;
+use tutti_ump::Instant;
 
 /// The longest a socket loop blocks in one read.
 pub(crate) const LONGEST_WAIT: Duration = Duration::from_millis(100);

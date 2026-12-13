@@ -67,7 +67,7 @@ struct Link {
 impl Link {
     fn new(drift: f64, phase: f64, jitter: Duration) -> Self {
         Self {
-            base: Instant::now(),
+            base: Instant::from_micros(100_000_000),
             drift,
             phase,
             latency: 3 * MS,
@@ -245,7 +245,7 @@ fn a_silence_loses_the_clock_and_the_next_clock_relocks() {
 #[test]
 fn a_timestamp_before_any_clock_falls_back_to_arrival() {
     let rx = JrReceiver::new();
-    let now = Instant::now();
+    let now = Instant::from_micros(100_000_000);
     assert_eq!(rx.lock(now), Lock::Waiting);
     let time = rx.resolve(utility::Timestamp::new(1_234), now);
     assert_eq!(time, Time::Arrival(Unmapped::NoClock));
