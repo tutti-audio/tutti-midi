@@ -215,7 +215,7 @@ impl HeldControllers {
 
     /// Forgets what `lane` holds that Reset All Controllers returned to its normal position:
     /// the pedals 64 to 67 and the pitch bend (RP-015), and Hold 2, one of RP-015's "other
-    /// controllers that a device can respond to" ([`ControllerNumber::RESET_ALL_TARGETS`]).
+    /// controllers that a device can respond to" ([`tutti_ump::ResetAllControllers::CONTROLLERS`]).
     fn reset_lane(&mut self, lane: GroupChannelIndex) {
         for control in 0..CONTROLS {
             self.forget(lane, control);
@@ -390,4 +390,23 @@ fn pedal_bit(controller: ControllerNumber) -> Option<u8> {
         .iter()
         .position(|&p| p == controller)
         .and_then(|i| u8::try_from(i).ok())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tutti_ump::{ControllerReset, ResetAllControllers};
+
+    /// RP-015: Reset All Controllers returns every pedal a lane holds to 0, so a held pedal
+    /// is forgotten on a reset.
+    #[test]
+    fn every_pedal_is_one_reset_all_controllers_sets_to_zero() {
+        for pedal in PEDALS {
+            assert_eq!(
+                ResetAllControllers::controller(pedal),
+                ControllerReset::Sets(ControlValue::MIN),
+                "{pedal:?}"
+            );
+        }
+    }
 }

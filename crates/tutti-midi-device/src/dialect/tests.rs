@@ -9,11 +9,13 @@ use tutti_ump::stream::{
 
 use super::*;
 use crate::testing::{full, groups};
-use tutti_midi_ci::Initiator;
 use tutti_midi_ci::{
-    CiMessage, Decoded, Muid, ProfileChannels, ProfileFormat, ProfileInitiator, ProfileTarget,
+    CiDeviceId, CiMessage, Decoded, Muid, ProfileChannels, ProfileFormat, ProfileInitiator,
+    ProfileTarget,
 };
-use tutti_midi_profiles::{ProfileSpec, ProfileZone};
+use tutti_midi_profiles::{
+    MpeChannels, MpeOverlapError, MpeTableError, MpeZoneSpan, ProfileSpec, ProfileZone,
+};
 
 const OURS: u32 = 0x0100_0001;
 const PEER: u32 = 0x0200_0002;

@@ -19,12 +19,10 @@
 //! travel on, the first Group of the block. Several zones are several enabled
 //! Profiles on channels that do not overlap (M2-120 §3.4).
 
-use tutti_ump::{MidiChannel, Protocol};
+use tutti_ump::Protocol;
 
-use tutti_midi_ci::{CiDeviceId, ProfileChannels, ProfileState, ProfileTable};
-use tutti_midi_profiles::{
-    MpeChannels, MpeOverlapError, MpeZoneSpan, ProfileSpec, ProfileZone, ZoneSet,
-};
+use tutti_midi_ci::ProfileTable;
+use tutti_midi_profiles::{MpeTableError, MpeZoneSpan, ZoneSet, strict_mpe_zones};
 use tutti_ump::stream::{Endpoint, FunctionBlockId, Midi1Port};
 
 /// The channel voice messages a block is sent: the Protocol of the Endpoint's
@@ -74,26 +72,9 @@ pub enum DialectError {
     /// The block only transmits.
     #[error("Function Block {} does not receive", .0.get())]
     NotReceiving(FunctionBlockId),
-    /// The MPE Profile is enabled on the Group or the Function Block as a
-    /// whole: it is a Profile of channels (M2-120 §3.1).
-    #[error("the MPE Profile is enabled on {0:?}, not on a channel")]
-    MpeNotOnChannel(CiDeviceId),
-    /// The MPE Profile is enabled on a channel, but its number of channels is
-    /// not known: only a Reply to Profile Inquiry has arrived for it.
-    #[error("the number of channels of the MPE Profile on channel {} is not known", .0.get())]
-    MpeChannelsUnknown(MidiChannel),
-    /// The MPE Profile is enabled with a number of channels no zone has, or
-    /// one that runs past channel 16.
-    #[error("{} MPE channels from channel {} is not a zone", .channels.get(), .manager.get())]
-    MpeNotAZone {
-        /// The Manager Channel.
-        manager: MidiChannel,
-        /// The count the peer reported.
-        channels: ProfileChannels,
-    },
-    /// Two enabled MPE Profiles share a channel (M2-120 §3.4).
+    /// The peer's enabled MPE Profiles are not a set of zones (M2-120 §3.1, §3.4).
     #[error(transparent)]
-    MpeOverlap(#[from] MpeOverlapError),
+    Mpe(#[from] MpeTableError),
 }
 
 impl Dialect {
@@ -171,34 +152,7 @@ impl Dialect {
 /// follows what a peer enabled and skips the rest wants
 /// [`mpe_zones`](tutti_midi_profiles::mpe_zones).
 fn expression(table: &ProfileTable) -> Result<Expression, DialectError> {
-    let mut zones: Option<ZoneSet<MpeZoneSpan>> = None;
-    for address in table.addresses() {
-        let Some(entry) = table.get(address, ProfileZone::PROFILE) else {
-            continue;
-        };
-        if entry.state() != ProfileState::Enabled {
-            continue;
-        }
-        let CiDeviceId::Channel(manager) = address else {
-            return Err(DialectError::MpeNotOnChannel(address));
-        };
-        let reported = entry
-            .channels()
-            .ok_or(DialectError::MpeChannelsUnknown(manager))?;
-        let zone = u8::try_from(reported.get())
-            .ok()
-            .and_then(MpeChannels::new)
-            .and_then(|channels| MpeZoneSpan::new(manager, channels))
-            .ok_or(DialectError::MpeNotAZone {
-                manager,
-                channels: reported,
-            })?;
-        zones = Some(match zones {
-            None => ZoneSet::single(zone),
-            Some(held) => held.with(zone)?,
-        });
-    }
-    Ok(zones.map_or(Expression::Channelized, Expression::Mpe))
+    Ok(strict_mpe_zones(table)?.map_or(Expression::Channelized, Expression::Mpe))
 }
 
 #[cfg(test)]

@@ -1,6 +1,8 @@
 //! What a channel voice message does to the state of its channel.
 
-use tutti_ump::{BendValue, ControlValue, ControllerNumber, Nrpn, Rpn, Voice1, Voice2};
+use tutti_ump::{
+    BendValue, ControlValue, ControllerNumber, Nrpn, ResetAllControllers, Rpn, Voice1, Voice2,
+};
 
 /// A channel mode: a command whose setting a receiver keeps, not a value a chase
 /// restores. Each is one setting, the last message of its pair being the one in
@@ -70,34 +72,34 @@ pub enum ChannelState {
 impl ChannelState {
     /// The states Reset All Controllers (CC 121) returns to a normal position (RP-015,
     /// Response to Reset All Controllers; M2-104 Appendix B.2 alike): the controllers of
-    /// [`ControllerNumber::RESET_ALL_TARGETS`], the channel pressure and the pitch bend. Not
+    /// [`ResetAllControllers::CONTROLLERS`], the channel pressure and the pitch bend. Not
     /// the program, the bank, Volume, Pan, the effects and sound controllers, nor the
     /// parameters.
-    pub const RESET_ALL_CONTROLLERS: [Self; ControllerNumber::RESET_ALL_TARGETS.len() + 2] = {
-        const TARGETS: [ControllerNumber; ControllerNumber::RESET_ALL_TARGETS.len()] =
-            ControllerNumber::RESET_ALL_TARGETS;
-        let mut all = [Self::Pressure; TARGETS.len() + 2];
+    pub const RESET_ALL_CONTROLLERS: [Self; ResetAllControllers::CONTROLLERS.len() + 2] = {
+        const CONTROLLERS: [ControllerNumber; ResetAllControllers::CONTROLLERS.len()] =
+            ResetAllControllers::CONTROLLERS;
+        let mut all = [Self::Pressure; CONTROLLERS.len() + 2];
         let mut i = 0;
-        while i < TARGETS.len() {
-            all[i] = Self::Controller(TARGETS[i]);
+        while i < CONTROLLERS.len() {
+            all[i] = Self::Controller(CONTROLLERS[i]);
             i += 1;
         }
-        all[TARGETS.len() + 1] = Self::Bend;
+        all[CONTROLLERS.len() + 1] = Self::Bend;
         all
     };
 
     /// The value that sets this state as Reset All Controllers does, or `None` for
     /// a state it keeps (exactly those not in
     /// [`RESET_ALL_CONTROLLERS`](Self::RESET_ALL_CONTROLLERS)): the controllers by
-    /// [`ControllerNumber::reset_all_value`], the pressure 0, the bend centred.
+    /// [`ResetAllControllers::controller_value`], the pressure and the bend by
+    /// [`ResetAllControllers::CHANNEL_PRESSURE`] and [`ResetAllControllers::PITCH_BEND`].
     #[must_use]
     pub fn reset_value(self) -> Option<StateValue> {
         match self {
-            Self::Controller(controller) => controller
-                .reset_all_value()
+            Self::Controller(controller) => ResetAllControllers::controller_value(controller)
                 .map(|value| StateValue::Controller { controller, value }),
-            Self::Pressure => Some(StateValue::Pressure(ControlValue::MIN)),
-            Self::Bend => Some(StateValue::Bend(BendValue::CENTER)),
+            Self::Pressure => Some(StateValue::Pressure(ResetAllControllers::CHANNEL_PRESSURE)),
+            Self::Bend => Some(StateValue::Bend(ResetAllControllers::PITCH_BEND)),
             Self::Program | Self::Registered(_) | Self::Assignable(_) => None,
         }
     }
