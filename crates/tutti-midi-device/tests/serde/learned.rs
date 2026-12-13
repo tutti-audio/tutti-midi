@@ -5,24 +5,25 @@ use tutti_midi1::sysex::ManufacturerId;
 use tutti_ump::stream::ProductInstanceId;
 
 fn said() -> Learned {
-    Learned::new()
-        .identified(DeviceIdentity {
+    Learned::new(
+        Some(DeviceIdentity {
             manufacturer: ManufacturerId::new([0x00, 0x00, 0x42]).unwrap(),
             family: [1, 0].map(|byte| U7::new(byte).unwrap()),
             model: [7, 0].map(|byte| U7::new(byte).unwrap()),
             revision: SoftwareRevision::from([1, 2, 3, 4].map(|byte| U7::new(byte).unwrap())),
-        })
-        .instanced(ProductInstanceId::new("SN-1").unwrap())
+        }),
+        Some(ProductInstanceId::new("SN-1").unwrap()),
+    )
 }
 
 #[test]
 fn what_a_device_said_round_trips() {
     let json = serde_json::to_string(&said()).unwrap();
     assert_eq!(serde_json::from_str::<Learned>(&json).unwrap(), said());
-    let empty = serde_json::to_string(&Learned::new()).unwrap();
+    let empty = serde_json::to_string(&Learned::default()).unwrap();
     assert_eq!(
         serde_json::from_str::<Learned>(&empty).unwrap(),
-        Learned::new()
+        Learned::default()
     );
 }
 

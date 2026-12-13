@@ -33,27 +33,17 @@ pub struct Learned {
 }
 
 impl Learned {
-    /// A value with nothing known.
+    /// What a device said: its Device Identity and Product Instance Id, each `None` until
+    /// a message carries it. `Learned::default()` is a value with nothing known.
     #[must_use]
-    pub const fn new() -> Self {
+    pub const fn new(
+        identity: Option<DeviceIdentity>,
+        instance_id: Option<ProductInstanceId>,
+    ) -> Self {
         Self {
-            identity: None,
-            instance_id: None,
+            identity,
+            instance_id,
         }
-    }
-
-    /// `self` with the Device Identity the device declared.
-    #[must_use]
-    pub const fn identified(mut self, identity: DeviceIdentity) -> Self {
-        self.identity = Some(identity);
-        self
-    }
-
-    /// `self` with the Product Instance Id the device declared.
-    #[must_use]
-    pub const fn instanced(mut self, id: ProductInstanceId) -> Self {
-        self.instance_id = Some(id);
-        self
     }
 
     /// The Device Identity, if the device said one.

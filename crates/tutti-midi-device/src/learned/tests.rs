@@ -18,8 +18,7 @@ fn serial(text: &str) -> ProductInstanceId {
 }
 
 fn said(model: u8, id: Option<&str>) -> Learned {
-    let learned = Learned::new().identified(identity(model));
-    id.map_or(learned, |id| learned.instanced(serial(id)))
+    Learned::new(Some(identity(model)), id.map(serial))
 }
 
 /// M2-101 §5.8.3.1: the Product Instance Id is unique per unit, so two equal
@@ -31,7 +30,7 @@ fn an_equal_product_instance_id_on_both_sides_is_the_same_unit() {
         Some(Match::SameUnit)
     );
     // One side never said its identity: the serial still names the unit.
-    let only_serial = Learned::new().instanced(serial("A1"));
+    let only_serial = Learned::new(None, Some(serial("A1")));
     assert_eq!(
         said(7, Some("A1")).compare(&only_serial),
         Some(Match::SameUnit)
@@ -78,10 +77,10 @@ fn a_field_that_differs_on_both_sides_is_a_different_device() {
 /// Nothing known on both sides for any field is no conclusion.
 #[test]
 fn nothing_comparable_is_no_match() {
-    assert_eq!(Learned::new().compare(&said(7, Some("A1"))), None);
-    assert_eq!(said(7, None).compare(&Learned::new()), None);
+    assert_eq!(Learned::default().compare(&said(7, Some("A1"))), None);
+    assert_eq!(said(7, None).compare(&Learned::default()), None);
     // Each side knows a different field.
-    let only_serial = Learned::new().instanced(serial("A1"));
+    let only_serial = Learned::new(None, Some(serial("A1")));
     assert_eq!(said(7, None).compare(&only_serial), None);
 }
 
@@ -93,7 +92,7 @@ fn or_keeps_what_is_known_and_fills_the_rest() {
     let merged = endpoint.or(peer);
     assert_eq!(merged.identity(), Some(&identity(7)));
     assert_eq!(merged.instance_id(), Some(&serial("P1")));
-    assert!(Learned::new().or(Learned::new()).is_empty());
+    assert!(Learned::default().or(Learned::default()).is_empty());
 }
 
 /// A saved device confirms through what it saved.
