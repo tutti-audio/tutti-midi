@@ -2,6 +2,7 @@
 //! and the operating system's random nonces.
 
 mod block_on;
+mod block_on_guard;
 mod figures;
 mod mdns;
 mod nonce;
