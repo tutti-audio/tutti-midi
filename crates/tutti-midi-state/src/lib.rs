@@ -34,10 +34,8 @@ extern crate alloc;
 
 mod channel;
 mod channel_voice;
-mod identity;
 mod mpe_mode;
 mod note;
-mod spans;
 mod sysex8_stream_ids;
 #[cfg(test)]
 mod testing;
@@ -47,12 +45,10 @@ pub use channel::{
     address_index,
 };
 pub use channel_voice::channel_voice;
-pub use identity::random_instance_id;
 pub use mpe_mode::MpeMode;
 pub use note::{
     Held, HeldControllers, KeyBitset, KeyBitsetIter, NoteId, NoteKey, NoteKeyEvent,
     NoteKeyEventError, PerNoteManager, PerNotePolicy, ReleaseError, is_panic_controller,
     must_arrive,
 };
-pub use spans::{Continuation, spans};
 pub use sysex8_stream_ids::{Sysex8Packets, Sysex8Stream, Sysex8StreamIds};

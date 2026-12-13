@@ -6,8 +6,6 @@
 static ALLOC: rt_alloc::RtAllocCheck = rt_alloc::RtAllocCheck;
 
 mod alloc;
-mod name;
 #[path = "../common/rt_alloc.rs"]
 mod rt_alloc;
-mod spans;
 mod sysex8_stream_ids;
