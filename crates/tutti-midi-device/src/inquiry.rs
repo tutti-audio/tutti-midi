@@ -4,12 +4,8 @@
 //! A MIDI 1.0 port with no Function Blocks has no UMP Stream to ask what it is
 //! (M2-104 Appendix I), so the Endpoint Discovery of an [`EndpointDiscovery`](crate::EndpointDiscovery)
 //! has nobody to answer it. What a device of that kind can say about itself is
-//! its Identity Reply:
-//!
-//! ```text
-//! F0 7E 7F 06 01 F7                                  Identity Request, to every device
-//! F0 7E <id> 06 02 mm ff ff dd dd ss ss ss ss F7     Identity Reply
-//! ```
+//! its Identity Reply: `tutti_midi_sysex` writes the request
+//! ([`Universal::IdentityRequest`]) and reads the reply ([`Universal::IdentityReply`]).
 //!
 //! An [`IdentityInquiry`] is the pure state machine over the reply and time,
 //! shaped as `EndpointDiscovery` is: every step returns an [`InquiryAction`], and time
@@ -31,8 +27,8 @@ use tutti_ump::{MidiGroup, Ump};
 
 use tutti_ump::stream::DeviceIdentity;
 
-use tutti_midi_sysex::IDENTITY_REQUEST;
-use tutti_ump::sysex::{Sysex7Packets, Sysex7Payload};
+use tutti_midi_sysex::{Addressed, Recipient, Universal};
+use tutti_ump::sysex::{Sysex7Packets, Sysex7Part};
 
 use crate::deadline::Retry;
 
@@ -70,28 +66,33 @@ enum Step {
 /// The initiator of one Identity Request on one MIDI 1.0 port.
 #[derive(Clone, Debug)]
 pub struct IdentityInquiry {
-    group: MidiGroup,
+    /// The Identity Request to every device, one SysEx7 packet on the port's Group.
+    request: Ump,
     step: Step,
 }
 
 impl IdentityInquiry {
     /// An inquiry on `group`, started at `now`, and the request to send first.
+    ///
+    /// # Panics
+    ///
+    /// Never: the four-byte request is one SysEx7 packet.
     #[must_use]
     pub fn new(group: MidiGroup, now: Instant) -> (Self, InquiryAction) {
+        let payload = Addressed {
+            destination: Recipient::AllCall,
+            message: Universal::IdentityRequest,
+        }
+        .payload();
+        // A part is at least one packet, and four bytes fit in one (at most six do).
+        let request = Sysex7Packets::part(group, &payload, Sysex7Part::Only)
+            .next()
+            .expect("a SysEx7 part is at least one packet");
         let inquiry = Self {
-            group,
+            request,
             step: Step::Asking(Retry::first(now, INQUIRY_TIMEOUT)),
         };
-        let request = inquiry.request();
         (inquiry, InquiryAction::Send(request))
-    }
-
-    /// The Identity Request as one SysEx7 packet.
-    fn request(&self) -> Ump {
-        // Four 7-bit bytes are one complete packet (at most six fit).
-        Sysex7Packets::from_payload(self.group, Sysex7Payload::of(&IDENTITY_REQUEST))
-            .next()
-            .expect("the Identity Request is four 7-bit bytes")
     }
 
     /// When the inquiry next needs [`on_timeout`](Self::on_timeout), or `None`
@@ -138,7 +139,7 @@ impl IdentityInquiry {
         }
         retry.resend(now, INQUIRY_TIMEOUT);
         self.step = Step::Asking(retry);
-        InquiryAction::Send(self.request())
+        InquiryAction::Send(self.request)
     }
 }
 
