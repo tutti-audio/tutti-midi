@@ -9,11 +9,15 @@ use web_time::Instant as OsInstant;
 use std::net::SocketAddr;
 use std::num::{NonZeroU16, NonZeroUsize};
 
-use tutti_network_midi::{
-    Admission, ByeReason, Client, Credentials, EndedBy, EndpointIdentity, Event, EventCapacity,
-    Host, IdleIntervalLimit, PendingTimeout, PingInterval, PingTimeout, RepeatTimeout,
-    SessionConfig, SessionState,
+use tutti_network_midi::{Client, EndpointIdentity, Event, Host, SessionConfig, bye, session};
+
+use tutti_network_midi::authentication::{Admission, Credentials};
+
+use tutti_network_midi::config::{
+    EventCapacity, IdleIntervalLimit, PendingTimeout, PingInterval, PingTimeout, RepeatTimeout,
 };
+
+use tutti_network_midi::session::EndedBy;
 use tutti_network_midi_udp::{Builder, LinkLoop, NetworkLink, Role};
 
 use crate::figures::builder;
@@ -55,7 +59,7 @@ fn established<E: Role + Send + 'static>(peer: &NetworkLink<E>) -> EndpointIdent
     })
 }
 
-/// The address a Host sees a link's datagrams come from: its port, on the loopback address the
+/// The address a Host sees a link's UDP packets come from: its port, on the loopback address the
 /// link's unspecified one routes through.
 fn seen_as<E: Role + Send + 'static>(link: &NetworkLink<E>) -> SocketAddr {
     SocketAddr::from(([127, 0, 0, 1], link.local_addr().unwrap().port()))
@@ -100,21 +104,21 @@ pub(crate) fn session_config() -> SessionConfig {
     )
 }
 
-/// An invitation to a confirming Host reaches the application as a Confirm
+/// An invitation to a confirming Host reaches the application as an Invitation
 /// event, the application's accept establishes the Session at both ends, UMP
 /// arrives once and in order each way, and a Bye ends it at both.
 /// Spec: m2-124/6.4#1, m2-124/6.5#1, m2-124/6.16#1, m2-124/2.2#1, m2-124/3.3#1
 #[test]
 fn a_session_runs_over_two_links_from_invitation_to_bye() {
     let host = host_with(
-        builder().admission(Admission::Confirm),
+        builder().admission(Admission::Invitation),
         identity("Studio", "HOST-1"),
     );
     let client = client(identity("Laptop", "CLIENT-1"), host.local_addr().unwrap());
     let client_addr = seen_as(&client);
 
     let (peer, remote) = next_event(&host, |e| match e {
-        Event::Confirm { peer, remote } => Some((*peer, *remote)),
+        Event::Invitation { peer, remote } => Some((*peer, *remote)),
         _ => None,
     });
     assert_eq!(peer, client_addr);
@@ -124,7 +128,7 @@ fn a_session_runs_over_two_links_from_invitation_to_bye() {
     assert_eq!(established(&client), identity("Studio", "HOST-1"));
     assert_eq!(
         client.with(|c, _| c.state()).unwrap(),
-        SessionState::Established
+        session::State::EstablishedSession
     );
 
     // Client to host and back.
@@ -147,7 +151,7 @@ fn a_session_runs_over_two_links_from_invitation_to_bye() {
     assert_eq!(back, note_on(72));
 
     client
-        .with(|c, now| c.close(now, ByeReason::UserTerminatedSession))
+        .with(|c, now| c.close(now, bye::Reason::UserTerminatedSession))
         .unwrap();
     let (ended_by, reason) = next_event(&host, |e| match e {
         Event::Closed {
@@ -159,7 +163,7 @@ fn a_session_runs_over_two_links_from_invitation_to_bye() {
         (ended_by, reason),
         (
             EndedBy::Remote,
-            MaybeReserved::from(ByeReason::UserTerminatedSession)
+            MaybeReserved::from(bye::Reason::UserTerminatedSession)
         )
     );
     let (ended_by, _) = next_event(&client, |e| match e {
@@ -169,7 +173,7 @@ fn a_session_runs_over_two_links_from_invitation_to_bye() {
         _ => None,
     });
     assert_eq!(ended_by, EndedBy::Local);
-    assert_eq!(client.with(|c, _| c.state()).unwrap(), SessionState::Idle);
+    assert_eq!(client.with(|c, _| c.state()).unwrap(), session::State::Idle);
 }
 
 /// A device that serves a Client and is a Client of another Host at once,
@@ -193,7 +197,7 @@ fn a_device_serves_a_client_and_is_a_client_of_another_host_on_two_ports() {
     established(&visitor);
     assert_eq!(
         device_client.with(|c, _| c.state()).unwrap(),
-        SessionState::Established
+        session::State::EstablishedSession
     );
     assert_eq!(device_host.with(|h, _| h.session_count()).unwrap(), 1);
     assert_eq!(other_host.with(|h, _| h.session_count()).unwrap(), 1);
@@ -234,7 +238,7 @@ fn a_host_holds_the_one_port_it_bound_for_its_whole_life() {
     established(&host);
     established(&client);
     client
-        .with(|c, now| c.close(now, ByeReason::UserTerminatedSession))
+        .with(|c, now| c.close(now, bye::Reason::UserTerminatedSession))
         .unwrap();
     next_event(&host, |e| matches!(e, Event::Closed { .. }).then_some(()));
     assert_eq!(host.local_addr().unwrap(), address);
@@ -242,7 +246,7 @@ fn a_host_holds_the_one_port_it_bound_for_its_whole_life() {
     assert_eq!(taken.kind(), std::io::ErrorKind::AddrInUse);
 }
 
-/// A Host sends from the port it listens on: the datagram a peer receives
+/// A Host sends from the port it listens on: the UDP packet a peer receives
 /// comes from the Host's own address.
 /// Spec: m2-124/3.2#2
 #[test]
@@ -253,7 +257,7 @@ fn a_host_sends_from_the_port_it_listens_on() {
     let now = Instant::from_micros(0);
     let mut laptop = Client::new(
         identity("Laptop", "CLIENT-1"),
-        Credentials::none(),
+        Credentials::default(),
         session_config(),
         host.local_addr().unwrap(),
         EventCapacity::new(NonZeroUsize::new(4096).unwrap()),
@@ -261,12 +265,12 @@ fn a_host_sends_from_the_port_it_listens_on() {
     );
     laptop.connect(now);
     let invitation = laptop.next_transmit().unwrap();
-    peer.send_to(&invitation.datagram, invitation.to).unwrap();
+    peer.send_to(&invitation.udp_packet, invitation.to).unwrap();
     let mut reply = [0u8; 2048];
     let (len, source) = peer.recv_from(&mut reply).unwrap();
     assert_eq!(source, host.local_addr().unwrap());
-    laptop.on_message(source, &reply[..len], Instant::from_micros(1));
-    assert_eq!(laptop.state(), SessionState::Established);
+    laptop.on_udp_packet(source, &reply[..len], Instant::from_micros(1));
+    assert_eq!(laptop.state(), session::State::EstablishedSession);
 }
 
 /// A Client's port is its own for the Session: a second Client of the same
@@ -333,7 +337,7 @@ fn dropping_a_client_link_ends_its_session_at_the_host() {
     });
     assert_eq!(
         (ended_by, reason),
-        (EndedBy::Remote, MaybeReserved::from(ByeReason::PowerDown))
+        (EndedBy::Remote, MaybeReserved::from(bye::Reason::PowerDown))
     );
 }
 
@@ -357,7 +361,7 @@ fn dropping_a_host_link_ends_every_session_at_its_clients() {
         });
         assert_eq!(
             closed,
-            (EndedBy::Remote, MaybeReserved::from(ByeReason::PowerDown))
+            (EndedBy::Remote, MaybeReserved::from(bye::Reason::PowerDown))
         );
     }
 }
@@ -382,7 +386,7 @@ fn close_says_bye_and_a_send_after_it_fails() {
     });
     assert_eq!(
         (ended_by, reason),
-        (EndedBy::Remote, MaybeReserved::from(ByeReason::PowerDown))
+        (EndedBy::Remote, MaybeReserved::from(bye::Reason::PowerDown))
     );
     assert!(
         matches!(
@@ -422,19 +426,21 @@ fn joined<T: Send + 'static>(runner: std::thread::JoinHandle<T>) -> T {
 #[test]
 fn close_sends_a_bye_to_every_session_of_a_host_a_pending_one_included() {
     let host = host_with(
-        builder().admission(Admission::Confirm),
+        builder().admission(Admission::Invitation),
         identity("Studio", "HOST-1"),
     );
     let accepted = client(identity("Laptop", "CLIENT-1"), host.local_addr().unwrap());
     let peer = next_event(&host, |e| match e {
-        Event::Confirm { peer, .. } => Some(*peer),
+        Event::Invitation { peer, .. } => Some(*peer),
         _ => None,
     });
     assert_eq!(peer, seen_as(&accepted));
     host.accept(peer).unwrap();
     established(&accepted);
     let pending = client(identity("Tablet", "CLIENT-2"), host.local_addr().unwrap());
-    next_event(&host, |e| matches!(e, Event::Confirm { .. }).then_some(()));
+    next_event(&host, |e| {
+        matches!(e, Event::Invitation { .. }).then_some(())
+    });
     assert_eq!(host.with(|h, _| h.sessions().count()).unwrap(), 2);
 
     host.close();
@@ -447,7 +453,7 @@ fn close_sends_a_bye_to_every_session_of_a_host_a_pending_one_included() {
         });
         assert_eq!(
             closed,
-            (EndedBy::Remote, MaybeReserved::from(ByeReason::PowerDown))
+            (EndedBy::Remote, MaybeReserved::from(bye::Reason::PowerDown))
         );
     }
 }
@@ -461,8 +467,8 @@ fn a_bye_is_repeated_until_its_bye_reply_arrives_and_then_run_returns() {
     let peer = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     peer.set_read_timeout(Some(HANG_GUARD)).unwrap();
     let (link, socket_loop) = builder()
-        .repeat_interval(
-            tutti_network_midi::RepeatInterval::new(Duration::from_millis(10)).unwrap(),
+        .repeat_delay(
+            tutti_network_midi::config::RepeatDelay::new(Duration::from_millis(10)).unwrap(),
         )
         .connect(peer.local_addr().unwrap(), identity("Laptop", "CLIENT-1"))
         .unwrap();
@@ -499,10 +505,12 @@ fn a_bye_is_repeated_until_its_bye_reply_arrives_and_then_run_returns() {
 fn an_unanswered_bye_ends_the_loop_when_the_repeat_timeout_passes() {
     let peer = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     let (link, socket_loop) = builder()
-        .repeat_interval(
-            tutti_network_midi::RepeatInterval::new(Duration::from_millis(10)).unwrap(),
+        .repeat_delay(
+            tutti_network_midi::config::RepeatDelay::new(Duration::from_millis(10)).unwrap(),
         )
-        .repeat_timeout(tutti_network_midi::RepeatTimeout::new(Duration::from_millis(100)).unwrap())
+        .repeat_timeout(
+            tutti_network_midi::config::RepeatTimeout::new(Duration::from_millis(100)).unwrap(),
+        )
         .connect(peer.local_addr().unwrap(), identity("Laptop", "CLIENT-1"))
         .unwrap();
     let runner = run_on_thread(socket_loop);
@@ -549,7 +557,7 @@ fn a_host_closes_one_session_and_sends_to_a_client_that_is_established() {
         closed,
         (
             EndedBy::Remote,
-            MaybeReserved::from(ByeReason::UserTerminatedSession)
+            MaybeReserved::from(bye::Reason::UserTerminatedSession)
         )
     );
     next_event(&host, |e| matches!(e, Event::Closed { .. }).then_some(()));
@@ -559,8 +567,8 @@ fn a_host_closes_one_session_and_sends_to_a_client_that_is_established() {
     ));
 }
 
-/// The default Host leaves every admission to the application: an Invitation is reported as a
-/// Confirm, the Client waits, and `accept` opens the Session.
+/// The default Host leaves every admission to the application: an Invitation is reported as an
+/// Invitation event, the Client waits, and `accept` opens the Session.
 /// Spec: m2-124/6.4#1
 #[test]
 fn a_default_host_admits_a_client_only_when_the_application_accepts() {
@@ -572,24 +580,24 @@ fn a_default_host_admits_a_client_only_when_the_application_accepts() {
     run_on_thread(client_loop);
 
     let peer = next_event(&host, |e| match e {
-        Event::Confirm { peer, .. } => Some(*peer),
+        Event::Invitation { peer, .. } => Some(*peer),
         _ => None,
     });
     assert_eq!(peer, seen_as(&client));
     assert_eq!(
         host.with(|h, _| h.state(peer)).unwrap(),
-        SessionState::PendingInvitation
+        session::State::PendingInvitation
     );
     assert_eq!(
         client.with(|c, _| c.state()).unwrap(),
-        SessionState::PendingInvitation
+        session::State::PendingInvitation
     );
     host.accept(peer).unwrap();
     established(&client);
     established(&host);
 }
 
-/// `decline` refuses the Invitation: the Client is told "user did not accept session".
+/// `reject` refuses the Invitation: the Client is told "user did not accept session".
 /// Spec: m2-124/6.16#1
 #[test]
 fn a_host_that_declines_an_invitation_tells_the_client_the_user_did_not_accept() {
@@ -600,10 +608,10 @@ fn a_host_that_declines_an_invitation_tells_the_client_the_user_did_not_accept()
         NetworkLink::connect(host.local_addr().unwrap(), identity("Laptop", "CLIENT-1")).unwrap();
     run_on_thread(client_loop);
     let peer = next_event(&host, |e| match e {
-        Event::Confirm { peer, .. } => Some(*peer),
+        Event::Invitation { peer, .. } => Some(*peer),
         _ => None,
     });
-    host.decline(peer).unwrap();
+    host.reject(peer).unwrap();
     let closed = next_event(&client, |e| match e {
         Event::Closed {
             ended_by, reason, ..
@@ -614,7 +622,7 @@ fn a_host_that_declines_an_invitation_tells_the_client_the_user_did_not_accept()
         closed,
         (
             EndedBy::Remote,
-            MaybeReserved::from(ByeReason::UserDidNotAccept)
+            MaybeReserved::from(bye::Reason::UserDidNotAccept)
         )
     );
 }

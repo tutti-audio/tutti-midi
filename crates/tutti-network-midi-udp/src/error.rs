@@ -1,7 +1,7 @@
 //! [`Error`]: why a send through a link failed.
 
 use std::io;
-use tutti_network_midi::SendError;
+use tutti_network_midi::session::SendError;
 
 /// Why [`NetworkLink::send`](crate::NetworkLink::send) failed: the endpoint refused the packets,
 /// or the socket could not send what the endpoint queued.

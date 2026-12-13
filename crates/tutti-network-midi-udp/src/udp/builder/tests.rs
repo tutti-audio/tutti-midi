@@ -1,5 +1,5 @@
 use super::*;
-use tutti_network_midi::Credentials;
+use tutti_network_midi::authentication::Credentials;
 
 const MS: fn(u64) -> Duration = Duration::from_millis;
 
@@ -19,11 +19,11 @@ fn documented_session() -> SessionConfig {
         NonZeroUsize::new(8).unwrap(),
     )
     .fec(None)
-    .retransmit(None)
-    .requests(None)
+    .retransmit_buffer(None)
+    .retransmit_request_limit(None)
     .idle_interval(IdleInterval::new(MS(300)).unwrap())
     .retransmit_request_delay(RetransmitRequestDelay::new(MS(10)).unwrap())
-    .repeat_interval(RepeatInterval::new(MS(300)).unwrap())
+    .repeat_delay(RepeatDelay::new(MS(300)).unwrap())
 }
 
 #[test]
@@ -51,8 +51,8 @@ fn a_new_builder_holds_the_documented_defaults() {
 #[test]
 fn the_defaults_leave_admission_with_the_application_and_hold_no_secret() {
     let builder = Builder::new();
-    assert_eq!(builder.admission, Admission::Confirm);
-    assert_eq!(builder.credentials, Credentials::none());
+    assert_eq!(builder.admission, Admission::Invitation);
+    assert_eq!(builder.credentials, Credentials::default());
 }
 
 #[test]
@@ -60,7 +60,7 @@ fn each_session_method_sets_its_own_figure() {
     let builder = Builder::new()
         .ping_interval(PingInterval::new(MS(1_100)).unwrap())
         .ping_timeout(PingTimeout::new(MS(3_300)).unwrap())
-        .repeat_interval(RepeatInterval::new(MS(400)).unwrap())
+        .repeat_delay(RepeatDelay::new(MS(400)).unwrap())
         .repeat_timeout(RepeatTimeout::new(MS(2_200)).unwrap())
         .pending_timeout(PendingTimeout::new(MS(9_000)).unwrap())
         .idle_interval(IdleInterval::new(MS(20)).unwrap())
@@ -69,8 +69,8 @@ fn each_session_method_sets_its_own_figure() {
         .out_of_order_window(NonZeroU16::new(64).unwrap())
         .outstanding_pings(NonZeroUsize::new(3).unwrap())
         .fec(Some(Fec::new(NonZeroU8::new(2).unwrap())))
-        .retransmit(Some(RetransmitBuffer::new(NonZeroUsize::new(32).unwrap())))
-        .requests(Some(RetransmitRequestLimit::new(
+        .retransmit_buffer(Some(RetransmitBuffer::new(NonZeroUsize::new(32).unwrap())))
+        .retransmit_request_limit(Some(RetransmitRequestLimit::new(
             NonZeroU8::new(4).unwrap(),
         )));
     let expected = SessionConfig::new(
@@ -83,19 +83,19 @@ fn each_session_method_sets_its_own_figure() {
         NonZeroUsize::new(3).unwrap(),
     )
     .fec(Some(Fec::new(NonZeroU8::new(2).unwrap())))
-    .retransmit(Some(RetransmitBuffer::new(NonZeroUsize::new(32).unwrap())))
-    .requests(Some(RetransmitRequestLimit::new(
+    .retransmit_buffer(Some(RetransmitBuffer::new(NonZeroUsize::new(32).unwrap())))
+    .retransmit_request_limit(Some(RetransmitRequestLimit::new(
         NonZeroU8::new(4).unwrap(),
     )))
     .idle_interval(IdleInterval::new(MS(20)).unwrap())
     .retransmit_request_delay(RetransmitRequestDelay::new(MS(25)).unwrap())
-    .repeat_interval(RepeatInterval::new(MS(400)).unwrap());
+    .repeat_delay(RepeatDelay::new(MS(400)).unwrap());
     assert_eq!(builder.session, expected);
 }
 
 #[test]
 fn each_other_method_sets_its_own_figure() {
-    let secret = Credentials::none().secret("1234");
+    let secret = Credentials::default().secret("1234");
     let throttle = AuthThrottle::new(
         NonZeroU8::new(2).unwrap(),
         AuthFailureDelay::new(MS(250)).unwrap(),
@@ -171,10 +171,14 @@ fn connect_sends_the_invitation_before_it_returns() {
         .unwrap();
     let (link, _loop) =
         NetworkLink::connect(host.local_addr().unwrap(), identity("Laptop", "CLIENT-1")).unwrap();
-    let mut datagram = [0u8; 2048];
-    let (len, from) = host.recv_from(&mut datagram).unwrap();
-    assert_eq!(&datagram[..4], b"MIDI", "M2-124 section 5.1: the signature");
-    assert_eq!(datagram[4], 0x01, "Table 3: the Invitation command code");
+    let mut udp_packet = [0u8; 2048];
+    let (len, from) = host.recv_from(&mut udp_packet).unwrap();
+    assert_eq!(
+        &udp_packet[..4],
+        b"MIDI",
+        "M2-124 section 5.1: the signature"
+    );
+    assert_eq!(udp_packet[4], 0x01, "Table 3: the Invitation command code");
     assert!(len > 8);
     assert_eq!(from.port(), link.local_addr().unwrap().port());
 }

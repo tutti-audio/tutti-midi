@@ -9,7 +9,7 @@ use tutti_ump::Instant;
 use tutti_units::Losses;
 
 use crate::{Error, Role};
-use tutti_network_midi::{ByeReason, Client, EndpointIdentity, Event, Host, Transmit};
+use tutti_network_midi::{Client, EndpointIdentity, Event, Host, Transmit, bye};
 use tutti_ump::Ump;
 
 mod builder;
@@ -17,7 +17,7 @@ mod builder;
 pub use builder::Builder;
 
 /// The size past which a UDP packet should not go (M2-124 section 5.1.1).
-const MAX_DATAGRAM_BYTES: usize = 1400;
+const MAX_UDP_PACKET_BYTES: usize = 1400;
 
 /// The link's clock: the OS clock read through `web_time`, and the one place its instants become
 /// the endpoint's [`Instant`]s and back. An endpoint's instant is the microseconds since `origin`,
@@ -50,17 +50,17 @@ impl Clock {
     }
 }
 
-/// What the lock guards: the endpoint, the count of datagrams the OS refused, and whether the
+/// What the lock guards: the endpoint, the count of UDP packets the OS refused, and whether the
 /// link was closed.
 struct Locked<E> {
     endpoint: E,
-    /// Datagrams dropped because the OS refused them for their destination.
+    /// UDP packets dropped because the OS refused them for their destination.
     refused: Losses,
     /// Set by `close`: the loop returns once the endpoint holds no Session.
     closed: bool,
 }
 
-/// The longest and shortest the loop waits for a datagram in one read.
+/// The longest and shortest the loop waits for a UDP packet in one read.
 #[derive(Clone, Copy, Debug)]
 struct Waits {
     longest: Duration,
@@ -68,13 +68,13 @@ struct Waits {
 }
 
 impl<E: Role> Locked<E> {
-    /// Sends every datagram the endpoint has queued, in the order it queued them, through `send`.
-    /// A datagram the OS refuses for its own destination is dropped and counted
+    /// Sends every UDP packet the endpoint has queued, in the order it queued them, through `send`.
+    /// A UDP packet the OS refuses for its own destination is dropped and counted
     /// ([`is_per_destination`]); the rest still go.
     ///
     /// # Errors
     ///
-    /// The first error that is the socket's, not a destination's. The datagrams after it are
+    /// The first error that is the socket's, not a destination's. The UDP packets after it are
     /// discarded.
     fn send_all(&mut self, mut send: impl FnMut(&Transmit) -> io::Result<()>) -> io::Result<()> {
         let mut sent = Ok(());
@@ -94,7 +94,7 @@ impl<E: Role> Locked<E> {
 
 /// Whether a send error is its destination's rather than the socket's: the peer's host or
 /// network cannot be reached, the network is down for now, its port refuses, or its address
-/// cannot be used. UDP drops such a datagram and the link carries on; any other kind (a
+/// cannot be used. UDP drops such a UDP packet and the link carries on; any other kind (a
 /// permission, a closed descriptor, a buffer) is the socket's.
 const fn is_per_destination(kind: io::ErrorKind) -> bool {
     matches!(
@@ -134,10 +134,10 @@ impl<E> Shared<E> {
         self.locked.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Ends a blocking read of the loop by sending a zero-length datagram from the socket to
+    /// Ends a blocking read of the loop by sending a zero-length UDP packet from the socket to
     /// itself: where the socket is bound to an unspecified address it is sent to loopback, which
     /// the socket receives on. The loop recognises it by its length and source port and does not
-    /// pass it to the endpoint. A datagram that cannot be sent is not an error: the loop reads
+    /// pass it to the endpoint. A UDP packet that cannot be sent is not an error: the loop reads
     /// the clock again within its longest wait anyway.
     fn wake_loop(&self) {
         if let Ok(mut local) = self.socket.local_addr() {
@@ -168,7 +168,7 @@ impl<E> Shared<E> {
 ///   [`LinkLoop::run`], which blocks, so run it on its own thread.
 ///
 /// If events arrive faster than you read them, the excess is discarded and counted in
-/// [`dropped`](Self::dropped).
+/// [`losses`](Self::losses).
 ///
 /// Dropping the link closes it, as [`close`](Self::close) does.
 ///
@@ -225,14 +225,14 @@ impl NetworkLink<Client> {
 impl NetworkLink<Host> {
     /// Creates a Host link that listens on `bind_addr` as `identity`.
     ///
-    /// Every Invitation is reported as an [`Event::Confirm`] that waits for the application:
-    /// answer it with [`accept`](Self::accept) or [`decline`](Self::decline). A Host that
+    /// Every Invitation is reported as an [`Event::Invitation`] that waits for the application:
+    /// answer it with [`accept`](Self::accept) or [`reject`](Self::reject). A Host that
     /// admits every Client, or checks a password, is a [`Builder`] with
     /// [`admission`](Builder::admission); this default leaves each decision to the application.
     /// The nonces of authentication come from the operating system ([`OsNonceSource`]). Every
     /// other figure is the default of a [`Builder`]; use [`Builder::host`] to choose one.
     ///
-    /// Returns the link and the [`LinkLoop`] to run on a thread. Datagrams are received only
+    /// Returns the link and the [`LinkLoop`] to run on a thread. UDP packets are received only
     /// while the loop runs.
     ///
     /// [`OsNonceSource`]: crate::OsNonceSource
@@ -260,7 +260,7 @@ impl NetworkLink<Host> {
     }
 
     /// Accepts the Invitation of the Client at `peer`, which was reported as an
-    /// [`Event::Confirm`]. Nothing happens if there is no such Invitation.
+    /// [`Event::Invitation`]. Nothing happens if there is no such Invitation.
     ///
     /// # Errors
     ///
@@ -270,13 +270,13 @@ impl NetworkLink<Host> {
     }
 
     /// Declines the Invitation of the Client at `peer`, which was reported as an
-    /// [`Event::Confirm`]. Nothing happens if there is no such Invitation.
+    /// [`Event::Invitation`]. Nothing happens if there is no such Invitation.
     ///
     /// # Errors
     ///
     /// The error from the socket.
-    pub fn decline(&self, peer: SocketAddr) -> io::Result<()> {
-        self.with(|host, now| host.decline(now, peer))
+    pub fn reject(&self, peer: SocketAddr) -> io::Result<()> {
+        self.with(|host, now| host.reject(now, peer))
     }
 
     /// Ends the Session with the Client at `peer` with a Bye whose reason is "User terminated
@@ -289,7 +289,7 @@ impl NetworkLink<Host> {
     ///
     /// The error from the socket.
     pub fn close_session(&self, peer: SocketAddr) -> io::Result<()> {
-        self.with(|host, now| host.close(now, peer, ByeReason::UserTerminatedSession))
+        self.with(|host, now| host.close(now, peer, bye::Reason::UserTerminatedSession))
     }
 }
 
@@ -322,20 +322,20 @@ impl<E: Role + Send + 'static> NetworkLink<E> {
         self.shared.socket.local_addr()
     }
 
-    /// Calls `f` with the [`Client`] or [`Host`] and the current time, then sends the datagrams
+    /// Calls `f` with the [`Client`] or [`Host`] and the current time, then sends the UDP packets
     /// the call produced, in order, before returning `f`'s result.
     ///
     /// Use it for what the other methods do not cover, for example
     /// `link.with(|client, now| client.session_reset(now))`. The loop is woken if the call set a
     /// timer that falls due earlier than the one it waits for.
     ///
-    /// If the operating system refuses a datagram because its destination cannot be reached (host
-    /// unreachable, port closed) the datagram is dropped, as UDP allows, and counted in
+    /// If the operating system refuses a UDP packet because its destination cannot be reached (host
+    /// unreachable, port closed) the UDP packet is dropped, as UDP allows, and counted in
     /// [`refused_sends`](Self::refused_sends).
     ///
     /// # Errors
     ///
-    /// Any other error of the socket. `f` has run, and the datagrams after the one that failed
+    /// Any other error of the socket. `f` has run, and the UDP packets after the one that failed
     /// are discarded.
     ///
     /// # Deadlocks
@@ -346,7 +346,7 @@ impl<E: Role + Send + 'static> NetworkLink<E> {
         let mut locked = self.shared.lock();
         let before = locked.endpoint.deadline();
         let result = f(&mut locked.endpoint, self.shared.clock.now());
-        let sent = locked.send_all(|t| self.shared.socket.send_to(&t.datagram, t.to).map(drop));
+        let sent = locked.send_all(|t| self.shared.socket.send_to(&t.udp_packet, t.to).map(drop));
         let earlier = moved_earlier(before, locked.endpoint.deadline());
         drop(locked);
         if earlier {
@@ -370,13 +370,13 @@ impl<E: Role + Send + 'static> NetworkLink<E> {
 
     /// Returns how many events were discarded because the queue was full before you read them.
     #[must_use]
-    pub fn dropped(&self) -> Losses {
-        self.shared.lock().endpoint.dropped()
+    pub fn losses(&self) -> Losses {
+        self.shared.lock().endpoint.losses()
     }
 
-    /// Returns how many UDP datagrams the operating system refused because their destination
+    /// Returns how many UDP packets the operating system refused because their destination
     /// could not be reached (the peer's host or network is unreachable, its port refuses, or its
-    /// address is unusable). One datagram can carry several MIDI packets, so this is not a count
+    /// address is unusable). One UDP packet can carry several MIDI packets, so this is not a count
     /// of events.
     #[must_use]
     pub fn refused_sends(&self) -> Losses {
@@ -401,7 +401,7 @@ impl<E: Role + Send + 'static> NetworkLink<E> {
         locked.closed = true;
         locked.endpoint.power_down(self.shared.clock.now());
         // Nobody is left to tell of a Bye that cannot be sent.
-        let _ = locked.send_all(|t| self.shared.socket.send_to(&t.datagram, t.to).map(drop));
+        let _ = locked.send_all(|t| self.shared.socket.send_to(&t.udp_packet, t.to).map(drop));
         drop(locked);
         self.shared.wake_loop();
     }
@@ -413,7 +413,7 @@ impl<E: Role + Send + 'static> Drop for NetworkLink<E> {
     }
 }
 
-/// Receives datagrams for a [`NetworkLink`] and keeps its protocol timers running.
+/// Receives UDP packets for a [`NetworkLink`] and keeps its protocol timers running.
 ///
 /// [`NetworkLink::connect`] and [`NetworkLink::host`] return it; it does nothing until you call
 /// [`run`](Self::run) on a thread.
@@ -432,14 +432,14 @@ impl<E: Role + Send + 'static> LinkLoop<E> {
     /// Feeds the link what its socket receives and keeps its timers running, until the link is
     /// closed and its Byes are answered.
     ///
-    /// This call blocks, so run it on a thread you own. The loop waits for incoming datagrams for
+    /// This call blocks, so run it on a thread you own. The loop waits for incoming UDP packets for
     /// as long as the next protocol timer allows, but never longer than the builder's
     /// [`longest_wait`](Builder::longest_wait) and never shorter than its
     /// [`shortest_wait`](Builder::shortest_wait).
     ///
     /// After [`NetworkLink::close`] the loop keeps running, so that each Bye is repeated until
     /// its Bye Reply arrives or the repeat timeout passes (M2-124 section 6.16); then it returns.
-    /// A closed link takes no datagram from a peer it has no Session with.
+    /// A closed link takes no UDP packet from a peer it has no Session with.
     ///
     /// # Errors
     ///
@@ -454,9 +454,9 @@ impl<E: Role + Send + 'static> LinkLoop<E> {
             ..
         } = &*self.shared;
         let local = socket.local_addr()?;
-        // Room for the largest datagram: a longer one is cut and its trailing commands refused,
+        // Room for the largest UDP packet: a longer one is cut and its trailing commands refused,
         // never read past the buffer.
-        let mut buffer = vec![0; 2 * MAX_DATAGRAM_BYTES];
+        let mut buffer = vec![0; 2 * MAX_UDP_PACKET_BYTES];
         loop {
             let wait = {
                 let locked = self.shared.lock();
@@ -495,10 +495,10 @@ impl<E: Role + Send + 'static> LinkLoop<E> {
                 && !(len == 0 && from.port() == local.port())
                 && (!locked.closed || locked.endpoint.has_session_with(from))
             {
-                locked.endpoint.on_message(from, &buffer[..len], now);
+                locked.endpoint.on_udp_packet(from, &buffer[..len], now);
             }
             locked.endpoint.on_timeout(now);
-            locked.send_all(|t| socket.send_to(&t.datagram, t.to).map(drop))?;
+            locked.send_all(|t| socket.send_to(&t.udp_packet, t.to).map(drop))?;
         }
     }
 }

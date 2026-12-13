@@ -8,9 +8,9 @@ Sends and receives Network MIDI 2.0 (M2-124) over UDP.
 
 [`tutti-network-midi`](https://docs.rs/tutti-network-midi) implements the protocol (Sessions, invitations, retransmission) without touching the network. This crate connects it to real sockets.
 
-- `NetworkLink::connect` and `NetworkLink::host` run a `Client` or a `Host` over a UDP socket they bind. Each returns the link and a `LinkLoop` you run on a thread of your own. You send MIDI with `NetworkLink::send`, end Sessions with `NetworkLink::close`, and read what happens with `NetworkLink::next_event`, which never waits. A `Host` reports each Invitation as an event you answer with `accept` or `decline`. `Builder` chooses the figures that must be known before the link exists, and `NetworkLink::with` gives full access to the `Client` or `Host`.
+- `NetworkLink::connect` and `NetworkLink::host` run a `Client` or a `Host` over a UDP socket they bind. Each returns the link and a `LinkLoop` you run on a thread of your own. You send MIDI with `NetworkLink::send`, end Sessions with `NetworkLink::close`, and read what happens with `NetworkLink::next_event`, which never waits. A `Host` reports each Invitation as an event you answer with `accept` or `reject`. `Builder` chooses the figures that must be known before the link exists, and `NetworkLink::with` gives full access to the `Client` or `Host`.
 - `Advertisement` and `Browser` publish and find Hosts on the local network by mDNS (DNS-SD, M2-124 section 4).
-- `OsNonceSource` supplies a `Host` with random nonces from the operating system. A nonce is a one-time value used when a Client authenticates (M2-124, CryptoNonce).
+- `OsNonceSource` supplies a `Host` with random CryptoNonces from the operating system. A CryptoNonce is a one-time value used when a Client authenticates (M2-124, CryptoNonce).
 
 It needs `std` and a network, so it does not build for `wasm32-unknown-unknown`. It builds on [`tutti-network-midi`](https://docs.rs/tutti-network-midi), [`tutti-ump`](https://docs.rs/tutti-ump) and [`tutti-units`](https://docs.rs/tutti-units).
 

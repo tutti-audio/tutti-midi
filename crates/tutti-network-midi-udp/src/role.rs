@@ -2,7 +2,7 @@
 //! link runs through the same calls.
 
 use std::net::SocketAddr;
-use tutti_network_midi::{ByeReason, Client, Event, Host, SessionState, Transmit};
+use tutti_network_midi::{Client, Event, Host, Transmit, bye, session};
 use tutti_ump::Instant;
 use tutti_units::Losses;
 
@@ -13,16 +13,16 @@ use tutti_units::Losses;
 /// cannot be implemented outside this crate. To drive a link call the methods of [`Client`] or
 /// [`Host`] through [`NetworkLink::with`](crate::NetworkLink::with), not these.
 pub trait Role: sealed::Sealed {
-    /// Handles a datagram received from `from` at time `now`.
-    fn on_message(&mut self, from: SocketAddr, datagram: &[u8], now: Instant);
+    /// Handles a UDP packet received from `from` at time `now`.
+    fn on_udp_packet(&mut self, from: SocketAddr, udp_packet: &[u8], now: Instant);
     /// Handles the passing of time up to `now`, for retransmissions and timeouts.
     fn on_timeout(&mut self, now: Instant);
-    /// Returns the next datagram to send, or `None` if none is queued.
+    /// Returns the next UDP packet to send, or `None` if none is queued.
     fn next_transmit(&mut self) -> Option<Transmit>;
     /// Returns the next event, or `None` if none is queued.
     fn next_event(&mut self) -> Option<Event>;
     /// Returns how many events and packets were discarded.
-    fn dropped(&self) -> Losses;
+    fn losses(&self) -> Losses;
     /// Returns the time at which [`on_timeout`](Self::on_timeout) next has work to do, if any.
     fn deadline(&self) -> Option<Instant>;
     /// Ends every Session with a Bye whose reason is Power Down (M2-124 6.16, Table 27): the one
@@ -44,8 +44,8 @@ pub(crate) mod sealed {
 }
 
 impl Role for Client {
-    fn on_message(&mut self, from: SocketAddr, datagram: &[u8], now: Instant) {
-        Client::on_message(self, from, datagram, now);
+    fn on_udp_packet(&mut self, from: SocketAddr, udp_packet: &[u8], now: Instant) {
+        Client::on_udp_packet(self, from, udp_packet, now);
     }
     fn on_timeout(&mut self, now: Instant) {
         Client::on_timeout(self, now);
@@ -56,17 +56,17 @@ impl Role for Client {
     fn next_event(&mut self) -> Option<Event> {
         Client::next_event(self)
     }
-    fn dropped(&self) -> Losses {
-        Client::dropped(self)
+    fn losses(&self) -> Losses {
+        Client::losses(self)
     }
     fn deadline(&self) -> Option<Instant> {
         Client::deadline(self)
     }
     fn power_down(&mut self, now: Instant) {
-        Client::close(self, now, ByeReason::PowerDown);
+        Client::close(self, now, bye::Reason::PowerDown);
     }
     fn is_idle(&self) -> bool {
-        Client::state(self) == SessionState::Idle
+        Client::state(self) == session::State::Idle
     }
     fn has_session_with(&self, _peer: SocketAddr) -> bool {
         // A Client talks to its Host's address alone, and ignores any other.
@@ -75,8 +75,8 @@ impl Role for Client {
 }
 
 impl Role for Host {
-    fn on_message(&mut self, from: SocketAddr, datagram: &[u8], now: Instant) {
-        Host::on_message(self, from, datagram, now);
+    fn on_udp_packet(&mut self, from: SocketAddr, udp_packet: &[u8], now: Instant) {
+        Host::on_udp_packet(self, from, udp_packet, now);
     }
     fn on_timeout(&mut self, now: Instant) {
         Host::on_timeout(self, now);
@@ -87,8 +87,8 @@ impl Role for Host {
     fn next_event(&mut self) -> Option<Event> {
         Host::next_event(self)
     }
-    fn dropped(&self) -> Losses {
-        Host::dropped(self)
+    fn losses(&self) -> Losses {
+        Host::losses(self)
     }
     fn deadline(&self) -> Option<Instant> {
         Host::deadline(self)
@@ -96,13 +96,13 @@ impl Role for Host {
     fn power_down(&mut self, now: Instant) {
         let peers: Vec<SocketAddr> = Host::sessions(self).collect();
         for peer in peers {
-            Host::close(self, now, peer, ByeReason::PowerDown);
+            Host::close(self, now, peer, bye::Reason::PowerDown);
         }
     }
     fn is_idle(&self) -> bool {
         Host::session_count(self) == 0
     }
     fn has_session_with(&self, peer: SocketAddr) -> bool {
-        Host::state(self, peer) != SessionState::Idle
+        Host::state(self, peer) != session::State::Idle
     }
 }

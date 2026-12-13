@@ -28,10 +28,11 @@ use std::task::{Context, Poll};
 use futures_core::Stream;
 
 use mdns_sd::{ResolvedService, ServiceDaemon, ServiceEvent, ServiceInfo};
-use tutti_network_midi::{
-    DiscoveryError, EndpointIdentity, HostnameError, SERVICE_TTL, SERVICE_TYPE, instance_name,
-    local_hostname, read_txt, txt_properties,
+use tutti_network_midi::discovery::{
+    HostnameError, SERVICE_TYPE, TTL, local_hostname, read_txt, service_instance_name,
+    txt_properties,
 };
+use tutti_network_midi::{EndpointIdentity, discovery};
 use tutti_ump::unicode::BoundedTextError;
 
 /// Why finding or publishing a Host over mDNS failed.
@@ -47,10 +48,10 @@ pub enum MdnsError {
     Hostname(#[from] HostnameError),
     /// The TXT record is missing a key or has an invalid value, so it does not describe a Host.
     #[error("the TXT record is not a Host's identity")]
-    Discovery(#[from] DiscoveryError),
+    Discovery(#[from] discovery::Error),
     /// The Host's service instance name is longer than a DNS label allows (63 bytes).
     #[error("the service instance name is not a DNS label")]
-    InstanceName(#[from] BoundedTextError),
+    ServiceInstanceName(#[from] BoundedTextError),
     /// The service was found but lists no IP address to connect to.
     #[error("the service has no address")]
     NoAddress,
@@ -66,8 +67,8 @@ fn service_info(
     port: u16,
 ) -> Result<ServiceInfo, MdnsError> {
     let host = local_hostname(hostname)?;
-    let ttl = u32::try_from(SERVICE_TTL.as_secs()).expect("the service TTL is one minute");
-    let instance = instance_name(identity)?;
+    let ttl = u32::try_from(TTL.as_secs()).expect("the service TTL is one minute");
+    let instance = service_instance_name(identity)?;
     let mut info = ServiceInfo::new(
         SERVICE_TYPE,
         instance.as_str(),
@@ -106,7 +107,7 @@ impl Advertisement {
     /// # Errors
     ///
     /// [`MdnsError::Hostname`] for a hostname that is not ASCII (a DNS name of the SRV record),
-    /// [`MdnsError::InstanceName`] when the identity's service instance
+    /// [`MdnsError::ServiceInstanceName`] when the identity's service instance
     /// name is longer than a DNS label, and
     /// [`MdnsError::Mdns`] when the daemon cannot start or publish.
     pub fn new(

@@ -1,5 +1,5 @@
 //! The link over endpoints that misbehave on purpose: a flood of events, a clock that fires,
-//! datagrams numbered under the lock. `Role` is sealed, so only the crate's own tests implement
+//! UDP packets numbered under the lock. `Role` is sealed, so only the crate's own tests implement
 //! it.
 
 use std::sync::Arc;
@@ -85,7 +85,7 @@ fn the_link_adds_no_cap_and_no_losses_to_the_endpoints() {
     })
     .unwrap();
     assert_eq!(std::iter::from_fn(|| link.next_event()).count(), events);
-    assert_eq!(link.dropped(), Losses::lost(7));
+    assert_eq!(link.losses(), Losses::lost(7));
 }
 
 /// `next_event` answers at once: a link with nothing queued yields `None` and does not wait.
@@ -101,10 +101,10 @@ fn next_event_does_not_wait_for_an_event() {
     );
 }
 
-/// A zero-length datagram from another port reaches the endpoint; the link's own wake-up, which
+/// A zero-length UDP packet from another port reaches the endpoint; the link's own wake-up, which
 /// a deadline set through `with` sends, does not.
 #[test]
-fn a_zero_length_datagram_from_another_port_reaches_the_endpoint_but_the_wakes_do_not() {
+fn a_zero_length_udp_packet_from_another_port_reaches_the_endpoint_but_the_wakes_do_not() {
     let mut echo = Probe::new();
     echo.echoes = true;
     let (link, _runner) = linked(echo, LONGEST_WAIT);
@@ -112,21 +112,21 @@ fn a_zero_length_datagram_from_another_port_reaches_the_endpoint_but_the_wakes_d
     let other = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     let other_addr = other.local_addr().unwrap();
     let from_other = |event: &Event| match event {
-        Event::Reset { peer } => Some(*peer),
+        Event::SessionReset { peer } => Some(*peer),
         _ => None,
     };
 
     other.send_to(&[], to).unwrap();
     assert_eq!(wait_for(&link, from_other), other_addr);
 
-    // The wake goes out inside `with`, before the next datagram is sent, and loopback keeps their
+    // The wake goes out inside `with`, before the next UDP packet is sent, and loopback keeps their
     // order: were the wake fed to the endpoint, its event would come first.
     link.with(|probe, now| probe.due = Some(now)).unwrap();
     other.send_to(b"x", to).unwrap();
     assert_eq!(wait_for(&link, from_other), other_addr);
 }
 
-/// An event an endpoint raises when its deadline passes, with no datagram, reaches `next_event`.
+/// An event an endpoint raises when its deadline passes, with no UDP packet, reaches `next_event`.
 #[test]
 fn a_deadline_that_passes_raises_its_event() {
     let mut alarm = Probe::new();
@@ -135,13 +135,13 @@ fn a_deadline_that_passes_raises_its_event() {
     link.with(|probe, now| probe.due = Some(now + Duration::from_millis(30)))
         .unwrap();
     let peer = wait_for(&link, |e| match e {
-        Event::Reset { peer } => Some(*peer),
+        Event::SessionReset { peer } => Some(*peer),
         _ => None,
     });
     assert_eq!(peer, RING.parse().unwrap());
 }
 
-/// A deadline set while the loop waits a minute for a datagram wakes it: the loop turns at the
+/// A deadline set while the loop waits a minute for a UDP packet wakes it: the loop turns at the
 /// deadline, not at the end of the minute, so the event arrives within the hang guard.
 #[test]
 fn a_deadline_set_while_the_loop_waits_a_minute_wakes_it() {
@@ -152,7 +152,9 @@ fn a_deadline_set_while_the_loop_waits_a_minute_wakes_it() {
     std::thread::sleep(Duration::from_millis(50));
     link.with(|probe, now| probe.due = Some(now + Duration::from_millis(30)))
         .unwrap();
-    wait_for(&link, |e| matches!(e, Event::Reset { .. }).then_some(()));
+    wait_for(&link, |e| {
+        matches!(e, Event::SessionReset { .. }).then_some(())
+    });
 }
 
 /// Closing makes `run` return `Ok`, though the loop was in a read that lasts a minute: the close
@@ -181,7 +183,7 @@ fn run_returns_the_error_of_its_socket() {
     assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
 }
 
-/// A closed link takes no datagram from a peer it has no Session with, and takes those of the
+/// A closed link takes no UDP packet from a peer it has no Session with, and takes those of the
 /// peer it has one with: the loop keeps running to hear the Bye Reply.
 #[test]
 fn a_closed_link_hears_only_the_peer_it_has_a_session_with() {
@@ -193,12 +195,12 @@ fn a_closed_link_hears_only_the_peer_it_has_a_session_with() {
     let (link, runner) = linked(endpoint, LONGEST_WAIT);
     link.close();
     let to = link.local_addr().unwrap();
-    // The stranger's datagram is sent first, and loopback keeps the order: were it fed to the
+    // The stranger's UDP packet is sent first, and loopback keeps the order: were it fed to the
     // endpoint, its event would come first.
     stranger.send_to(b"x", to).unwrap();
     peer.send_to(b"x", to).unwrap();
     let heard = wait_for(&link, |e| match e {
-        Event::Reset { peer } => Some(*peer),
+        Event::SessionReset { peer } => Some(*peer),
         _ => None,
     });
     assert_eq!(heard, peer.local_addr().unwrap());
@@ -206,12 +208,12 @@ fn a_closed_link_hears_only_the_peer_it_has_a_session_with() {
     assert!(joined(runner).is_ok());
 }
 
-/// Datagrams queued by calls of several threads reach the socket in the order the endpoint queued
-/// them, because each call sends before it releases the link's lock. Loopback may drop a datagram
+/// UDP packets queued by calls of several threads reach the socket in the order the endpoint queued
+/// them, because each call sends before it releases the link's lock. Loopback may drop a UDP packet
 /// from a full receive buffer, never reorder one from a single socket, so what arrives is
 /// strictly increasing.
 #[test]
-fn datagrams_queued_by_concurrent_calls_are_sent_in_the_order_they_were_queued() {
+fn udp_packets_queued_by_concurrent_calls_are_sent_in_the_order_they_were_queued() {
     const THREADS: u32 = 4;
     const CALLS: u32 = 300;
     let receiver = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
@@ -223,7 +225,7 @@ fn datagrams_queued_by_concurrent_calls_are_sent_in_the_order_they_were_queued()
             let link = link.clone();
             std::thread::spawn(move || {
                 for call in 0..CALLS {
-                    // One to three datagrams a call, so calls differ in size.
+                    // One to three UDP packets a call, so calls differ in size.
                     link.with(|e, _| e.queue(1 + (call + thread) % 3)).unwrap();
                 }
             })
@@ -232,7 +234,7 @@ fn datagrams_queued_by_concurrent_calls_are_sent_in_the_order_they_were_queued()
     for sender in senders {
         sender.join().unwrap();
     }
-    // Every call has returned, so every datagram it sent is already in the receive buffer.
+    // Every call has returned, so every UDP packet it sent is already in the receive buffer.
     receiver.set_nonblocking(true).unwrap();
     let mut previous = None;
     let mut received = 0;

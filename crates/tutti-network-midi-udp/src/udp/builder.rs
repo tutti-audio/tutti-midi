@@ -4,12 +4,13 @@ use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
 use std::num::{NonZeroU8, NonZeroU16, NonZeroUsize};
 use std::time::Duration;
-use tutti_network_midi::{
-    Admission, AuthFailureDelay, AuthThrottle, Client, Credentials, EndpointIdentity,
-    EventCapacity, Fec, Host, HostConfig, IdleInterval, IdleIntervalLimit, PendingTimeout,
-    PingInterval, PingTimeout, RepeatInterval, RepeatTimeout, RetransmitBuffer,
-    RetransmitRequestDelay, RetransmitRequestLimit, SessionConfig,
+use tutti_network_midi::authentication::{Admission, Credentials};
+use tutti_network_midi::config::{
+    AuthFailureDelay, AuthThrottle, EventCapacity, IdleIntervalLimit, PendingTimeout, PingInterval,
+    PingTimeout, RepeatDelay, RepeatTimeout, RetransmitRequestDelay,
 };
+use tutti_network_midi::ump_data::{Fec, IdleInterval, RetransmitBuffer, RetransmitRequestLimit};
+use tutti_network_midi::{Client, EndpointIdentity, Host, HostConfig, SessionConfig};
 
 use super::{Clock, LinkLoop, NetworkLink, Waits};
 use crate::OsNonceSource;
@@ -53,7 +54,7 @@ fn default_auth_throttle() -> AuthThrottle {
 /// Where M2-124 gives a figure or a recommendation the default is that figure, and the method
 /// cites it. Where it gives none, the method says "this crate's choice; M2-124 gives no figure".
 /// Forward error correction, retransmission and Retransmit Requests are off by default, as in
-/// [`SessionConfig::new`]: turn them on for a network that loses datagrams.
+/// [`SessionConfig::new`]: turn them on for a network that loses UDP packets.
 ///
 /// # Examples
 ///
@@ -63,7 +64,8 @@ fn default_auth_throttle() -> AuthThrottle {
 /// ```no_run
 /// use std::num::{NonZeroU8, NonZeroUsize};
 /// use std::time::Duration;
-/// use tutti_network_midi::{EndpointIdentity, Fec, RetransmitBuffer, RetransmitRequestLimit};
+/// use tutti_network_midi::EndpointIdentity;
+/// use tutti_network_midi::ump_data::{Fec, RetransmitBuffer, RetransmitRequestLimit};
 /// use tutti_network_midi_udp::Builder;
 /// use tutti_ump::stream::{EndpointName, ProductInstanceId};
 ///
@@ -74,8 +76,8 @@ fn default_auth_throttle() -> AuthThrottle {
 /// .unwrap();
 /// let (link, link_loop) = Builder::new()
 ///     .fec(Some(Fec::new(NonZeroU8::new(2).unwrap())))
-///     .retransmit(Some(RetransmitBuffer::new(NonZeroUsize::new(512).unwrap())))
-///     .requests(Some(RetransmitRequestLimit::new(NonZeroU8::new(5).unwrap())))
+///     .retransmit_buffer(Some(RetransmitBuffer::new(NonZeroUsize::new(512).unwrap())))
+///     .retransmit_request_limit(Some(RetransmitRequestLimit::new(NonZeroU8::new(5).unwrap())))
 ///     .longest_wait(Duration::from_millis(50))
 ///     .connect("192.168.1.20:5673".parse().unwrap(), identity)?;
 /// # drop((link, link_loop));
@@ -106,8 +108,8 @@ impl Builder {
         Self {
             session: default_session(),
             events: EventCapacity::new(EVENTS),
-            credentials: Credentials::none(),
-            admission: Admission::Confirm,
+            credentials: Credentials::default(),
+            admission: Admission::Invitation,
             max_sessions: MAX_SESSIONS,
             auth_throttle: default_auth_throttle(),
             waits: Waits {
@@ -143,8 +145,8 @@ impl Builder {
     /// The default is 300 ms, the shortest delay M2-124 section 6.2 recommends ("a delay between
     /// 300ms and 2 seconds").
     #[must_use]
-    pub fn repeat_interval(mut self, interval: RepeatInterval) -> Self {
-        self.session = self.session.repeat_interval(interval);
+    pub fn repeat_delay(mut self, interval: RepeatDelay) -> Self {
+        self.session = self.session.repeat_delay(interval);
         self
     }
 
@@ -160,7 +162,7 @@ impl Builder {
     }
 
     /// Sets how long a Client waits for an Invitation Reply: Accepted after the Host said it was
-    /// Pending, and how long a Host holds a challenge or a confirmation open (M2-124 section
+    /// Pending, and how long a Host holds an authentication request or a pending Invitation open (M2-124 section
     /// 6.4).
     ///
     /// The default is 60 s: this crate's choice; M2-124 gives no figure.
@@ -236,8 +238,8 @@ impl Builder {
     ///
     /// The default is `None`, off, as in [`SessionConfig::new`].
     #[must_use]
-    pub fn retransmit(mut self, retransmit: Option<RetransmitBuffer>) -> Self {
-        self.session = self.session.retransmit(retransmit);
+    pub fn retransmit_buffer(mut self, buffer: Option<RetransmitBuffer>) -> Self {
+        self.session = self.session.retransmit_buffer(buffer);
         self
     }
 
@@ -246,14 +248,14 @@ impl Builder {
     ///
     /// The default is `None`, off, as in [`SessionConfig::new`].
     #[must_use]
-    pub fn requests(mut self, requests: Option<RetransmitRequestLimit>) -> Self {
-        self.session = self.session.requests(requests);
+    pub fn retransmit_request_limit(mut self, limit: Option<RetransmitRequestLimit>) -> Self {
+        self.session = self.session.retransmit_request_limit(limit);
         self
     }
 
     /// Sets how many events the link keeps for [`next_event`](NetworkLink::next_event); an event
     /// that finds the queue full is discarded and counted in
-    /// [`dropped`](NetworkLink::dropped).
+    /// [`losses`](NetworkLink::losses).
     ///
     /// The default is 4096: this crate's choice; M2-124 gives no figure.
     #[must_use]
@@ -265,7 +267,7 @@ impl Builder {
     /// Sets the secrets a Client answers a challenge with (M2-124 sections 6.7 to 6.10). Only
     /// [`connect`](Self::connect) uses it.
     ///
-    /// The default is [`Credentials::none`]: the Client holds no secret and cannot answer a
+    /// The default is [`Credentials::default`]: the Client holds no secret and cannot answer a
     /// challenge.
     #[must_use]
     pub fn credentials(mut self, credentials: Credentials) -> Self {
@@ -276,9 +278,9 @@ impl Builder {
     /// Sets how a Host decides whether an Invitation becomes a Session. Only
     /// [`host`](Self::host) uses it.
     ///
-    /// The default is [`Admission::Confirm`]: every Invitation is reported as an
-    /// [`Event::Confirm`](tutti_network_midi::Event::Confirm) that the application answers
-    /// with [`accept`](NetworkLink::accept) or [`decline`](NetworkLink::decline), so no Client
+    /// The default is [`Admission::Invitation`]: every Invitation is reported as an
+    /// [`Event::Invitation`](tutti_network_midi::Event::Invitation) that the application answers
+    /// with [`accept`](NetworkLink::accept) or [`reject`](NetworkLink::reject), so no Client
     /// is admitted by default. M2-124 section 6.4 leaves the decision to the Host.
     #[must_use]
     pub fn admission(mut self, admission: Admission) -> Self {
@@ -308,8 +310,8 @@ impl Builder {
         self
     }
 
-    /// Sets the longest [`LinkLoop::run`] waits for a datagram in one read. It is also how late
-    /// the loop notices a deadline or a close if the datagram that wakes it is lost.
+    /// Sets the longest [`LinkLoop::run`] waits for a UDP packet in one read. It is also how late
+    /// the loop notices a deadline or a close if the UDP packet that wakes it is lost.
     ///
     /// The default is 100 ms: this crate's choice; M2-124 gives no figure.
     #[must_use]
@@ -318,7 +320,7 @@ impl Builder {
         self
     }
 
-    /// Sets the shortest [`LinkLoop::run`] waits for a datagram in one read, so a timer that is
+    /// Sets the shortest [`LinkLoop::run`] waits for a UDP packet in one read, so a timer that is
     /// due again at once does not make the loop spin. It must not be zero: the socket refuses a
     /// zero read timeout, and [`connect`](Self::connect) and [`host`](Self::host) return
     /// [`InvalidInput`](io::ErrorKind::InvalidInput).
@@ -374,7 +376,7 @@ impl Builder {
         Ok((link, link_loop))
     }
 
-    /// Makes a Host link that listens on `bind_addr` as `identity`, with nonces from the
+    /// Makes a Host link that listens on `bind_addr` as `identity`, with CryptoNonces from the
     /// operating system ([`OsNonceSource`]).
     ///
     /// Unless [`socket`](Self::socket) gave one, the link binds a UDP socket to `bind_addr`; a
@@ -397,12 +399,12 @@ impl Builder {
         };
         let config = HostConfig::new(
             identity,
+            self.admission,
             self.max_sessions,
             self.events,
             self.session,
             self.auth_throttle,
-        )
-        .admission(self.admission);
+        );
         let host = Host::new(config, OsNonceSource);
         Ok(NetworkLink::over(socket, Clock::new(), host, self.waits))
     }

@@ -9,19 +9,19 @@ mod roles;
 /// deadline a test sets, and raises events the way a test configures.
 #[derive(Debug)]
 pub(super) struct Probe {
-    /// Where the datagrams it queues go.
+    /// Where the UDP packets it queues go.
     pub(super) to: SocketAddr,
-    /// The number the next queued datagram carries, big endian.
+    /// The number the next queued UDP packet carries, big endian.
     next: u32,
     queued: VecDeque<Transmit>,
     events: VecDeque<Event>,
-    /// What `dropped` reports.
+    /// What `losses` reports.
     pub(super) lost: u64,
     /// What `deadline` reports.
     pub(super) due: Option<Instant>,
-    /// Whether `on_timeout` raises a [`Event::Reset`] from [`RING`] once `due` has passed.
+    /// Whether `on_timeout` raises a [`Event::SessionReset`] from [`RING`] once `due` has passed.
     pub(super) rings: bool,
-    /// Whether `on_message` raises a [`Event::Reset`] from the sender.
+    /// Whether `on_udp_packet` raises a [`Event::SessionReset`] from the sender.
     pub(super) echoes: bool,
     /// The peer it holds a Session with, which keeps a closed link's loop running.
     pub(super) session: Option<SocketAddr>,
@@ -45,12 +45,12 @@ impl Probe {
         }
     }
 
-    /// Queues `count` numbered datagrams for [`to`](Self::to).
+    /// Queues `count` numbered UDP packets for [`to`](Self::to).
     pub(super) fn queue(&mut self, count: u32) {
         for _ in 0..count {
             self.queued.push_back(Transmit {
                 to: self.to,
-                datagram: self.next.to_be_bytes().to_vec(),
+                udp_packet: self.next.to_be_bytes().to_vec(),
             });
             self.next += 1;
         }
@@ -58,7 +58,7 @@ impl Probe {
 
     /// Holds `count` events for `next_event`.
     pub(super) fn raise(&mut self, count: usize) {
-        self.events.extend((0..count).map(|_| Event::Reset {
+        self.events.extend((0..count).map(|_| Event::SessionReset {
             peer: RING.parse().unwrap(),
         }));
     }
@@ -67,9 +67,9 @@ impl Probe {
 impl crate::role::sealed::Sealed for Probe {}
 
 impl Role for Probe {
-    fn on_message(&mut self, from: SocketAddr, _: &[u8], _: Instant) {
+    fn on_udp_packet(&mut self, from: SocketAddr, _: &[u8], _: Instant) {
         if self.echoes {
-            self.events.push_back(Event::Reset { peer: from });
+            self.events.push_back(Event::SessionReset { peer: from });
         }
     }
     fn on_timeout(&mut self, now: Instant) {
@@ -86,7 +86,7 @@ impl Role for Probe {
     fn next_event(&mut self) -> Option<Event> {
         self.events.pop_front()
     }
-    fn dropped(&self) -> Losses {
+    fn losses(&self) -> Losses {
         Losses::lost(self.lost)
     }
     fn deadline(&self) -> Option<Instant> {
@@ -112,12 +112,12 @@ fn queued(count: u32) -> Locked<Probe> {
 }
 
 #[test]
-fn the_datagrams_are_sent_in_the_order_the_endpoint_queued_them() {
+fn the_udp_packets_are_sent_in_the_order_the_endpoint_queued_them() {
     let mut locked = queued(4);
     let mut sent = Vec::new();
     locked
         .send_all(|t| {
-            sent.push(t.datagram[3]);
+            sent.push(t.udp_packet[3]);
             Ok(())
         })
         .unwrap();
@@ -126,11 +126,11 @@ fn the_datagrams_are_sent_in_the_order_the_endpoint_queued_them() {
 }
 
 #[test]
-fn a_datagram_refused_for_its_destination_is_counted_and_the_rest_still_go() {
+fn a_udp_packet_refused_for_its_destination_is_counted_and_the_rest_still_go() {
     let mut locked = queued(5);
     let mut sent = Vec::new();
     locked
-        .send_all(|t| match t.datagram[3] {
+        .send_all(|t| match t.udp_packet[3] {
             1 => Err(io::ErrorKind::HostUnreachable.into()),
             3 => Err(io::ErrorKind::ConnectionRefused.into()),
             tag => {
@@ -161,8 +161,8 @@ fn a_socket_error_is_returned_and_ends_the_sending_of_the_rest() {
     let mut tried = Vec::new();
     let error = locked
         .send_all(|t| {
-            tried.push(t.datagram[3]);
-            if t.datagram[3] == 1 {
+            tried.push(t.udp_packet[3]);
+            if t.udp_packet[3] == 1 {
                 Err(io::ErrorKind::PermissionDenied.into())
             } else {
                 Ok(())
@@ -201,7 +201,7 @@ pub(super) const WAITS: Waits = Waits {
     shortest: Duration::from_millis(1),
 };
 
-/// The zero-length datagrams from the link's own port waiting in its socket.
+/// The zero-length UDP packets from the link's own port waiting in its socket.
 fn wakes(link: &NetworkLink<Probe>) -> usize {
     let own = link.local_addr().unwrap();
     let mut wakes = 0;
@@ -268,10 +268,9 @@ fn a_closed_link_runs_its_loop_until_the_endpoint_is_idle() {
 #[test]
 fn a_send_the_socket_cannot_make_is_a_socket_error() {
     use std::num::{NonZeroU8, NonZeroUsize};
-    use tutti_network_midi::{
-        Admission, AuthFailureDelay, AuthThrottle, Credentials, EndpointIdentity, EventCapacity,
-        Host, HostConfig,
-    };
+    use tutti_network_midi::authentication::{Admission, Credentials};
+    use tutti_network_midi::config::{AuthFailureDelay, AuthThrottle, EventCapacity};
+    use tutti_network_midi::{EndpointIdentity, Host, HostConfig};
     use tutti_ump::stream::{EndpointName, ProductInstanceId};
 
     let identity = EndpointIdentity::new(
@@ -284,7 +283,7 @@ fn a_send_the_socket_cannot_make_is_a_socket_error() {
     let new_client = |now| {
         Client::new(
             identity,
-            Credentials::none(),
+            Credentials::default(),
             builder::default_session(),
             host_addr,
             events,
@@ -305,6 +304,7 @@ fn a_send_the_socket_cannot_make_is_a_socket_error() {
     let mut host = Host::new(
         HostConfig::new(
             identity,
+            Admission::Open,
             NonZeroUsize::new(1).unwrap(),
             events,
             builder::default_session(),
@@ -312,22 +312,21 @@ fn a_send_the_socket_cannot_make_is_a_socket_error() {
                 NonZeroU8::new(1).unwrap(),
                 AuthFailureDelay::new(Duration::from_millis(100)).unwrap(),
             ),
-        )
-        .admission(Admission::Open),
+        ),
         crate::OsNonceSource,
     );
     let mut twin = new_client(Instant::from_micros(0));
     twin.connect(Instant::from_micros(0));
     let invitation = twin.next_transmit().unwrap();
     let client_addr: SocketAddr = "[::1]:10".parse().unwrap();
-    host.on_message(client_addr, &invitation.datagram, Instant::from_micros(1));
+    host.on_udp_packet(client_addr, &invitation.udp_packet, Instant::from_micros(1));
     let reply = host.next_transmit().unwrap();
     // The link's Client sends nothing in answer; the reply establishes its Session.
-    link.with(|client, now| client.on_message(host_addr, &reply.datagram, now))
+    link.with(|client, now| client.on_udp_packet(host_addr, &reply.udp_packet, now))
         .unwrap();
     assert_eq!(
         link.with(|client, _| client.state()).unwrap(),
-        tutti_network_midi::SessionState::Established
+        tutti_network_midi::session::State::EstablishedSession
     );
 
     let note = tutti_ump::Ump::masked([0x4090_3C00, 0x8000_0000, 0, 0]);
@@ -349,8 +348,8 @@ fn a_send_with_no_session_is_an_endpoint_error() {
     assert!(matches!(
         host.send(peer, &[note]),
         Err(Error::Endpoint(
-            tutti_network_midi::SendError::NotEstablished {
-                state: tutti_network_midi::SessionState::Idle
+            tutti_network_midi::session::SendError::SessionNotEstablished {
+                state: tutti_network_midi::session::State::Idle
             }
         ))
     ));
@@ -358,8 +357,8 @@ fn a_send_with_no_session_is_an_endpoint_error() {
     assert!(matches!(
         client.send(&[note]),
         Err(Error::Endpoint(
-            tutti_network_midi::SendError::NotEstablished {
-                state: tutti_network_midi::SessionState::PendingInvitation
+            tutti_network_midi::session::SendError::SessionNotEstablished {
+                state: tutti_network_midi::session::State::PendingInvitation
             }
         ))
     ));

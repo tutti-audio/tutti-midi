@@ -1,10 +1,10 @@
-//! Two `NetworkLink`s over loopback: the round-trip latency of one UMP and the datagrams per
+//! Two `NetworkLink`s over loopback: the round-trip latency of one UMP and the UDP packets per
 //! second, at a realistic MIDI rate and at saturation. Run with
 //! `cargo bench -p tutti-network-midi-udp`; it prints the figures and asserts nothing.
 //!
 //! The client sends a UMP, the host's thread echoes it, and the client reads it back. A round trip
 //! is timed from the `with` call that sends to `next_event` yielding the echo, so it includes the
-//! socket loops' wake-ups and the polling. A datagram is counted where a relay between the two
+//! socket loops' wake-ups and the polling. A UDP packet is counted where a relay between the two
 //! sockets forwards it, one way or the other.
 
 use std::net::{SocketAddr, UdpSocket};
@@ -20,16 +20,16 @@ use tutti_ump::stream::{EndpointName, ProductInstanceId};
 mod figures;
 use figures::builder;
 
-/// A relay between a client and a host that counts every datagram it forwards: the client sends
-/// to the returned front address, and the host sees the datagrams come from the returned back
+/// A relay between a client and a host that counts every UDP packet it forwards: the client sends
+/// to the returned front address, and the host sees the UDP packets come from the returned back
 /// address, which is where it replies to.
-fn relay(host: SocketAddr, datagrams: Arc<AtomicU64>) -> (SocketAddr, SocketAddr) {
+fn relay(host: SocketAddr, udp_packets: Arc<AtomicU64>) -> (SocketAddr, SocketAddr) {
     let front = UdpSocket::bind("127.0.0.1:0").unwrap();
     let back = UdpSocket::bind("127.0.0.1:0").unwrap();
     let (front_addr, back_addr) = (front.local_addr().unwrap(), back.local_addr().unwrap());
     let client = Arc::new(std::sync::OnceLock::new());
     let (front_in, back_out) = (front.try_clone().unwrap(), back.try_clone().unwrap());
-    let (to_host, seen) = (datagrams.clone(), client.clone());
+    let (to_host, seen) = (udp_packets.clone(), client.clone());
     std::thread::spawn(move || {
         let mut buffer = [0u8; 2048];
         while let Ok((len, from)) = front_in.recv_from(&mut buffer) {
@@ -42,7 +42,7 @@ fn relay(host: SocketAddr, datagrams: Arc<AtomicU64>) -> (SocketAddr, SocketAddr
         let mut buffer = [0u8; 2048];
         while let Ok((len, _)) = back.recv_from(&mut buffer) {
             if let Some(&client) = client.get() {
-                datagrams.fetch_add(1, Ordering::Relaxed);
+                udp_packets.fetch_add(1, Ordering::Relaxed);
                 let _ = front.send_to(&buffer[..len], client);
             }
         }
@@ -77,18 +77,18 @@ fn next_ump<E: Role + Send + 'static>(link: &NetworkLink<E>) -> Option<Ump> {
 /// A Host and a Client with an established Session, the Host echoing every UMP.
 struct Pair {
     client: NetworkLink<Client>,
-    datagrams: Arc<AtomicU64>,
+    udp_packets: Arc<AtomicU64>,
     echo: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Pair {
     fn new() -> Self {
-        let datagrams = Arc::new(AtomicU64::new(0));
+        let udp_packets = Arc::new(AtomicU64::new(0));
         let (host, host_loop) = builder()
             .host("127.0.0.1:0".parse().unwrap(), identity("Studio", "HOST-1"))
             .unwrap();
         std::thread::spawn(move || host_loop.run());
-        let (front, client_addr) = relay(host.local_addr().unwrap(), datagrams.clone());
+        let (front, client_addr) = relay(host.local_addr().unwrap(), udp_packets.clone());
         let (client, client_loop) = builder()
             .connect(front, identity("Laptop", "CLIENT-1"))
             .unwrap();
@@ -107,13 +107,13 @@ impl Pair {
         });
         Self {
             client,
-            datagrams,
+            udp_packets,
             echo: Some(echo),
         }
     }
 
-    fn datagrams(&self) -> u64 {
-        self.datagrams.load(Ordering::Relaxed)
+    fn udp_packets(&self) -> u64 {
+        self.udp_packets.load(Ordering::Relaxed)
     }
 
     fn send(&self, packet: Ump) {
@@ -123,7 +123,7 @@ impl Pair {
     /// Ends the Session; the echo thread leaves on the Bye.
     fn finish(mut self) {
         self.client
-            .with(|c, now| c.close(now, tutti_network_midi::ByeReason::UserTerminatedSession))
+            .with(|c, now| c.close(now, tutti_network_midi::bye::Reason::UserTerminatedSession))
             .unwrap();
         if let Some(echo) = self.echo.take() {
             let _ = echo.join();
@@ -135,31 +135,31 @@ struct Figures {
     median: Duration,
     p99: Duration,
     round_trips: usize,
-    datagrams: u64,
+    udp_packets: u64,
     seconds: f64,
 }
 
 impl Figures {
     fn print(&self, name: &str) {
         println!(
-            "{name:<34} rtt median {:>9.1?}  p99 {:>9.1?}  {:>8.0} round trips/s  {:>8.0} datagrams/s  ({} round trips, {:.2} s)",
+            "{name:<34} rtt median {:>9.1?}  p99 {:>9.1?}  {:>8.0} round trips/s  {:>8.0} udp_packets/s  ({} round trips, {:.2} s)",
             self.median,
             self.p99,
             self.round_trips as f64 / self.seconds,
-            self.datagrams as f64 / self.seconds,
+            self.udp_packets as f64 / self.seconds,
             self.round_trips,
             self.seconds,
         );
     }
 }
 
-fn figures(mut rtts: Vec<Duration>, datagrams: u64, elapsed: Duration) -> Figures {
+fn figures(mut rtts: Vec<Duration>, udp_packets: u64, elapsed: Duration) -> Figures {
     rtts.sort_unstable();
     Figures {
         median: rtts[rtts.len() / 2],
         p99: rtts[rtts.len() * 99 / 100],
         round_trips: rtts.len(),
-        datagrams,
+        udp_packets,
         seconds: elapsed.as_secs_f64(),
     }
 }
@@ -172,7 +172,7 @@ fn ping_pong(period: Option<Duration>, run_for: Duration) -> Figures {
         pair.send(note_on(note % 128));
         next_ump(&pair.client).unwrap();
     }
-    let (start, before) = (Instant::now(), pair.datagrams());
+    let (start, before) = (Instant::now(), pair.udp_packets());
     let mut rtts = Vec::new();
     let mut next = start;
     while start.elapsed() < run_for {
@@ -188,9 +188,9 @@ fn ping_pong(period: Option<Duration>, run_for: Duration) -> Figures {
         rtts.push(sent.elapsed());
     }
     let elapsed = start.elapsed();
-    let datagrams = pair.datagrams() - before;
+    let udp_packets = pair.udp_packets() - before;
     pair.finish();
-    figures(rtts, datagrams, elapsed)
+    figures(rtts, udp_packets, elapsed)
 }
 
 /// `window` UMPs in flight at once: each echo sends the next.
@@ -200,7 +200,7 @@ fn pipelined(window: usize, run_for: Duration) -> Figures {
         pair.send(note_on(60));
     }
     let mut sent_at = std::collections::VecDeque::new();
-    let (start, before) = (Instant::now(), pair.datagrams());
+    let (start, before) = (Instant::now(), pair.udp_packets());
     sent_at.extend(std::iter::repeat_n(start, window));
     let mut rtts = Vec::new();
     while start.elapsed() < run_for {
@@ -210,24 +210,24 @@ fn pipelined(window: usize, run_for: Duration) -> Figures {
         pair.send(note_on(60));
     }
     let elapsed = start.elapsed();
-    let datagrams = pair.datagrams() - before;
+    let udp_packets = pair.udp_packets() - before;
     pair.finish();
-    figures(rtts, datagrams, elapsed)
+    figures(rtts, udp_packets, elapsed)
 }
 
-/// What one `Transmit`'s `datagram: Vec<u8>` costs the endpoint: an allocation and a free of a
-/// datagram that carries one UMP, which a `next_transmit` that filled a buffer of the caller's
+/// What one `Transmit`'s `UDP packet: Vec<u8>` costs the endpoint: an allocation and a free of a
+/// UDP packet that carries one UMP, which a `next_transmit` that filled a buffer of the caller's
 /// would not pay.
-fn datagram_allocation() {
+fn udp_packet_allocation() {
     const ROUNDS: u32 = 2_000_000;
     let payload = [7u8; 40];
     let start = Instant::now();
     for _ in 0..ROUNDS {
-        let datagram = std::hint::black_box(payload.to_vec());
-        std::hint::black_box(&datagram);
+        let udp_packet = std::hint::black_box(payload.to_vec());
+        std::hint::black_box(&udp_packet);
     }
     let per = start.elapsed() / ROUNDS;
-    println!("one 40 byte datagram Vec: allocate and free {per:.1?}");
+    println!("one 40 byte udp_packet Vec: allocate and free {per:.1?}");
 }
 
 fn main() {
@@ -236,5 +236,5 @@ fn main() {
         .print("realistic: 1 UMP every 1 ms");
     ping_pong(None, Duration::from_secs(3)).print("saturated: 1 in flight");
     pipelined(16, Duration::from_secs(3)).print("saturated: 16 in flight");
-    datagram_allocation();
+    udp_packet_allocation();
 }

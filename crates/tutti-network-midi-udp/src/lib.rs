@@ -40,13 +40,14 @@
 //! ```
 //!
 //! A [`Builder`] chooses the figures that must be known before the link exists, such as forward
-//! error correction on a network that loses datagrams. This Client repeats each UMP Data Command
+//! error correction on a network that loses UDP packets. This Client repeats each UMP Data Command
 //! twice and uses a socket the application bound:
 //!
 //! ```no_run
 //! use std::net::UdpSocket;
 //! use std::num::NonZeroU8;
-//! use tutti_network_midi::{EndpointIdentity, Fec};
+//! use tutti_network_midi::EndpointIdentity;
+//! use tutti_network_midi::ump_data::Fec;
 //! use tutti_network_midi_udp::Builder;
 //! use tutti_ump::stream::{EndpointName, ProductInstanceId};
 //!
@@ -64,8 +65,8 @@
 //! ```
 //!
 //! A Host is made with [`NetworkLink::host`]. It reports each Invitation as an
-//! [`Event::Confirm`](tutti_network_midi::Event::Confirm), which the application answers with
-//! [`accept`](NetworkLink::accept) or [`decline`](NetworkLink::decline).
+//! [`Event::Invitation`](tutti_network_midi::Event::Invitation), which the application answers with
+//! [`accept`](NetworkLink::accept) or [`reject`](NetworkLink::reject).
 //!
 //! # Time
 //!

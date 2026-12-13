@@ -1,6 +1,6 @@
 use super::*;
 use futures_lite::StreamExt;
-use tutti_network_midi::{KEY_ENDPOINT_NAME, KEY_PRODUCT_INSTANCE_ID};
+use tutti_network_midi::discovery::{TXT_KEY_PRODUCT_INSTANCE_ID, TXT_KEY_UMP_ENDPOINT_NAME};
 
 fn browsing(events: Vec<ServiceEvent>) -> impl Stream<Item = HostEvent> {
     futures_lite::stream::poll_fn({
@@ -44,7 +44,7 @@ fn a_removal_names_the_host_and_a_search_start_names_none() {
 }
 
 fn identity(name: &str, id: &str) -> EndpointIdentity {
-    tutti_network_midi::identity_from_txt(name, id).unwrap()
+    tutti_network_midi::discovery::identity_from_txt(name, id).unwrap()
 }
 
 /// Spec: m2-124/3.1#5
@@ -111,11 +111,11 @@ fn the_published_record_carries_the_txt_properties_of_the_identity() {
     let info = service_info(&host, "workbench", &[], 5004).unwrap();
     assert_eq!(info.get_type(), SERVICE_TYPE);
     assert_eq!(
-        info.get_property_val_str(KEY_ENDPOINT_NAME),
+        info.get_property_val_str(TXT_KEY_UMP_ENDPOINT_NAME),
         Some("MIDI Workbench")
     );
     assert_eq!(
-        info.get_property_val_str(KEY_PRODUCT_INSTANCE_ID),
+        info.get_property_val_str(TXT_KEY_PRODUCT_INSTANCE_ID),
         Some("173ACEHDI3nVAUiFH")
     );
     assert_eq!(info.get_properties().iter().count(), 2);

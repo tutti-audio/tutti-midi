@@ -4,10 +4,9 @@
 
 use std::num::{NonZeroU8, NonZeroUsize};
 use std::time::Duration;
-use tutti_network_midi::{
-    Admission, Fec, IdleInterval, RepeatInterval, RetransmitBuffer, RetransmitRequestDelay,
-    RetransmitRequestLimit,
-};
+use tutti_network_midi::authentication::Admission;
+use tutti_network_midi::config::{RepeatDelay, RetransmitRequestDelay};
+use tutti_network_midi::ump_data::{Fec, IdleInterval, RetransmitBuffer, RetransmitRequestLimit};
 use tutti_network_midi_udp::Builder;
 
 /// The recovery figures of a link: two forward error correction repeats (M2-124 7.2.2's
@@ -23,8 +22,8 @@ pub(crate) fn builder() -> Builder {
     Builder::new()
         .admission(Admission::Open)
         .fec(Some(Fec::new(NonZeroU8::new(2).unwrap())))
-        .retransmit(Some(RetransmitBuffer::new(NonZeroUsize::new(256).unwrap())))
-        .requests(Some(RetransmitRequestLimit::new(
+        .retransmit_buffer(Some(RetransmitBuffer::new(NonZeroUsize::new(256).unwrap())))
+        .retransmit_request_limit(Some(RetransmitRequestLimit::new(
             NonZeroU8::new(5).unwrap(),
         )))
         .idle_interval(
@@ -33,7 +32,5 @@ pub(crate) fn builder() -> Builder {
         .retransmit_request_delay(
             RetransmitRequestDelay::new(Duration::from_millis(10)).expect("within 1 ms to 1 h"),
         )
-        .repeat_interval(
-            RepeatInterval::new(Duration::from_millis(500)).expect("within 1 ms to 1 h"),
-        )
+        .repeat_delay(RepeatDelay::new(Duration::from_millis(500)).expect("within 1 ms to 1 h"))
 }
