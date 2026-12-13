@@ -14,6 +14,7 @@
 mod defaults;
 mod mdns;
 mod nonce;
+mod outbox;
 mod udp;
 mod wakers;
 

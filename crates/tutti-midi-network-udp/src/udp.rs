@@ -11,6 +11,7 @@ use std::time::Duration;
 use tutti_units::Losses;
 use web_time::Instant;
 
+use crate::outbox::Outbox;
 use crate::wakers::{WakerId, WakerSet};
 use tutti_midi_network::{Event, MAX_DATAGRAM_BYTES, NetworkEndpoint};
 
@@ -66,8 +67,6 @@ impl Run {
 
 struct State<E> {
     endpoint: E,
-    /// Datagrams dropped because the OS refused them for their destination.
-    sends_failed: Losses,
     /// The futures waiting for an event.
     wakers: WakerSet,
     run: Run,
@@ -76,25 +75,6 @@ struct State<E> {
 }
 
 impl<E: NetworkEndpoint> State<E> {
-    /// Sends what the endpoint queued. A datagram the OS refuses for its own
-    /// destination is dropped and counted ([`is_per_destination`]); the rest
-    /// still go.
-    ///
-    /// # Errors
-    ///
-    /// The first error that is the socket's, not a destination's; what the
-    /// endpoint still holds stays queued.
-    fn flush(&mut self, socket: &UdpSocket) -> io::Result<()> {
-        while let Some(transmit) = self.endpoint.poll_transmit() {
-            match socket.send_to(&transmit.datagram, transmit.to) {
-                Ok(_) => {}
-                Err(e) if is_per_destination(e.kind()) => self.sends_failed += Losses::lost(1),
-                Err(e) => return Err(e),
-            }
-        }
-        Ok(())
-    }
-
     /// Ends the link for good after `error` came from the socket: the stream
     /// ends and the loop stops at its next turn. The wakers are woken by the
     /// caller once it holds no lock.
@@ -107,26 +87,12 @@ impl<E: NetworkEndpoint> State<E> {
     }
 }
 
-/// Whether a send error is its destination's rather than the socket's: the
-/// peer's host or network cannot be reached, the network is down for now, its
-/// port refuses, or its address cannot be used. UDP drops such a datagram and
-/// the link carries on; any
-/// other kind (a permission, a closed descriptor, a buffer) is the socket's
-/// and ends the link.
-const fn is_per_destination(kind: io::ErrorKind) -> bool {
-    matches!(
-        kind,
-        io::ErrorKind::HostUnreachable
-            | io::ErrorKind::NetworkUnreachable
-            | io::ErrorKind::NetworkDown
-            | io::ErrorKind::ConnectionRefused
-            | io::ErrorKind::ConnectionReset
-            | io::ErrorKind::AddrNotAvailable
-    )
-}
-
 struct Shared<E> {
     state: Mutex<State<E>>,
+    /// What the endpoint queued and the socket has not taken. Locked only while the state lock is
+    /// held or alone, never the other way round, so the order of the datagrams is the order the
+    /// endpoint queued them in.
+    outbox: Mutex<Outbox>,
 }
 
 impl<E> Shared<E> {
@@ -136,6 +102,22 @@ impl<E> Shared<E> {
     fn state(&self) -> MutexGuard<'_, State<E>> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
+
+    /// The outbox, holding what `state`'s endpoint queued: the right to send it, in order, once the
+    /// state lock is released.
+    fn outgoing(&self, state: &mut State<E>) -> MutexGuard<'_, Outbox>
+    where
+        E: NetworkEndpoint,
+    {
+        let mut outbox = self.outbox.lock().unwrap_or_else(PoisonError::into_inner);
+        outbox.take_from(&mut state.endpoint);
+        outbox
+    }
+}
+
+/// Sends what `outbox` holds through `socket`, with no state lock held.
+fn send_all(outbox: &mut Outbox, socket: &UdpSocket) -> io::Result<()> {
+    outbox.send(|transmit| socket.send_to(&transmit.datagram, transmit.to).map(drop))
 }
 
 /// A [`NetworkEndpoint`] running over a UDP socket: a socket loop reads
@@ -184,11 +166,11 @@ impl<E: NetworkEndpoint + Send + 'static> NetworkLink<E> {
         let shared = Arc::new(Shared {
             state: Mutex::new(State {
                 endpoint,
-                sends_failed: Losses::ZERO,
                 wakers: WakerSet::new(),
                 run: Run::Running,
                 armed: Instant::now(),
             }),
+            outbox: Mutex::new(Outbox::new()),
         });
         // The guard is in the loop from the start: a loop dropped before it
         // runs still ends the stream.
@@ -239,14 +221,16 @@ impl<E: NetworkEndpoint + Send + 'static> NetworkLink<E> {
         let mut state = self.shared.state();
         let now = Instant::now();
         let result = f(&mut state.endpoint, now);
-        let mut wakers = match state.flush(&self.socket) {
-            Ok(()) => Vec::new(),
-            Err(error) => state.fail(&error),
-        };
+        let mut outbox = self.shared.outgoing(&mut state);
         // The call may have queued an event, or ended a Session.
-        wakers.extend(state.wakers.take_all());
+        let mut wakers = state.wakers.take_all();
         let earlier = state.endpoint.deadline().is_some_and(|at| at < state.armed);
         drop(state);
+        let sent = send_all(&mut outbox, &self.socket);
+        drop(outbox);
+        if let Err(error) = sent {
+            wakers.extend(self.shared.state().fail(&error));
+        }
         wakers.into_iter().for_each(Waker::wake);
         if earlier {
             self.poke();
@@ -292,7 +276,11 @@ impl<E: NetworkEndpoint + Send + 'static> NetworkLink<E> {
     /// [lost](Losses::lost).
     #[must_use]
     pub fn dropped_sends(&self) -> Losses {
-        self.shared.state().sends_failed
+        self.shared
+            .outbox
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .sends_failed()
     }
 
     /// Ends the link: a Bye ([`NetworkEndpoint::close_all`]) to every Session, then
@@ -303,17 +291,18 @@ impl<E: NetworkEndpoint + Send + 'static> NetworkLink<E> {
     /// Dropping the link does the same, and a link that was closed is not closed
     /// again.
     pub fn close(&self) {
-        let wakers = {
-            let mut state = self.shared.state();
-            if !state.run.is_running() {
-                return;
-            }
-            state.endpoint.close_all(Instant::now());
-            // Nobody is left to tell of a Bye that cannot be sent.
-            let _ = state.flush(&self.socket);
-            state.run = Run::Stopping;
-            state.wakers.take_all()
-        };
+        let mut state = self.shared.state();
+        if !state.run.is_running() {
+            return;
+        }
+        state.endpoint.close_all(Instant::now());
+        let mut outbox = self.shared.outgoing(&mut state);
+        state.run = Run::Stopping;
+        let wakers = state.wakers.take_all();
+        drop(state);
+        // Nobody is left to tell of a Bye that cannot be sent.
+        let _ = send_all(&mut outbox, &self.socket);
+        drop(outbox);
         wakers.into_iter().for_each(Waker::wake);
         self.poke();
     }
@@ -483,15 +472,17 @@ fn serve<E: NetworkEndpoint>(shared: &Shared<E>, socket: &UdpSocket) -> io::Resu
         // An event comes only of a datagram or of a deadline that is due.
         worked |= state.endpoint.deadline().is_some_and(|at| at <= now);
         state.endpoint.on_timeout(now);
-        let flushed = state.flush(socket);
+        let mut outbox = shared.outgoing(&mut state);
         let wakers = if worked {
             state.wakers.take_all()
         } else {
             Vec::new()
         };
         drop(state);
+        let sent = send_all(&mut outbox, socket);
+        drop(outbox);
         wakers.into_iter().for_each(Waker::wake);
-        flushed?;
+        sent?;
     }
 }
 

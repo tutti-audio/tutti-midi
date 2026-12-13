@@ -554,3 +554,86 @@ fn a_loop_dropped_unrun_ends_the_stream() {
     assert_eq!(block_on_within(events.next(), HANG_GUARD), Some(None));
     assert!(link.failure().is_some());
 }
+
+/// A [`NetworkEndpoint`] that queues numbered datagrams for one peer, the number counted under
+/// the link's lock.
+#[derive(Debug)]
+struct Numbered {
+    to: std::net::SocketAddr,
+    next: u32,
+    queued: VecDeque<tutti_midi_network::Transmit>,
+}
+
+impl Numbered {
+    fn queue(&mut self, count: u32) {
+        for _ in 0..count {
+            self.queued.push_back(tutti_midi_network::Transmit {
+                to: self.to,
+                datagram: self.next.to_be_bytes().to_vec(),
+            });
+            self.next += 1;
+        }
+    }
+}
+
+impl NetworkEndpoint for Numbered {
+    fn on_message(&mut self, _: std::net::SocketAddr, _: &[u8], _: Instant) {}
+    fn on_timeout(&mut self, _: Instant) {}
+    fn poll_transmit(&mut self) -> Option<tutti_midi_network::Transmit> {
+        self.queued.pop_front()
+    }
+    fn poll_event(&mut self) -> Option<Event> {
+        None
+    }
+    fn dropped(&self) -> Losses {
+        Losses::ZERO
+    }
+    fn deadline(&self) -> Option<Instant> {
+        None
+    }
+    fn close_all(&mut self, _: Instant) {}
+}
+
+/// Datagrams queued by calls of several threads reach the socket in the order the endpoint queued
+/// them, though each call sends after the link's lock is released. Loopback may drop a datagram
+/// from a full receive buffer, never reorder one from a single socket, so what arrives is
+/// strictly increasing.
+#[test]
+fn datagrams_queued_by_concurrent_calls_are_sent_in_the_order_they_were_queued() {
+    const THREADS: u32 = 4;
+    const CALLS: u32 = 300;
+    let receiver = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let endpoint = Numbered {
+        to: receiver.local_addr().unwrap(),
+        next: 0,
+        queued: VecDeque::new(),
+    };
+    let link = std::sync::Arc::new(linked(endpoint));
+    let senders: Vec<_> = (0..THREADS)
+        .map(|thread| {
+            let link = link.clone();
+            std::thread::spawn(move || {
+                for call in 0..CALLS {
+                    // One to three datagrams a call, so calls differ in size.
+                    link.with(|e, _| e.queue(1 + (call + thread) % 3));
+                }
+            })
+        })
+        .collect();
+    for sender in senders {
+        sender.join().unwrap();
+    }
+    // Every call has returned, so every datagram it sent is already in the receive buffer.
+    receiver.set_nonblocking(true).unwrap();
+    let mut previous = None;
+    let mut received = 0;
+    let mut buffer = [0; 16];
+    while let Ok(len) = receiver.recv(&mut buffer) {
+        let number = u32::from_be_bytes(buffer[..len].try_into().unwrap());
+        assert!(previous < Some(number), "{number} after {previous:?}");
+        previous = Some(number);
+        received += 1;
+    }
+    assert!(received > 0);
+    assert_eq!(link.dropped_sends(), Losses::ZERO);
+}
