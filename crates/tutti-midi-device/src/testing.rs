@@ -46,9 +46,10 @@ pub(crate) fn identity() -> DeviceIdentity {
 
 /// Both Protocols and JR Timestamps both ways.
 pub(crate) fn full() -> discovery::Capabilities {
-    discovery::Capabilities::new(discovery::Protocols::Both)
-        .rx_jr(true)
-        .tx_jr(true)
+    discovery::Capabilities::builder(discovery::Protocols::Both)
+        .receive_jr_timestamps(true)
+        .transmit_jr_timestamps(true)
+        .build()
 }
 
 /// A MIDI 2.0 device with every optional part and two static blocks, in MIDI 1.0 with JR

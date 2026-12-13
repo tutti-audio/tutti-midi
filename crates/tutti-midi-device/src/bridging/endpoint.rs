@@ -25,20 +25,16 @@ pub(crate) const fn initial_protocol(capabilities: discovery::Capabilities) -> P
     }
 }
 
-/// The builder of the Endpoint a MIDI application presents for a port over `groups` from
-/// Group 1: it supports `capabilities`, starts in `initial_protocol` with JR Timestamps
-/// off, and has one static, active, bidirectional Function Block, number 0, over those
-/// Groups. The block declares the MIDI-CI Message Version/Format `ci` runs on it (M2-104
+/// The builder of the Endpoint a MIDI application presents for a port over `groups`: it
+/// supports `capabilities`, starts in `initial_protocol` with JR Timestamps off, and has one
+/// static, active, bidirectional Function Block, number 0, over those Groups. The block declares the MIDI-CI Message Version/Format `ci` runs on it (M2-104
 /// §7.1.8: `None` is "none or unknown"). The application adds its identity and names.
 pub fn local_builder(
     capabilities: discovery::Capabilities,
-    groups: function_block::GroupSpan,
+    groups: function_block::GroupRange,
     ci: Option<CiVersion>,
 ) -> discovery::Builder {
-    let block = function_block::Builder::new(
-        function_block::Direction::Bidirectional,
-        function_block::GroupRange::from_group_1(groups),
-    );
+    let block = function_block::Builder::new(function_block::Direction::Bidirectional, groups);
     let block = ci.map_or(block, |version| block.midi_ci(version));
     discovery::Endpoint::builder(capabilities, initial_protocol(capabilities))
         .static_blocks()

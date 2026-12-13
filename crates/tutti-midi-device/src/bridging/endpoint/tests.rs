@@ -80,7 +80,8 @@ fn a_midi1_device_has_one_inferred_block() {
 fn a_local_endpoint_declares_one_static_block_over_its_groups() {
     let mut e = local_builder(
         discovery::Capabilities::new(discovery::Protocols::Both),
-        function_block::GroupSpan::new(4).unwrap(),
+        function_block::GroupRange::new(MidiGroup::MIN, function_block::GroupSpan::new(4).unwrap())
+            .unwrap(),
         None,
     )
     .build()
@@ -119,7 +120,7 @@ fn a_local_endpoint_declares_the_midi_ci_version_it_runs() {
     let ci = CiVersion::new(2).unwrap();
     let e = local_builder(
         discovery::Capabilities::new(discovery::Protocols::Midi2),
-        function_block::GroupSpan::new(1).unwrap(),
+        function_block::GroupRange::single(MidiGroup::MIN),
         Some(ci),
     )
     .build()

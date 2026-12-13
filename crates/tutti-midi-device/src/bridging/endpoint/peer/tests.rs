@@ -208,7 +208,9 @@ fn capabilities_are_widened_to_what_is_in_use() {
     assert_eq!(endpoint.configuration(), in_use);
     assert_eq!(
         endpoint.capabilities(),
-        discovery::Capabilities::new(discovery::Protocols::Both).rx_jr(true)
+        discovery::Capabilities::builder(discovery::Protocols::Both)
+            .receive_jr_timestamps(true)
+            .build()
     );
 }
 
@@ -228,7 +230,9 @@ fn a_peer_that_declares_no_protocol_is_read_as_midi1() {
     );
     assert_eq!(
         endpoint.capabilities(),
-        discovery::Capabilities::new(discovery::Protocols::Midi1).rx_jr(true)
+        discovery::Capabilities::builder(discovery::Protocols::Midi1)
+            .receive_jr_timestamps(true)
+            .build()
     );
     assert_eq!(endpoint.blocks(), [inferred_block()]);
 }

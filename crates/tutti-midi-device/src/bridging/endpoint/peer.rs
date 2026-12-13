@@ -41,9 +41,10 @@ pub fn read(reader: &discovery::Reader, ending: discovery::Ending) -> discovery:
 /// is read as a MIDI 1.0 one: the spec gives such an Endpoint none to be in.
 fn declared_capabilities(info: &stream::EndpointInfo) -> discovery::Capabilities {
     discovery::Capabilities::declared(info).unwrap_or_else(|| {
-        discovery::Capabilities::new(discovery::Protocols::Midi1)
-            .rx_jr(info.rx_jr)
-            .tx_jr(info.tx_jr)
+        discovery::Capabilities::builder(discovery::Protocols::Midi1)
+            .receive_jr_timestamps(info.rx_jr)
+            .transmit_jr_timestamps(info.tx_jr)
+            .build()
     })
 }
 
@@ -72,9 +73,10 @@ fn widened(
     } else {
         discovery::Protocols::Both
     };
-    discovery::Capabilities::new(protocols)
-        .rx_jr(declared.receives_jr() || active.rx_jr)
-        .tx_jr(declared.sends_jr() || active.tx_jr)
+    discovery::Capabilities::builder(protocols)
+        .receive_jr_timestamps(declared.receive_jr_timestamps() || active.rx_jr)
+        .transmit_jr_timestamps(declared.transmit_jr_timestamps() || active.tx_jr)
+        .build()
 }
 
 /// The Endpoint `builder` builds, for a builder whose capabilities include its Protocol and
@@ -146,9 +148,10 @@ fn midi1(reader: &discovery::Reader) -> discovery::Endpoint {
         _ => discovery::Protocols::Midi1,
     };
     let capabilities = heard.map_or(discovery::Capabilities::new(protocols), |heard| {
-        discovery::Capabilities::new(protocols)
-            .rx_jr(heard.receives_jr())
-            .tx_jr(heard.sends_jr())
+        discovery::Capabilities::builder(protocols)
+            .receive_jr_timestamps(heard.receive_jr_timestamps())
+            .transmit_jr_timestamps(heard.transmit_jr_timestamps())
+            .build()
     });
     let mut builder = discovery::Endpoint::builder(capabilities, Protocol::Midi1).static_blocks();
     if let Some(identity) = reader.identity() {
