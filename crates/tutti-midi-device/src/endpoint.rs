@@ -11,8 +11,8 @@
 use tutti_midi_state::name_truncated;
 use tutti_ump::stream::{
     BlockDirection, BlockError, BlockName, Capabilities, DeviceIdentity, Endpoint, EndpointBuilder,
-    EndpointName, FunctionBlock, FunctionBlockId, FunctionBlockInfo, GroupRange, GroupSpan,
-    Midi1Bandwidth, Midi1Port, ProductInstanceId, Protocols, UiHint,
+    EndpointName, FunctionBlock, FunctionBlockCount, FunctionBlockId, FunctionBlockInfo,
+    GroupRange, GroupSpan, Midi1Bandwidth, Midi1Port, ProductInstanceId, Protocols, UiHint,
 };
 use tutti_ump::{CiVersion, Field, MidiGroup, Protocol};
 
@@ -52,33 +52,14 @@ pub fn local_endpoint(
     groups: GroupSpan,
     ci: Option<CiVersion>,
 ) -> EndpointBuilder {
-    let range = from_group_1(groups);
-    let block = FunctionBlock::new(BlockDirection::Bidirectional, range);
+    let block = FunctionBlock::new(
+        BlockDirection::Bidirectional,
+        GroupRange::from_group_1(groups),
+    );
     let block = ci.map_or(block, |version| block.midi_ci(version));
-    with_block(
-        Endpoint::builder(capabilities, initial_protocol(capabilities)).static_blocks(),
-        block,
-    )
-}
-
-/// `groups` Groups from Group 1: at most 16, so never past Group 16.
-fn from_group_1(groups: GroupSpan) -> GroupRange {
-    GroupRange::new(MidiGroup::MIN, groups).expect("at most 16 Groups from Group 1")
-}
-
-/// `builder` with `block` as its next Function Block, for a builder that has fewer than 32.
-fn with_block(builder: EndpointBuilder, block: FunctionBlock) -> EndpointBuilder {
-    builder
-        .block(block)
-        .expect("a builder with fewer than 32 Function Blocks takes one more")
-}
-
-/// The Endpoint `builder` builds, for a builder of capabilities that include its Protocol
-/// and JR Timestamps, and of no inactive block in a static Endpoint.
-fn built(builder: EndpointBuilder) -> Endpoint {
-    builder
-        .build()
-        .expect("the capabilities include the Protocol and JR in use, and no block of a static Endpoint is inactive")
+    Endpoint::builder(capabilities, initial_protocol(capabilities))
+        .static_blocks()
+        .blocks(FunctionBlockCount::ONE, |_| block)
 }
 
 /// The Function Block a MIDI 1.0 device is inferred to have: number 0, active,
@@ -112,7 +93,9 @@ pub fn midi1_device(name: Option<EndpointName>) -> Endpoint {
         Some(name) => builder.name(name),
         None => builder,
     };
-    built(with_block(builder, inferred_block()))
+    builder
+        .blocks(FunctionBlockCount::ONE, |_| inferred_block())
+        .build_widening()
 }
 
 /// The Function Block `info` describes, with the number it is declared under, read as a
@@ -159,9 +142,7 @@ fn read_block(
 
 mod peer;
 
-pub(crate) use peer::{
-    declared_capabilities, midi1_fallback, peer_endpoint, protocol_in, settle_protocol,
-};
+pub(crate) use peer::{declared_capabilities, midi1_fallback, peer_endpoint, settle_protocol};
 
 #[cfg(test)]
 mod tests;

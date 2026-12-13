@@ -21,7 +21,6 @@
 
 use tutti_ump::{MidiChannel, Protocol};
 
-use crate::endpoint::protocol_in;
 use tutti_midi_ci::{CiDeviceId, ProfileChannels, ProfileState, ProfileTable};
 use tutti_midi_profiles::{
     MpeChannels, MpeOverlapError, MpeZoneSpan, ProfileSpec, ProfileZone, ZoneSet,
@@ -151,7 +150,7 @@ impl Dialect {
         ) {
             return Err(DialectError::NotReceiving(block));
         }
-        let voice = match protocol_in(endpoint.active()) {
+        let voice = match endpoint.protocol() {
             Protocol::Midi1 => ChannelVoice::Midi1 {
                 rate: match declared.midi1() {
                     Midi1Port::Restricted => Midi1Rate::Restricted,

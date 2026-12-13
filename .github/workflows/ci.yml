@@ -10,6 +10,14 @@ env:
   RUSTFLAGS: -D warnings
 
 jobs:
+  # MIDI bit work (shifts, masks, `as u8/u16/u32`) belongs to tutti-ump; elsewhere a file needs a row
+  # in .github/bitwork-allow.txt, and the counts only go down.
+  bitwork:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: .github/scripts/check-bitwork.sh
+
   check:
     runs-on: ubuntu-latest
     steps:

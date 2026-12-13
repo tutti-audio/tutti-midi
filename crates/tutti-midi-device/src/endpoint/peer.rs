@@ -3,11 +3,11 @@
 
 use tutti_ump::stream::{
     BlockDirection, Capabilities, Endpoint, EndpointInfoNotification, EndpointReader,
-    FunctionBlock, FunctionBlockId, GroupRange, Protocols, StreamConfig,
+    FunctionBlock, FunctionBlockCount, GroupRange, Protocols, StreamConfig,
 };
 use tutti_ump::{Field, MidiGroup, Protocol};
 
-use super::{built, inferred_block, read_block, with_block};
+use super::{inferred_block, read_block};
 
 /// The capabilities a peer's Endpoint Info declares. A peer that declares neither Protocol
 /// is read as a MIDI 1.0 one: the spec gives such an Endpoint none to be in.
@@ -30,15 +30,6 @@ pub(crate) const fn settle_protocol(config: StreamConfig) -> StreamConfig {
     }
 }
 
-/// The Protocol `config` is in, a reserved one read as MIDI 1.0 as [`settle_protocol`] does.
-/// An [`Endpoint`]'s own is never reserved, so for one this is its Protocol.
-pub(crate) const fn protocol_in(config: StreamConfig) -> Protocol {
-    match config.protocol {
-        Field::Value(protocol) => protocol,
-        Field::Reserved(_) => Protocol::Midi1,
-    }
-}
-
 /// The Endpoint a peer declared, as `reader` heard it, in the configuration `active`
 /// (settled by [`settle_protocol`]).
 ///
@@ -52,17 +43,9 @@ pub(crate) const fn protocol_in(config: StreamConfig) -> Protocol {
 pub(crate) fn peer_endpoint(reader: &EndpointReader, active: StreamConfig) -> Option<Endpoint> {
     let info = reader.info()?;
     let count = info.function_blocks.value()?;
-    let protocol = protocol_in(active);
-    let declared = declared_capabilities(info);
-    let protocols = if declared.protocols().contains(protocol) {
-        declared.protocols()
-    } else {
-        Protocols::Both
-    };
-    let capabilities = Capabilities::new(protocols)
-        .receiving_jr(declared.receives_jr() || active.rx_jr)
-        .sending_jr(declared.sends_jr() || active.tx_jr);
-    let mut builder = Endpoint::builder(capabilities, protocol)
+    // A reserved Protocol is one the link cannot use: MIDI 1.0, as `settle_protocol` reads it.
+    let protocol = active.protocol.value().unwrap_or(Protocol::Midi1);
+    let mut builder = Endpoint::builder(declared_capabilities(info), protocol)
         .receiving_jr(active.rx_jr)
         .sending_jr(active.tx_jr);
     if let Some(identity) = reader.identity() {
@@ -76,18 +59,18 @@ pub(crate) fn peer_endpoint(reader: &EndpointReader, active: StreamConfig) -> Op
     }
     let peer_static = info.static_function_blocks;
     let mut holes = false;
-    for id in (0..count.get()).filter_map(FunctionBlockId::new) {
+    builder = builder.blocks(count, |id| {
         let read = reader.block_info(id).and_then(|held| {
             read_block(held, reader.block_name(id).copied(), peer_static).map(|(_, block)| block)
         });
         holes |= read.is_none();
-        let block = read.unwrap_or_else(placeholder);
-        builder = with_block(builder, block);
-    }
+        read.unwrap_or_else(placeholder)
+    });
     if peer_static && !holes {
         builder = builder.static_blocks();
     }
-    Some(built(builder))
+    // The configuration in use is the truth on the link: the capabilities widen to it.
+    Some(builder.build_widening())
 }
 
 /// The block that stands for one a peer declared and did not send or sent unreadably: it
@@ -121,5 +104,7 @@ pub(crate) fn midi1_fallback(reader: &EndpointReader) -> Endpoint {
     if let Some(id) = reader.instance_id() {
         builder = builder.instance_id(*id);
     }
-    built(with_block(builder, inferred_block()))
+    builder
+        .blocks(FunctionBlockCount::ONE, |_| inferred_block())
+        .build_widening()
 }
