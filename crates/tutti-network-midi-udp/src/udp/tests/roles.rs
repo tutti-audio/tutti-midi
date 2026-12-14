@@ -1,5 +1,5 @@
 use std::net::UdpSocket;
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, TrySendError, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -9,7 +9,7 @@ use tutti_units::Losses;
 
 use super::{HELD, Probe, RING};
 use crate::udp::{Clock, Figures, Notify, Waits};
-use crate::{Error, NetworkLink};
+use crate::NetworkLink;
 
 /// The longest the test threads block in one read.
 const LONGEST_WAIT: Duration = Duration::from_millis(100);
@@ -403,10 +403,25 @@ fn send_at_past_the_bound_is_refused_and_returns_the_packets() {
     assert_eq!(link.pending(), HELD);
     let refused = link.hold(later, None, &[note(100), note(101)]);
     match refused {
-        Err(Error::HeldFull(returned)) => assert_eq!(returned, [note(100), note(101)]),
+        Err(TrySendError::Full(returned)) => assert_eq!(returned, [note(100), note(101)]),
         other => panic!("not refused by name: {other:?}"),
     }
     assert_eq!(link.pending(), HELD, "none of the refused call is held");
+}
+
+/// `send_at` on a closed link is refused as `Disconnected` with every packet returned and none
+/// held: a closed link's thread sends nothing more.
+#[test]
+fn send_at_on_a_closed_link_is_disconnected_and_returns_the_packets() {
+    let link = super::unrun();
+    let note = |n: u32| Ump::masked([0x4090_0000 | (n << 8), 0x8000_0000, 0, 0]);
+    link.close();
+    assert!(link.is_closed());
+    match link.hold(link.now(), None, &[note(1), note(2)]) {
+        Err(TrySendError::Disconnected(returned)) => assert_eq!(returned, [note(1), note(2)]),
+        other => panic!("not refused as disconnected: {other:?}"),
+    }
+    assert_eq!(link.pending(), 0, "none of the refused call is held");
 }
 
 /// UDP packets queued by calls of several threads reach the socket in the order the endpoint queued

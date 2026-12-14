@@ -500,7 +500,7 @@ impl Builder {
     }
 
     /// Sets how many UMP packets [`send_at`](NetworkLink::send_at) holds for their time at once;
-    /// a call that would pass it is refused whole with [`Error::HeldFull`](crate::Error::HeldFull),
+    /// a call that would pass it is refused whole with [`TrySendError::Full`](std::sync::mpsc::TrySendError::Full),
     /// which returns its packets. Zero refuses every `send_at`.
     ///
     /// The default is 1024: this crate's choice; M2-124 gives no figure.

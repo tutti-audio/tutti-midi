@@ -3,6 +3,7 @@
 
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs, UdpSocket};
+use std::sync::mpsc::TrySendError;
 use std::sync::{Arc, MutexGuard};
 use std::time::Duration;
 use tutti_rt_lock::Mutex;
@@ -318,9 +319,10 @@ impl NetworkLink<Client> {
     ///
     /// # Errors
     ///
-    /// [`Error::HeldFull`] with every packet of the call if holding them would pass the capacity;
-    /// none of them is held.
-    pub fn send_at(&self, at: Instant, packets: &[Ump]) -> Result<(), Error> {
+    /// [`TrySendError::Full`] with every packet of the call if holding them would pass the
+    /// [`held_capacity`](Builder::held_capacity), and [`TrySendError::Disconnected`] with every
+    /// packet if the link is closed; none of them is held.
+    pub fn send_at(&self, at: Instant, packets: &[Ump]) -> Result<(), TrySendError<Vec<Ump>>> {
         self.hold(at, None, packets)
     }
 }
@@ -367,9 +369,15 @@ impl NetworkLink<Host> {
     ///
     /// # Errors
     ///
-    /// [`Error::HeldFull`] with every packet of the call if holding them would pass the capacity;
-    /// none of them is held.
-    pub fn send_at(&self, at: Instant, peer: SocketAddr, packets: &[Ump]) -> Result<(), Error> {
+    /// [`TrySendError::Full`] with every packet of the call if holding them would pass the
+    /// [`held_capacity`](Builder::held_capacity), and [`TrySendError::Disconnected`] with every
+    /// packet if the link is closed; none of them is held.
+    pub fn send_at(
+        &self,
+        at: Instant,
+        peer: SocketAddr,
+        packets: &[Ump],
+    ) -> Result<(), TrySendError<Vec<Ump>>> {
         self.hold(at, Some(peer), packets)
     }
 
@@ -446,13 +454,21 @@ impl<E: Role + Send + 'static> NetworkLink<E> {
 
     /// Holds `packets` for `at` and wakes the thread if that is now the earliest thing it waits
     /// for.
-    fn hold(&self, at: Instant, peer: Option<SocketAddr>, packets: &[Ump]) -> Result<(), Error> {
+    fn hold(
+        &self,
+        at: Instant,
+        peer: Option<SocketAddr>,
+        packets: &[Ump],
+    ) -> Result<(), TrySendError<Vec<Ump>>> {
         let mut locked = self.shared.lock();
+        if locked.closed {
+            return Err(TrySendError::Disconnected(packets.to_vec()));
+        }
         let before = locked.due();
         locked
             .held
             .push(at, peer, packets)
-            .map_err(Error::HeldFull)?;
+            .map_err(TrySendError::Full)?;
         let earlier = moved_earlier(before, locked.due());
         drop(locked);
         if earlier {
