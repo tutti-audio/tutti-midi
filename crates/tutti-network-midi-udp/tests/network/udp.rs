@@ -475,6 +475,30 @@ fn dropping_the_link_stops_and_joins_its_thread() {
     joined(std::thread::spawn(move || drop(link)));
 }
 
+/// Dropping a link whose peer never answers returns without waiting for a Bye Reply, and the
+/// peer saw one Bye. The test asserts completion within the hang guard, never a duration: the
+/// repeat timeout is the default 5 s, which a drop that waited would have to pass.
+/// Spec: m2-124/6.16#1
+#[test]
+fn dropping_a_link_whose_peer_never_answers_returns_after_one_bye() {
+    let peer = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    peer.set_read_timeout(Some(HANG_GUARD)).unwrap();
+    let link = builder()
+        .connect(peer.local_addr().unwrap(), identity("Laptop", "CLIENT-1"))
+        .unwrap();
+    joined(std::thread::spawn(move || drop(link)));
+    // The drop has returned, so its Bye is already in the peer's queue. Table 26: a Bye is
+    // command code 0xF0 right after the 4-byte signature.
+    let mut buffer = [0u8; 2048];
+    loop {
+        let (len, _) = peer.recv_from(&mut buffer).expect("a Bye reaches the peer");
+        assert!(len >= 8 && &buffer[..4] == b"MIDI");
+        if buffer[4] == 0xF0 {
+            break;
+        }
+    }
+}
+
 /// Joins `runner` within the hang guard.
 fn joined<T: Send + 'static>(runner: std::thread::JoinHandle<T>) -> T {
     let (done, finished) = std::sync::mpsc::channel();

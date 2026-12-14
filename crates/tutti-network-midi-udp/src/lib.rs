@@ -38,7 +38,7 @@
 //! link.send_at(link.now() + std::time::Duration::from_millis(20), &[note_on])?;
 //!
 //! // Closing sends a Bye, repeats it until the Host answers (or the repeat timeout passes), stops
-//! // the link's thread and joins it. Dropping the link does the same.
+//! // the link's thread and joins it. Dropping the link sends the Bye once and does not wait.
 //! link.close();
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```

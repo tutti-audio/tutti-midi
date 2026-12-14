@@ -269,7 +269,7 @@ impl Builder {
 
     /// Sets how long an Invitation, Session Reset or Bye is repeated before the endpoint gives
     /// up (M2-124 section 6.2). It is also how long [`NetworkLink::close`] waits for each Bye
-    /// Reply (section 6.16) before it returns.
+    /// Reply (section 6.16) before it returns. Dropping the link does not wait.
     ///
     /// The default is 5 s: this crate's choice; M2-124 gives no figure.
     #[must_use]

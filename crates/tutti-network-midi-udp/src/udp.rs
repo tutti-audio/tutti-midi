@@ -81,6 +81,8 @@ struct Locked<E> {
     closed: bool,
     /// The error that ended the thread.
     failed: Option<io::Error>,
+    /// Set by `Drop`: the thread ends without waiting for Bye Replies.
+    abandoned: bool,
 }
 
 /// The longest and shortest the thread waits for a UDP packet in one read.
@@ -99,6 +101,7 @@ impl<E: Role> Locked<E> {
             unsent: Losses::ZERO,
             closed: false,
             failed: None,
+            abandoned: false,
         }
     }
 
@@ -245,6 +248,13 @@ impl<E> Shared<E> {
 ///
 /// If the thread fails (its socket reports an error), the link is closed and
 /// [`error`](Self::error) returns the error.
+///
+/// # Closing and dropping
+///
+/// [`close`](Self::close) is the graceful end: the Bye is repeated until its Bye Reply arrives or
+/// the repeat timeout passes. Dropping the link sends the Bye once, stops the thread and joins
+/// it without waiting for a reply; a peer that misses that one Bye ends the Session by its own
+/// timeout.
 ///
 /// # Examples
 ///
@@ -555,18 +565,24 @@ impl<E: Role + Send + 'static> NetworkLink<E> {
             .map(|e| io::Error::new(e.kind(), e.to_string()))
     }
 
-    /// Ends every Session by sending a Bye with the reason Power Down (M2-124 section 6.16,
-    /// Table 27), then stops the link's thread and joins it.
+    /// Ends every Session gracefully: sends a Bye with the reason Power Down (M2-124 section
+    /// 6.16, Table 27), repeats it until its Bye Reply arrives or the repeat timeout passes
+    /// ([`Builder::repeat_timeout`]), then stops the link's thread and joins it.
     ///
     /// M2-124 section 6.16 says a Bye "should be sent repeatedly until a Bye Reply Command is
-    /// received, or until a timeout occurs". The thread repeats each Bye until its Bye Reply
-    /// arrives or the repeat timeout passes ([`Builder::repeat_timeout`]) and only then ends, so
-    /// this call returns once the Byes are answered or given up: at most about the repeat
-    /// timeout. A send after this finds no Session established.
+    /// received, or until a timeout occurs". This call returns once the Byes are answered or
+    /// given up: at most about the repeat timeout. A send after this finds no Session
+    /// established. Closing a link that is already closed does nothing, and called from the
+    /// [`Builder::notify`] hook it does not wait for the thread it runs on.
     ///
-    /// Dropping the link closes it. Closing a link that is already closed does nothing, and
-    /// called from the [`Builder::notify`] hook it does not wait for the thread it runs on.
+    /// Dropping the link does not do this: see the [type](NetworkLink)'s notes on `Drop`.
     pub fn close(&self) {
+        self.end(false);
+    }
+
+    /// Sends the Byes if the link is still open, then stops the thread and joins it; with
+    /// `abandon` the thread ends without waiting for Bye Replies.
+    fn end(&self, abandon: bool) {
         let mut locked = self.shared.lock();
         let newly = !locked.closed;
         if newly {
@@ -575,8 +591,11 @@ impl<E: Role + Send + 'static> NetworkLink<E> {
             // Nobody is left to tell of a Bye that cannot be sent.
             let _ = locked.send_all(|t| self.shared.socket.send_to(&t.udp_packet, t.to).map(drop));
         }
+        if abandon {
+            locked.abandoned = true;
+        }
         drop(locked);
-        if newly {
+        if newly || abandon {
             self.shared.wake_thread();
         }
         let handle = self.thread.lock().take();
@@ -590,8 +609,12 @@ impl<E: Role + Send + 'static> NetworkLink<E> {
 }
 
 impl<E: Role + Send + 'static> Drop for NetworkLink<E> {
+    /// Sends each Bye once, stops the thread and joins it, without waiting for a Bye Reply, as
+    /// dropping a `TcpStream` does not linger. The join is prompt. A peer that misses the one
+    /// Bye ends the Session by its own timeout; use [`close`](NetworkLink::close) to repeat the
+    /// Bye until it is answered.
     fn drop(&mut self) {
-        self.close();
+        self.end(true);
     }
 }
 
@@ -622,7 +645,7 @@ fn serve<E: Role + Send + 'static>(shared: &Shared<E>) -> io::Result<()> {
     loop {
         let wait = {
             let locked = shared.lock();
-            if locked.closed && locked.endpoint.is_idle() {
+            if locked.closed && (locked.abandoned || locked.endpoint.is_idle()) {
                 return Ok(());
             }
             locked
