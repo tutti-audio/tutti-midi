@@ -3,8 +3,9 @@
 
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs, UdpSocket};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, MutexGuard};
 use std::time::Duration;
+use tutti_rt_lock::Mutex;
 use tutti_ump::Instant;
 use tutti_units::Losses;
 
@@ -128,10 +129,11 @@ struct Shared<E> {
 }
 
 impl<E> Shared<E> {
-    /// The guard of the lock whether or not a panicking holder poisoned it: every holder leaves
-    /// the endpoint consistent where it can panic (the endpoint's own calls).
+    /// The guard of the lock; `tutti_rt_lock` answers it whether or not a panicking holder
+    /// poisoned it, and every holder leaves the endpoint consistent where it can panic (the
+    /// endpoint's own calls).
     fn lock(&self) -> MutexGuard<'_, Locked<E>> {
-        self.locked.lock().unwrap_or_else(PoisonError::into_inner)
+        self.locked.lock()
     }
 
     /// Ends a blocking read of the loop by sending a zero-length UDP packet from the socket to

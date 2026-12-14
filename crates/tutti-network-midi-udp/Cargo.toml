@@ -23,6 +23,7 @@ mdns-sd = { workspace = true }
 futures-core = { workspace = true }
 tutti-network-midi = { workspace = true }
 tutti-units = { workspace = true, default-features = false }
+tutti-rt-lock = { workspace = true }
 tutti-ump = { workspace = true, default-features = false }
 
 [dev-dependencies]

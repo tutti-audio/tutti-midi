@@ -991,6 +991,7 @@ dependencies = [
  "mdns-sd",
  "thiserror",
  "tutti-network-midi",
+ "tutti-rt-lock",
  "tutti-ump",
  "tutti-units",
  "web-time",
@@ -1016,9 +1017,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-rt-lock"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-rt?rev=107df38c922971f816c809a874fa36eec90ebfbe#107df38c922971f816c809a874fa36eec90ebfbe"
+dependencies = [
+ "tutti-rt-scope",
+]
+
+[[package]]
 name = "tutti-rt-scope"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-rt?rev=e171a49205c8e6baa01b6cf001bcd1dcbaf64c2b#e171a49205c8e6baa01b6cf001bcd1dcbaf64c2b"
+source = "git+https://github.com/tutti-audio/tutti-rt?rev=107df38c922971f816c809a874fa36eec90ebfbe#107df38c922971f816c809a874fa36eec90ebfbe"
 
 [[package]]
 name = "tutti-test-support"
