@@ -1,4 +1,4 @@
-//! [`Held`]: the UMP packets of `send_at` that wait for their time. A pure value: it takes the
+//! [`Schedule`]: the UMP packets of `send_at` that wait for their time. A pure value: it takes the
 //! instants it is asked about and reads no clock.
 
 use std::collections::VecDeque;
@@ -18,13 +18,13 @@ pub(super) struct Entry {
 /// The entries waiting for their time, earliest first, and how many UMP packets they hold in
 /// all, which never passes the capacity.
 #[derive(Debug)]
-pub(super) struct Held {
+pub(super) struct Schedule {
     entries: VecDeque<Entry>,
     packets: usize,
     capacity: usize,
 }
 
-impl Held {
+impl Schedule {
     pub(super) const fn new(capacity: usize) -> Self {
         Self {
             entries: VecDeque::new(),
@@ -33,11 +33,11 @@ impl Held {
         }
     }
 
-    /// Holds `packets` for `at`, after every entry held for the same time or an earlier one.
+    /// Schedules `packets` for `at`, after every entry scheduled for the same time or an earlier one.
     ///
     /// # Errors
     ///
-    /// If the entries would hold more than the capacity, nothing is held and every packet comes
+    /// If the entries would schedule more than the capacity, nothing is scheduled and every packet comes
     /// back.
     pub(super) fn push(
         &mut self,
@@ -79,7 +79,7 @@ impl Held {
         Some(entry)
     }
 
-    /// How many UMP packets are held.
+    /// How many UMP packets are scheduled.
     pub(super) const fn len(&self) -> usize {
         self.packets
     }
@@ -103,32 +103,32 @@ mod tests {
 
     #[test]
     fn an_entry_is_taken_at_its_time_and_not_before() {
-        let mut held = Held::new(8);
-        held.push(at(100), None, &[note(1)]).unwrap();
-        assert_eq!(held.next_due(), Some(at(100)));
-        assert_eq!(held.take_due(at(99)), None);
-        assert_eq!(held.len(), 1);
-        let entry = held.take_due(at(100)).unwrap();
+        let mut scheduled = Schedule::new(8);
+        scheduled.push(at(100), None, &[note(1)]).unwrap();
+        assert_eq!(scheduled.next_due(), Some(at(100)));
+        assert_eq!(scheduled.take_due(at(99)), None);
+        assert_eq!(scheduled.len(), 1);
+        let entry = scheduled.take_due(at(100)).unwrap();
         assert_eq!(entry.packets, [note(1)]);
-        assert_eq!(held.len(), 0);
-        assert_eq!(held.next_due(), None);
+        assert_eq!(scheduled.len(), 0);
+        assert_eq!(scheduled.next_due(), None);
     }
 
     #[test]
     fn a_time_already_past_is_due_at_once() {
-        let mut held = Held::new(8);
-        held.push(at(5), peer(), &[note(1)]).unwrap();
-        assert_eq!(held.take_due(at(1_000)).unwrap().peer, peer());
+        let mut scheduled = Schedule::new(8);
+        scheduled.push(at(5), peer(), &[note(1)]).unwrap();
+        assert_eq!(scheduled.take_due(at(1_000)).unwrap().peer, peer());
     }
 
     #[test]
     fn entries_come_out_by_time_and_those_of_one_time_in_the_order_pushed() {
-        let mut held = Held::new(8);
-        held.push(at(30), None, &[note(3)]).unwrap();
-        held.push(at(10), None, &[note(1)]).unwrap();
-        held.push(at(30), None, &[note(4)]).unwrap();
-        held.push(at(20), None, &[note(2)]).unwrap();
-        let order: Vec<_> = std::iter::from_fn(|| held.take_due(at(100)))
+        let mut scheduled = Schedule::new(8);
+        scheduled.push(at(30), None, &[note(3)]).unwrap();
+        scheduled.push(at(10), None, &[note(1)]).unwrap();
+        scheduled.push(at(30), None, &[note(4)]).unwrap();
+        scheduled.push(at(20), None, &[note(2)]).unwrap();
+        let order: Vec<_> = std::iter::from_fn(|| scheduled.take_due(at(100)))
             .map(|entry| entry.packets[0])
             .collect();
         assert_eq!(order, [note(1), note(2), note(3), note(4)]);
@@ -136,26 +136,26 @@ mod tests {
 
     #[test]
     fn past_the_capacity_every_packet_of_the_call_comes_back_and_nothing_is_held() {
-        let mut held = Held::new(3);
-        held.push(at(1), None, &[note(1), note(2)]).unwrap();
-        let refused = held
+        let mut scheduled = Schedule::new(3);
+        scheduled.push(at(1), None, &[note(1), note(2)]).unwrap();
+        let refused = scheduled
             .push(at(2), None, &[note(3), note(4)])
             .expect_err("two more do not fit in one left");
         assert_eq!(refused, [note(3), note(4)]);
-        assert_eq!(held.len(), 2);
+        assert_eq!(scheduled.len(), 2);
         // One does fit, and the room a taken entry frees is reusable.
-        held.push(at(2), None, &[note(5)]).unwrap();
-        assert_eq!(held.len(), 3);
-        held.take_due(at(1)).unwrap();
-        held.push(at(3), None, &[note(3), note(4)]).unwrap();
-        assert_eq!(held.len(), 3);
+        scheduled.push(at(2), None, &[note(5)]).unwrap();
+        assert_eq!(scheduled.len(), 3);
+        scheduled.take_due(at(1)).unwrap();
+        scheduled.push(at(3), None, &[note(3), note(4)]).unwrap();
+        assert_eq!(scheduled.len(), 3);
     }
 
     #[test]
     fn a_zero_capacity_refuses_everything_and_an_empty_call_holds_nothing() {
-        let mut held = Held::new(0);
-        assert_eq!(held.push(at(1), None, &[note(1)]), Err(vec![note(1)]));
-        assert_eq!(held.push(at(1), None, &[]), Ok(()));
-        assert_eq!(held.next_due(), None);
+        let mut scheduled = Schedule::new(0);
+        assert_eq!(scheduled.push(at(1), None, &[note(1)]), Err(vec![note(1)]));
+        assert_eq!(scheduled.push(at(1), None, &[]), Ok(()));
+        assert_eq!(scheduled.next_due(), None);
     }
 }

@@ -127,11 +127,11 @@ impl Role for Probe {
 fn queued(count: u32) -> Locked<Probe> {
     let mut endpoint = Probe::new();
     endpoint.queue(count);
-    Locked::new(endpoint, HELD)
+    Locked::new(endpoint, SCHEDULED)
 }
 
 /// The most UMP packets the links of the tests hold for `send_at`.
-pub(super) const HELD: usize = 8;
+pub(super) const SCHEDULED: usize = 8;
 
 #[test]
 fn the_udp_packets_are_sent_in_the_order_the_endpoint_queued_them() {
@@ -227,7 +227,7 @@ pub(super) const WAITS: Waits = Waits {
 pub(super) fn figures(notify: Option<Notify>) -> Figures {
     Figures {
         waits: WAITS,
-        held_capacity: HELD,
+        scheduled_capacity: SCHEDULED,
         notify,
     }
 }
@@ -372,22 +372,22 @@ fn at(micros: u64) -> Instant {
     Instant::from_micros(micros)
 }
 
-/// Held packets reach the endpoint at their time and not before, in the order of their times.
+/// Scheduled packets reach the endpoint at their time and not before, in the order of their times.
 /// The test passes constructed instants: no clock is read.
 #[test]
-fn held_packets_reach_the_endpoint_at_their_time_and_not_before() {
-    let mut locked = Locked::new(Probe::new(), HELD);
+fn scheduled_packets_reach_the_endpoint_at_their_time_and_not_before() {
+    let mut locked = Locked::new(Probe::new(), SCHEDULED);
     let peer = Some("127.0.0.1:9".parse().unwrap());
-    locked.held.push(at(300), peer, &[note(3)]).unwrap();
+    locked.scheduled.push(at(300), peer, &[note(3)]).unwrap();
     locked
-        .held
+        .scheduled
         .push(at(100), None, &[note(1), note(2)])
         .unwrap();
     assert_eq!(locked.due(), Some(at(100)));
 
     locked.turn(at(99));
     assert!(locked.endpoint.sent.is_empty(), "before the first time");
-    assert_eq!(locked.held.len(), 3);
+    assert_eq!(locked.scheduled.len(), 3);
 
     locked.turn(at(100));
     assert_eq!(
@@ -402,50 +402,57 @@ fn held_packets_reach_the_endpoint_at_their_time_and_not_before() {
     // A turn that comes late sends what fell due, the endpoint told the turn's time.
     locked.turn(at(1_000));
     assert_eq!(locked.endpoint.sent[1], (at(1_000), peer, vec![note(3)]));
-    assert_eq!(locked.held.len(), 0);
+    assert_eq!(locked.scheduled.len(), 0);
     assert_eq!(locked.due(), None);
     assert_eq!(locked.unsent, Losses::ZERO);
 }
 
 /// A time already past is sent at the next turn.
 #[test]
-fn held_packets_of_a_past_time_are_sent_at_the_next_turn() {
-    let mut locked = Locked::new(Probe::new(), HELD);
-    locked.held.push(at(5), None, &[note(1)]).unwrap();
+fn scheduled_packets_of_a_past_time_are_sent_at_the_next_turn() {
+    let mut locked = Locked::new(Probe::new(), SCHEDULED);
+    locked.scheduled.push(at(5), None, &[note(1)]).unwrap();
     locked.turn(at(1_000_000));
     assert_eq!(locked.endpoint.sent.len(), 1);
 }
 
-/// The next turn is due at the earlier of the endpoint's deadline and the held packets' time.
+/// The next turn is due at the earlier of the endpoint's deadline and the scheduled packets' time.
 #[test]
 fn the_thread_is_due_at_the_earlier_of_the_deadline_and_the_held_time() {
-    let mut locked = Locked::new(Probe::new(), HELD);
+    let mut locked = Locked::new(Probe::new(), SCHEDULED);
     assert_eq!(locked.due(), None);
     locked.endpoint.due = Some(at(50));
     assert_eq!(locked.due(), Some(at(50)));
-    locked.held.push(at(70), None, &[note(1)]).unwrap();
+    locked.scheduled.push(at(70), None, &[note(1)]).unwrap();
     assert_eq!(locked.due(), Some(at(50)));
-    locked.held.push(at(20), None, &[note(2)]).unwrap();
+    locked.scheduled.push(at(20), None, &[note(2)]).unwrap();
     assert_eq!(locked.due(), Some(at(20)));
 }
 
-/// Held packets the endpoint refuses when their time comes are dropped and counted as unsent.
+/// Scheduled packets the endpoint refuses when their time comes are dropped and counted as unsent.
 #[test]
-fn held_packets_the_endpoint_refuses_are_counted_unsent() {
-    let mut locked = Locked::new(Probe::new(), HELD);
+fn scheduled_packets_the_endpoint_refuses_are_counted_unsent() {
+    let mut locked = Locked::new(Probe::new(), SCHEDULED);
     locked.endpoint.refuses = true;
-    locked.held.push(at(1), None, &[note(1), note(2)]).unwrap();
-    locked.held.push(at(2), None, &[note(3)]).unwrap();
+    locked
+        .scheduled
+        .push(at(1), None, &[note(1), note(2)])
+        .unwrap();
+    locked.scheduled.push(at(2), None, &[note(3)]).unwrap();
     locked.turn(at(10));
     assert_eq!(locked.unsent, Losses::lost(3));
     assert!(locked.endpoint.sent.is_empty());
-    assert_eq!(locked.held.len(), 0, "a refused send is not held again");
+    assert_eq!(
+        locked.scheduled.len(),
+        0,
+        "a refused send is not scheduled again"
+    );
 }
 
 /// `turn` reports a timer that was due, and only that.
 #[test]
 fn a_turn_reports_whether_a_timer_fell_due() {
-    let mut locked = Locked::new(Probe::new(), HELD);
+    let mut locked = Locked::new(Probe::new(), SCHEDULED);
     assert!(!locked.turn(at(10)), "no timer");
     locked.endpoint.due = Some(at(50));
     assert!(!locked.turn(at(49)));
@@ -464,5 +471,5 @@ fn send_at_wakes_the_thread_only_when_it_is_the_earliest_time() {
     assert_eq!(wakes(&link), 0, "later");
     link.hold(now + hour, None, &[note(3)]).unwrap();
     assert_eq!(wakes(&link), 1, "earlier");
-    assert_eq!(link.pending(), 3);
+    assert_eq!(link.scheduled(), 3);
 }

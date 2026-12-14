@@ -7,7 +7,7 @@ use tutti_network_midi::Event;
 use tutti_ump::Ump;
 use tutti_units::Losses;
 
-use super::{HELD, Probe, RING};
+use super::{Probe, RING, SCHEDULED};
 use crate::NetworkLink;
 use crate::udp::{Clock, Figures, Notify, Waits};
 
@@ -53,7 +53,7 @@ impl Rig {
                     longest: longest_wait,
                     shortest: SHORTEST_WAIT,
                 },
-                held_capacity: HELD,
+                scheduled_capacity: SCHEDULED,
                 notify: Some(notify),
             },
         )
@@ -297,7 +297,7 @@ fn a_thread_that_fails_reports_its_error_and_calls_the_hook() {
                 longest: Duration::ZERO,
                 shortest: Duration::ZERO,
             },
-            held_capacity: HELD,
+            scheduled_capacity: SCHEDULED,
             notify: Some(notify),
         },
     )
@@ -362,7 +362,7 @@ fn send_at_a_time_already_past_sends_now() {
     let mut buffer = [0; 16];
     let len = receiver.recv(&mut buffer).expect("the packet is sent");
     assert_eq!(len, 4);
-    assert_eq!(rig.link.pending(), 0);
+    assert_eq!(rig.link.scheduled(), 0);
     let sent = rig.link.with(|probe, _| probe.sent.clone()).unwrap();
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].2, [note]);
@@ -388,29 +388,33 @@ fn send_at_a_near_time_wakes_a_thread_in_a_long_wait() {
         .unwrap();
     let mut buffer = [0; 16];
     receiver.recv(&mut buffer).expect("the packet is sent");
-    assert_eq!(rig.link.pending(), 0);
+    assert_eq!(rig.link.scheduled(), 0);
 }
 
 /// `send_at` past what the link may hold is refused by name, with every packet of the call
-/// returned and none held.
+/// returned and none scheduled.
 #[test]
 fn send_at_past_the_bound_is_refused_and_returns_the_packets() {
     let link = super::unrun();
     let note = |n: u32| Ump::masked([0x4090_0000 | (n << 8), 0x8000_0000, 0, 0]);
     let later = link.now() + Duration::from_secs(3600);
-    let fits: Vec<Ump> = (0..u32::try_from(HELD).unwrap()).map(note).collect();
+    let fits: Vec<Ump> = (0..u32::try_from(SCHEDULED).unwrap()).map(note).collect();
     link.hold(later, None, &fits).unwrap();
-    assert_eq!(link.pending(), HELD);
+    assert_eq!(link.scheduled(), SCHEDULED);
     let refused = link.hold(later, None, &[note(100), note(101)]);
     match refused {
         Err(TrySendError::Full(returned)) => assert_eq!(returned, [note(100), note(101)]),
         other => panic!("not refused by name: {other:?}"),
     }
-    assert_eq!(link.pending(), HELD, "none of the refused call is held");
+    assert_eq!(
+        link.scheduled(),
+        SCHEDULED,
+        "none of the refused call is scheduled"
+    );
 }
 
 /// `send_at` on a closed link is refused as `Disconnected` with every packet returned and none
-/// held: a closed link's thread sends nothing more.
+/// scheduled: a closed link's thread sends nothing more.
 #[test]
 fn send_at_on_a_closed_link_is_disconnected_and_returns_the_packets() {
     let link = super::unrun();
@@ -421,7 +425,7 @@ fn send_at_on_a_closed_link_is_disconnected_and_returns_the_packets() {
         Err(TrySendError::Disconnected(returned)) => assert_eq!(returned, [note(1), note(2)]),
         other => panic!("not refused as disconnected: {other:?}"),
     }
-    assert_eq!(link.pending(), 0, "none of the refused call is held");
+    assert_eq!(link.scheduled(), 0, "none of the refused call is scheduled");
 }
 
 /// UDP packets queued by calls of several threads reach the socket in the order the endpoint queued

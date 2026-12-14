@@ -191,7 +191,7 @@ pub struct Builder {
     max_auth_failures: u8,
     auth_failure_delay: Duration,
     waits: Waits,
-    held_capacity: usize,
+    scheduled_capacity: usize,
     notify: Option<Notify>,
     socket: Option<UdpSocket>,
 }
@@ -231,7 +231,7 @@ impl Builder {
                 longest: ms(100),
                 shortest: ms(1),
             },
-            held_capacity: 1024,
+            scheduled_capacity: 1024,
             notify: None,
             socket: None,
         }
@@ -499,14 +499,14 @@ impl Builder {
         self
     }
 
-    /// Sets how many UMP packets [`send_at`](NetworkLink::send_at) holds for their time at once;
+    /// Sets how many UMP packets [`send_at`](NetworkLink::send_at) schedules at once;
     /// a call that would pass it is refused whole with [`TrySendError::Full`](std::sync::mpsc::TrySendError::Full),
     /// which returns its packets. Zero refuses every `send_at`.
     ///
     /// The default is 1024: this crate's choice; M2-124 gives no figure.
     #[must_use]
-    pub fn held_capacity(mut self, packets: usize) -> Self {
-        self.held_capacity = packets;
+    pub fn scheduled_capacity(mut self, packets: usize) -> Self {
+        self.scheduled_capacity = packets;
         self
     }
 
@@ -701,7 +701,7 @@ impl Builder {
     fn figures(&self) -> Figures {
         Figures {
             waits: self.waits,
-            held_capacity: self.held_capacity,
+            scheduled_capacity: self.scheduled_capacity,
             notify: self.notify.clone(),
         }
     }

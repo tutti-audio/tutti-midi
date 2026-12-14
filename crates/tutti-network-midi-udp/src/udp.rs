@@ -15,10 +15,10 @@ use tutti_network_midi::{Client, EndpointIdentity, Event, Host, Transmit, bye};
 use tutti_ump::Ump;
 
 mod builder;
-mod held;
+mod schedule;
 
 pub use builder::Builder;
-use held::Held;
+use schedule::Schedule;
 
 /// The name of the thread a link starts.
 const THREAD_NAME: &str = "tutti-network-midi-udp";
@@ -72,7 +72,7 @@ impl core::fmt::Debug for Notify {
 struct Locked<E> {
     endpoint: E,
     /// The UMP packets of `send_at` waiting for their time.
-    held: Held,
+    scheduled: Schedule,
     /// UDP packets dropped because the OS refused them for their destination.
     refused: Losses,
     /// UMP packets of `send_at` the endpoint refused when their time came.
@@ -94,10 +94,10 @@ struct Waits {
 }
 
 impl<E: Role> Locked<E> {
-    fn new(endpoint: E, held_capacity: usize) -> Self {
+    fn new(endpoint: E, scheduled_capacity: usize) -> Self {
         Self {
             endpoint,
-            held: Held::new(held_capacity),
+            scheduled: Schedule::new(scheduled_capacity),
             refused: Losses::ZERO,
             unsent: Losses::ZERO,
             closed: false,
@@ -107,27 +107,27 @@ impl<E: Role> Locked<E> {
     }
 
     /// The earliest time the thread has work at: the endpoint's deadline or the time of the
-    /// earliest held packets.
+    /// earliest scheduled packets.
     fn due(&self) -> Option<Instant> {
-        match (self.endpoint.deadline(), self.held.next_due()) {
+        match (self.endpoint.deadline(), self.scheduled.next_due()) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         }
     }
 
-    /// Lets time pass to `now`: runs the endpoint's timers, then hands it the held packets whose
-    /// time has come, earliest first. A held send the endpoint refuses is counted in `unsent`.
+    /// Lets time pass to `now`: runs the endpoint's timers, then hands it the scheduled packets whose
+    /// time has come, earliest first. A scheduled send the endpoint refuses is counted in `unsent`.
     /// Returns whether a timer was due, which can queue an event.
     fn turn(&mut self, now: Instant) -> bool {
         let fired = self.endpoint.deadline().is_some_and(|due| due <= now);
         self.endpoint.on_timeout(now);
-        while let Some(held) = self.held.take_due(now) {
+        while let Some(entry) = self.scheduled.take_due(now) {
             if self
                 .endpoint
-                .send_packets(now, held.peer, &held.packets)
+                .send_packets(now, entry.peer, &entry.packets)
                 .is_err()
             {
-                self.unsent += Losses::lost(u64::try_from(held.packets.len()).unwrap_or(u64::MAX));
+                self.unsent += Losses::lost(u64::try_from(entry.packets.len()).unwrap_or(u64::MAX));
             }
         }
         fired
@@ -310,18 +310,18 @@ impl NetworkLink<Client> {
     /// Sends `packets` to the Host at `at`, an instant of this link's clock
     /// ([`now`](Self::now)). Network MIDI 2.0 carries no delivery time, so the link's thread
     /// holds the packets and sends them when `at` comes; an `at` already past sends them now.
-    /// Packets held for one time go out in the order given, and those for an earlier time first.
+    /// Packets scheduled for one time go out in the order given, and those for an earlier time first.
     ///
-    /// Held packets are counted by [`pending`](Self::pending), at most
-    /// [`held_capacity`](Builder::held_capacity) at once. Whether a Session is Established is
+    /// Scheduled packets are counted by [`scheduled`](Self::scheduled), at most
+    /// [`scheduled_capacity`](Builder::scheduled_capacity) at once. Whether a Session is Established is
     /// known only when `at` comes: UMP packets the endpoint refuses then are dropped and counted
     /// in [`unsent`](Self::unsent).
     ///
     /// # Errors
     ///
     /// [`TrySendError::Full`] with every packet of the call if holding them would pass the
-    /// [`held_capacity`](Builder::held_capacity), and [`TrySendError::Disconnected`] with every
-    /// packet if the link is closed; none of them is held.
+    /// [`scheduled_capacity`](Builder::scheduled_capacity), and [`TrySendError::Disconnected`] with every
+    /// packet if the link is closed; none of them is scheduled.
     pub fn send_at(&self, at: Instant, packets: &[Ump]) -> Result<(), TrySendError<Vec<Ump>>> {
         self.hold(at, None, packets)
     }
@@ -365,13 +365,13 @@ impl NetworkLink<Host> {
     }
 
     /// Sends `packets` to the Client at `peer` at `at`, an instant of this link's clock
-    /// ([`now`](Self::now)); see [`NetworkLink::send_at`] of a Client for how they are held.
+    /// ([`now`](Self::now)); see [`NetworkLink::send_at`] of a Client for how they are scheduled.
     ///
     /// # Errors
     ///
     /// [`TrySendError::Full`] with every packet of the call if holding them would pass the
-    /// [`held_capacity`](Builder::held_capacity), and [`TrySendError::Disconnected`] with every
-    /// packet if the link is closed; none of them is held.
+    /// [`scheduled_capacity`](Builder::scheduled_capacity), and [`TrySendError::Disconnected`] with every
+    /// packet if the link is closed; none of them is scheduled.
     pub fn send_at(
         &self,
         at: Instant,
@@ -424,7 +424,7 @@ impl<E: Role + Send + 'static> NetworkLink<E> {
             socket,
             clock,
             waits: figures.waits,
-            locked: Mutex::new(Locked::new(endpoint, figures.held_capacity)),
+            locked: Mutex::new(Locked::new(endpoint, figures.scheduled_capacity)),
             notify: figures.notify,
         });
         Self {
@@ -452,7 +452,7 @@ impl<E: Role + Send + 'static> NetworkLink<E> {
         Ok(self)
     }
 
-    /// Holds `packets` for `at` and wakes the thread if that is now the earliest thing it waits
+    /// Schedules `packets` for `at` and wakes the thread if that is now the earliest thing it waits
     /// for.
     fn hold(
         &self,
@@ -466,7 +466,7 @@ impl<E: Role + Send + 'static> NetworkLink<E> {
         }
         let before = locked.due();
         locked
-            .held
+            .scheduled
             .push(at, peer, packets)
             .map_err(TrySendError::Full)?;
         let earlier = moved_earlier(before, locked.due());
@@ -534,8 +534,8 @@ impl<E: Role + Send + 'static> NetworkLink<E> {
 
     /// Returns how many UMP packets [`send_at`](NetworkLink::send_at) holds for their time.
     #[must_use]
-    pub fn pending(&self) -> usize {
-        self.shared.lock().held.len()
+    pub fn scheduled(&self) -> usize {
+        self.shared.lock().scheduled.len()
     }
 
     /// Returns how many events were discarded because the queue was full before you read them.
@@ -635,7 +635,7 @@ impl<E: Role + Send + 'static> Drop for NetworkLink<E> {
 }
 
 /// The thread's body: feeds the endpoint what the socket receives and keeps its timers and the
-/// held sends running, until the link is closed and holds no Session.
+/// scheduled sends running, until the link is closed and holds no Session.
 ///
 /// The thread waits for incoming UDP packets for as long as the next deadline allows, but never
 /// longer than the builder's [`longest_wait`](Builder::longest_wait) and never shorter than its
@@ -713,7 +713,7 @@ fn serve<E: Role + Send + 'static>(shared: &Shared<E>) -> io::Result<()> {
 /// The figures a link takes besides its endpoint and socket.
 struct Figures {
     waits: Waits,
-    held_capacity: usize,
+    scheduled_capacity: usize,
     notify: Option<Notify>,
 }
 
