@@ -8,8 +8,8 @@ use tutti_ump::Ump;
 use tutti_units::Losses;
 
 use super::{HELD, Probe, RING};
-use crate::udp::{Clock, Figures, Notify, Waits};
 use crate::NetworkLink;
+use crate::udp::{Clock, Figures, Notify, Waits};
 
 /// The longest the test threads block in one read.
 const LONGEST_WAIT: Duration = Duration::from_millis(100);
