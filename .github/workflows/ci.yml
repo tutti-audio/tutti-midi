@@ -44,9 +44,6 @@ jobs:
       - run: cargo doc --workspace --no-deps --all-features --document-private-items --locked
         env:
           RUSTDOCFLAGS: -D warnings
-      # Every crate but tutti-network-midi-udp builds for the web: that one opens UDP sockets and
-      # runs mDNS, which `wasm32-unknown-unknown` has no support for.
-      - run: cargo check --target wasm32-unknown-unknown --locked -p tutti-midi-device
 
   # `cfg(docsrs)` is how docs.rs builds the docs: it needs nightly (`feature(doc_cfg)`).
   docsrs:
@@ -78,7 +75,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: rustup show
       - run: |
-          for crate in tutti-midi-device tutti-network-midi-udp; do
+          for crate in tutti-network-midi-udp; do
             files=$(cargo package -p "$crate" --list --locked)
             for required in Cargo.toml README.md LICENSE-MIT LICENSE-APACHE src/lib.rs; do
               echo "$files" | grep -qx "$required" || { echo "missing from the $crate package: $required"; exit 1; }

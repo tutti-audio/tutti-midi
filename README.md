@@ -4,19 +4,18 @@
 [![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
 [![rust 1.100+](https://img.shields.io/badge/rust-1.100%2B-orange.svg)](Cargo.toml)
 
-The policy and I/O half of the MIDI 2.0 crates for Rust: what an application does with the messages the specification crates define, and the code that talks to the operating system. The specification crates (the Universal MIDI Packet, System Exclusive, MPE, MIDI-CI, Profiles, Property Exchange Resources, MIDI files and the Network MIDI 2.0 wire format) are in [tutti-midi-spec](https://github.com/tutti-audio/tutti-midi-spec); these crates are built on them. The crates take bytes and the time and say what to send, except `tutti-network-midi-udp`, which opens sockets.
+The I/O half of the MIDI 2.0 crates for Rust: the transports that carry the messages the specification crates define. The specification crates (the Universal MIDI Packet, System Exclusive, MPE, MIDI-CI, Profiles, Property Exchange Resources, MIDI files and the Network MIDI 2.0 wire format) are in [tutti-midi-spec](https://github.com/tutti-audio/tutti-midi-spec); these crates are built on them. A transport hands your application UMP packets and the time they arrived, and sends the packets you give it; what to do with them (which notes to end when a sender goes away, which device is which) is your application's.
 
 ## Crates
 
 | Crate | What it is |
 |---|---|
-| [`tutti-midi-device`](crates/tutti-midi-device) | The sans-IO policy: held notes and controllers to release when a link breaks, which device is which, how a UMP Endpoint is bridged and read, and the clock of a sender's JR Timestamps. |
-| [`tutti-network-midi-udp`](crates/tutti-network-midi-udp) | Network MIDI 2.0 over the operating system: the UDP socket loop, mDNS discovery and OS random nonces. Needs `std` and a network; not for `wasm32-unknown-unknown`. |
+| [`tutti-network-midi-udp`](crates/tutti-network-midi-udp) | Network MIDI 2.0 over the operating system: the UDP socket and the thread that serves it, mDNS discovery and OS random nonces. Needs `std` and a network; not for `wasm32-unknown-unknown`. |
 
 ## Dependencies
 
-The crates are built on the specification crates of [tutti-midi-spec](https://github.com/tutti-audio/tutti-midi-spec) (`tutti-midi1`, `tutti-ump`, `tutti-midi-set`, `tutti-universal-sysex`, `tutti-mpe`, `tutti-network-midi`) and on
-[tutti-units](https://github.com/tutti-audio/tutti-units) (`tutti-units` and `tutti-music`). Their types
+The crates are built on the specification crates of [tutti-midi-spec](https://github.com/tutti-audio/tutti-midi-spec) (`tutti-ump`, `tutti-network-midi`), on
+[tutti-units](https://github.com/tutti-audio/tutti-units) (`tutti-units`) and on [tutti-rt](https://github.com/tutti-audio/tutti-rt) (`tutti-rt-lock`). Their types
 appear in these crates' signatures, so use the same versions. All are git dependencies pinned by revision until they are on
 crates.io, and crates.io refuses a crate with a git dependency, so these crates are published after them (release-plz
 publishes in dependency order).

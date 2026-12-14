@@ -1,7 +1,2 @@
 # Files outside tutti-ump allowed MIDI bit work: `path count reason`.
 # The count only goes down (check-bitwork.sh); a file that reaches 0 loses its row.
-crates/tutti-midi-device/src/recovery/address_index.rs 1 the (group, channel) lane index of an address: 16 channels per group
-crates/tutti-midi-device/src/recovery/group_channel_index.rs 4 the dense group-channel index and its lane byte
-crates/tutti-midi-device/src/recovery/held/controllers.rs 5 the lane bit word (`LaneBits`): a held bit and an owed bit per control, packed in one place
-crates/tutti-midi-device/src/note_id.rs 3 the note id: channel * 128 + note
-crates/tutti-midi-device/src/recovery/key.rs 5 the note key: lane << 7 | note number
