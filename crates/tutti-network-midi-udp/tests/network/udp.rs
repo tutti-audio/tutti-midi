@@ -483,7 +483,10 @@ fn dropping_the_link_stops_and_joins_its_thread() {
 fn dropping_a_link_whose_peer_never_answers_returns_after_one_bye() {
     let peer = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     peer.set_read_timeout(Some(HANG_GUARD)).unwrap();
+    // A repeat timeout far past the hang guard: a drop that waited for the Bye Reply would
+    // still be waiting when the guard fails the test.
     let link = builder()
+        .repeat_timeout(Duration::from_secs(3600))
         .connect(peer.local_addr().unwrap(), identity("Laptop", "CLIENT-1"))
         .unwrap();
     joined(std::thread::spawn(move || drop(link)));
