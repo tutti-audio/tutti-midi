@@ -2,8 +2,9 @@
 //! link runs through the same calls.
 
 use std::net::SocketAddr;
+use tutti_network_midi::session::SendError;
 use tutti_network_midi::{Client, Event, Host, Transmit, bye, session};
-use tutti_ump::Instant;
+use tutti_ump::{Instant, Ump};
 use tutti_units::Losses;
 
 /// The two ends of a Network MIDI 2.0 connection that a [`NetworkLink`](crate::NetworkLink) can
@@ -17,6 +18,18 @@ pub trait Role: sealed::Sealed {
     fn on_udp_packet(&mut self, from: SocketAddr, udp_packet: &[u8], now: Instant);
     /// Handles the passing of time up to `now`, for retransmissions and timeouts.
     fn on_timeout(&mut self, now: Instant);
+    /// Queues `packets` for the peer: a Host's `peer`, or the Host of a Client, which has no
+    /// other and ignores `peer`. A Host given no `peer` refuses as if it held no Session.
+    ///
+    /// # Errors
+    ///
+    /// No Session is Established with the peer.
+    fn send_packets(
+        &mut self,
+        now: Instant,
+        peer: Option<SocketAddr>,
+        packets: &[Ump],
+    ) -> Result<(), SendError>;
     /// Returns the next UDP packet to send, or `None` if none is queued.
     fn next_transmit(&mut self) -> Option<Transmit>;
     /// Returns the next event, or `None` if none is queued.
@@ -50,6 +63,14 @@ impl Role for Client {
     fn on_timeout(&mut self, now: Instant) {
         Client::on_timeout(self, now);
     }
+    fn send_packets(
+        &mut self,
+        now: Instant,
+        _peer: Option<SocketAddr>,
+        packets: &[Ump],
+    ) -> Result<(), SendError> {
+        Client::send(self, now, packets)
+    }
     fn next_transmit(&mut self) -> Option<Transmit> {
         Client::next_transmit(self)
     }
@@ -80,6 +101,19 @@ impl Role for Host {
     }
     fn on_timeout(&mut self, now: Instant) {
         Host::on_timeout(self, now);
+    }
+    fn send_packets(
+        &mut self,
+        now: Instant,
+        peer: Option<SocketAddr>,
+        packets: &[Ump],
+    ) -> Result<(), SendError> {
+        match peer {
+            Some(peer) => Host::send(self, now, peer, packets),
+            None => Err(SendError::SessionNotEstablished {
+                state: session::State::Idle,
+            }),
+        }
     }
     fn next_transmit(&mut self) -> Option<Transmit> {
         Host::next_transmit(self)

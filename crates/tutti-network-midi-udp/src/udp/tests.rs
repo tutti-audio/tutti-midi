@@ -2,6 +2,7 @@ use super::*;
 use std::collections::VecDeque;
 use std::net::SocketAddr;
 use tutti_network_midi::Event;
+use tutti_network_midi::session::SendError;
 
 mod roles;
 
@@ -23,8 +24,12 @@ pub(super) struct Probe {
     pub(super) rings: bool,
     /// Whether `on_udp_packet` raises a [`Event::SessionReset`] from the sender.
     pub(super) echoes: bool,
-    /// The peer it holds a Session with, which keeps a closed link's loop running.
+    /// The peer it holds a Session with, which keeps a closed link's thread running.
     pub(super) session: Option<SocketAddr>,
+    /// What `send_packets` was given, in order.
+    pub(super) sent: Vec<(Instant, Option<SocketAddr>, Vec<Ump>)>,
+    /// Whether `send_packets` refuses, as an endpoint with no Session does.
+    pub(super) refuses: bool,
 }
 
 /// The peer of the event a ringing [`Probe`] raises.
@@ -42,6 +47,8 @@ impl Probe {
             rings: false,
             echoes: false,
             session: None,
+            sent: Vec::new(),
+            refuses: false,
         }
     }
 
@@ -80,6 +87,22 @@ impl Role for Probe {
             }
         }
     }
+    fn send_packets(
+        &mut self,
+        now: Instant,
+        peer: Option<SocketAddr>,
+        packets: &[Ump],
+    ) -> Result<(), SendError> {
+        if self.refuses {
+            return Err(SendError::SessionNotEstablished {
+                state: tutti_network_midi::session::State::Idle,
+            });
+        }
+        self.sent.push((now, peer, packets.to_vec()));
+        // One UDP packet goes out for the call, as the endpoint's would.
+        self.queue(1);
+        Ok(())
+    }
     fn next_transmit(&mut self) -> Option<Transmit> {
         self.queued.pop_front()
     }
@@ -104,12 +127,11 @@ impl Role for Probe {
 fn queued(count: u32) -> Locked<Probe> {
     let mut endpoint = Probe::new();
     endpoint.queue(count);
-    Locked {
-        endpoint,
-        refused: Losses::ZERO,
-        closed: false,
-    }
+    Locked::new(endpoint, HELD)
 }
+
+/// The most UMP packets the links of the tests hold for `send_at`.
+pub(super) const HELD: usize = 8;
 
 #[test]
 fn the_udp_packets_are_sent_in_the_order_the_endpoint_queued_them() {
@@ -187,12 +209,12 @@ fn a_deadline_is_earlier_than_none_and_than_a_later_one_but_not_than_an_equal_or
     assert!(!moved_earlier(None, None));
 }
 
-/// A link over a loopback socket whose loop is not run, so what `wake_loop` sends stays in the
+/// A link over a loopback socket with no thread, so what `wake_thread` sends stays in the
 /// socket's queue for the test to count.
-fn unrun() -> (NetworkLink<Probe>, LinkLoop<Probe>) {
+fn unrun() -> NetworkLink<Probe> {
     let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
     socket.set_nonblocking(true).unwrap();
-    NetworkLink::over(socket, Clock::new(), Probe::new(), WAITS)
+    NetworkLink::over(socket, Clock::new(), Probe::new(), figures(None))
 }
 
 /// The waits of the links the tests make.
@@ -200,6 +222,15 @@ pub(super) const WAITS: Waits = Waits {
     longest: Duration::from_millis(100),
     shortest: Duration::from_millis(1),
 };
+
+/// The figures of the links the tests make, with `notify` as their hook.
+pub(super) fn figures(notify: Option<Notify>) -> Figures {
+    Figures {
+        waits: WAITS,
+        held_capacity: HELD,
+        notify,
+    }
+}
 
 /// The zero-length UDP packets from the link's own port waiting in its socket.
 fn wakes(link: &NetworkLink<Probe>) -> usize {
@@ -213,11 +244,11 @@ fn wakes(link: &NetworkLink<Probe>) -> usize {
     wakes
 }
 
-/// A call wakes the loop when it sets a deadline earlier than the one the loop waits for, a
+/// A call wakes the thread when it sets a deadline earlier than the one it waits for, a
 /// deadline where there was none included, and in no other case.
 #[test]
-fn a_call_wakes_the_loop_only_when_the_deadline_moves_earlier() {
-    let (link, _link_loop) = unrun();
+fn a_call_wakes_the_thread_only_when_the_deadline_moves_earlier() {
+    let link = unrun();
     let set = |after: Option<Duration>| {
         link.with(|probe, now| probe.due = after.map(|after| now + after))
             .unwrap();
@@ -232,35 +263,14 @@ fn a_call_wakes_the_loop_only_when_the_deadline_moves_earlier() {
     assert_eq!(wakes(&link), 0, "no deadline moved");
 }
 
-/// Closing wakes the loop once, and a second close is no second wake.
+/// Closing wakes the thread once, and a second close is no second wake.
 #[test]
-fn close_wakes_the_loop_once() {
-    let (link, _link_loop) = unrun();
+fn close_wakes_the_thread_once() {
+    let link = unrun();
     link.close();
     assert_eq!(wakes(&link), 1);
     link.close();
     assert_eq!(wakes(&link), 0);
-}
-
-/// A closed link that still holds a Session with its peer keeps its loop running, and the loop
-/// returns once the endpoint is idle.
-#[test]
-fn a_closed_link_runs_its_loop_until_the_endpoint_is_idle() {
-    let (link, link_loop) = unrun();
-    link.with(|probe, _| probe.session = Some("127.0.0.1:9".parse().unwrap()))
-        .unwrap();
-    link.close();
-    let runner = std::thread::spawn(move || link_loop.run());
-    std::thread::sleep(Duration::from_millis(50));
-    assert!(!runner.is_finished(), "a Session is still held");
-    link.with(|probe, _| probe.session = None).unwrap();
-    let (done, finished) = std::sync::mpsc::channel();
-    std::thread::spawn(move || done.send(runner.join()).unwrap());
-    let returned = finished
-        .recv_timeout(Duration::from_secs(30))
-        .expect("the loop returns within the hang guard")
-        .expect("the loop does not panic");
-    assert!(returned.is_ok());
 }
 
 /// `send` of a Client that was established reports the socket's own error, not the endpoint's
@@ -286,11 +296,11 @@ fn a_send_the_socket_cannot_make_is_a_socket_error() {
         )
     };
     let clock = Clock::new();
-    let (link, _loop) = NetworkLink::over(
+    let link = NetworkLink::over(
         UdpSocket::bind("127.0.0.1:0").unwrap(),
         clock,
         new_client(clock.now()),
-        WAITS,
+        figures(None),
     );
     // The Invitation cannot be sent either; the endpoint has still invited.
     assert!(link.with(|client, now| client.connect(now)).is_err());
@@ -333,7 +343,7 @@ fn a_send_the_socket_cannot_make_is_a_socket_error() {
 fn a_send_with_no_session_is_an_endpoint_error() {
     let identity = tutti_network_midi::EndpointIdentity::new("Studio", "HOST-1").unwrap();
     let note = tutti_ump::Ump::masked([0x4090_3C00, 0x8000_0000, 0, 0]);
-    let (host, _loop) = NetworkLink::host("127.0.0.1:0", identity).unwrap();
+    let host = NetworkLink::host("127.0.0.1:0", identity).unwrap();
     let peer = "127.0.0.1:9".parse().unwrap();
     assert!(matches!(
         host.send(peer, &[note]),
@@ -343,7 +353,7 @@ fn a_send_with_no_session_is_an_endpoint_error() {
             }
         ))
     ));
-    let (client, _loop) = NetworkLink::connect("127.0.0.1:9", identity).unwrap();
+    let client = NetworkLink::connect("127.0.0.1:9", identity).unwrap();
     assert!(matches!(
         client.send(&[note]),
         Err(Error::Endpoint(
@@ -352,4 +362,107 @@ fn a_send_with_no_session_is_an_endpoint_error() {
             }
         ))
     ));
+}
+
+fn note(n: u32) -> Ump {
+    Ump::masked([0x4090_0000 | (n << 8), 0x8000_0000, 0, 0])
+}
+
+fn at(micros: u64) -> Instant {
+    Instant::from_micros(micros)
+}
+
+/// Held packets reach the endpoint at their time and not before, in the order of their times.
+/// The test passes constructed instants: no clock is read.
+#[test]
+fn held_packets_reach_the_endpoint_at_their_time_and_not_before() {
+    let mut locked = Locked::new(Probe::new(), HELD);
+    let peer = Some("127.0.0.1:9".parse().unwrap());
+    locked.held.push(at(300), peer, &[note(3)]).unwrap();
+    locked
+        .held
+        .push(at(100), None, &[note(1), note(2)])
+        .unwrap();
+    assert_eq!(locked.due(), Some(at(100)));
+
+    locked.turn(at(99));
+    assert!(locked.endpoint.sent.is_empty(), "before the first time");
+    assert_eq!(locked.held.len(), 3);
+
+    locked.turn(at(100));
+    assert_eq!(
+        locked.endpoint.sent,
+        [(at(100), None, vec![note(1), note(2)])]
+    );
+    assert_eq!(locked.due(), Some(at(300)));
+
+    locked.turn(at(299));
+    assert_eq!(locked.endpoint.sent.len(), 1, "before the second time");
+
+    // A turn that comes late sends what fell due, the endpoint told the turn's time.
+    locked.turn(at(1_000));
+    assert_eq!(locked.endpoint.sent[1], (at(1_000), peer, vec![note(3)]));
+    assert_eq!(locked.held.len(), 0);
+    assert_eq!(locked.due(), None);
+    assert_eq!(locked.unsent, Losses::ZERO);
+}
+
+/// A time already past is sent at the next turn.
+#[test]
+fn held_packets_of_a_past_time_are_sent_at_the_next_turn() {
+    let mut locked = Locked::new(Probe::new(), HELD);
+    locked.held.push(at(5), None, &[note(1)]).unwrap();
+    locked.turn(at(1_000_000));
+    assert_eq!(locked.endpoint.sent.len(), 1);
+}
+
+/// The next turn is due at the earlier of the endpoint's deadline and the held packets' time.
+#[test]
+fn the_thread_is_due_at_the_earlier_of_the_deadline_and_the_held_time() {
+    let mut locked = Locked::new(Probe::new(), HELD);
+    assert_eq!(locked.due(), None);
+    locked.endpoint.due = Some(at(50));
+    assert_eq!(locked.due(), Some(at(50)));
+    locked.held.push(at(70), None, &[note(1)]).unwrap();
+    assert_eq!(locked.due(), Some(at(50)));
+    locked.held.push(at(20), None, &[note(2)]).unwrap();
+    assert_eq!(locked.due(), Some(at(20)));
+}
+
+/// Held packets the endpoint refuses when their time comes are dropped and counted as unsent.
+#[test]
+fn held_packets_the_endpoint_refuses_are_counted_unsent() {
+    let mut locked = Locked::new(Probe::new(), HELD);
+    locked.endpoint.refuses = true;
+    locked.held.push(at(1), None, &[note(1), note(2)]).unwrap();
+    locked.held.push(at(2), None, &[note(3)]).unwrap();
+    locked.turn(at(10));
+    assert_eq!(locked.unsent, Losses::lost(3));
+    assert!(locked.endpoint.sent.is_empty());
+    assert_eq!(locked.held.len(), 0, "a refused send is not held again");
+}
+
+/// `turn` reports a timer that was due, and only that.
+#[test]
+fn a_turn_reports_whether_a_timer_fell_due() {
+    let mut locked = Locked::new(Probe::new(), HELD);
+    assert!(!locked.turn(at(10)), "no timer");
+    locked.endpoint.due = Some(at(50));
+    assert!(!locked.turn(at(49)));
+    assert!(locked.turn(at(50)));
+}
+
+/// A `send_at` that sets the earliest time wakes the thread, and a later one does not.
+#[test]
+fn send_at_wakes_the_thread_only_when_it_is_the_earliest_time() {
+    let link = unrun();
+    let hour = Duration::from_secs(3600);
+    let now = link.now();
+    link.hold(now + 2 * hour, None, &[note(1)]).unwrap();
+    assert_eq!(wakes(&link), 1, "none to some");
+    link.hold(now + 3 * hour, None, &[note(2)]).unwrap();
+    assert_eq!(wakes(&link), 0, "later");
+    link.hold(now + hour, None, &[note(3)]).unwrap();
+    assert_eq!(wakes(&link), 1, "earlier");
+    assert_eq!(link.pending(), 3);
 }

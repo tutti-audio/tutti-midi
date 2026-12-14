@@ -217,7 +217,7 @@ fn a_given_socket_is_the_links_own() {
     let address = socket.local_addr().unwrap();
     let identity = identity("Studio", "HOST-1");
     // The address to bind is not used: nothing listens on port 1 afterwards.
-    let (link, _loop) = Builder::new()
+    let link = Builder::new()
         .socket(socket)
         .host("127.0.0.1:1", identity)
         .unwrap();
@@ -357,7 +357,7 @@ fn the_error_of_a_timer_gives_its_range_and_its_source_is_the_types_own() {
 /// given, not the 300 ms default.
 #[test]
 fn a_repeat_delay_override_reaches_the_client() {
-    let (link, _loop) = Builder::new()
+    let link = Builder::new()
         .repeat_delay(MS(700))
         .connect("127.0.0.1:9", identity("Laptop", "CLIENT-1"))
         .unwrap();
@@ -370,16 +370,15 @@ fn a_repeat_delay_override_reaches_the_client() {
 /// An address is anything `ToSocketAddrs` takes: a string, here for both ends.
 #[test]
 fn a_string_address_connects_and_hosts() {
-    let (host, _host_loop) =
-        NetworkLink::host("127.0.0.1:0", identity("Studio", "HOST-1")).unwrap();
+    let host = NetworkLink::host("127.0.0.1:0", identity("Studio", "HOST-1")).unwrap();
     let port = host.local_addr().unwrap().port();
-    let (client, _client_loop) =
+    let client =
         NetworkLink::connect(format!("127.0.0.1:{port}"), identity("Laptop", "CLIENT-1")).unwrap();
     assert!(
         client.local_addr().unwrap().ip().is_loopback()
             || client.local_addr().unwrap().ip().is_unspecified()
     );
-    let (via_builder, _loop) = Builder::new()
+    let via_builder = Builder::new()
         .connect(("127.0.0.1", port), identity("Laptop", "CLIENT-2"))
         .unwrap();
     assert!(via_builder.local_addr().unwrap().is_ipv4());
@@ -392,7 +391,7 @@ fn a_host_binds_the_first_resolved_address_that_binds() {
     let unbindable: SocketAddr = "192.0.2.1:0".parse().unwrap();
     let loopback: SocketAddr = "127.0.0.1:0".parse().unwrap();
     let addrs = [unbindable, loopback];
-    let (link, _loop) = Builder::new()
+    let link = Builder::new()
         .host(&addrs[..], identity("Studio", "HOST-1"))
         .unwrap();
     assert!(link.local_addr().unwrap().ip().is_loopback());
@@ -404,7 +403,7 @@ fn a_client_takes_the_first_resolved_address() {
     let first: SocketAddr = "127.0.0.1:9".parse().unwrap();
     let second: SocketAddr = "[::1]:9".parse().unwrap();
     let addrs = [first, second];
-    let (link, _loop) = Builder::new()
+    let link = Builder::new()
         .connect(&addrs[..], identity("Laptop", "CLIENT-1"))
         .unwrap();
     assert!(link.local_addr().unwrap().is_ipv4());
@@ -428,10 +427,10 @@ fn no_resolved_address_is_invalid_input() {
 #[test]
 fn a_client_binds_an_ephemeral_socket_of_its_hosts_family() {
     let identity = identity("Laptop", "CLIENT-1");
-    let (link, _loop) = NetworkLink::connect("127.0.0.1:9", identity).unwrap();
+    let link = NetworkLink::connect("127.0.0.1:9", identity).unwrap();
     let local = link.local_addr().unwrap();
     assert!(local.is_ipv4() && local.port() != 0);
-    if let Ok((link, _loop)) = NetworkLink::connect("[::1]:9", identity) {
+    if let Ok(link) = NetworkLink::connect("[::1]:9", identity) {
         let local = link.local_addr().unwrap();
         assert!(local.is_ipv6() && local.port() != 0);
     }
@@ -443,7 +442,7 @@ fn connect_sends_the_invitation_before_it_returns() {
     let host = UdpSocket::bind("127.0.0.1:0").unwrap();
     host.set_read_timeout(Some(Duration::from_secs(30)))
         .unwrap();
-    let (link, _loop) =
+    let link =
         NetworkLink::connect(host.local_addr().unwrap(), identity("Laptop", "CLIENT-1")).unwrap();
     let mut udp_packet = [0u8; 2048];
     let (len, from) = host.recv_from(&mut udp_packet).unwrap();
@@ -461,7 +460,7 @@ fn connect_sends_the_invitation_before_it_returns() {
 /// Client that has not been accepted.
 #[test]
 fn a_default_host_binds_its_address_and_holds_no_session() {
-    let (link, _loop) = NetworkLink::host("127.0.0.1:0", identity("Studio", "HOST-1")).unwrap();
+    let link = NetworkLink::host("127.0.0.1:0", identity("Studio", "HOST-1")).unwrap();
     assert!(link.local_addr().unwrap().ip().is_loopback());
     assert_eq!(link.with(|host, _| host.session_count()).unwrap(), 0);
 }

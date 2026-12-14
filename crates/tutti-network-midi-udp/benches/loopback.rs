@@ -4,7 +4,7 @@
 //!
 //! The client sends a UMP, the host's thread echoes it, and the client reads it back. A round trip
 //! is timed from the `with` call that sends to `next_event` yielding the echo, so it includes the
-//! socket loops' wake-ups and the polling. A UDP packet is counted where a relay between the two
+//! socket threads' wake-ups and the polling. A UDP packet is counted where a relay between the two
 //! sockets forwards it, one way or the other.
 
 use std::net::{SocketAddr, UdpSocket};
@@ -79,16 +79,14 @@ struct Pair {
 impl Pair {
     fn new() -> Self {
         let udp_packets = Arc::new(AtomicU64::new(0));
-        let (host, host_loop) = builder()
+        let host = builder()
             .admit_all()
             .host("127.0.0.1:0", identity("Studio", "HOST-1"))
             .unwrap();
-        std::thread::spawn(move || host_loop.run());
         let (front, client_addr) = relay(host.local_addr().unwrap(), udp_packets.clone());
-        let (client, client_loop) = builder()
+        let client = builder()
             .connect(front, identity("Laptop", "CLIENT-1"))
             .unwrap();
-        std::thread::spawn(move || client_loop.run());
         while !matches!(client.next_event(), Some(Event::Established { .. })) {
             std::thread::yield_now();
         }

@@ -4,6 +4,7 @@ use std::error::Error;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::num::TryFromIntError;
+use std::sync::Arc;
 use std::time::Duration;
 use tutti_network_midi::authentication::{Admission, Credentials, Username};
 use tutti_network_midi::config::{
@@ -15,7 +16,7 @@ use tutti_network_midi::{Client, EndpointIdentity, Host, HostConfig, SessionConf
 use tutti_ump::unicode::BoundedTextError;
 use tutti_units::{OutOfRange, RangeChecked};
 
-use super::{Clock, LinkLoop, NetworkLink, Waits};
+use super::{Clock, Figures, NetworkLink, Notify, Waits};
 use crate::OsNonceSource;
 
 const fn ms(millis: u64) -> Duration {
@@ -142,13 +143,13 @@ where
 /// use tutti_network_midi_udp::Builder;
 ///
 /// let identity = EndpointIdentity::new("Laptop", "LAPTOP-1")?;
-/// let (link, link_loop) = Builder::new()
+/// let link = Builder::new()
 ///     .fec(Some(2))
 ///     .retransmit_buffer(Some(512))
 ///     .retransmit_request_limit(Some(5))
 ///     .longest_wait(Duration::from_millis(50))
 ///     .connect("192.168.1.20:5673", identity)?;
-/// # drop((link, link_loop));
+/// # drop(link);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 ///
@@ -158,13 +159,13 @@ where
 /// use tutti_network_midi::EndpointIdentity;
 /// use tutti_network_midi_udp::Builder;
 ///
-/// let (host, host_loop) = Builder::new()
+/// let host = Builder::new()
 ///     .shared_secret("1234")
 ///     .host("0.0.0.0:5673", EndpointIdentity::new("Studio", "HOST-1")?)?;
-/// let (client, client_loop) = Builder::new()
+/// let client = Builder::new()
 ///     .secret("1234")
 ///     .connect("192.168.1.20:5673", EndpointIdentity::new("Laptop", "LAPTOP-1")?)?;
-/// # drop((host, host_loop, client, client_loop));
+/// # drop((host, client));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug)]
@@ -190,6 +191,8 @@ pub struct Builder {
     max_auth_failures: u8,
     auth_failure_delay: Duration,
     waits: Waits,
+    held_capacity: usize,
+    notify: Option<Notify>,
     socket: Option<UdpSocket>,
 }
 
@@ -228,6 +231,8 @@ impl Builder {
                 longest: ms(100),
                 shortest: ms(1),
             },
+            held_capacity: 1024,
+            notify: None,
             socket: None,
         }
     }
@@ -264,7 +269,7 @@ impl Builder {
 
     /// Sets how long an Invitation, Session Reset or Bye is repeated before the endpoint gives
     /// up (M2-124 section 6.2). It is also how long [`NetworkLink::close`] waits for each Bye
-    /// Reply (section 6.16) before [`LinkLoop::run`] returns.
+    /// Reply (section 6.16) before it returns.
     ///
     /// The default is 5 s: this crate's choice; M2-124 gives no figure.
     #[must_use]
@@ -472,8 +477,8 @@ impl Builder {
         self
     }
 
-    /// Sets the longest [`LinkLoop::run`] waits for a UDP packet in one read. It is also how late
-    /// the loop notices a deadline or a close if the UDP packet that wakes it is lost.
+    /// Sets the longest the link's thread waits for a UDP packet in one read. It is also how late
+    /// the thread notices a deadline or a close if the UDP packet that wakes it is lost.
     ///
     /// The default is 100 ms: this crate's choice; M2-124 gives no figure.
     #[must_use]
@@ -482,8 +487,8 @@ impl Builder {
         self
     }
 
-    /// Sets the shortest [`LinkLoop::run`] waits for a UDP packet in one read, so a timer that is
-    /// due again at once does not make the loop spin. It must not be zero: the socket refuses a
+    /// Sets the shortest the link's thread waits for a UDP packet in one read, so a timer that is
+    /// due again at once does not make it spin. It must not be zero: the socket refuses a
     /// zero read timeout, and [`connect`](Self::connect) and [`host`](Self::host) return
     /// [`InvalidInput`](io::ErrorKind::InvalidInput).
     ///
@@ -491,6 +496,34 @@ impl Builder {
     #[must_use]
     pub fn shortest_wait(mut self, wait: Duration) -> Self {
         self.waits.shortest = wait;
+        self
+    }
+
+    /// Sets how many UMP packets [`send_at`](NetworkLink::send_at) holds for their time at once;
+    /// a call that would pass it is refused whole with [`Error::HeldFull`](crate::Error::HeldFull),
+    /// which returns its packets. Zero refuses every `send_at`.
+    ///
+    /// The default is 1024: this crate's choice; M2-124 gives no figure.
+    #[must_use]
+    pub fn held_capacity(mut self, packets: usize) -> Self {
+        self.held_capacity = packets;
+        self
+    }
+
+    /// Sets a hook the link's thread calls, with no payload, after a UDP packet arrived or a
+    /// timer fired, which is when an event may have been queued; and when the thread ends on an
+    /// error ([`error`](NetworkLink::error)). It tells the application to call
+    /// [`next_event`](NetworkLink::next_event) until it returns `None`; some calls find nothing,
+    /// as not every UDP packet raises an event.
+    ///
+    /// The hook runs on the link's thread, without the link's lock, so it may call the link. It
+    /// must not block: the thread reads the socket and runs the Session timers, and a hook that
+    /// waits delays both. Wake a thread, signal a channel or set a flag in it.
+    ///
+    /// By default there is no hook and the application polls.
+    #[must_use]
+    pub fn notify(mut self, notify: impl Fn() + Send + Sync + 'static) -> Self {
+        self.notify = Some(Notify(Arc::new(notify)));
         self
     }
 
@@ -510,23 +543,24 @@ impl Builder {
     /// `("studio.local", 5673)`. A name is resolved here and the first address it yields is
     /// the Host's. Unless [`socket`](Self::socket) gave one, the link binds a UDP socket to an
     /// ephemeral port of that address's family. It counts time from its own origin, which it
-    /// takes here. Returns the link and the [`LinkLoop`] to run on a thread.
+    /// takes here. The link starts its thread here.
     ///
     /// # Errors
     ///
     /// [`InvalidInput`](io::ErrorKind::InvalidInput) if a figure is out of its range (the
     /// message names the setting and the range, and the source is the type's own error), if the
     /// shortest wait is zero, or if `host_addr` yields no address; otherwise the error from
-    /// resolving the name, binding the socket or sending the Invitation.
+    /// resolving the name, binding the socket, sending the Invitation or starting the thread.
     pub fn connect(
         self,
         host_addr: impl ToSocketAddrs,
         identity: EndpointIdentity,
-    ) -> io::Result<(NetworkLink<Client>, LinkLoop<Client>)> {
+    ) -> io::Result<NetworkLink<Client>> {
         let session = self.session()?;
         let events = self.events()?;
         let credentials = self.credentials()?;
         self.check()?;
+        let figures = self.figures();
         let host_addr = host_addr.to_socket_addrs()?.next().ok_or_else(no_address)?;
         let socket = match self.socket {
             Some(socket) => socket,
@@ -541,9 +575,9 @@ impl Builder {
             events,
             clock.now(),
         );
-        let (link, link_loop) = NetworkLink::over(socket, clock, client, self.waits);
+        let link = NetworkLink::over(socket, clock, client, figures);
         link.with(|client, now| client.connect(now))?;
-        Ok((link, link_loop))
+        link.start()
     }
 
     /// Makes a Host link that listens on `bind_addr` as `identity`, with CryptoNonces from the
@@ -552,20 +586,20 @@ impl Builder {
     /// `bind_addr` is anything [`UdpSocket::bind`] takes, such as `"0.0.0.0:5673"`: the link
     /// binds the first address it yields that binds. Unless [`socket`](Self::socket) gave one,
     /// the link binds a UDP socket to it; a given socket is used as it is and `bind_addr` is
-    /// ignored. It counts time from its own origin, which it takes here. Returns the link and
-    /// the [`LinkLoop`] to run on a thread.
+    /// ignored. It counts time from its own origin, which it takes here. The link starts its thread
+    /// here.
     ///
     /// # Errors
     ///
     /// [`InvalidInput`](io::ErrorKind::InvalidInput) if a figure is out of its range (the
     /// message names the setting and the range, and the source is the type's own error), if the
     /// shortest wait is zero, or if `bind_addr` yields no address; otherwise the error from
-    /// binding the socket.
+    /// binding the socket or starting the thread.
     pub fn host(
         self,
         bind_addr: impl ToSocketAddrs,
         identity: EndpointIdentity,
-    ) -> io::Result<(NetworkLink<Host>, LinkLoop<Host>)> {
+    ) -> io::Result<NetworkLink<Host>> {
         let session = self.session()?;
         let events = self.events()?;
         let max_sessions = non_zero("max_sessions", self.max_sessions)?;
@@ -575,6 +609,7 @@ impl Builder {
         );
         let admission = self.admission()?;
         self.check()?;
+        let figures = self.figures();
         let socket = match self.socket {
             Some(socket) => socket,
             None => UdpSocket::bind(bind_addr)?,
@@ -588,7 +623,7 @@ impl Builder {
             auth_throttle,
         );
         let host = Host::new(config, OsNonceSource);
-        Ok(NetworkLink::over(socket, Clock::new(), host, self.waits))
+        NetworkLink::over(socket, Clock::new(), host, figures).start()
     }
 
     /// The session figures, each checked against its type's range.
@@ -662,7 +697,16 @@ impl Builder {
         })
     }
 
-    /// Refuses figures the loop cannot run with.
+    /// The figures the link takes besides its endpoint and socket.
+    fn figures(&self) -> Figures {
+        Figures {
+            waits: self.waits,
+            held_capacity: self.held_capacity,
+            notify: self.notify.clone(),
+        }
+    }
+
+    /// Refuses figures the thread cannot run with.
     fn check(&self) -> io::Result<()> {
         if self.waits.shortest.is_zero() {
             return Err(io::Error::new(

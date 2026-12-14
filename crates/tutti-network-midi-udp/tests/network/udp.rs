@@ -17,8 +17,10 @@ use tutti_network_midi::config::{
     EventCapacity, IdleIntervalLimit, PendingTimeout, PingInterval, PingTimeout, RepeatTimeout,
 };
 
+use std::ops::Deref;
+use std::sync::mpsc::{Receiver, channel};
 use tutti_network_midi::session::EndedBy;
-use tutti_network_midi_udp::{Builder, LinkLoop, NetworkLink, Role};
+use tutti_network_midi_udp::{Builder, NetworkLink, Role};
 
 use crate::figures::builder;
 use crate::sim::{identity, note_on};
@@ -26,33 +28,47 @@ use crate::sim::{identity, note_on};
 /// A hang guard: a wait that ends in time never reaches it.
 const HANG_GUARD: Duration = Duration::from_secs(30);
 
-/// Runs `socket_loop` on a thread of its own, as an application does.
-fn run_on_thread<E: Role + Send + 'static>(
-    socket_loop: LinkLoop<E>,
-) -> std::thread::JoinHandle<std::io::Result<()>> {
-    std::thread::spawn(move || socket_loop.run())
+/// A link and the channel its `notify` hook signals: a test waits on the hook and never sleeps.
+struct Wired<E: Role + Send + 'static> {
+    link: NetworkLink<E>,
+    woken: Receiver<()>,
 }
 
-/// The next event of `link` that `want` takes, skipping the others.
-fn next_event<E: Role + Send + 'static, T>(
-    link: &NetworkLink<E>,
-    mut want: impl FnMut(&Event) -> Option<T>,
-) -> T {
-    let end = OsInstant::now() + HANG_GUARD;
-    loop {
-        assert!(OsInstant::now() < end, "no event within the hang guard");
-        match link.next_event() {
-            Some(event) => {
-                if let Some(found) = want(&event) {
-                    return found;
-                }
-            }
-            None => std::thread::sleep(Duration::from_millis(1)),
-        }
+impl<E: Role + Send + 'static> Deref for Wired<E> {
+    type Target = NetworkLink<E>;
+    fn deref(&self) -> &NetworkLink<E> {
+        &self.link
     }
 }
 
-fn established<E: Role + Send + 'static>(peer: &NetworkLink<E>) -> EndpointIdentity {
+/// `builder` with a hook that signals the returned channel.
+fn wire(builder: Builder) -> (Builder, Receiver<()>) {
+    let (wake, woken) = channel();
+    let builder = builder.notify(move || {
+        let _ = wake.send(());
+    });
+    (builder, woken)
+}
+
+/// The next event of `link` that `want` takes, skipping the others: it reads what is queued, then
+/// waits for the hook.
+fn next_event<E: Role + Send + 'static, T>(
+    link: &Wired<E>,
+    mut want: impl FnMut(&Event) -> Option<T>,
+) -> T {
+    loop {
+        while let Some(event) = link.next_event() {
+            if let Some(found) = want(&event) {
+                return found;
+            }
+        }
+        link.woken
+            .recv_timeout(HANG_GUARD)
+            .expect("no event within the hang guard");
+    }
+}
+
+fn established<E: Role + Send + 'static>(peer: &Wired<E>) -> EndpointIdentity {
     next_event(peer, |e| match e {
         Event::Established { remote, .. } => Some(*remote),
         _ => None,
@@ -66,22 +82,22 @@ fn seen_as<E: Role + Send + 'static>(link: &NetworkLink<E>) -> SocketAddr {
 }
 
 /// A Host link on loopback that runs `builder`'s figures.
-fn host_with(builder: Builder, identity: EndpointIdentity) -> NetworkLink<Host> {
-    let (link, socket_loop) = builder.host("127.0.0.1:0", identity).unwrap();
-    run_on_thread(socket_loop);
-    link
+fn host_with(builder: Builder, identity: EndpointIdentity) -> Wired<Host> {
+    let (builder, woken) = wire(builder);
+    let link = builder.host("127.0.0.1:0", identity).unwrap();
+    Wired { link, woken }
 }
 
 /// A Host link on loopback that accepts every Invitation.
-fn host(identity: EndpointIdentity) -> NetworkLink<Host> {
+fn host(identity: EndpointIdentity) -> Wired<Host> {
     host_with(builder().admit_all(), identity)
 }
 
 /// A Client link that has invited the Host at `host`.
-fn client(identity: EndpointIdentity, host: SocketAddr) -> NetworkLink<Client> {
-    let (link, socket_loop) = builder().connect(host, identity).unwrap();
-    run_on_thread(socket_loop);
-    link
+fn client(identity: EndpointIdentity, host: SocketAddr) -> Wired<Client> {
+    let (builder, woken) = wire(builder());
+    let link = builder.connect(host, identity).unwrap();
+    Wired { link, woken }
 }
 
 /// The session figures of an endpoint a test drives by hand, without a link.
@@ -179,11 +195,13 @@ fn a_client_with_the_shared_secret_authenticates_against_a_host_that_demands_it(
         builder().shared_secret("1234"),
         identity("Studio", "HOST-1"),
     );
-    let (link, socket_loop) = builder()
-        .secret("1234")
-        .connect(host.local_addr().unwrap(), identity("Laptop", "CLIENT-1"))
-        .unwrap();
-    run_on_thread(socket_loop);
+    let (builder, woken) = wire(builder().secret("1234"));
+    let link = Wired {
+        link: builder
+            .connect(host.local_addr().unwrap(), identity("Laptop", "CLIENT-1"))
+            .unwrap(),
+        woken,
+    };
     assert_eq!(established(&host), identity("Laptop", "CLIENT-1"));
     assert_eq!(established(&link), identity("Studio", "HOST-1"));
 }
@@ -195,11 +213,13 @@ fn a_client_with_a_user_authenticates_against_a_host_that_lists_it() {
         builder().users([("grace", "hopper"), ("ada", "lovelace")]),
         identity("Studio", "HOST-1"),
     );
-    let (link, socket_loop) = builder()
-        .user("ada", "lovelace")
-        .connect(host.local_addr().unwrap(), identity("Laptop", "CLIENT-1"))
-        .unwrap();
-    run_on_thread(socket_loop);
+    let (builder, woken) = wire(builder().user("ada", "lovelace"));
+    let link = Wired {
+        link: builder
+            .connect(host.local_addr().unwrap(), identity("Laptop", "CLIENT-1"))
+            .unwrap(),
+        woken,
+    };
     assert_eq!(established(&host), identity("Laptop", "CLIENT-1"));
     assert_eq!(established(&link), identity("Studio", "HOST-1"));
 }
@@ -290,7 +310,14 @@ fn a_host_holds_the_one_port_it_bound_for_its_whole_life() {
 /// Spec: m2-124/3.2#2
 #[test]
 fn a_host_sends_from_the_port_it_listens_on() {
-    let host = host(identity("Studio", "HOST-1"));
+    // The peer is a bare socket that never answers the Bye of the Host's close, which waits
+    // for the repeat timeout.
+    let host = host_with(
+        builder()
+            .admit_all()
+            .repeat_timeout(Duration::from_millis(100)),
+        identity("Studio", "HOST-1"),
+    );
     let peer = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     peer.set_read_timeout(Some(HANG_GUARD)).unwrap();
     let now = Instant::from_micros(0);
@@ -437,16 +464,15 @@ fn close_says_bye_and_a_send_after_it_fails() {
     client.close();
 }
 
-/// Dropping the link ends `run`: the loop returns `Ok`, and its handle joins.
+/// Dropping the link stops its thread and joins it: `drop` returns, though the thread was in a
+/// read.
 #[test]
-fn the_loop_returns_ok_once_its_link_is_dropped() {
-    let (link, socket_loop) = builder()
+fn dropping_the_link_stops_and_joins_its_thread() {
+    let link = builder()
         .admit_all()
         .host("127.0.0.1:0", identity("Studio", "HOST-1"))
         .unwrap();
-    let runner = run_on_thread(socket_loop);
-    drop(link);
-    assert!(joined(runner).is_ok());
+    joined(std::thread::spawn(move || drop(link)));
 }
 
 /// Joins `runner` within the hang guard.
@@ -455,8 +481,8 @@ fn joined<T: Send + 'static>(runner: std::thread::JoinHandle<T>) -> T {
     std::thread::spawn(move || done.send(runner.join()).unwrap());
     finished
         .recv_timeout(HANG_GUARD)
-        .expect("the loop returns within the hang guard")
-        .expect("the loop does not panic")
+        .expect("the thread returns within the hang guard")
+        .expect("the thread does not panic")
 }
 
 /// Closing a Host's link sends a Bye to every Session it holds, a pending Invitation included:
@@ -496,19 +522,19 @@ fn close_sends_a_bye_to_every_session_of_a_host_a_pending_one_included() {
 }
 
 /// The Bye of a closing Client is repeated until a Bye Reply arrives (M2-124 section 6.16), and
-/// `run` returns only afterwards. A peer that answers nothing sees the Bye again and again; its
-/// Bye Reply ends the repeats and the loop.
+/// `close` returns only afterwards. A peer that answers nothing sees the Bye again and again; its
+/// Bye Reply ends the repeats and the close.
 /// Spec: m2-124/6.16#1
 #[test]
-fn a_bye_is_repeated_until_its_bye_reply_arrives_and_then_run_returns() {
+fn a_bye_is_repeated_until_its_bye_reply_arrives_and_then_close_returns() {
     let peer = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     peer.set_read_timeout(Some(HANG_GUARD)).unwrap();
-    let (link, socket_loop) = builder()
+    let link = builder()
         .repeat_delay(Duration::from_millis(10))
         .connect(peer.local_addr().unwrap(), identity("Laptop", "CLIENT-1"))
         .unwrap();
-    let runner = run_on_thread(socket_loop);
-    link.close();
+    // `close` waits for the Bye Reply, so it runs on a thread of the test.
+    let closer = std::thread::spawn(move || link.close());
 
     // The Invitation's repeats come as well; count only Byes (M2-124 Table 26: command code 0xF0
     // right after the 4-byte signature).
@@ -524,29 +550,28 @@ fn a_bye_is_repeated_until_its_bye_reply_arrives_and_then_run_returns() {
         }
     }
     assert!(
-        !runner.is_finished(),
-        "the Bye is unanswered, so the loop runs on"
+        !closer.is_finished(),
+        "the Bye is unanswered, so close waits"
     );
 
     // Table 28: a Bye Reply is command code 0xF1 with no payload.
     peer.send_to(b"MIDI\xF1\x00\x00\x00", from_client.unwrap())
         .unwrap();
-    assert!(joined(runner).is_ok());
+    joined(closer);
 }
 
-/// A Bye nobody answers is repeated until the repeat timeout, and then `run` returns `Ok`.
+/// A Bye nobody answers is repeated until the repeat timeout, and then `close` returns.
 /// Spec: m2-124/6.16#1, m2-124/6.2#2
 #[test]
-fn an_unanswered_bye_ends_the_loop_when_the_repeat_timeout_passes() {
+fn an_unanswered_bye_ends_the_close_when_the_repeat_timeout_passes() {
     let peer = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
-    let (link, socket_loop) = builder()
+    let link = builder()
         .repeat_delay(Duration::from_millis(10))
         .repeat_timeout(Duration::from_millis(100))
         .connect(peer.local_addr().unwrap(), identity("Laptop", "CLIENT-1"))
         .unwrap();
-    let runner = run_on_thread(socket_loop);
     link.close();
-    assert!(joined(runner).is_ok());
+    assert!(link.is_closed());
     let mut byes = 0;
     peer.set_nonblocking(true).unwrap();
     let mut buffer = [0u8; 2048];
@@ -603,11 +628,14 @@ fn a_host_closes_one_session_and_sends_to_a_client_that_is_established() {
 /// Spec: m2-124/6.4#1
 #[test]
 fn a_default_host_admits_a_client_only_when_the_application_accepts() {
-    let (host, host_loop) = NetworkLink::host("127.0.0.1:0", identity("Studio", "HOST-1")).unwrap();
-    run_on_thread(host_loop);
-    let (client, client_loop) =
-        NetworkLink::connect(host.local_addr().unwrap(), identity("Laptop", "CLIENT-1")).unwrap();
-    run_on_thread(client_loop);
+    let host = host_with(Builder::new(), identity("Studio", "HOST-1"));
+    let (builder, woken) = wire(Builder::new());
+    let client = Wired {
+        link: builder
+            .connect(host.local_addr().unwrap(), identity("Laptop", "CLIENT-1"))
+            .unwrap(),
+        woken,
+    };
 
     let peer = next_event(&host, |e| match e {
         Event::Invitation { peer, .. } => Some(*peer),
@@ -631,11 +659,14 @@ fn a_default_host_admits_a_client_only_when_the_application_accepts() {
 /// Spec: m2-124/6.16#1
 #[test]
 fn a_host_that_declines_an_invitation_tells_the_client_the_user_did_not_accept() {
-    let (host, host_loop) = NetworkLink::host("127.0.0.1:0", identity("Studio", "HOST-1")).unwrap();
-    run_on_thread(host_loop);
-    let (client, client_loop) =
-        NetworkLink::connect(host.local_addr().unwrap(), identity("Laptop", "CLIENT-1")).unwrap();
-    run_on_thread(client_loop);
+    let host = host_with(Builder::new(), identity("Studio", "HOST-1"));
+    let (builder, woken) = wire(Builder::new());
+    let client = Wired {
+        link: builder
+            .connect(host.local_addr().unwrap(), identity("Laptop", "CLIENT-1"))
+            .unwrap(),
+        woken,
+    };
     let peer = next_event(&host, |e| match e {
         Event::Invitation { peer, .. } => Some(*peer),
         _ => None,

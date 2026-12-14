@@ -1,75 +1,109 @@
-//! The link over endpoints that misbehave on purpose: a flood of events, a clock that fires,
-//! UDP packets numbered under the lock. `Role` is sealed, so only the crate's own tests implement
-//! it.
-
-use std::sync::Arc;
+use std::net::UdpSocket;
+use std::sync::mpsc::{Receiver, channel};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tutti_network_midi::Event;
+use tutti_ump::Ump;
 use tutti_units::Losses;
-use web_time::Instant as OsInstant;
 
-use super::{Probe, RING};
-use crate::NetworkLink;
-use crate::udp::{Clock, Waits};
+use super::{HELD, Probe, RING};
+use crate::udp::{Clock, Figures, Notify, Waits};
+use crate::{Error, NetworkLink};
 
-/// The longest the test loops block in one read.
+/// The longest the test threads block in one read.
 const LONGEST_WAIT: Duration = Duration::from_millis(100);
 
-/// The shortest the test loops block in one read.
+/// The shortest the test threads block in one read.
 const SHORTEST_WAIT: Duration = Duration::from_millis(1);
 
 /// A hang guard: a wait that ends in time never reaches it.
 const HANG_GUARD: Duration = Duration::from_secs(30);
 
-/// A wait so long that a loop still in it after the guard of a test was never woken.
+/// A wait so long that a thread still in it after the guard of a test was never woken.
 const A_MINUTE: Duration = Duration::from_secs(60);
 
-/// The next event of `link` that `want` takes, skipping the others.
-fn wait_for<T>(link: &NetworkLink<Probe>, mut want: impl FnMut(&Event) -> Option<T>) -> T {
-    let end = OsInstant::now() + HANG_GUARD;
-    loop {
-        assert!(OsInstant::now() < end, "no event within the hang guard");
-        match link.next_event() {
-            Some(event) => {
+/// A link over a [`Probe`] with its thread running, and the channel its `notify` hook signals.
+struct Rig {
+    link: NetworkLink<Probe>,
+    /// One token for each call of the hook.
+    woken: Receiver<()>,
+    /// The name of the thread each call of the hook ran on.
+    threads: Arc<Mutex<Vec<Option<String>>>>,
+}
+
+impl Rig {
+    /// Binds a link over `endpoint` on loopback and starts its thread.
+    fn new(endpoint: Probe, longest_wait: Duration) -> Self {
+        let (wake, woken) = channel();
+        let threads = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&threads);
+        let notify = Notify(Arc::new(move || {
+            seen.lock()
+                .unwrap()
+                .push(std::thread::current().name().map(str::to_owned));
+            let _ = wake.send(());
+        }));
+        let link = NetworkLink::over(
+            UdpSocket::bind("127.0.0.1:0").unwrap(),
+            Clock::new(),
+            endpoint,
+            Figures {
+                waits: Waits {
+                    longest: longest_wait,
+                    shortest: SHORTEST_WAIT,
+                },
+                held_capacity: HELD,
+                notify: Some(notify),
+            },
+        )
+        .start()
+        .unwrap();
+        Self {
+            link,
+            woken,
+            threads,
+        }
+    }
+
+    /// Waits for the next call of the hook within the hang guard.
+    fn woken(&self) {
+        self.woken
+            .recv_timeout(HANG_GUARD)
+            .expect("no wake-up within the hang guard");
+    }
+
+    /// The next event that `want` takes, skipping the others: it reads what is queued, then
+    /// waits for the hook, and never sleeps.
+    fn wait_for<T>(&self, mut want: impl FnMut(&Event) -> Option<T>) -> T {
+        loop {
+            while let Some(event) = self.link.next_event() {
                 if let Some(found) = want(&event) {
                     return found;
                 }
             }
-            None => std::thread::sleep(Duration::from_millis(1)),
+            self.woken();
         }
     }
 }
 
-/// Binds a link over `endpoint` on loopback and runs its loop on a thread.
-fn linked(
-    endpoint: Probe,
-    longest_wait: Duration,
-) -> (
-    NetworkLink<Probe>,
-    std::thread::JoinHandle<std::io::Result<()>>,
-) {
-    let (link, link_loop) = NetworkLink::over(
-        std::net::UdpSocket::bind("127.0.0.1:0").unwrap(),
-        Clock::new(),
-        endpoint,
-        Waits {
-            longest: longest_wait,
-            shortest: SHORTEST_WAIT,
-        },
-    );
-    let runner = std::thread::spawn(move || link_loop.run());
-    (link, runner)
+/// Waits, with the hang guard, until `done` holds, yielding between looks.
+fn until(mut done: impl FnMut() -> bool) {
+    let end = web_time::Instant::now() + HANG_GUARD;
+    while !done() {
+        assert!(
+            web_time::Instant::now() < end,
+            "no change within the hang guard"
+        );
+        std::thread::yield_now();
+    }
 }
 
-/// Joins `runner` within the hang guard.
-fn joined<T: Send + 'static>(runner: std::thread::JoinHandle<T>) -> T {
-    let (done, finished) = std::sync::mpsc::channel();
-    std::thread::spawn(move || done.send(runner.join()).unwrap());
-    finished
-        .recv_timeout(HANG_GUARD)
-        .expect("the loop returns within the hang guard")
-        .expect("the loop does not panic")
+fn session_reset_peer(event: &Event) -> Option<std::net::SocketAddr> {
+    match event {
+        Event::SessionReset { peer } => Some(*peer),
+        _ => None,
+    }
 }
 
 /// The link keeps no queue of its own: every event the endpoint yields is read, however many,
@@ -77,26 +111,27 @@ fn joined<T: Send + 'static>(runner: std::thread::JoinHandle<T>) -> T {
 /// given at its construction); 8192 is more than any cap a test endpoint is given.
 #[test]
 fn the_link_adds_no_cap_and_no_losses_to_the_endpoints() {
-    let (link, _runner) = linked(Probe::new(), LONGEST_WAIT);
+    let rig = Rig::new(Probe::new(), LONGEST_WAIT);
     let events = 8192;
-    link.with(|probe, _| {
-        probe.raise(events);
-        probe.lost = 7;
-    })
-    .unwrap();
-    assert_eq!(std::iter::from_fn(|| link.next_event()).count(), events);
-    assert_eq!(link.losses(), Losses::lost(7));
+    rig.link
+        .with(|probe, _| {
+            probe.raise(events);
+            probe.lost = 7;
+        })
+        .unwrap();
+    assert_eq!(std::iter::from_fn(|| rig.link.next_event()).count(), events);
+    assert_eq!(rig.link.losses(), Losses::lost(7));
 }
 
 /// `next_event` answers at once: a link with nothing queued yields `None` and does not wait.
 #[test]
 fn next_event_does_not_wait_for_an_event() {
-    let (link, _runner) = linked(Probe::new(), A_MINUTE);
-    assert!(link.next_event().is_none());
-    link.with(|probe, _| probe.raise(1)).unwrap();
-    assert!(link.next_event().is_some());
+    let rig = Rig::new(Probe::new(), A_MINUTE);
+    assert!(rig.link.next_event().is_none());
+    rig.link.with(|probe, _| probe.raise(1)).unwrap();
+    assert!(rig.link.next_event().is_some());
     assert!(
-        link.next_event().is_none(),
+        rig.link.next_event().is_none(),
         "a taken event is not read again"
     );
 }
@@ -107,23 +142,19 @@ fn next_event_does_not_wait_for_an_event() {
 fn a_zero_length_udp_packet_from_another_port_reaches_the_endpoint_but_the_wakes_do_not() {
     let mut echo = Probe::new();
     echo.echoes = true;
-    let (link, _runner) = linked(echo, LONGEST_WAIT);
-    let to = link.local_addr().unwrap();
-    let other = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let rig = Rig::new(echo, LONGEST_WAIT);
+    let to = rig.link.local_addr().unwrap();
+    let other = UdpSocket::bind("127.0.0.1:0").unwrap();
     let other_addr = other.local_addr().unwrap();
-    let from_other = |event: &Event| match event {
-        Event::SessionReset { peer } => Some(*peer),
-        _ => None,
-    };
 
     other.send_to(&[], to).unwrap();
-    assert_eq!(wait_for(&link, from_other), other_addr);
+    assert_eq!(rig.wait_for(session_reset_peer), other_addr);
 
     // The wake goes out inside `with`, before the next UDP packet is sent, and loopback keeps their
     // order: were the wake fed to the endpoint, its event would come first.
-    link.with(|probe, now| probe.due = Some(now)).unwrap();
+    rig.link.with(|probe, now| probe.due = Some(now)).unwrap();
     other.send_to(b"x", to).unwrap();
-    assert_eq!(wait_for(&link, from_other), other_addr);
+    assert_eq!(rig.wait_for(session_reset_peer), other_addr);
 }
 
 /// An event an endpoint raises when its deadline passes, with no UDP packet, reaches `next_event`.
@@ -131,81 +162,251 @@ fn a_zero_length_udp_packet_from_another_port_reaches_the_endpoint_but_the_wakes
 fn a_deadline_that_passes_raises_its_event() {
     let mut alarm = Probe::new();
     alarm.rings = true;
-    let (link, _runner) = linked(alarm, LONGEST_WAIT);
-    link.with(|probe, now| probe.due = Some(now + Duration::from_millis(30)))
+    let rig = Rig::new(alarm, LONGEST_WAIT);
+    rig.link
+        .with(|probe, now| probe.due = Some(now + Duration::from_millis(30)))
         .unwrap();
-    let peer = wait_for(&link, |e| match e {
-        Event::SessionReset { peer } => Some(*peer),
-        _ => None,
-    });
-    assert_eq!(peer, RING.parse().unwrap());
+    assert_eq!(rig.wait_for(session_reset_peer), RING.parse().unwrap());
 }
 
-/// A deadline set while the loop waits a minute for a UDP packet wakes it: the loop turns at the
-/// deadline, not at the end of the minute, so the event arrives within the hang guard.
+/// A deadline set while the thread waits a minute for a UDP packet wakes it: the thread turns at
+/// the deadline, not at the end of the minute, so the event arrives within the hang guard. The
+/// echo of a first UDP packet is what the test waits for before it sets the deadline, so the
+/// thread has turned once and goes back to its read.
 #[test]
-fn a_deadline_set_while_the_loop_waits_a_minute_wakes_it() {
+fn a_deadline_set_while_the_thread_waits_a_minute_wakes_it() {
     let mut alarm = Probe::new();
     alarm.rings = true;
-    let (link, _runner) = linked(alarm, A_MINUTE);
-    // The loop is in its first read, which lasts the longest wait.
-    std::thread::sleep(Duration::from_millis(50));
-    link.with(|probe, now| probe.due = Some(now + Duration::from_millis(30)))
+    alarm.echoes = true;
+    let rig = Rig::new(alarm, A_MINUTE);
+    let other = UdpSocket::bind("127.0.0.1:0").unwrap();
+    other.send_to(b"x", rig.link.local_addr().unwrap()).unwrap();
+    assert_eq!(
+        rig.wait_for(session_reset_peer),
+        other.local_addr().unwrap()
+    );
+    rig.link
+        .with(|probe, now| probe.due = Some(now + Duration::from_millis(30)))
         .unwrap();
-    wait_for(&link, |e| {
-        matches!(e, Event::SessionReset { .. }).then_some(())
-    });
+    assert_eq!(rig.wait_for(session_reset_peer), RING.parse().unwrap());
 }
 
-/// Closing makes `run` return `Ok`, though the loop was in a read that lasts a minute: the close
-/// wakes it.
+/// The hook is called after a UDP packet arrives, and the event it announces is there to read.
+/// Spec: the hook's call is what an application waits on instead of polling.
 #[test]
-fn run_returns_ok_after_close() {
-    let (link, runner) = linked(Probe::new(), A_MINUTE);
-    std::thread::sleep(Duration::from_millis(50));
-    link.close();
-    assert!(joined(runner).is_ok());
+fn notify_fires_after_a_udp_packet_arrives_and_the_event_is_queued() {
+    let mut echo = Probe::new();
+    echo.echoes = true;
+    let rig = Rig::new(echo, A_MINUTE);
+    let other = UdpSocket::bind("127.0.0.1:0").unwrap();
+    other.send_to(b"x", rig.link.local_addr().unwrap()).unwrap();
+    rig.woken();
+    assert_eq!(
+        rig.link.next_event().as_ref().and_then(session_reset_peer),
+        Some(other.local_addr().unwrap()),
+        "the event is queued before the hook is called"
+    );
 }
 
-/// `run` returns the socket's error: a zero read timeout is one the socket refuses.
+/// The hook is called when a timer falls due, with no UDP packet, and the event is there to read.
 #[test]
-fn run_returns_the_error_of_its_socket() {
-    let (_link, link_loop) = NetworkLink::over(
-        std::net::UdpSocket::bind("127.0.0.1:0").unwrap(),
+fn notify_fires_when_a_timer_raises_an_event() {
+    let mut alarm = Probe::new();
+    alarm.rings = true;
+    let rig = Rig::new(alarm, A_MINUTE);
+    rig.link
+        .with(|probe, now| probe.due = Some(now + Duration::from_millis(10)))
+        .unwrap();
+    rig.woken();
+    assert_eq!(
+        rig.link.next_event().as_ref().and_then(session_reset_peer),
+        Some(RING.parse().unwrap())
+    );
+}
+
+/// The hook runs on the link's own thread, which has its name, and not on the caller's.
+#[test]
+fn notify_runs_on_the_link_thread_which_is_named() {
+    let mut echo = Probe::new();
+    echo.echoes = true;
+    let rig = Rig::new(echo, A_MINUTE);
+    let other = UdpSocket::bind("127.0.0.1:0").unwrap();
+    other.send_to(b"x", rig.link.local_addr().unwrap()).unwrap();
+    rig.woken();
+    assert_eq!(
+        rig.threads.lock().unwrap().first(),
+        Some(&Some("tutti-network-midi-udp".to_owned()))
+    );
+}
+
+/// Closing stops the thread and joins it, though it was in a read that lasts a minute: the close
+/// wakes it. When `close` returns the link is closed, the thread has ended and let go of the
+/// link's state, and a UDP packet that arrives afterwards raises no event and no hook call.
+#[test]
+fn close_stops_and_joins_the_thread() {
+    let mut echo = Probe::new();
+    echo.echoes = true;
+    let rig = Rig::new(echo, A_MINUTE);
+    assert!(!rig.link.is_closed());
+    assert_eq!(
+        Arc::strong_count(&rig.link.shared),
+        2,
+        "the thread holds one"
+    );
+    rig.link.close();
+    assert!(rig.link.is_closed());
+    assert_eq!(
+        Arc::strong_count(&rig.link.shared),
+        1,
+        "the thread has ended, so it holds nothing"
+    );
+    let calls = rig.threads.lock().unwrap().len();
+    let other = UdpSocket::bind("127.0.0.1:0").unwrap();
+    other.send_to(b"x", rig.link.local_addr().unwrap()).unwrap();
+    // The echo would answer the packet at once if a thread were left to read it.
+    assert!(rig.link.next_event().is_none());
+    assert_eq!(rig.threads.lock().unwrap().len(), calls);
+    rig.link.close();
+}
+
+/// Dropping the link closes it: the thread is joined before `drop` returns.
+#[test]
+fn dropping_the_link_joins_the_thread() {
+    let rig = Rig::new(Probe::new(), A_MINUTE);
+    let shared = Arc::clone(&rig.link.shared);
+    assert_eq!(Arc::strong_count(&shared), 3);
+    drop(rig);
+    assert_eq!(Arc::strong_count(&shared), 1);
+    assert!(shared.lock().closed);
+}
+
+/// A thread that fails reports it: the link is closed, `error` returns the socket's error and
+/// the hook is called. A zero read timeout is one the socket refuses.
+#[test]
+fn a_thread_that_fails_reports_its_error_and_calls_the_hook() {
+    let (wake, woken) = channel();
+    let notify = Notify(Arc::new(move || {
+        let _ = wake.send(());
+    }));
+    let link = NetworkLink::over(
+        UdpSocket::bind("127.0.0.1:0").unwrap(),
         Clock::new(),
         Probe::new(),
-        Waits {
-            longest: Duration::ZERO,
-            shortest: Duration::ZERO,
+        Figures {
+            waits: Waits {
+                longest: Duration::ZERO,
+                shortest: Duration::ZERO,
+            },
+            held_capacity: HELD,
+            notify: Some(notify),
         },
-    );
-    let error = link_loop.run().unwrap_err();
+    )
+    .start()
+    .unwrap();
+    woken.recv_timeout(HANG_GUARD).expect("the hook is called");
+    assert!(link.is_closed());
+    let error = link.error().expect("the thread's error is reported");
     assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+    // Closing a link whose thread has failed returns at once.
+    link.close();
+}
+
+/// A link whose thread did not fail reports no error.
+#[test]
+fn a_link_whose_thread_runs_reports_no_error() {
+    let rig = Rig::new(Probe::new(), LONGEST_WAIT);
+    assert!(rig.link.error().is_none());
 }
 
 /// A closed link takes no UDP packet from a peer it has no Session with, and takes those of the
-/// peer it has one with: the loop keeps running to hear the Bye Reply.
+/// peer it has one with: the thread keeps running to hear the Bye Reply, and `close` returns only
+/// once the endpoint holds no Session.
 #[test]
 fn a_closed_link_hears_only_the_peer_it_has_a_session_with() {
-    let peer = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
-    let stranger = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let peer = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let stranger = UdpSocket::bind("127.0.0.1:0").unwrap();
     let mut endpoint = Probe::new();
     endpoint.echoes = true;
     endpoint.session = Some(peer.local_addr().unwrap());
-    let (link, runner) = linked(endpoint, LONGEST_WAIT);
-    link.close();
-    let to = link.local_addr().unwrap();
-    // The stranger's UDP packet is sent first, and loopback keeps the order: were it fed to the
-    // endpoint, its event would come first.
-    stranger.send_to(b"x", to).unwrap();
-    peer.send_to(b"x", to).unwrap();
-    let heard = wait_for(&link, |e| match e {
-        Event::SessionReset { peer } => Some(*peer),
-        _ => None,
+    let rig = Rig::new(endpoint, LONGEST_WAIT);
+    let to = rig.link.local_addr().unwrap();
+    std::thread::scope(|scope| {
+        // `close` waits for the Session to end, so it runs beside the test.
+        let closer = scope.spawn(|| rig.link.close());
+        until(|| rig.link.is_closed());
+        // The stranger's UDP packet is sent first, and loopback keeps the order: were it fed to
+        // the endpoint, its event would come first.
+        stranger.send_to(b"x", to).unwrap();
+        peer.send_to(b"x", to).unwrap();
+        assert_eq!(rig.wait_for(session_reset_peer), peer.local_addr().unwrap());
+        assert!(!closer.is_finished(), "a Session is still held");
+        rig.link.with(|probe, _| probe.session = None).unwrap();
+        closer.join().unwrap();
     });
-    assert_eq!(heard, peer.local_addr().unwrap());
-    link.with(|probe, _| probe.session = None).unwrap();
-    assert!(joined(runner).is_ok());
+    assert_eq!(Arc::strong_count(&rig.link.shared), 1);
+}
+
+/// `send_at` of a time already past sends at the thread's next turn: the UDP packet the endpoint
+/// queues for it arrives, and nothing is left pending.
+#[test]
+fn send_at_a_time_already_past_sends_now() {
+    let receiver = UdpSocket::bind("127.0.0.1:0").unwrap();
+    receiver.set_read_timeout(Some(HANG_GUARD)).unwrap();
+    let mut endpoint = Probe::new();
+    endpoint.to = receiver.local_addr().unwrap();
+    let rig = Rig::new(endpoint, A_MINUTE);
+    let note = Ump::masked([0x4090_3C00, 0x8000_0000, 0, 0]);
+    rig.link
+        .hold(tutti_ump::Instant::from_micros(0), None, &[note])
+        .unwrap();
+    let mut buffer = [0; 16];
+    let len = receiver.recv(&mut buffer).expect("the packet is sent");
+    assert_eq!(len, 4);
+    assert_eq!(rig.link.pending(), 0);
+    let sent = rig.link.with(|probe, _| probe.sent.clone()).unwrap();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].2, [note]);
+}
+
+/// A `send_at` set while the thread waits a minute for a UDP packet wakes it: the packets go out
+/// at their time and not at the end of the minute.
+#[test]
+fn send_at_a_near_time_wakes_a_thread_in_a_long_wait() {
+    let receiver = UdpSocket::bind("127.0.0.1:0").unwrap();
+    receiver.set_read_timeout(Some(HANG_GUARD)).unwrap();
+    let mut endpoint = Probe::new();
+    endpoint.to = receiver.local_addr().unwrap();
+    endpoint.echoes = true;
+    let rig = Rig::new(endpoint, A_MINUTE);
+    // The echo of a first UDP packet is seen before `send_at`, so the thread is back in its read.
+    let other = UdpSocket::bind("127.0.0.1:0").unwrap();
+    other.send_to(b"x", rig.link.local_addr().unwrap()).unwrap();
+    rig.wait_for(session_reset_peer);
+    let note = Ump::masked([0x4090_3C00, 0x8000_0000, 0, 0]);
+    rig.link
+        .hold(rig.link.now() + Duration::from_millis(20), None, &[note])
+        .unwrap();
+    let mut buffer = [0; 16];
+    receiver.recv(&mut buffer).expect("the packet is sent");
+    assert_eq!(rig.link.pending(), 0);
+}
+
+/// `send_at` past what the link may hold is refused by name, with every packet of the call
+/// returned and none held.
+#[test]
+fn send_at_past_the_bound_is_refused_and_returns_the_packets() {
+    let link = super::unrun();
+    let note = |n: u32| Ump::masked([0x4090_0000 | (n << 8), 0x8000_0000, 0, 0]);
+    let later = link.now() + Duration::from_secs(3600);
+    let fits: Vec<Ump> = (0..u32::try_from(HELD).unwrap()).map(note).collect();
+    link.hold(later, None, &fits).unwrap();
+    assert_eq!(link.pending(), HELD);
+    let refused = link.hold(later, None, &[note(100), note(101)]);
+    match refused {
+        Err(Error::HeldFull(returned)) => assert_eq!(returned, [note(100), note(101)]),
+        other => panic!("not refused by name: {other:?}"),
+    }
+    assert_eq!(link.pending(), HELD, "none of the refused call is held");
 }
 
 /// UDP packets queued by calls of several threads reach the socket in the order the endpoint queued
@@ -219,7 +420,8 @@ fn udp_packets_queued_by_concurrent_calls_are_sent_in_the_order_they_were_queued
     let receiver = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     let mut endpoint = Probe::new();
     endpoint.to = receiver.local_addr().unwrap();
-    let link = Arc::new(linked(endpoint, LONGEST_WAIT).0);
+    let rig = Rig::new(endpoint, LONGEST_WAIT);
+    let link = Arc::new(rig.link);
     let senders: Vec<_> = (0..THREADS)
         .map(|thread| {
             let link = link.clone();

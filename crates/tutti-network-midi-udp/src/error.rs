@@ -2,9 +2,11 @@
 
 use std::io;
 use tutti_network_midi::session::SendError;
+use tutti_ump::Ump;
 
-/// Why [`NetworkLink::send`](crate::NetworkLink::send) failed: the endpoint refused the packets,
-/// or the socket could not send what the endpoint queued.
+/// Why [`NetworkLink::send`](crate::NetworkLink::send) or [`send_at`](crate::NetworkLink::send_at)
+/// failed: the endpoint refused the packets, the socket could not send what the endpoint queued,
+/// or the link holds as many timed packets as it may.
 ///
 /// # Examples
 ///
@@ -15,6 +17,7 @@ use tutti_network_midi::session::SendError;
 ///     Ok(()) => {}
 ///     Err(Error::Endpoint(_)) => { /* no Session is open: wait for `Event::Established` */ }
 ///     Err(Error::Socket(e)) => eprintln!("the socket failed: {e}"),
+///     Err(Error::HeldFull(refused)) => eprintln!("{} packets refused", refused.len()),
 /// }
 /// # }
 /// ```
@@ -26,4 +29,9 @@ pub enum Error {
     /// The socket failed to send.
     #[error("the socket failed to send")]
     Socket(#[source] io::Error),
+    /// [`send_at`](crate::NetworkLink::send_at) holds as many UMP packets as the builder's
+    /// [`held_capacity`](crate::Builder::held_capacity) allows, so none of this call's was held:
+    /// they are returned.
+    #[error("the link holds as many packets as its capacity, so {} were refused", .0.len())]
+    HeldFull(Vec<Ump>),
 }

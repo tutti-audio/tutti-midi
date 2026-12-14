@@ -2,35 +2,44 @@
 //!
 //! # Examples
 //!
-//! Connect a Client to a Host, send a note and close. Nothing is sent or received until the
-//! [`LinkLoop`] runs, so it gets a thread of its own:
+//! Connect a Client to a Host, send a note and close. The link starts one thread of its own that
+//! reads the socket and runs the Session timers; the application starts nothing and polls
+//! [`next_event`](NetworkLink::next_event), which never waits. [`Builder::notify`] sets a hook
+//! the thread calls when an event may be waiting, here to wake the thread that reads events:
 //!
 //! ```no_run
-//! use std::time::Duration;
+//! use std::sync::mpsc;
 //! use tutti_network_midi::{EndpointIdentity, Event};
-//! use tutti_network_midi_udp::NetworkLink;
+//! use tutti_network_midi_udp::Builder;
 //! use tutti_ump::Ump;
 //!
+//! let (wake, woken) = mpsc::sync_channel(1);
 //! let identity = EndpointIdentity::new("Laptop", "LAPTOP-1")?;
-//! let (link, link_loop) = NetworkLink::connect("192.168.1.20:5673", identity)?;
-//! let runner = std::thread::spawn(move || link_loop.run());
+//! let link = Builder::new()
+//!     // Called on the link's thread: it must not block, so it only signals.
+//!     .notify(move || {
+//!         let _ = wake.try_send(());
+//!     })
+//!     .connect("192.168.1.20:5673", identity)?;
 //!
 //! // Read events until the Host's answer arrives.
-//! loop {
-//!     match link.next_event() {
-//!         Some(Event::Established { .. }) => break,
-//!         Some(_) => {}
-//!         None => std::thread::sleep(Duration::from_millis(5)),
+//! 'established: loop {
+//!     woken.recv()?;
+//!     while let Some(event) = link.next_event() {
+//!         if matches!(event, Event::Established { .. }) {
+//!             break 'established;
+//!         }
 //!     }
 //! }
 //!
-//! // The Session is open: send MIDI.
+//! // The Session is open: send MIDI now, or at a time of the link's clock.
 //! let note_on = Ump::masked([0x4090_0000 | (60 << 8), 0x8000_0000, 0, 0]);
 //! link.send(&[note_on])?;
+//! link.send_at(link.now() + std::time::Duration::from_millis(20), &[note_on])?;
 //!
-//! // Closing sends a Bye, repeats it until the Host answers, and then `run` returns `Ok`.
+//! // Closing sends a Bye, repeats it until the Host answers (or the repeat timeout passes), stops
+//! // the link's thread and joins it. Dropping the link does the same.
 //! link.close();
-//! runner.join().unwrap()?;
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
@@ -44,11 +53,11 @@
 //! use tutti_network_midi_udp::Builder;
 //!
 //! let identity = EndpointIdentity::new("Laptop", "LAPTOP-1")?;
-//! let (link, link_loop) = Builder::new()
+//! let link = Builder::new()
 //!     .fec(Some(2))
 //!     .socket(UdpSocket::bind("0.0.0.0:0")?)
 //!     .connect("192.168.1.20:5673", identity)?;
-//! # drop((link, link_loop));
+//! # drop(link);
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
@@ -64,13 +73,13 @@
 //! use tutti_network_midi::EndpointIdentity;
 //! use tutti_network_midi_udp::Builder;
 //!
-//! let (host, host_loop) = Builder::new()
+//! let host = Builder::new()
 //!     .users([("ada", "lovelace"), ("grace", "hopper")])
 //!     .host("0.0.0.0:5673", EndpointIdentity::new("Studio", "HOST-1")?)?;
-//! let (client, client_loop) = Builder::new()
+//! let client = Builder::new()
 //!     .user("ada", "lovelace")
 //!     .connect("192.168.1.20:5673", EndpointIdentity::new("Laptop", "LAPTOP-1")?)?;
-//! # drop((host, host_loop, client, client_loop));
+//! # drop((host, client));
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
@@ -93,4 +102,4 @@ mod udp;
 pub use error::Error;
 pub use nonce::OsNonceSource;
 pub use role::Role;
-pub use udp::{Builder, LinkLoop, NetworkLink};
+pub use udp::{Builder, NetworkLink};
