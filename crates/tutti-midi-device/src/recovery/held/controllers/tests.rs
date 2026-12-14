@@ -10,7 +10,7 @@ fn a_union_holds_each_controller_once_and_release_takes_the_lowest_first() {
     let down = |cc: u8| {
         Ump::from(Message::midi1(
             address,
-            channel_voice::ChannelVoice::control_change(ControllerNumber::new(cc).unwrap(), U7::new(127).unwrap()),
+            channel_voice::Message::control_change(ControllerNumber::new(cc).unwrap(), U7::new(127).unwrap()),
         ))
     };
     let (mut a, mut b) = (HeldControllers::new(), HeldControllers::new());

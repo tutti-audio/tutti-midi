@@ -5,11 +5,11 @@ use crate::rt_alloc::in_block;
 use tutti_ump::Form;
 use tutti_ump::assembler::messages;
 use tutti_ump::sysex7::Packet;
-use tutti_ump::{Message, MidiGroup, Ump};
+use tutti_ump::{Group, Message, Ump};
 
 fn sysex7(status: Form) -> Ump {
     Ump::from(Message::SysEx7(
-        MidiGroup::MIN,
+        Group::MIN,
         Packet::new(status, &[1, 2]).unwrap(),
     ))
 }

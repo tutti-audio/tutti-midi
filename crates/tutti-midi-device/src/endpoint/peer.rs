@@ -3,7 +3,7 @@
 //! The `tutti-ump` [`Initiator`](discovery::Initiator) reports exactly what the peer said;
 //! [`read`] adjusts answers that contradict each other so the result is always a valid Endpoint.
 
-use tutti_ump::MidiGroup;
+use tutti_ump::Group;
 use tutti_ump::reserved::MaybeReserved;
 use tutti_ump::stream::Protocol;
 use tutti_ump::{discovery, function_block, stream};
@@ -15,7 +15,7 @@ use super::{inferred_block, read_block};
 /// `reader` holds the peer's answers (`Initiator::heard`) and `ending` says how the exchange
 /// finished.
 ///
-/// - If the peer answered ([`Finished`](discovery::Ending::Finished)), the result describes
+/// - If the peer answered ([`Finished`](discovery::ExitStatus::Finished)), the result describes
 ///   it, with these adjustments so that a peer with inconsistent answers still gives a usable
 ///   Endpoint:
 ///   - a Function Block field the specification does not allow (for example a UI hint its
@@ -26,18 +26,18 @@ use super::{inferred_block, read_block};
 ///   - a block that was never sent or cannot be read becomes an inactive placeholder, and the
 ///     Endpoint is then no longer reported as fixed;
 ///   - a reserved Protocol in the configuration is taken as MIDI 1.0.
-/// - If the peer did not answer ([`Unanswered`](discovery::Ending::Unanswered)) or declared no
-///   usable Protocol ([`NoProtocol`](discovery::Ending::NoProtocol)), it is treated as a MIDI 1.0
+/// - If the peer did not answer ([`Unanswered`](discovery::ExitStatus::Unanswered)) or declared no
+///   usable Protocol ([`NoProtocol`](discovery::ExitStatus::NoProtocol)), it is treated as a MIDI 1.0
 ///   device (M2-104 Appendix I): the identity and names received are kept, with the MIDI 1.0
 ///   Protocol, no JR Timestamps and one bidirectional Function Block on Group 1.
 ///
 /// A `Finished` ending for which the reader never received Endpoint Info or the Stream
 /// Configuration is treated like `Unanswered`.
 #[must_use]
-pub fn read(reader: &discovery::Reader, ending: discovery::Ending) -> discovery::Endpoint {
+pub fn read(reader: &discovery::Reader, ending: discovery::ExitStatus) -> discovery::Endpoint {
     match ending {
-        discovery::Ending::Finished => negotiated(reader),
-        discovery::Ending::Unanswered | discovery::Ending::NoProtocol => None,
+        discovery::ExitStatus::Finished => negotiated(reader),
+        discovery::ExitStatus::Unanswered | discovery::ExitStatus::NoProtocol => None,
     }
     .unwrap_or_else(|| midi1(reader))
 }
@@ -98,7 +98,7 @@ pub(super) fn built(builder: discovery::Builder) -> discovery::Endpoint {
 fn negotiated(reader: &discovery::Reader) -> Option<discovery::Endpoint> {
     let info = reader.info()?;
     let active = settle_protocol(reader.configuration()?);
-    let count = info.function_blocks.value()?;
+    let count = info.number_of_function_blocks.value()?;
     // A reserved Protocol is one the link cannot use: MIDI 1.0, as `settle_protocol` reads it.
     let protocol = active.protocol.value().unwrap_or(Protocol::Midi1);
     let mut builder = discovery::Endpoint::builder(
@@ -113,8 +113,8 @@ fn negotiated(reader: &discovery::Reader) -> Option<discovery::Endpoint> {
     if let Some(name) = reader.name() {
         builder = builder.name(*name);
     }
-    if let Some(id) = reader.instance_id() {
-        builder = builder.instance_id(*id);
+    if let Some(id) = reader.product_instance_id() {
+        builder = builder.product_instance_id(*id);
     }
     let peer_static = info.static_function_blocks;
     let mut holes = false;
@@ -126,7 +126,7 @@ fn negotiated(reader: &discovery::Reader) -> Option<discovery::Endpoint> {
         read.unwrap_or_else(placeholder)
     });
     if peer_static && !holes {
-        builder = builder.static_blocks();
+        builder = builder.static_function_blocks();
     }
     Some(built(builder))
 }
@@ -136,7 +136,7 @@ fn negotiated(reader: &discovery::Reader) -> Option<discovery::Endpoint> {
 fn placeholder() -> function_block::Block {
     function_block::Builder::new(
         function_block::Direction::Input,
-        function_block::GroupRange::single(MidiGroup::MIN),
+        function_block::GroupRange::single(Group::MIN),
     )
     .active(false)
     .build()
@@ -158,15 +158,16 @@ fn midi1(reader: &discovery::Reader) -> discovery::Endpoint {
             .transmit_jr_timestamps(heard.transmit_jr_timestamps())
             .build()
     });
-    let mut builder = discovery::Endpoint::builder(capabilities, Protocol::Midi1).static_blocks();
+    let mut builder =
+        discovery::Endpoint::builder(capabilities, Protocol::Midi1).static_function_blocks();
     if let Some(identity) = reader.identity() {
         builder = builder.identity(*identity);
     }
     if let Some(name) = reader.name() {
         builder = builder.name(*name);
     }
-    if let Some(id) = reader.instance_id() {
-        builder = builder.instance_id(*id);
+    if let Some(id) = reader.product_instance_id() {
+        builder = builder.product_instance_id(*id);
     }
     let builder = builder.blocks(function_block::Count::ONE, |_| inferred_block());
     built(builder)

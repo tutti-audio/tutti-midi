@@ -1,9 +1,9 @@
-use tutti_ump::function_block::CiVersion;
+use tutti_ump::function_block::MidiCiVersion;
 use tutti_ump::reserved::MaybeReserved;
 use tutti_ump::stream::Protocol;
 use tutti_ump::stream::{DiscoveryFilter, Stream, UmpVersion};
 use tutti_ump::sysex8::MaxStreams;
-use tutti_ump::{Message, MidiGroup};
+use tutti_ump::{Group, Message};
 use tutti_ump::{discovery, function_block, stream};
 
 use super::*;
@@ -14,10 +14,10 @@ use tutti_ump::stream::EndpointName;
 fn received_block(
     info: &function_block::Info,
     name: Option<&str>,
-) -> Option<(function_block::Id, function_block::Block)> {
+) -> Option<(function_block::Number, function_block::Block)> {
     read_block(
         info,
-        name.and_then(|name| BlockName::truncated(name).ok()),
+        name.and_then(|name| FunctionBlockName::truncated(name).ok()),
         false,
     )
 }
@@ -62,9 +62,12 @@ fn a_midi1_device_has_one_inferred_block() {
         b.midi1(),
         Some(function_block::Midi1Bandwidth::Unrestricted)
     );
-    assert_eq!(b.ui_hint(), function_block::UiHint::Both);
+    assert_eq!(
+        b.user_interface_hint(),
+        function_block::UserInterfaceHint::Both
+    );
     assert_eq!(*b, inferred_block());
-    assert!(e.static_blocks());
+    assert!(e.static_function_blocks());
     assert_eq!(
         e.configuration().protocol,
         MaybeReserved::Value(Protocol::Midi1)
@@ -83,7 +86,7 @@ fn a_midi1_device_has_one_inferred_block() {
 fn a_local_endpoint_declares_one_static_block_over_its_groups() {
     let mut e = local_builder(
         discovery::Capabilities::new(discovery::Protocols::Both),
-        function_block::GroupRange::new(MidiGroup::MIN, function_block::GroupSpan::new(4).unwrap())
+        function_block::GroupRange::new(Group::MIN, function_block::GroupsSpanned::new(4).unwrap())
             .unwrap(),
         None,
     )
@@ -112,8 +115,10 @@ fn a_local_endpoint_declares_one_static_block_over_its_groups() {
     assert_eq!(b.midi_ci_version, None);
     assert_eq!(
         (
-            b.first_group.value().map(MidiGroup::get),
-            b.groups_spanned.value().map(function_block::GroupSpan::get)
+            b.first_group.value().map(Group::get),
+            b.groups_spanned
+                .value()
+                .map(function_block::GroupsSpanned::get)
         ),
         (Some(0), Some(4))
     );
@@ -123,10 +128,10 @@ fn a_local_endpoint_declares_one_static_block_over_its_groups() {
 /// The MIDI-CI version a local endpoint declares is the block's (§7.1.8).
 #[test]
 fn a_local_endpoint_declares_the_midi_ci_version_it_runs() {
-    let ci = CiVersion::new(2).unwrap();
+    let ci = MidiCiVersion::new(2).unwrap();
     let e = local_builder(
         discovery::Capabilities::new(discovery::Protocols::Midi2),
-        function_block::GroupRange::single(MidiGroup::MIN),
+        function_block::GroupRange::single(Group::MIN),
         Some(ci),
     )
     .build()
@@ -149,7 +154,7 @@ fn discovery(filter: DiscoveryFilter) -> tutti_ump::Ump {
 
 fn block_discovery() -> tutti_ump::Ump {
     tutti_ump::Ump::from(Message::Stream(Stream::FunctionBlockDiscovery(
-        stream::BlockDiscovery {
+        stream::FunctionBlockDiscovery {
             block: MaybeReserved::Value(tutti_ump::stream::BlockSelect::All),
             filter: tutti_ump::stream::BlockFilter {
                 info: true,
@@ -165,7 +170,7 @@ struct OsFunctionBlock {
     active: bool,
     id: u8,
     direction: u8,
-    ui_hint: function_block::UiHint,
+    user_interface_hint: function_block::UserInterfaceHint,
     midi1: u8,
     first_group: u8,
     groups_spanned: u8,
@@ -180,7 +185,7 @@ fn os() -> OsFunctionBlock {
         active: true,
         id: 3,
         direction: 3,
-        ui_hint: function_block::UiHint::Both,
+        user_interface_hint: function_block::UserInterfaceHint::Both,
         midi1: 0,
         first_group: 4,
         groups_spanned: 2,
@@ -193,9 +198,9 @@ fn os() -> OsFunctionBlock {
 fn read(block: OsFunctionBlock) -> function_block::Info {
     function_block::Info {
         active: block.active,
-        id: MaybeReserved::from_raw(block.id),
+        number: MaybeReserved::from_raw(block.id),
         direction: MaybeReserved::from_raw(block.direction),
-        ui_hint: block.ui_hint,
+        user_interface_hint: block.user_interface_hint,
         midi1: (block.midi1 != 0).then(|| MaybeReserved::from_raw(block.midi1)),
         first_group: MaybeReserved::from_raw(block.first_group),
         groups_spanned: MaybeReserved::from_raw(block.groups_spanned),
@@ -217,17 +222,20 @@ fn the_wire_reading_repairs_what_from_info_refuses() {
     let received = |info: &function_block::Info| received_block(info, None).map(|(_, block)| block);
     let contradicting = read(OsFunctionBlock {
         direction: 1,
-        ui_hint: function_block::UiHint::Sender,
+        user_interface_hint: function_block::UserInterfaceHint::Sender,
         ..os()
     });
-    assert!(<(function_block::Id, function_block::Block)>::try_from(contradicting).is_err());
+    assert!(<(function_block::Number, function_block::Block)>::try_from(contradicting).is_err());
     let block = received(&contradicting).unwrap();
-    assert_eq!(block.ui_hint(), function_block::UiHint::Unknown);
+    assert_eq!(
+        block.user_interface_hint(),
+        function_block::UserInterfaceHint::Unknown
+    );
     assert_eq!(block.direction(), function_block::Direction::Input);
 
     for midi1 in [3, 1] {
         let spanning = read(OsFunctionBlock { midi1, ..os() });
-        assert!(<(function_block::Id, function_block::Block)>::try_from(spanning).is_err());
+        assert!(<(function_block::Number, function_block::Block)>::try_from(spanning).is_err());
         assert_eq!(received(&spanning).unwrap().midi1(), None);
     }
     let one_group = read(OsFunctionBlock {

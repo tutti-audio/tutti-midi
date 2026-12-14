@@ -5,7 +5,7 @@ use super::*;
 /// address.
 #[test]
 fn an_address_is_its_position_in_group_then_channel_order() {
-    let all: Vec<Address> = MidiGroup::all()
+    let all: Vec<Address> = Group::all()
         .flat_map(|group| MidiChannel::all().map(move |channel| Address { group, channel }))
         .collect();
     assert_eq!(all.len(), 256);
@@ -25,7 +25,7 @@ fn an_address_is_its_position_in_group_then_channel_order() {
 #[test]
 fn group_2_channel_5_is_position_37() {
     let address = Address {
-        group: MidiGroup::new(2).unwrap(),
+        group: Group::new(2).unwrap(),
         channel: MidiChannel::new(5).unwrap(),
     };
     assert_eq!(address_index(address), 37);

@@ -3,8 +3,8 @@
 
 use tutti_midi_device::MpeMode;
 use tutti_midi1::MidiChannel;
-use tutti_mpe::zone::{Layout, Side};
-use tutti_mpe::{MemberCount, Mpe11Zone, Mpe11Zones};
+use tutti_mpe::zone::{Configuration, Kind, MemberCount};
+use tutti_mpe::{Zone, Zones};
 
 fn round_trip<T>(value: &T) -> T
 where
@@ -16,9 +16,12 @@ where
 /// Each MPE mode reads back as written; MPE off is no mode (`None`).
 #[test]
 fn an_mpe_mode_reads_back_as_written() {
-    let zone = Mpe11Zone::from(Layout::new(Side::Lower, MemberCount::new(7).unwrap()));
+    let zone = Zone::from(Configuration::new(
+        Kind::Lower,
+        MemberCount::new(7).unwrap(),
+    ));
     for mode in [
-        MpeMode::Zones(Mpe11Zones::from_zone(zone)),
+        MpeMode::Zones(Zones::from_zone(zone)),
         MpeMode::SingleChannelRotation {
             channel: MidiChannel::new(3).unwrap(),
         },

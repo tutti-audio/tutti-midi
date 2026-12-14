@@ -4,7 +4,7 @@
 use alloc::boxed::Box;
 
 use super::NoteKey;
-use tutti_ump::{MidiGroup, Ump};
+use tutti_ump::{Group, Ump};
 use tutti_units::Messages;
 
 mod controllers;
@@ -195,7 +195,7 @@ impl Held {
     /// ```
     pub fn release(
         &mut self,
-        group: Option<MidiGroup>,
+        group: Option<Group>,
         mut accept: impl FnMut(Ump) -> bool,
     ) -> Result<(), ReleaseError> {
         let mut taken = Messages::ZERO;

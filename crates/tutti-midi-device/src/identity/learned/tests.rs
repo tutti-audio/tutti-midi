@@ -1,15 +1,17 @@
 use tutti_midi1::U7;
-use tutti_midi1::identity::{DeviceIdentity, SoftwareRevision};
+use tutti_midi1::device_inquiry::{IdentityReply, SoftwareRevisionLevel};
 use tutti_midi1::sysex::ManufacturerId;
 
 use super::*;
 
-fn identity(model: u8) -> DeviceIdentity {
-    DeviceIdentity {
+fn identity(model: u8) -> IdentityReply {
+    IdentityReply {
         manufacturer: ManufacturerId::new([0x00, 0x00, 0x42]).unwrap(),
-        family: [1, 0].map(|byte| U7::new(byte).unwrap()),
-        model: [model, 0].map(|byte| U7::new(byte).unwrap()),
-        revision: SoftwareRevision::from([1, 2, 3, 4].map(|byte| U7::new(byte).unwrap())),
+        family_code: [1, 0].map(|byte| U7::new(byte).unwrap()),
+        family_member_code: [model, 0].map(|byte| U7::new(byte).unwrap()),
+        software_revision_level: SoftwareRevisionLevel::from(
+            [1, 2, 3, 4].map(|byte| U7::new(byte).unwrap()),
+        ),
     }
 }
 
@@ -91,7 +93,7 @@ fn or_keeps_what_is_known_and_fills_the_rest() {
     let peer = said(9, Some("P1"));
     let merged = endpoint.or(peer);
     assert_eq!(merged.identity(), Some(&identity(7)));
-    assert_eq!(merged.instance_id(), Some(&serial("P1")));
+    assert_eq!(merged.product_instance_id(), Some(&serial("P1")));
     assert!(Learned::default().or(Learned::default()).is_empty());
 }
 

@@ -11,7 +11,7 @@
 //! [`DeviceTable::resolve`](crate::DeviceTable::resolve) works on the listing before anything is
 //! opened; the comparison here runs after the device is open.
 
-use tutti_midi1::identity::DeviceIdentity;
+use tutti_midi1::device_inquiry::IdentityReply;
 
 use super::id::DeviceInfo;
 use tutti_ump::stream::ProductInstanceId;
@@ -23,8 +23,8 @@ use tutti_ump::stream::ProductInstanceId;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Learned {
-    identity: Option<DeviceIdentity>,
-    instance_id: Option<ProductInstanceId>,
+    identity: Option<IdentityReply>,
+    product_instance_id: Option<ProductInstanceId>,
 }
 
 impl Learned {
@@ -32,31 +32,31 @@ impl Learned {
     /// message carries it. `Learned::default()` knows nothing.
     #[must_use]
     pub const fn new(
-        identity: Option<DeviceIdentity>,
-        instance_id: Option<ProductInstanceId>,
+        identity: Option<IdentityReply>,
+        product_instance_id: Option<ProductInstanceId>,
     ) -> Self {
         Self {
             identity,
-            instance_id,
+            product_instance_id,
         }
     }
 
     /// Returns the Device Identity, if the device said one.
     #[must_use]
-    pub const fn identity(&self) -> Option<&DeviceIdentity> {
+    pub const fn identity(&self) -> Option<&IdentityReply> {
         self.identity.as_ref()
     }
 
     /// Returns the Product Instance Id, if the device said one.
     #[must_use]
-    pub const fn instance_id(&self) -> Option<&ProductInstanceId> {
-        self.instance_id.as_ref()
+    pub const fn product_instance_id(&self) -> Option<&ProductInstanceId> {
+        self.product_instance_id.as_ref()
     }
 
     /// Returns `true` if nothing is known.
     #[must_use]
     pub const fn is_empty(&self) -> bool {
-        self.identity.is_none() && self.instance_id.is_none()
+        self.identity.is_none() && self.product_instance_id.is_none()
     }
 
     /// Returns `self` with each field `other` knows filled in where `self` has none.
@@ -67,7 +67,7 @@ impl Learned {
     pub fn or(self, other: Self) -> Self {
         Self {
             identity: self.identity.or(other.identity),
-            instance_id: self.instance_id.or(other.instance_id),
+            product_instance_id: self.product_instance_id.or(other.product_instance_id),
         }
     }
 
@@ -82,7 +82,7 @@ impl Learned {
     /// - Else nothing was comparable: `None`.
     #[must_use]
     pub(crate) fn compare(&self, now: &Self) -> Option<Match> {
-        let instance = both(self.instance_id, now.instance_id);
+        let instance = both(self.product_instance_id, now.product_instance_id);
         let identity = both(self.identity, now.identity);
         match (instance, identity) {
             (Some(false), _) | (_, Some(false)) => Some(Match::Different),

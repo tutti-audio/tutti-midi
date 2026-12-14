@@ -5,8 +5,8 @@ use super::held::returns_control_to_rest;
 use super::{address_index, address_of_lane};
 use tutti_midi1::channel_voice;
 use tutti_midi1::channel_voice::NoteNumber;
-use tutti_midi1::controller::ControllerNumber;
-use tutti_ump::channel_voice::{ControlValue, NoteVelocity};
+use tutti_midi1::control_change::ControllerNumber;
+use tutti_ump::midi2::{ControlValue, Velocity};
 use tutti_ump::stream::Protocol;
 use tutti_ump::{Address, Message, Ump, midi2};
 
@@ -34,10 +34,7 @@ use tutti_ump::{Address, Message, Ump, midi2};
 pub fn ends_notes(ump: &Ump) -> bool {
     match ump.decode() {
         Ok(
-            Message::Midi1ChannelVoice(
-                _,
-                channel_voice::ChannelVoice::ControlChange { controller, .. },
-            )
+            Message::Midi1ChannelVoice(_, channel_voice::Message::ControlChange { controller, .. })
             | Message::Midi2ChannelVoice(_, midi2::ChannelVoice::ControlChange { controller, .. }),
         ) => controller.ends_notes(),
         _ => false,
@@ -141,7 +138,7 @@ impl NoteKey {
     pub fn note_off(self) -> Ump {
         Ump::from(Message::midi2(
             self.address(),
-            midi2::ChannelVoice::note_off(self.note(), NoteVelocity::MIN),
+            midi2::ChannelVoice::note_off(self.note(), Velocity::MIN),
         ))
     }
 }
@@ -167,7 +164,7 @@ impl Sustain {
         let (protocol, address, controller, value) = match *message {
             Message::Midi1ChannelVoice(
                 address,
-                channel_voice::ChannelVoice::ControlChange { controller, value },
+                channel_voice::Message::ControlChange { controller, value },
             ) => (
                 Protocol::Midi1,
                 address,
@@ -180,7 +177,7 @@ impl Sustain {
             ) => (Protocol::Midi2, address, controller, value),
             _ => return None,
         };
-        (controller == ControllerNumber::SUSTAIN).then(|| Self {
+        (controller == ControllerNumber::DAMPER_PEDAL).then(|| Self {
             protocol,
             address,
             down: value.is_on(),

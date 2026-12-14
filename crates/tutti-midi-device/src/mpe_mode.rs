@@ -1,5 +1,5 @@
 use tutti_midi1::MidiChannel;
-use tutti_mpe::Mpe11Zones;
+use tutti_mpe::Zones;
 
 /// How a receiver spreads notes over channels for MPE (MIDI Polyphonic Expression), when it does.
 ///
@@ -12,7 +12,7 @@ use tutti_mpe::Mpe11Zones;
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum MpeMode {
     /// The MPE zones of M1-100 are in use.
-    Zones(Mpe11Zones),
+    Zones(Zones),
     /// Notes share one `channel`, each under its own rotating note number (M2-104 Appendix C.3).
     SingleChannelRotation {
         /// The channel the rotation uses.

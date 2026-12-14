@@ -3,9 +3,9 @@
 
 use crate::support::{at, cc1};
 use tutti_midi_device::HeldControllers;
-use tutti_midi1::controller::ControllerNumber;
+use tutti_midi1::control_change::ControllerNumber;
 use tutti_midi1::{U7, U14, channel_voice};
-use tutti_ump::channel_voice::{BendValue, ControlValue};
+use tutti_ump::midi2::{BendValue, ControlValue};
 use tutti_ump::{Message, Ump, midi2};
 
 /// The controller numbers and values the held set hands out to bring each back.
@@ -23,8 +23,8 @@ fn releases(held: &HeldControllers) -> Vec<Message> {
 fn reset_all_controllers_returns_the_pedals_and_the_bend_of_its_channel() {
     let mut held = HeldControllers::new();
     for controller in [
-        ControllerNumber::SUSTAIN,
-        ControllerNumber::PORTAMENTO_SWITCH,
+        ControllerNumber::DAMPER_PEDAL,
+        ControllerNumber::PORTAMENTO_ON_OFF,
         ControllerNumber::SOSTENUTO,
         ControllerNumber::SOFT_PEDAL,
         ControllerNumber::HOLD_2,
@@ -34,10 +34,10 @@ fn reset_all_controllers_returns_the_pedals_and_the_bend_of_its_channel() {
     }
     held.observe(Ump::from(Message::midi1(
         at(0, 0),
-        channel_voice::ChannelVoice::PitchBend(U14::new(0).unwrap()),
+        channel_voice::Message::PitchBend(U14::new(0).unwrap()),
     )));
     assert_eq!(held.len(), 11);
-    held.observe(cc1(0, ControllerNumber::RESET_ALL, 0));
+    held.observe(cc1(0, ControllerNumber::RESET_ALL_CONTROLLERS, 0));
     // Channel 0 holds nothing; channel 1 keeps all five.
     assert_eq!(held.len(), 5);
     assert!(releases(&held).iter().all(|m| matches!(
@@ -48,7 +48,7 @@ fn reset_all_controllers_returns_the_pedals_and_the_bend_of_its_channel() {
     let mut held = HeldControllers::new();
     held.observe(Ump::from(Message::midi2(
         at(0, 2),
-        midi2::ChannelVoice::control_change(ControllerNumber::PORTAMENTO_SWITCH, ControlValue::MAX),
+        midi2::ChannelVoice::control_change(ControllerNumber::PORTAMENTO_ON_OFF, ControlValue::MAX),
     )));
     held.observe(Ump::from(Message::midi2(
         at(0, 2),
@@ -57,7 +57,10 @@ fn reset_all_controllers_returns_the_pedals_and_the_bend_of_its_channel() {
     assert_eq!(held.len(), 2);
     held.observe(Ump::from(Message::midi2(
         at(0, 2),
-        midi2::ChannelVoice::control_change(ControllerNumber::RESET_ALL, ControlValue::MIN),
+        midi2::ChannelVoice::control_change(
+            ControllerNumber::RESET_ALL_CONTROLLERS,
+            ControlValue::MIN,
+        ),
     )));
     assert!(held.is_empty());
 }
@@ -70,7 +73,7 @@ fn reset_all_controllers_releases_hold_2_in_both_protocols() {
     let mut held = HeldControllers::new();
     held.observe(cc1(0, ControllerNumber::HOLD_2, 127));
     assert_eq!(held.len(), 1);
-    held.observe(cc1(0, ControllerNumber::RESET_ALL, 0));
+    held.observe(cc1(0, ControllerNumber::RESET_ALL_CONTROLLERS, 0));
     assert!(held.is_empty());
 
     let mut held = HeldControllers::new();
@@ -81,7 +84,10 @@ fn reset_all_controllers_releases_hold_2_in_both_protocols() {
     assert_eq!(held.len(), 1);
     held.observe(Ump::from(Message::midi2(
         at(0, 3),
-        midi2::ChannelVoice::control_change(ControllerNumber::RESET_ALL, ControlValue::MIN),
+        midi2::ChannelVoice::control_change(
+            ControllerNumber::RESET_ALL_CONTROLLERS,
+            ControlValue::MIN,
+        ),
     )));
     assert!(held.is_empty());
 }
@@ -92,8 +98,8 @@ fn reset_all_controllers_releases_hold_2_in_both_protocols() {
 #[test]
 fn every_pedal_of_the_list_is_held_from_64_and_closed_at_0() {
     for controller in [
-        ControllerNumber::SUSTAIN,
-        ControllerNumber::PORTAMENTO_SWITCH,
+        ControllerNumber::DAMPER_PEDAL,
+        ControllerNumber::PORTAMENTO_ON_OFF,
         ControllerNumber::SOSTENUTO,
         ControllerNumber::SOFT_PEDAL,
     ] {
@@ -105,7 +111,7 @@ fn every_pedal_of_the_list_is_held_from_64_and_closed_at_0() {
             releases(&held),
             [Message::midi1(
                 at(0, 0),
-                channel_voice::ChannelVoice::control_change(controller, U7::MIN)
+                channel_voice::Message::control_change(controller, U7::MIN)
             )]
         );
     }

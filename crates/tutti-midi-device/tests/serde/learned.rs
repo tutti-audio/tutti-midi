@@ -1,17 +1,19 @@
 use tutti_midi_device::identity::{Learned, Match, PortDirection, SavedDevice};
 use tutti_midi_device::{DeviceId, DeviceInfo};
 use tutti_midi1::U7;
-use tutti_midi1::identity::{DeviceIdentity, SoftwareRevision};
+use tutti_midi1::device_inquiry::{IdentityReply, SoftwareRevisionLevel};
 use tutti_midi1::sysex::ManufacturerId;
 use tutti_ump::stream::ProductInstanceId;
 
 fn said() -> Learned {
     Learned::new(
-        Some(DeviceIdentity {
+        Some(IdentityReply {
             manufacturer: ManufacturerId::new([0x00, 0x00, 0x42]).unwrap(),
-            family: [1, 0].map(|byte| U7::new(byte).unwrap()),
-            model: [7, 0].map(|byte| U7::new(byte).unwrap()),
-            revision: SoftwareRevision::from([1, 2, 3, 4].map(|byte| U7::new(byte).unwrap())),
+            family_code: [1, 0].map(|byte| U7::new(byte).unwrap()),
+            family_member_code: [7, 0].map(|byte| U7::new(byte).unwrap()),
+            software_revision_level: SoftwareRevisionLevel::from(
+                [1, 2, 3, 4].map(|byte| U7::new(byte).unwrap()),
+            ),
         }),
         Some(ProductInstanceId::new("SN-1").unwrap()),
     )
@@ -39,9 +41,9 @@ fn a_document_with_a_bad_value_is_refused() {
         edit(&mut value);
         serde_json::from_value::<Learned>(value).is_err()
     };
-    assert!(bad(&|v| v["instance_id"] = "caf\u{e9}".into()));
-    assert!(bad(&|v| v["instance_id"] = "x".repeat(43).into()));
-    assert!(bad(&|v| v["identity"]["family"][0] = 200.into()));
+    assert!(bad(&|v| v["product_instance_id"] = "caf\u{e9}".into()));
+    assert!(bad(&|v| v["product_instance_id"] = "x".repeat(43).into()));
+    assert!(bad(&|v| v["identity"]["family_code"][0] = 200.into()));
     assert!(bad(&|v| v["identity"]["manufacturer"] = 70_000.into()));
     assert!(!bad(&|_| {}));
 }

@@ -8,10 +8,10 @@
 //! inconsistent. See [`local_builder`] and [`midi1_device`] to build, and [`peer::read`] to read
 //! a peer.
 
-use tutti_ump::MidiGroup;
-use tutti_ump::function_block::CiVersion;
+use tutti_ump::Group;
+use tutti_ump::function_block::MidiCiVersion;
 use tutti_ump::stream::Protocol;
-use tutti_ump::stream::{BlockName, EndpointName};
+use tutti_ump::stream::{EndpointName, FunctionBlockName};
 use tutti_ump::{discovery, function_block};
 
 /// The Protocol an Endpoint of `capabilities` starts in: MIDI 1.0 when it supports it,
@@ -36,12 +36,12 @@ pub(crate) const fn initial_protocol(capabilities: discovery::Capabilities) -> P
 pub fn local_builder(
     capabilities: discovery::Capabilities,
     groups: function_block::GroupRange,
-    ci: Option<CiVersion>,
+    ci: Option<MidiCiVersion>,
 ) -> discovery::Builder {
     let block = function_block::Builder::new(function_block::Direction::Bidirectional, groups);
     let block = ci.map_or(block, |version| block.midi_ci(version));
     discovery::Endpoint::builder(capabilities, initial_protocol(capabilities))
-        .static_blocks()
+        .static_function_blocks()
         .blocks(function_block::Count::ONE, |_| block)
 }
 
@@ -56,10 +56,10 @@ pub fn local_builder(
 pub(crate) const fn inferred_block() -> function_block::Block {
     let port = function_block::Builder::midi1_port(
         function_block::Direction::Bidirectional,
-        MidiGroup::MIN,
+        Group::MIN,
         function_block::Midi1Bandwidth::Unrestricted,
     )
-    .ui_hint(function_block::UiHint::Both);
+    .user_interface_hint(function_block::UserInterfaceHint::Both);
     match port.build() {
         Ok(block) => block,
         Err(_) => panic!("a bidirectional block has every UI hint"),
@@ -77,7 +77,7 @@ pub fn midi1_device(name: Option<EndpointName>) -> discovery::Endpoint {
         discovery::Capabilities::new(discovery::Protocols::Midi1),
         Protocol::Midi1,
     )
-    .static_blocks();
+    .static_function_blocks();
     let builder = match name {
         Some(name) => builder.name(name),
         None => builder,
@@ -91,24 +91,26 @@ pub fn midi1_device(name: Option<EndpointName>) -> discovery::Endpoint {
 /// `None` when a field the wire kept is out of range (a number above 31, a Group span off
 /// the end) or the direction is reserved. A UI hint the direction rules out is read as
 /// unknown, a reserved MIDI 1.0 value, or a port over several Groups, as not a port: the
-/// block is still usable as MIDI 2.0. `<(function_block::Id, function_block::Block)>::try_from`
+/// block is still usable as MIDI 2.0. `<(function_block::Number, function_block::Block)>::try_from`
 /// refuses all of it. A block of a peer
 /// that declared its blocks static is read active whatever it says: §7.1.8 gives such an
 /// Endpoint no inactive Function Block.
 fn read_block(
     info: &function_block::Info,
-    name: Option<BlockName>,
+    name: Option<FunctionBlockName>,
     peer_static: bool,
-) -> Option<(function_block::Id, function_block::Block)> {
+) -> Option<(function_block::Number, function_block::Block)> {
     let mut info = function_block::Info {
         active: info.active || peer_static,
         ..*info
     };
     // Each repair removes the refusal it answers, so each happens at most once.
     let (id, block) = loop {
-        match <(function_block::Id, function_block::Block)>::try_from(info) {
+        match <(function_block::Number, function_block::Block)>::try_from(info) {
             Ok(read) => break read,
-            Err(function_block::Error::UiHint(_)) => info.ui_hint = function_block::UiHint::Unknown,
+            Err(function_block::Error::UserInterfaceHint(_)) => {
+                info.user_interface_hint = function_block::UserInterfaceHint::Unknown
+            }
             Err(
                 function_block::Error::PortSpansGroups(_) | function_block::Error::ReservedMidi1(_),
             ) => {

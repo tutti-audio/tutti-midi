@@ -6,10 +6,10 @@ use crate::rt_alloc::in_block;
 use crate::support::{at, cc1};
 use tutti_midi_device::{Held, HeldControllers, NoteKey};
 use tutti_midi1::channel_voice::NoteNumber;
-use tutti_midi1::controller::ControllerNumber;
+use tutti_midi1::control_change::ControllerNumber;
 use tutti_midi1::{U7, U14, channel_voice};
-use tutti_ump::channel_voice::{BendValue, ControlValue, NoteVelocity};
-use tutti_ump::{Address, Message, MidiGroup, Ump, midi2};
+use tutti_ump::midi2::{BendValue, ControlValue, Velocity};
+use tutti_ump::{Address, Group, Message, Ump, midi2};
 
 const A: Address = at(0, 0);
 
@@ -20,7 +20,7 @@ fn note(number: u8) -> NoteNumber {
 fn note_on1(address: Address, number: u8) -> Ump {
     Message::midi1(
         address,
-        channel_voice::ChannelVoice::note_on(note(number), U7::new(100).unwrap()),
+        channel_voice::Message::note_on(note(number), U7::new(100).unwrap()),
     )
     .into()
 }
@@ -28,7 +28,7 @@ fn note_on1(address: Address, number: u8) -> Ump {
 fn note_off2(address: Address, number: u8) -> Ump {
     Message::midi2(
         address,
-        midi2::ChannelVoice::note_off(note(number), NoteVelocity::MIN),
+        midi2::ChannelVoice::note_off(note(number), Velocity::MIN),
     )
     .into()
 }
@@ -42,18 +42,14 @@ fn observing_and_releasing_held_state_allocates_nothing() {
     let input: [Ump; 7] = [
         Message::midi1(
             A,
-            channel_voice::ChannelVoice::note_on(note(60), U7::new(100).unwrap()),
+            channel_voice::Message::note_on(note(60), U7::new(100).unwrap()),
         )
         .into(),
-        Message::midi2(A, midi2::ChannelVoice::note_on(note(61), NoteVelocity::MAX)).into(),
-        cc1(0, ControllerNumber::SUSTAIN, 127),
-        cc1(0, ControllerNumber::PORTAMENTO_SWITCH, 127),
+        Message::midi2(A, midi2::ChannelVoice::note_on(note(61), Velocity::MAX)).into(),
+        cc1(0, ControllerNumber::DAMPER_PEDAL, 127),
+        cc1(0, ControllerNumber::PORTAMENTO_ON_OFF, 127),
         cc1(0, ControllerNumber::HOLD_2, 64),
-        Message::midi1(
-            A,
-            channel_voice::ChannelVoice::PitchBend(U14::new(0).unwrap()),
-        )
-        .into(),
+        Message::midi1(A, channel_voice::Message::PitchBend(U14::new(0).unwrap())).into(),
         Message::midi2(
             A,
             midi2::ChannelVoice::control_change(ControllerNumber::SOSTENUTO, ControlValue::MAX),
@@ -83,7 +79,7 @@ fn note_on_and_off_across_every_key_allocates_nothing() {
     let mut held = Held::new();
     let silent: Ump = Message::midi1(
         A,
-        channel_voice::ChannelVoice::note_on(note(0), U7::new(0).unwrap()),
+        channel_voice::Message::note_on(note(0), U7::new(0).unwrap()),
     )
     .into();
     in_block(|| {
@@ -126,7 +122,7 @@ fn forgetting_keys_and_releasing_one_group_allocates_nothing() {
         forgot = held.remove(key(A, 60));
         forgot_again = held.remove(key(A, 60));
         // Group 1's first key is taken; the second is refused.
-        let refused = held.release(Some(MidiGroup::new(1).unwrap()), |_| {
+        let refused = held.release(Some(Group::new(1).unwrap()), |_| {
             taken += 1;
             taken == 1
         });
@@ -155,14 +151,14 @@ fn folding_and_releasing_held_controllers_allocates_nothing() {
     let (mut sent_each, mut sent_owed) = (0, 0);
     in_block(|| {
         for channel in 0..16 {
-            held.observe(cc1(channel, ControllerNumber::SUSTAIN, 127));
+            held.observe(cc1(channel, ControllerNumber::DAMPER_PEDAL, 127));
             held.observe(cc1(channel, ControllerNumber::HOLD_2, 127));
         }
         held.observe(bend);
         held.union_with(&other);
         // A new value of a held pedal, then Reset All Controllers on channel 1.
-        held.observe(cc1(0, ControllerNumber::SUSTAIN, 100));
-        held.observe(cc1(1, ControllerNumber::RESET_ALL, 0));
+        held.observe(cc1(0, ControllerNumber::DAMPER_PEDAL, 100));
+        held.observe(cc1(1, ControllerNumber::RESET_ALL_CONTROLLERS, 0));
         // Every release is refused: all stay held and owed.
         held.release_each(|_, _| {
             sent_each += 1;

@@ -6,9 +6,9 @@ use proptest::prelude::*;
 use tutti_midi_device::HeldControllers;
 use tutti_midi_device::recovery::{NoteKey, Sustain, ends_notes, is_release};
 use tutti_midi1::channel_voice::NoteNumber;
-use tutti_midi1::controller::ControllerNumber;
+use tutti_midi1::control_change::ControllerNumber;
 use tutti_midi1::{MidiChannel, U7, U14, channel_voice};
-use tutti_ump::channel_voice::{BendValue, ControlValue, NoteVelocity};
+use tutti_ump::midi2::{BendValue, ControlValue, Velocity};
 use tutti_ump::stream::Protocol;
 use tutti_ump::{Address, Message, Ump, midi2};
 
@@ -31,11 +31,11 @@ proptest! {
         let up = Ump::from(match protocol {
             Protocol::Midi2 => Message::midi2(
                 address,
-                midi2::ChannelVoice::control_change(ControllerNumber::SUSTAIN, ControlValue::MIN),
+                midi2::ChannelVoice::control_change(ControllerNumber::DAMPER_PEDAL, ControlValue::MIN),
             ),
             Protocol::Midi1 => Message::midi1(
                 address,
-                channel_voice::ChannelVoice::control_change(ControllerNumber::SUSTAIN, U7::MIN),
+                channel_voice::Message::control_change(ControllerNumber::DAMPER_PEDAL, U7::MIN),
             ),
         });
         prop_assert_eq!(read(&up), Some(Sustain { protocol, address, down: false }));
@@ -81,8 +81,8 @@ fn a_midi1_pedal_is_down_from_64_and_other_messages_are_no_pedal() {
     let event = |message: Message| read(&Ump::from(message));
     let m1 = |voice| event(Message::midi1(address, voice));
     let pedal = |value| {
-        m1(channel_voice::ChannelVoice::control_change(
-            ControllerNumber::SUSTAIN,
+        m1(channel_voice::Message::control_change(
+            ControllerNumber::DAMPER_PEDAL,
             U7::new(value).unwrap(),
         ))
     };
@@ -96,17 +96,12 @@ fn a_midi1_pedal_is_down_from_64_and_other_messages_are_no_pedal() {
     assert_eq!(pedal(63), sustain(false));
     assert_eq!(pedal(64), sustain(true));
     let note = NoteNumber::new(60).unwrap();
-    assert!(m1(channel_voice::ChannelVoice::note_on(note, U7::MIN)).is_none());
-    assert!(
-        m1(channel_voice::ChannelVoice::PitchBend(
-            tutti_midi1::U14::CENTER
-        ))
-        .is_none()
-    );
+    assert!(m1(channel_voice::Message::note_on(note, U7::MIN)).is_none());
+    assert!(m1(channel_voice::Message::PitchBend(tutti_midi1::U14::CENTER)).is_none());
     assert!(
         event(Message::System(
             address.group,
-            tutti_midi1::system::System::RealTime(tutti_midi1::system::RealTime::Start)
+            tutti_midi1::system::Message::RealTime(tutti_midi1::system::RealTime::Start)
         ))
         .is_none()
     );
@@ -117,7 +112,7 @@ fn control_change(protocol: Protocol, address: Address, controller: u8) -> Ump {
     Ump::from(match protocol {
         Protocol::Midi1 => Message::midi1(
             address,
-            channel_voice::ChannelVoice::control_change(controller, U7::new(5).unwrap()),
+            channel_voice::Message::control_change(controller, U7::new(5).unwrap()),
         ),
         Protocol::Midi2 => Message::midi2(
             address,
@@ -153,19 +148,19 @@ fn panic_controllers_are_120_and_123_to_127_in_either_protocol() {
     let packets = [
         Message::midi1(
             address,
-            channel_voice::ChannelVoice::note_on(key(120), U7::new(64).unwrap()),
+            channel_voice::Message::note_on(key(120), U7::new(64).unwrap()),
         ),
         Message::midi1(
             address,
-            channel_voice::ChannelVoice::note_off(key(123), U7::new(64).unwrap()),
+            channel_voice::Message::note_off(key(123), U7::new(64).unwrap()),
         ),
         Message::midi2(
             address,
-            midi2::ChannelVoice::note_on(key(120), NoteVelocity::MIN),
+            midi2::ChannelVoice::note_on(key(120), Velocity::MIN),
         ),
         Message::System(
             address.group,
-            tutti_midi1::system::System::RealTime(tutti_midi1::system::RealTime::Start),
+            tutti_midi1::system::Message::RealTime(tutti_midi1::system::RealTime::Start),
         ),
     ];
     for packet in packets {
@@ -181,12 +176,12 @@ fn note_offs_and_panics_are_releases_and_note_ons_are_not() {
     let velocity = U7::new(64).unwrap();
     assert!(is_release(&Ump::from(Message::midi1(
         address,
-        channel_voice::ChannelVoice::note_off(note, velocity)
+        channel_voice::Message::note_off(note, velocity)
     ))));
     assert!(is_release(&NoteKey::new(address, note).note_off()));
     assert!(!is_release(&Ump::from(Message::midi1(
         address,
-        channel_voice::ChannelVoice::note_on(note, velocity)
+        channel_voice::Message::note_on(note, velocity)
     ))));
     for protocol in [Protocol::Midi1, Protocol::Midi2] {
         assert!(is_release(&control_change(protocol, address, 123)));
@@ -204,7 +199,7 @@ fn all_notes_off_and_omni_mono_poly_are_panics_and_local_control_is_not() {
     let packet = |n: u8| {
         Ump::from(Message::midi1(
             MidiChannel::MIN,
-            channel_voice::ChannelVoice::control_change(ControllerNumber::new(n).unwrap(), U7::MIN),
+            channel_voice::Message::control_change(ControllerNumber::new(n).unwrap(), U7::MIN),
         ))
     };
     for n in [120, 123, 124, 125, 126, 127] {
@@ -221,7 +216,7 @@ fn pedal(protocol: Protocol, controller: ControllerNumber, down: bool) -> Ump {
     Ump::from(match protocol {
         Protocol::Midi1 => Message::midi1(
             address,
-            channel_voice::ChannelVoice::control_change(
+            channel_voice::Message::control_change(
                 controller,
                 if down { U7::MAX } else { U7::MIN },
             ),
@@ -246,7 +241,7 @@ fn bend(protocol: Protocol, centred: bool) -> Ump {
     Ump::from(match protocol {
         Protocol::Midi1 => Message::midi1(
             address,
-            channel_voice::ChannelVoice::PitchBend(if centred { U14::CENTER } else { U14::MIN }),
+            channel_voice::Message::PitchBend(if centred { U14::CENTER } else { U14::MIN }),
         ),
         Protocol::Midi2 => Message::midi2(
             address,
@@ -261,8 +256,8 @@ fn bend(protocol: Protocol, centred: bool) -> Ump {
 
 /// The pedals `HeldControllers` tracks: sustain, portamento, sostenuto, soft pedal and Hold 2.
 const TRACKED_PEDALS: [ControllerNumber; 5] = [
-    ControllerNumber::SUSTAIN,
-    ControllerNumber::PORTAMENTO_SWITCH,
+    ControllerNumber::DAMPER_PEDAL,
+    ControllerNumber::PORTAMENTO_ON_OFF,
     ControllerNumber::SOSTENUTO,
     ControllerNumber::SOFT_PEDAL,
     ControllerNumber::HOLD_2,

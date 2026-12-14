@@ -1,12 +1,12 @@
 //! An address as a table position.
 
-use tutti_ump::{Address, MidiGroup};
+use tutti_ump::{Address, Group};
 
 use tutti_midi1::MidiChannel;
 
 /// How many addresses there are: sixteen Groups of sixteen Channels, the length of a table
 /// indexed by [`address_index`].
-pub(crate) const ADDRESSES: usize = (MidiGroup::MAX.index() + 1) * CHANNELS;
+pub(crate) const ADDRESSES: usize = (Group::MAX.index() + 1) * CHANNELS;
 
 /// The Channels of one Group.
 const CHANNELS: usize = MidiChannel::MAX.index() + 1;
@@ -24,7 +24,7 @@ pub(crate) const fn address_index(address: Address) -> usize {
 #[inline]
 pub(crate) const fn address_of_lane(lane: u8) -> Address {
     Address {
-        group: MidiGroup::masked(lane >> 4),
+        group: Group::masked(lane >> 4),
         channel: MidiChannel::masked(lane),
     }
 }
