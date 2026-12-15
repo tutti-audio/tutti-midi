@@ -120,7 +120,7 @@ impl Builder {
 
     /// The most events or arrivals each queue holds before it counts the next one lost: one queue
     /// for the [`Client`]'s events, and one for every [`Input`](crate::Input) and
-    /// [`Published`](crate::Published). At least 1. Default 4096.
+    /// [`VirtualEndpoint`](crate::VirtualEndpoint). At least 1. Default 4096.
     pub fn event_capacity(mut self, events: usize) -> Self {
         self.event_capacity = events;
         self
@@ -174,7 +174,7 @@ impl Builder {
     }
 
     /// A hook the crate's thread calls, with no payload, after it queued an arrival on an
-    /// [`Input`](crate::Input) or [`Published`](crate::Published) or an event on the [`Client`],
+    /// [`Input`](crate::Input) or [`VirtualEndpoint`](crate::VirtualEndpoint) or an event on the [`Client`],
     /// and when the client or a handle ends on an error: the way to wake the thread that reads,
     /// instead of polling.
     ///

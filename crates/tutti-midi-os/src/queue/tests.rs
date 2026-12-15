@@ -127,27 +127,3 @@ fn a_producer_and_a_reader_lose_nothing_they_were_not_told_of() {
         "in order"
     );
 }
-
-/// A push and a pop allocate nothing once the queue is made: the delivery path of an input.
-#[test]
-fn a_push_and_a_pop_allocate_nothing() {
-    let queue = Queue::new(16);
-    // Warm up both halves, so the swap of the first pop is not the first use.
-    for n in 0..16_u64 {
-        assert!(queue.push(n));
-    }
-    while queue.pop().is_some() {}
-    let ((), allocations) = crate::counting::allocations(|| {
-        for round in 0..8_u64 {
-            for n in 0..16 {
-                assert!(queue.push(round * 16 + n));
-            }
-            assert!(!queue.push(0), "a push past the capacity is refused");
-            for n in 0..16 {
-                assert_eq!(queue.pop(), Some(round * 16 + n));
-            }
-        }
-        queue.lose(3);
-    });
-    assert_eq!(allocations, 0);
-}

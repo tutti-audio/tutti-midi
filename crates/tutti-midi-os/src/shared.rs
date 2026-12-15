@@ -230,7 +230,7 @@ pub(crate) struct InputState {
 
 impl InputState {
     /// The state of an input of `port`, in `protocol`; `status` is shared with the output half
-    /// of a [`Published`](crate::Published).
+    /// of a [`VirtualEndpoint`](crate::VirtualEndpoint).
     pub(crate) fn new(
         port: PortHandle,
         protocol: Protocol,
@@ -258,7 +258,7 @@ pub(crate) struct OutputState {
 
 impl OutputState {
     /// The state of an output to `port`, in `protocol`; `status` is shared with the input half
-    /// of a [`Published`](crate::Published).
+    /// of a [`VirtualEndpoint`](crate::VirtualEndpoint).
     pub(crate) fn new(port: PortHandle, protocol: Protocol, status: Arc<Status>) -> Self {
         Self {
             port,

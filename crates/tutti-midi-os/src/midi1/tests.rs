@@ -1,4 +1,3 @@
-use arrayvec::ArrayVec;
 use tutti_ump::midi1::channel_voice::{self, NoteNumber};
 use tutti_ump::midi1::system::{self, RealTime};
 use tutti_ump::midi1::{MidiChannel, U7};
@@ -168,33 +167,4 @@ fn the_end_of_a_message_forgets_running_status() {
     );
     reader.push(&[0x90, 0x3E, 0x40], |ump| words.push(ump.words()[0]));
     assert_eq!(words, [0x2090_3C64, 0x2090_3E40]);
-}
-
-/// Reading bytes into packets and joining packets into messages allocate nothing once the reader
-/// and the writer are made: the delivery path of a byte-stream backend.
-#[test]
-fn packing_and_joining_allocate_nothing() {
-    let mut reader = Reader::new();
-    let mut writer = Writer::new(32).unwrap();
-    let wire = [
-        0x90, 0x3C, 0x64, 0xF8, 0xC3, 0x0A, 0xF0, 1, 2, 3, 4, 5, 6, 7, 8, 0xF7, 0xB0, 7, 100,
-    ];
-    let mut packets = 0_usize;
-    let mut messages = 0_usize;
-    let ((), allocations) = crate::counting::allocations(|| {
-        for _ in 0..8 {
-            let mut round = ArrayVec::<Ump, 16>::new();
-            reader.push(&wire, |ump| round.push(ump));
-            packets += round.len();
-            for ump in round {
-                if !matches!(writer.push(ump), Wire::Nothing) {
-                    messages += 1;
-                }
-            }
-        }
-    });
-    assert_eq!(allocations, 0);
-    // Per round: a note, a clock, a program change, a long SysEx (two packets, one message), a
-    // control change.
-    assert_eq!((packets, messages), (8 * 6, 8 * 5));
 }

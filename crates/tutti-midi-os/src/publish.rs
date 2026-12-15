@@ -1,4 +1,4 @@
-//! [`Published`]: a virtual UMP Endpoint this process publishes.
+//! [`VirtualEndpoint`]: a virtual UMP Endpoint this process publishes.
 
 use std::sync::Arc;
 use std::sync::mpsc::TrySendError;
@@ -24,7 +24,7 @@ use crate::{Arrival, Error, Output, PortHandle, backend};
 ///
 /// # Thread safety
 ///
-/// `Published` is `Send` and `Sync`, except on macOS, where it is `!Send`: a main-thread object.
+/// `VirtualEndpoint` is `Send` and `Sync`, except on macOS, where it is `!Send`: a main-thread object.
 ///
 /// # Examples
 ///
@@ -50,14 +50,14 @@ use crate::{Arrival, Error, Output, PortHandle, backend};
 /// # }
 /// ```
 #[derive(Debug)]
-pub struct Published {
+pub struct VirtualEndpoint {
     input: Arc<InputState>,
     output: Output,
     blocks: Vec<Number>,
     release: backend::Input,
 }
 
-impl Published {
+impl VirtualEndpoint {
     pub(crate) fn open(
         owner: &Arc<Owner>,
         main: MainThreadMarker,

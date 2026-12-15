@@ -12,7 +12,7 @@ use crate::builder::Settings;
 use crate::shared::{Core, InputState, OutputState, Owner, Status};
 use crate::time::Clock;
 use crate::{
-    Builder, Error, Event, Input, Output, Port, PortDirection, PortHandle, Published, backend,
+    Builder, Error, Event, Input, Output, Port, PortDirection, PortHandle, VirtualEndpoint, backend,
 };
 
 /// The process's connection to the operating system's MIDI service: it lists the ports the
@@ -23,7 +23,7 @@ use crate::{
 /// setting. Opening returns at once. Where the system needs a thread to wait (ALSA's poll,
 /// Core MIDI's run loop, WinMM's list and timed sends), the client starts one, named
 /// `tutti-midi-os`, and owns it: [`close`](Self::close), and dropping the last of the client and
-/// its [`Input`], [`Output`] and [`Published`] handles, stop it and join it. Nothing about the
+/// its [`Input`], [`Output`] and [`VirtualEndpoint`] handles, stop it and join it. Nothing about the
 /// thread is in the API. Read what happens with [`next_event`](Self::next_event), which never
 /// waits; [`Builder::notify`] sets a hook that says an event may be waiting.
 ///
@@ -223,11 +223,11 @@ impl Client {
     }
 
     /// Publishes a virtual UMP Endpoint other applications see as a port: they read what
-    /// [`Published::send`] writes, and what they write arrives at [`Published::next_event`].
+    /// [`VirtualEndpoint::send`] writes, and what they write arrives at [`VirtualEndpoint::next_event`].
     /// `main` proves the call is on the main thread, which macOS 15 needs and every other
     /// target takes for the same shape.
     ///
-    /// The Endpoint is removed from the system when the [`Published`] is closed or dropped.
+    /// The Endpoint is removed from the system when the [`VirtualEndpoint`] is closed or dropped.
     ///
     /// # Errors
     ///
@@ -256,12 +256,16 @@ impl Client {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn publish(&self, main: MainThreadMarker, endpoint: &Endpoint) -> Result<Published, Error> {
+    pub fn publish(
+        &self,
+        main: MainThreadMarker,
+        endpoint: &Endpoint,
+    ) -> Result<VirtualEndpoint, Error> {
         let core = &self.owner.core;
         if core.is_closed() {
             return Err(Error::Closed);
         }
-        Published::open(&self.owner, main, endpoint)
+        VirtualEndpoint::open(&self.owner, main, endpoint)
     }
 
     /// The client's current time, an instant of its clock (see the type's "Time" section).

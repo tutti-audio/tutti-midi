@@ -21,7 +21,7 @@ use tutti_ump::stream::Protocol;
 pub(super) const MAX_READ_EVENTS: usize = 4096;
 
 /// An open client with the queue its port reads timestamps from. It is shared by the thread,
-/// which reads, and by a [`Published`](crate::Published)'s sender, which sends; each holds the
+/// which reads, and by a [`VirtualEndpoint`](crate::VirtualEndpoint)'s sender, which sends; each holds the
 /// lock for one call.
 #[derive(Debug)]
 pub(super) struct Seq {

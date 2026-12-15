@@ -15,10 +15,10 @@ fn the_client_and_its_handles_are_send_and_sync() {
     send_sync::<Error>();
 }
 
-/// `Published` is `Send` and `Sync` off macOS.
+/// `VirtualEndpoint` is `Send` and `Sync` off macOS.
 #[cfg(not(target_os = "macos"))]
 #[test]
 fn a_published_endpoint_is_send_and_sync() {
     fn send_sync<T: Send + Sync>() {}
-    send_sync::<Published>();
+    send_sync::<VirtualEndpoint>();
 }

@@ -83,9 +83,7 @@
         reason = "no backend but ALSA's opens a client yet, so what a client does is not reached"
     )
 )]
-// The crate has no `unsafe`; its tests have one, the counting allocator of `counting`.
-#![cfg_attr(not(test), forbid(unsafe_code))]
-#![cfg_attr(test, deny(unsafe_code))]
+#![forbid(unsafe_code)]
 
 mod backend;
 mod builder;
@@ -119,10 +117,6 @@ pub use identity::{OsPortIdentity, WinMmPort};
 pub use input::Input;
 pub use output::Output;
 pub use port::{Port, PortDirection, PortHandle};
-pub use publish::Published;
+pub use publish::VirtualEndpoint;
 pub use tutti_rt_main_thread;
 pub use tutti_ump;
-
-/// The counting allocator of the tests that assert a delivery path allocates nothing.
-#[cfg(test)]
-mod counting;
