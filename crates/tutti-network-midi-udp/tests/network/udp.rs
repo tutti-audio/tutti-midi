@@ -830,3 +830,13 @@ fn the_operations_of_a_closed_link_answer_closed_and_its_reads_still_answer() {
     assert_eq!(client.state(), session::State::Idle);
     assert_eq!(client.remote(), None);
 }
+
+/// A link is `Send` and `Sync` in either role: every method takes `&self`.
+#[test]
+fn a_link_is_send_and_sync_in_either_role() {
+    fn assert_traits<T: Send + Sync>() {}
+    assert_traits::<NetworkLink<Client>>();
+    assert_traits::<NetworkLink<Host>>();
+    assert_traits::<Builder>();
+    assert_traits::<tutti_network_midi_udp::Error>();
+}

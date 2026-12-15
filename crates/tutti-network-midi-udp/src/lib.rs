@@ -2,10 +2,13 @@
 //!
 //! # Examples
 //!
-//! Connect a Client to a Host, send a note and close. The link starts one thread of its own that
+//! Connect a Client to a Host, send a note and close. A Client is made with
+//! [`NetworkLink::connect`] (or [`Builder::connect`]). The link starts one thread of its own that
 //! reads the socket and runs the Session timers; the application starts nothing and polls
-//! [`next_event`](NetworkLink::next_event), which never waits. [`Builder::notify`] sets a hook
-//! the thread calls when an event may be waiting, here to wake the thread that reads events:
+//! [`next_event`](NetworkLink::next_event), which never waits and returns an [`Arrival`]: the
+//! event and the time it arrived. [`Builder::notify`] sets a hook the thread calls when an event
+//! may be waiting, here to wake the thread that reads events. [`Event::Established`](tutti_network_midi::Event::Established) says the
+//! Host accepted the Invitation:
 //!
 //! ```no_run
 //! use std::sync::mpsc;
@@ -82,6 +85,22 @@
 //! # drop((host, client));
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
+//!
+//! # Errors
+//!
+//! Every fallible call returns [`Error`], one type for the crate: a refused setting
+//! ([`Error::InvalidInput`], whose message is `setting: rule`), a socket that failed
+//! ([`Error::Socket`]), an endpoint with no Session to send through ([`Error::Endpoint`]), a closed
+//! link ([`Error::Closed`]), a thread that could not start or panicked ([`Error::Thread`],
+//! [`Error::Panicked`]) and the causes of mDNS discovery. It is [`Clone`] and converts into
+//! [`std::io::Error`]. A link whose thread ends records the error for [`NetworkLink::error`].
+//!
+//! # Threads
+//!
+//! A [`NetworkLink`] starts one thread of its own and a [`mdns::Browser`] another; both are
+//! named after the crate, joined by `close` or `Drop`, and run a panic as [`Error::Panicked`]
+//! rather than dying silently. [`NetworkLink`], [`mdns::Browser`], [`mdns::Advertisement`],
+//! [`Builder`] and [`Error`] are `Send` and `Sync`.
 //!
 //! # Types of the API
 //!

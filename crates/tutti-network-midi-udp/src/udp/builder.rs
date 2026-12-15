@@ -94,6 +94,8 @@ where
 /// [`max_auth_failures`](Self::max_auth_failures) and
 /// [`auth_failure_delay`](Self::auth_failure_delay) for [`host`](Self::host).
 ///
+/// `Builder` is `Send` and `Sync`.
+///
 /// # Examples
 ///
 /// A Client that keeps 512 sent commands for Retransmit Requests and waits for the Host at most
@@ -514,6 +516,19 @@ impl Builder {
     /// if `host_addr` yields no address; otherwise [`Error::Socket`] for resolving the name,
     /// binding the socket or sending the Invitation, and [`Error::Thread`] if the thread cannot
     /// start.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_network_midi::EndpointIdentity;
+    /// use tutti_network_midi_udp::Builder;
+    ///
+    /// let link = Builder::new()
+    ///     .fec(Some(2))
+    ///     .connect("studio.local:5673", EndpointIdentity::new("Laptop", "LAPTOP-1")?)?;
+    /// # drop(link);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn connect(
         self,
         host_addr: impl ToSocketAddrs,
@@ -563,6 +578,19 @@ impl Builder {
     /// and the range, and the source is the type's own error), if the shortest wait is zero, or
     /// if `bind_addr` yields no address; otherwise [`Error::Socket`] for resolving or binding,
     /// and [`Error::Thread`] if the thread cannot start.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_network_midi::EndpointIdentity;
+    /// use tutti_network_midi_udp::Builder;
+    ///
+    /// let host = Builder::new()
+    ///     .admit_all()
+    ///     .host("0.0.0.0:5673", EndpointIdentity::new("Studio", "HOST-1")?)?;
+    /// # drop(host);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn host(
         self,
         bind_addr: impl ToSocketAddrs,

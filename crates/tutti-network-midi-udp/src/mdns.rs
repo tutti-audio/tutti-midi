@@ -73,6 +73,8 @@ fn service_info(
 /// under [`SERVICE_TYPE`], the TXT keys of [`txt_properties`] and the A and AAAA records of the
 /// addresses given. Each record is valid for one minute, so if the program ends without dropping
 /// the advertisement other devices forget the Host within a minute.
+///
+/// `Advertisement` is `Send` and `Sync`.
 pub struct Advertisement {
     daemon: ServiceDaemon,
     fullname: String,
@@ -91,6 +93,20 @@ impl Advertisement {
     /// [`Error::ServiceInstanceName`] when the identity's service instance
     /// name is longer than a DNS label, and
     /// [`Error::Mdns`] when the daemon cannot start or publish.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_network_midi::EndpointIdentity;
+    /// use tutti_network_midi_udp::mdns::Advertisement;
+    ///
+    /// // Advertise a Host that listens on port 5673, at every address of this computer.
+    /// let identity = EndpointIdentity::new("Studio", "HOST-1")?;
+    /// let advertisement = Advertisement::new(&identity, "studio", &[], 5673)?;
+    /// // Dropping it withdraws the advertisement.
+    /// drop(advertisement);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn new(
         identity: &EndpointIdentity,
         hostname: &str,
