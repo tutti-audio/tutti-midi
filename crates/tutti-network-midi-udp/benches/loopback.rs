@@ -119,9 +119,7 @@ impl Pair {
 
     /// Ends the Session; the echo thread leaves on the Bye.
     fn finish(mut self) {
-        self.client
-            .with(|c, now| c.close(now, tutti_network_midi::bye::Reason::UserTerminatedSession))
-            .unwrap();
+        self.client.close_session().unwrap();
         if let Some(echo) = self.echo.take() {
             let _ = echo.join();
         }

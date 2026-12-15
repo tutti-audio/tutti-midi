@@ -14,7 +14,7 @@ use tutti_ump::Instant;
 use tutti_units::Losses;
 
 use crate::{Error, Role};
-use tutti_network_midi::{Client, EndpointIdentity, Event, Host, Transmit, bye};
+use tutti_network_midi::{Client, EndpointIdentity, Event, Host, Transmit, bye, session};
 use tutti_ump::Ump;
 
 mod builder;
@@ -376,6 +376,46 @@ impl NetworkLink<Client> {
     pub fn send_at(&self, at: Instant, packets: &[Ump]) -> Result<(), TrySendError<Vec<Ump>>> {
         self.hold(at, None, packets)
     }
+
+    /// Returns the Session State with respect to the Host (M2-124 section 6.1): `Idle` until
+    /// the Invitation is answered, `EstablishedSession` while MIDI can flow, and `Idle` again once the
+    /// Session has ended. It wraps [`Client::state`].
+    #[must_use]
+    pub fn state(&self) -> session::State {
+        self.shared.lock().endpoint.state()
+    }
+
+    /// Returns who the Host says it is, once it has accepted the Invitation (M2-124 section
+    /// 6.5), or `None` before that. It wraps [`Client::remote`].
+    #[must_use]
+    pub fn remote(&self) -> Option<EndpointIdentity> {
+        self.shared.lock().endpoint.remote()
+    }
+
+    /// Ends the Session with a Bye whose reason is "User terminated session" (M2-124 section
+    /// 6.16, Table 27) and keeps the link open: its thread repeats the Bye until the Host
+    /// answers or the repeat timeout passes, and the link can no longer send until it is made
+    /// anew. [`close`](Self::close) is the end of the whole link, with the reason Power Down. It
+    /// wraps [`Client::close`].
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Closed`] if the link is closed, and [`Error::Socket`] if the socket failed to
+    /// send.
+    pub fn close_session(&self) -> Result<(), Error> {
+        self.operate(|client, now| client.close(now, bye::Reason::UserTerminatedSession))
+    }
+
+    /// Asks the Host to restart the numbering of UMP Data Commands at both ends (M2-124
+    /// section 6.11). UMP already queued is kept. It wraps [`Client::session_reset`].
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Closed`] if the link is closed, and [`Error::Socket`] if the socket failed to
+    /// send.
+    pub fn session_reset(&self) -> Result<(), Error> {
+        self.operate(|client, now| client.session_reset(now))
+    }
 }
 
 impl NetworkLink<Host> {
@@ -436,9 +476,10 @@ impl NetworkLink<Host> {
     ///
     /// # Errors
     ///
-    /// [`Error::Socket`] if the socket failed to send.
+    /// [`Error::Closed`] if the link is closed, and [`Error::Socket`] if the socket failed to
+    /// send.
     pub fn accept(&self, peer: SocketAddr) -> Result<(), Error> {
-        self.with(|host, now| host.accept(now, peer))
+        self.operate(|host, now| host.accept(now, peer))
     }
 
     /// Declines the Invitation of the Client at `peer`, which was reported as an
@@ -446,9 +487,10 @@ impl NetworkLink<Host> {
     ///
     /// # Errors
     ///
-    /// [`Error::Socket`] if the socket failed to send.
+    /// [`Error::Closed`] if the link is closed, and [`Error::Socket`] if the socket failed to
+    /// send.
     pub fn reject(&self, peer: SocketAddr) -> Result<(), Error> {
-        self.with(|host, now| host.reject(now, peer))
+        self.operate(|host, now| host.reject(now, peer))
     }
 
     /// Ends the Session with the Client at `peer` with a Bye whose reason is "User terminated
@@ -459,9 +501,43 @@ impl NetworkLink<Host> {
     ///
     /// # Errors
     ///
-    /// [`Error::Socket`] if the socket failed to send.
+    /// [`Error::Closed`] if the link is closed, and [`Error::Socket`] if the socket failed to
+    /// send.
     pub fn close_session(&self, peer: SocketAddr) -> Result<(), Error> {
-        self.with(|host, now| host.close(now, peer, bye::Reason::UserTerminatedSession))
+        self.operate(|host, now| host.close(now, peer, bye::Reason::UserTerminatedSession))
+    }
+
+    /// Returns the Session State with respect to the Client at `peer` (M2-124 section 6.1);
+    /// `Idle` for a peer the Host holds no Session with. It wraps [`Host::state`].
+    #[must_use]
+    pub fn state(&self, peer: SocketAddr) -> session::State {
+        self.shared.lock().endpoint.state(peer)
+    }
+
+    /// Returns how many Clients the Host holds a Session, an open Invitation or a pending
+    /// authentication with. It wraps [`Host::session_count`].
+    #[must_use]
+    pub fn session_count(&self) -> usize {
+        self.shared.lock().endpoint.session_count()
+    }
+
+    /// Returns the address of each Client the Host holds a Session with, an Invitation still
+    /// waiting for an answer included, in no particular order. It wraps [`Host::sessions`].
+    #[must_use]
+    pub fn sessions(&self) -> Vec<SocketAddr> {
+        self.shared.lock().endpoint.sessions().collect()
+    }
+
+    /// Asks the Client at `peer` to restart the numbering of UMP Data Commands at both ends
+    /// (M2-124 section 6.11). Nothing happens if there is no such Session. It wraps
+    /// [`Host::session_reset`].
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Closed`] if the link is closed, and [`Error::Socket`] if the socket failed to
+    /// send.
+    pub fn session_reset(&self, peer: SocketAddr) -> Result<(), Error> {
+        self.operate(|host, now| host.session_reset(now, peer))
     }
 }
 
@@ -551,12 +627,9 @@ impl<E: Role + Send + 'static> NetworkLink<E> {
         self.shared.socket.local_addr().map_err(Error::socket)
     }
 
-    /// Calls `f` with the [`Client`] or [`Host`] and the current time, then sends the UDP packets
-    /// the call produced, in order, before returning `f`'s result.
-    ///
-    /// Use it for what the other methods do not cover, for example
-    /// `link.with(|client, now| client.session_reset(now))`. The thread is woken if the call set
-    /// a timer that falls due earlier than the one it waits for.
+    /// Calls `f` with the endpoint and the current time, then sends the UDP packets the call
+    /// produced, in order, before returning `f`'s result. The thread is woken if the call set a
+    /// timer that falls due earlier than the one it waits for.
     ///
     /// If the operating system refuses a UDP packet because its destination cannot be reached (host
     /// unreachable, port closed) the UDP packet is dropped, as UDP allows, and counted in
@@ -571,7 +644,7 @@ impl<E: Role + Send + 'static> NetworkLink<E> {
     ///
     /// `f` runs while the link's lock is held; calling another method of this link from inside
     /// `f` deadlocks.
-    pub fn with<R>(&self, f: impl FnOnce(&mut E, Instant) -> R) -> Result<R, Error> {
+    fn with<R>(&self, f: impl FnOnce(&mut E, Instant) -> R) -> Result<R, Error> {
         let mut locked = self.shared.lock();
         let before = locked.due();
         let now = self.shared.clock.now();
@@ -584,6 +657,15 @@ impl<E: Role + Send + 'static> NetworkLink<E> {
             self.shared.wake_thread();
         }
         sent.map(|()| result).map_err(Error::socket)
+    }
+
+    /// [`with`](Self::with) on an open link: a closed link answers [`Error::Closed`] and `f`
+    /// does not run.
+    fn operate<R>(&self, f: impl FnOnce(&mut E, Instant) -> R) -> Result<R, Error> {
+        if self.is_closed() {
+            return Err(Error::Closed);
+        }
+        self.with(f)
     }
 
     /// Removes and returns the next [`Arrival`]: an [`Event`] of any peer, with the time it
@@ -602,7 +684,7 @@ impl<E: Role + Send + 'static> NetworkLink<E> {
     }
 
     /// Returns the current time as an [`Instant`] counted from this link's origin, the same clock
-    /// [`with`](Self::with) gives its closure and [`send_at`](NetworkLink::send_at) takes.
+    /// that stamps an [`Arrival`] and that [`send_at`](NetworkLink::send_at) takes.
     #[must_use]
     pub fn now(&self) -> Instant {
         self.shared.clock.now()

@@ -94,9 +94,8 @@
 //!
 //! The machines take a [`tutti_ump::Instant`]: microseconds since an origin. This crate reads the
 //! operating system's clock and is where it becomes one. One link, one origin: a [`NetworkLink`]
-//! takes its origin when it is made, and every instant it hands out (the `now` of
-//! [`NetworkLink::with`], [`NetworkLink::now`]) and every deadline it waits on is counted from
-//! it. Instants of two links do not compare.
+//! takes its origin when it is made, and every instant it hands out ([`NetworkLink::now`],
+//! [`Arrival::at`]) and every deadline it waits on is counted from it. Instants of two links do not compare.
 
 #![forbid(unsafe_code)]
 
