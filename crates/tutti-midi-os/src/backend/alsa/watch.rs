@@ -457,7 +457,7 @@ impl Reported {
     }
 }
 
-/// What [`Reported::replaced`] found.
+/// What [`Reported::read_starts`] found.
 struct Starts {
     /// Reported handles with a new owner.
     replaced: BTreeSet<PortHandle>,

@@ -61,7 +61,10 @@ fn os_error(error: AlsaError) -> Error {
 /// away between the listing and the call.
 fn subscription_error(error: AlsaError, handle: PortHandle) -> Error {
     // alsa-lib answers a negative errno.
-    match error.raw_os_error().map(|code| Errno::from_raw_os_error(-code)) {
+    match error
+        .raw_os_error()
+        .map(|code| Errno::from_raw_os_error(-code))
+    {
         Some(Errno::BUSY) => Error::ResourceBusy,
         Some(Errno::NOENT | Errno::NXIO) => Error::NotFound(handle),
         _ => os_error(error),
