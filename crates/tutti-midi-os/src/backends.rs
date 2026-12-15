@@ -13,9 +13,9 @@ use crate::{Builder, Error};
 /// outside this crate is not listed: [`Builder::custom`] plugs it in, and
 /// [`Client::backend`](crate::Client::backend) is `None` for it. A service this
 /// build did not compile (its cargo feature is off, or alsa-lib was too old when the crate was
-/// built) is [`Error::Unsupported`](crate::Error::Unsupported) by name when the client opens, and
+/// built) is [`Error::Unsupported`] by name when the client opens, and
 /// there is never a fallback to another: when Windows MIDI Services is missing or stopped, `open`
-/// is reported as [`Error::Unavailable`](crate::Error::Unavailable) (by `open` where the system says so at once, else by [`Client::error`](crate::Client::error) and the hook) and the application may open WinMM itself.
+/// is reported as [`Error::Unavailable`] (by `open` where the system says so at once, else by [`Client::error`](crate::Client::error) and the hook) and the application may open WinMM itself.
 ///
 /// `Backend` is `Send` and `Sync`.
 ///
@@ -27,7 +27,7 @@ use crate::{Builder, Error};
 ///
 /// On Windows MIDI Services a port is one endpoint, which reads and writes; on WinMM it is one input
 /// or one output of a driver, and another application that holds a port is
-/// [`Error::ResourceBusy`](crate::Error::ResourceBusy) on most drivers. Neither Windows service
+/// [`Error::ResourceBusy`] on most drivers. Neither Windows service
 /// publishes an Endpoint.
 ///
 /// # Examples
