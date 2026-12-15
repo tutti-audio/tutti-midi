@@ -30,10 +30,10 @@ missing_panics_doc = "warn"
 debug_assert_with_mut_call = "warn"
 
 [workspace.dependencies]
-tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "d95880363ff64dc43935c8c56711ebac63beb9ee", version = "0.1.0", default-features = false }
+tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "23e2d94440a3e6245ad3f8ca7d431a3ca5474be5", version = "0.1.0", default-features = false }
 # The MIDI specification crates, pinned by revision of their repository until they are on crates.io.
-tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "483a881d995a5d39191f806141ae7d3cb02a3176", version = "0.1.0", default-features = false }
-tutti-network-midi = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "483a881d995a5d39191f806141ae7d3cb02a3176", version = "0.1.0" }
+tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "9f0fd38ffd13368930373f6a9e7938834c012b5c", version = "0.1.0", default-features = false }
+tutti-network-midi = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "9f0fd38ffd13368930373f6a9e7938834c012b5c", version = "0.1.0" }
 # Pinned to the revision of the tutti-rt repository the other tutti crates resolve to; not on crates.io yet.
 tutti-rt-lock = { git = "https://github.com/tutti-audio/tutti-rt", rev = "107df38c922971f816c809a874fa36eec90ebfbe", version = "0.1.0" }
 web-time = "1.1"
