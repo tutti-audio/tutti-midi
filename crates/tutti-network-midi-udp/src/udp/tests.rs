@@ -486,3 +486,26 @@ fn send_at_wakes_the_thread_only_when_it_is_the_earliest_time() {
     assert_eq!(wakes(&link), 1, "earlier");
     assert_eq!(link.scheduled(), 3);
 }
+
+/// The events of a Session's life are the ones the endpoint's own queue keeps first; `is_lifecycle`
+/// matches every `Event` variant without a wildcard, so a variant the spec crate adds fails to
+/// compile until it is classed.
+#[test]
+fn the_events_of_a_sessions_life_are_classed_apart_from_data() {
+    let peer: SocketAddr = "127.0.0.1:9".parse().unwrap();
+    let remote = tutti_network_midi::EndpointIdentity::new("Keys", "DEV-1").unwrap();
+    let reason =
+        tutti_ump::reserved::MaybeReserved::from(tutti_network_midi::bye::Reason::PowerDown);
+    assert!(is_lifecycle(&Event::Established { peer, remote }));
+    assert!(is_lifecycle(&Event::Invitation { peer, remote }));
+    assert!(is_lifecycle(&Event::Closed {
+        peer,
+        ended_by: tutti_network_midi::session::EndedBy::Local,
+        reason,
+    }));
+    assert!(!is_lifecycle(&Event::SessionReset { peer }));
+    assert!(!is_lifecycle(&Event::Ump {
+        peer,
+        packet: Ump::masked([0x4090_3C00, 0x8000_0000, 0, 0]),
+    }));
+}

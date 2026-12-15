@@ -535,7 +535,8 @@ fn a_closed_link_hears_only_the_peer_it_has_a_session_with() {
         peer.send_to(b"x", to).unwrap();
         assert_eq!(rig.wait_for(session_reset_peer), peer.local_addr().unwrap());
         assert!(!closer.is_finished(), "a Session is still held");
-        rig.link.with(|probe, _| probe.session = None).unwrap();
+        // `with` refuses a closed link, so the test reaches the endpoint under the lock itself.
+        rig.link.shared.lock().endpoint.session = None;
         closer.join().unwrap();
     });
     assert_eq!(Arc::strong_count(&rig.link.shared), 1);

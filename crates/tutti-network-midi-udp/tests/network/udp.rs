@@ -723,6 +723,91 @@ fn a_max_sessions_override_turns_the_second_client_away() {
     assert_eq!(host.session_count(), 1);
 }
 
+/// The peer of the next `SessionReset` of `link`.
+fn session_reset_peer<E: Role + Send + 'static>(link: &Wired<E>) -> SocketAddr {
+    next_event(link, |e| match e {
+        Event::SessionReset { peer } => Some(*peer),
+        _ => None,
+    })
+}
+
+/// A Client's `session_reset` completes at both ends as a `SessionReset` event, and the Session is
+/// Established again with UMP flowing.
+/// Spec: m2-124/6.11#1
+#[test]
+fn a_clients_session_reset_completes_at_both_ends_and_the_session_carries_on() {
+    let host = host(identity("Studio", "HOST-1"));
+    let host_addr = host.local_addr().unwrap();
+    let client = client(identity("Laptop", "CLIENT-1"), host_addr);
+    established(&host);
+    established(&client);
+
+    client.session_reset().unwrap();
+    assert_eq!(session_reset_peer(&host), seen_as(&client));
+    assert_eq!(
+        session_reset_peer(&client),
+        SocketAddr::from(([127, 0, 0, 1], host_addr.port()))
+    );
+    assert_eq!(client.state(), session::State::EstablishedSession);
+    client.send(&[note_on(60)]).unwrap();
+    let received = next_event(&host, |e| match e {
+        Event::Ump { packet, .. } => Some(*packet),
+        _ => None,
+    });
+    assert_eq!(received, note_on(60));
+}
+
+/// A Host's `session_reset(peer)` completes at both ends as a `SessionReset` event.
+/// Spec: m2-124/6.11#1
+#[test]
+fn a_hosts_session_reset_completes_at_both_ends() {
+    let host = host(identity("Studio", "HOST-1"));
+    let host_addr = host.local_addr().unwrap();
+    let client = client(identity("Laptop", "CLIENT-1"), host_addr);
+    established(&host);
+    established(&client);
+
+    host.session_reset(seen_as(&client)).unwrap();
+    assert_eq!(session_reset_peer(&client).port(), host_addr.port());
+    assert_eq!(session_reset_peer(&host), seen_as(&client));
+    assert_eq!(
+        host.state(seen_as(&client)),
+        session::State::EstablishedSession
+    );
+}
+
+/// The operations that talk to the peer answer `Closed` on a closed link; the reads still answer.
+#[test]
+fn the_operations_of_a_closed_link_answer_closed_and_its_reads_still_answer() {
+    use tutti_network_midi_udp::Error;
+    let host = host(identity("Studio", "HOST-1"));
+    let client = client(identity("Laptop", "CLIENT-1"), host.local_addr().unwrap());
+    established(&host);
+    established(&client);
+    let peer = seen_as(&client);
+
+    host.close();
+    assert!(matches!(host.accept(peer), Err(Error::Closed)));
+    assert!(matches!(host.reject(peer), Err(Error::Closed)));
+    assert!(matches!(host.close_session(peer), Err(Error::Closed)));
+    assert!(matches!(host.session_reset(peer), Err(Error::Closed)));
+    assert!(matches!(
+        host.send(peer, &[note_on(60)]),
+        Err(Error::Closed)
+    ));
+    assert_eq!(host.state(peer), session::State::Idle);
+    assert_eq!(host.session_count(), 0);
+    assert!(host.sessions().is_empty());
+
+    next_event(&client, |e| matches!(e, Event::Closed { .. }).then_some(()));
+    client.close();
+    assert!(matches!(client.close_session(), Err(Error::Closed)));
+    assert!(matches!(client.session_reset(), Err(Error::Closed)));
+    assert!(matches!(client.send(&[note_on(60)]), Err(Error::Closed)));
+    assert_eq!(client.state(), session::State::Idle);
+    assert_eq!(client.remote(), None);
+}
+
 /// A link is `Send` and `Sync` in either role: every method takes `&self`.
 #[test]
 fn a_link_is_send_and_sync_in_either_role() {

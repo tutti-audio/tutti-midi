@@ -7,7 +7,7 @@ use tutti_units::Losses;
 /// A first-in first-out queue of at most `cap` items whose room is taken when it is built.
 ///
 /// It is a [`VecDeque`] made with `with_capacity(cap)` and never grown: a push finds the queue
-/// full and either evicts or counts a loss, so no call allocates, whichever thread makes it. (A
+/// full and either evicts or counts a loss, so the queue never allocates after construction. (A
 /// `CappedVec` would shift every item on a pop from the front; this is O(1) there.)
 ///
 /// An item the caller protects is never dropped for want of room: it takes the room of the oldest
