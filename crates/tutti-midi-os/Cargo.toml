@@ -1,0 +1,50 @@
+[package]
+name = "tutti-midi-os"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "The operating system's MIDI service as one safe handle: ALSA, Core MIDI, Windows MIDI Services, WinMM and Web MIDI, speaking UMP, with the thread each one needs owned and joined by the crate"
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["midi", "midi2", "ump", "alsa", "audio"]
+categories = ["multimedia::audio", "hardware-support"]
+exclude = ["tests/"]
+
+[lints]
+workspace = true
+
+[features]
+# Windows MIDI Services (Windows 11 25H2 or later): UMP end to end. The default Windows backend.
+midi-services = []
+# Windows Multimedia (winmm), MIDI 1.0 bytes. Additive: it may be on with `midi-services`, and
+# the application chooses at run time (`windows::BuilderExt::api`).
+winmm = []
+# `Serialize` and `Deserialize` on `PortDirection`, `OsPortIdentity` and `WinMmPort`.
+serde = ["dep:serde", "tutti-ump/serde"]
+# The Linux suite that needs the kernel's `snd-seq` loaded and `/dev/snd/seq` open to the user.
+sequencer-tests = []
+
+[dependencies]
+web-time = { workspace = true }
+thiserror = { workspace = true, features = ["std"] }
+serde = { workspace = true, optional = true }
+tutti-ump = { workspace = true, default-features = false }
+tutti-rt-lock = { workspace = true }
+tutti-rt-capped-vec = { workspace = true }
+tutti-rt-main-thread = { workspace = true }
+tutti-rt-panic = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+tutti-alsa = { workspace = true }
+thread-priority = { workspace = true }
+rustix = { workspace = true, features = ["std", "event"] }
+
+# The byte-stream packing of `midi1` is built under test until the WinMM and Web MIDI backends that
+# use it arrive; it then moves to the dependencies of Windows and of `wasm32`.
+[dev-dependencies]
+arrayvec = { workspace = true }
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]

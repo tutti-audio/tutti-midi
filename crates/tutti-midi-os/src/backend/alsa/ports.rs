@@ -1,0 +1,96 @@
+//! Walking the sequencer's clients and ports into the list of [`Port`]s.
+
+use tutti_alsa::{Address, Client, ClientId, PortCaps};
+use tutti_ump::reserved::MaybeReserved;
+use tutti_ump::stream::Protocol;
+
+use super::endpoint_info::from_record;
+use crate::{EndpointInfo, OsPortIdentity, Port, PortDirection, PortHandle};
+
+/// The handle a port is listed under: its sequencer address.
+pub(super) fn handle_of(address: Address) -> PortHandle {
+    PortHandle::from(u64::from(address))
+}
+
+/// The address a handle names; `None` for a handle no port here made.
+pub(super) fn address_of(handle: PortHandle) -> Option<Address> {
+    Address::try_from(u64::from(handle)).ok()
+}
+
+/// Which way a port with `caps` carries MIDI, if another client can subscribe to it either way.
+/// A port that is readable but not subscribe-readable cannot be connected to, so listing it
+/// would offer a port that fails to open.
+pub(super) fn direction_of(caps: PortCaps) -> Option<PortDirection> {
+    match (caps.can_read_from(), caps.can_write_to()) {
+        (true, true) => Some(PortDirection::Bidirectional),
+        (true, false) => Some(PortDirection::Input),
+        (false, true) => Some(PortDirection::Output),
+        (false, false) => None,
+    }
+}
+
+/// The name shown for a port: `"Client: Port"`, as `aconnect -l` presents it, unless the port's
+/// name already starts with the client's.
+pub(super) fn display_name(client: &str, port: &str) -> String {
+    if port.starts_with(client) {
+        port.to_owned()
+    } else {
+        format!("{client}: {port}")
+    }
+}
+
+/// The protocol a client is in: the one its UMP Endpoint record has in use, and MIDI 1.0 for a
+/// client with no record (a legacy client, reached through the kernel's converter) or one whose
+/// record says nothing of MIDI 2.0. Never MIDI 2.0 on no evidence.
+pub(super) fn protocol_of(endpoint: Option<&EndpointInfo>) -> Protocol {
+    match endpoint.and_then(|endpoint| endpoint.protocol) {
+        Some(MaybeReserved::Value(Protocol::Midi2)) => Protocol::Midi2,
+        _ => Protocol::Midi1,
+    }
+}
+
+/// Every port the sequencer lists that another client can subscribe to, read on `seq`. The
+/// system client and the clients `is_own` names (this crate's, which would be offered back) are
+/// skipped.
+///
+/// A client is asked about after its ports were read, not before: this crate marks a client as its
+/// own before it makes the client's first port, so a client that has a port is already marked.
+///
+/// `None` when a query failed, so the list may be short: a short list reported as a look would
+/// remove ports that are still there. `-ENOENT` is the end of a query and not a failure;
+/// `-ENXIO` (a client that exits during the walk) is.
+pub(super) fn look(seq: &Client, is_own: impl Fn(ClientId) -> bool) -> Option<Vec<Port>> {
+    let mut ports = Vec::new();
+    for client in seq.clients().ok()? {
+        let client = client.ok()?;
+        if client.id.get() == 0 {
+            continue;
+        }
+        let mut listed = Vec::new();
+        for port in seq.ports(client.id).ok()? {
+            let port = port.ok()?;
+            if let Some(direction) = direction_of(port.caps) {
+                listed.push((port, direction));
+            }
+        }
+        if listed.is_empty() || is_own(client.id) {
+            continue;
+        }
+        let endpoint = seq.endpoint_info(client.id).ok()?.map(from_record);
+        let protocol = protocol_of(endpoint.as_ref());
+        for (port, direction) in listed {
+            ports.push(Port {
+                handle: handle_of(port.address),
+                identity: OsPortIdentity::alsa(client.name.as_str(), port.name.as_str()),
+                name: display_name(&client.name, &port.name),
+                direction,
+                protocol,
+                endpoint: endpoint.clone(),
+            });
+        }
+    }
+    Some(ports)
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,170 @@
+use tutti_ump::stream::Protocol;
+
+use super::*;
+use crate::{OsPortIdentity, PortDirection};
+
+fn port(handle: u64, name: &str) -> Port {
+    Port {
+        handle: PortHandle::from(handle),
+        identity: OsPortIdentity::alsa(name, "port"),
+        name: name.to_owned(),
+        direction: PortDirection::Input,
+        protocol: Protocol::Midi1,
+        endpoint: None,
+    }
+}
+
+/// A short description of events: `+name` for Present, `-handle` for Gone, `ready`.
+fn shape(events: &[Event]) -> Vec<String> {
+    events
+        .iter()
+        .map(|event| match event {
+            Event::Ready => "ready".to_owned(),
+            Event::Present(port) => format!("+{}", port.name),
+            Event::Gone(handle) => format!("-{}", u64::from(*handle)),
+        })
+        .collect()
+}
+
+fn never(_: PortHandle) -> bool {
+    false
+}
+
+/// The first listing is a Present per port, then Ready once.
+#[test]
+fn the_first_listing_is_a_present_per_port_then_ready() {
+    let mut table = PortTable::new();
+    assert!(!table.is_ready());
+    let events = table.update(vec![port(2, "b"), port(1, "a")], never);
+    assert_eq!(shape(&events), ["+a", "+b"]);
+    assert!(matches!(table.finish_listing(), Some(Event::Ready)));
+    assert!(table.finish_listing().is_none(), "Ready is reported once");
+    assert!(table.is_ready());
+    assert_eq!(table.ports().len(), 2);
+}
+
+/// A repeat of the same list reports nothing.
+#[test]
+fn an_unchanged_repeat_reports_nothing() {
+    let mut table = PortTable::new();
+    table.update(vec![port(1, "a")], never);
+    assert!(table.update(vec![port(1, "a")], never).is_empty());
+}
+
+/// A name, a protocol, a direction or an endpoint that changes is a Present with no Gone.
+#[test]
+fn a_changed_port_is_present_again_without_gone() {
+    let mut table = PortTable::new();
+    table.update(vec![port(1, "a")], never);
+    let mut renamed = port(1, "a");
+    renamed.name = "A renamed".to_owned();
+    assert_eq!(shape(&table.update(vec![renamed], never)), ["+A renamed"]);
+    let mut midi2 = port(1, "a");
+    midi2.protocol = Protocol::Midi2;
+    assert_eq!(shape(&table.update(vec![midi2.clone()], never)), ["+a"]);
+    midi2.direction = PortDirection::Bidirectional;
+    assert_eq!(shape(&table.update(vec![midi2.clone()], never)), ["+a"]);
+    assert_eq!(table.get(PortHandle::from(1)), Some(midi2));
+}
+
+/// A port that is no longer listed is Gone, and is not kept.
+#[test]
+fn a_removed_port_is_gone() {
+    let mut table = PortTable::new();
+    table.update(vec![port(1, "a"), port(2, "b")], never);
+    assert_eq!(shape(&table.update(vec![port(2, "b")], never)), ["-1"]);
+    assert_eq!(table.get(PortHandle::from(1)), None);
+    assert_eq!(table.ports().len(), 1);
+}
+
+/// A handle the operating system gives to another device is Gone, then Present.
+#[test]
+fn a_handle_under_another_identity_is_gone_then_present() {
+    let mut table = PortTable::new();
+    table.update(vec![port(1, "a")], never);
+    assert_eq!(
+        shape(&table.update(vec![port(1, "other")], never)),
+        ["-1", "+other"]
+    );
+}
+
+/// A port the operating system says has a new occupant is Gone, then Present, though the look
+/// shows an identical one.
+#[test]
+fn a_departed_port_is_gone_then_present_though_identical() {
+    let mut table = PortTable::new();
+    table.update(vec![port(1, "a"), port(2, "b")], never);
+    let events = table.update(vec![port(1, "a"), port(2, "b")], |handle| {
+        handle == PortHandle::from(1)
+    });
+    assert_eq!(shape(&events), ["-1", "+a"]);
+}
+
+/// Gone events come before the Present events, so a reader that applies them in order never has
+/// two devices under one handle.
+#[test]
+fn gone_comes_before_present() {
+    let mut table = PortTable::new();
+    table.update(vec![port(1, "a"), port(2, "b")], never);
+    let events = table.update(vec![port(1, "other"), port(3, "c")], never);
+    assert_eq!(shape(&events), ["-1", "-2", "+other", "+c"]);
+}
+
+/// The kept list is what the events say: replaying them over the old list gives the new one.
+#[test]
+fn the_events_replayed_over_the_old_list_give_the_new_list() {
+    let mut table = PortTable::new();
+    let mut replayed: BTreeMap<PortHandle, Port> = BTreeMap::new();
+    for look in [
+        vec![port(1, "a"), port(2, "b")],
+        vec![port(2, "b"), port(3, "c")],
+        vec![port(2, "renamed"), port(3, "other"), port(4, "d")],
+        vec![],
+    ] {
+        for event in table.update(look, never) {
+            match event {
+                Event::Present(port) => {
+                    replayed.insert(port.handle, port);
+                }
+                Event::Gone(handle) => {
+                    replayed.remove(&handle);
+                }
+                Event::Ready => {}
+            }
+        }
+        let kept: BTreeMap<_, _> = table.ports().into_iter().map(|p| (p.handle, p)).collect();
+        assert_eq!(replayed, kept);
+    }
+}
+
+/// A minted handle is never given to another key, not even after the first key is gone.
+#[test]
+fn minted_handles_are_never_reused() {
+    let mut minter = Minter::new();
+    let a = minter.handle("a");
+    let b = minter.handle("b");
+    assert_ne!(a, b);
+    assert_eq!(minter.handle("a"), a, "a key keeps its handle");
+    let c = minter.handle("c");
+    assert!(c != a && c != b);
+}
+
+/// Two identical devices have two occurrences, so a device that goes keeps the others' keys.
+#[test]
+fn a_shifted_list_keeps_each_devices_handle() {
+    let mut minter = Minter::new();
+    let mut key = |list: &[&'static str]| -> Vec<PortHandle> {
+        with_occurrences(list)
+            .into_iter()
+            .map(|key| minter.handle(key))
+            .collect()
+    };
+    let before = key(&["synth", "pad", "pad"]);
+    assert_eq!(
+        with_occurrences(&["synth", "pad", "pad"]),
+        [("synth", 0), ("pad", 0), ("pad", 1)]
+    );
+    // The synth, which was first in the list, goes: the others shift by one place.
+    let after = key(&["pad", "pad"]);
+    assert_eq!(after, before[1..]);
+}

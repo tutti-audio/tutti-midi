@@ -1,0 +1,285 @@
+//! [`Builder`]: the settings of a [`Client`], with documented defaults, checked when it opens.
+
+use std::time::Duration;
+
+use crate::queue::Notify;
+use crate::{Client, Error};
+
+/// The longest client name in bytes where the operating system limits it: alsa-lib keeps 63
+/// (`snd_seq_set_client_name`).
+const MAX_NAME_BYTES: Option<usize> = if cfg!(target_os = "linux") {
+    Some(63)
+} else {
+    None
+};
+
+/// The name of a client opened with no [`name`](Builder::name), when the executable has none.
+const FALLBACK_NAME: &str = "midi";
+
+/// The settings of a [`Client`], and the call that opens it: a `Builder` holds what you give it
+/// as plain `std` types (a `&str`, a `Duration`, integers), and [`open`](Self::open) checks them
+/// all. A setting out of range is [`Error::InvalidInput`], which names the setting and its range.
+///
+/// [`Client::open`] is the shortcut for `Builder::new().open()`. Every setting has a default,
+/// which is this crate's choice where the operating system gives no figure.
+///
+/// `Builder` is `Send` and `Sync`.
+///
+/// # Examples
+///
+/// ```no_run
+/// use std::sync::mpsc;
+/// use std::time::Duration;
+/// use tutti_midi_os::Builder;
+///
+/// # fn main() -> Result<(), tutti_midi_os::Error> {
+/// let (wake, woken) = mpsc::sync_channel(1);
+/// let client = Builder::new()
+///     .name("my synth")
+///     .event_capacity(1024)
+///     .watch_interval(Duration::from_millis(500))
+///     // Called on the thread that delivered: it must not block, so it only signals.
+///     .notify(move || {
+///         let _ = wake.try_send(());
+///     })
+///     .open()?;
+/// woken.recv().unwrap();
+/// while let Some(event) = client.next_event() {
+///     println!("{event:?}");
+/// }
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Clone, Debug)]
+#[must_use = "a Builder does nothing until `open`"]
+pub struct Builder {
+    name: Option<String>,
+    event_capacity: usize,
+    scheduled_capacity: usize,
+    sysex_capacity: usize,
+    watch_interval: Duration,
+    start_timeout: Duration,
+    publish_timeout: Duration,
+    sysex: bool,
+    notify: Option<Notify>,
+    #[cfg(windows)]
+    pub(crate) api: Option<crate::windows::Api>,
+}
+
+impl Default for Builder {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The settings of a client after [`Builder::open`] has checked them.
+#[derive(Clone, Debug)]
+#[allow(
+    dead_code,
+    reason = "each backend reads the settings it has; a setting no backend reads yet is for the backends to come"
+)]
+pub(crate) struct Settings {
+    pub(crate) name: String,
+    pub(crate) event_capacity: usize,
+    pub(crate) scheduled_capacity: usize,
+    pub(crate) sysex_capacity: usize,
+    pub(crate) watch_interval: Duration,
+    pub(crate) start_timeout: Duration,
+    pub(crate) publish_timeout: Duration,
+    pub(crate) sysex: bool,
+    pub(crate) notify: Option<Notify>,
+    #[cfg(windows)]
+    pub(crate) api: Option<crate::windows::Api>,
+}
+
+impl Builder {
+    /// A builder with every default.
+    pub fn new() -> Self {
+        Self {
+            name: None,
+            event_capacity: 4096,
+            scheduled_capacity: 1024,
+            sysex_capacity: 65_536,
+            watch_interval: Duration::from_secs(1),
+            start_timeout: Duration::from_secs(10),
+            publish_timeout: Duration::from_secs(2),
+            sysex: true,
+            notify: None,
+            #[cfg(windows)]
+            api: None,
+        }
+    }
+
+    /// The client's name, shown to other applications. At least one byte and no NUL; on Linux at
+    /// most 63 bytes (alsa-lib's limit). The default is the executable's file name without its
+    /// extension, else `"midi"`.
+    pub fn name(mut self, name: &str) -> Self {
+        self.name = Some(name.to_owned());
+        self
+    }
+
+    /// The most events or arrivals each queue holds before it counts the next one lost: one queue
+    /// for the [`Client`]'s events, and one for every [`Input`](crate::Input) and
+    /// [`Published`](crate::Published). At least 1. Default 4096.
+    pub fn event_capacity(mut self, events: usize) -> Self {
+        self.event_capacity = events;
+        self
+    }
+
+    /// The most packets one [`Output`](crate::Output) holds for
+    /// [`send_at`](crate::Output::send_at). At least 1. Default 1024. It binds only where this
+    /// crate holds the packets (WinMM, whose driver takes no time on a send); elsewhere the
+    /// operating system holds them, within its own limits.
+    pub fn scheduled_capacity(mut self, packets: usize) -> Self {
+        self.scheduled_capacity = packets;
+        self
+    }
+
+    /// The most bytes of one System Exclusive message this crate assembles for a backend that
+    /// speaks MIDI 1.0 bytes (WinMM, Web MIDI); a longer one is dropped whole and counted. At
+    /// least 1. Default 65 536. Ignored by the other backends.
+    pub fn sysex_capacity(mut self, bytes: usize) -> Self {
+        self.sysex_capacity = bytes;
+        self
+    }
+
+    /// How often a backend whose operating system gives no notice of a change lists the ports
+    /// again (WinMM, and Core MIDI when its run loop has no source). Non-zero. Default one second.
+    /// Ignored by the other backends.
+    pub fn watch_interval(mut self, interval: Duration) -> Self {
+        self.watch_interval = interval;
+        self
+    }
+
+    /// How long Core MIDI's client creation is retried while the MIDI server starts. Non-zero.
+    /// Default 10 seconds. Ignored by the other backends.
+    pub fn start_timeout(mut self, timeout: Duration) -> Self {
+        self.start_timeout = timeout;
+        self
+    }
+
+    /// How long each step of [`Client::publish`] is retried on Core MIDI while the system refuses
+    /// it (`kMIDINotPermitted`), which blocks the calling thread. Non-zero. Default 2 seconds. Ignored by
+    /// the other backends.
+    pub fn publish_timeout(mut self, timeout: Duration) -> Self {
+        self.publish_timeout = timeout;
+        self
+    }
+
+    /// Whether System Exclusive messages are allowed, for Web MIDI, which asks the user for it
+    /// (`MIDIOptions.sysex`). Default `true`. Ignored off the web.
+    pub fn sysex(mut self, enabled: bool) -> Self {
+        self.sysex = enabled;
+        self
+    }
+
+    /// A hook the crate's thread calls, with no payload, after it queued an arrival on an
+    /// [`Input`](crate::Input) or [`Published`](crate::Published) or an event on the [`Client`],
+    /// and when the client or a handle ends on an error: the way to wake the thread that reads,
+    /// instead of polling.
+    ///
+    /// It is called on whichever thread delivered, with no lock of this crate held, at most once
+    /// per delivered batch (some calls find nothing). It must not block, and must not close or
+    /// drop a handle: it should signal a channel or wake a thread. A hook that panics ends the
+    /// thread with [`Error::Panicked`]. It is not called for what a call of this API does.
+    pub fn notify(mut self, notify: impl Fn() + Send + Sync + 'static) -> Self {
+        self.notify = Some(Notify::new(notify));
+        self
+    }
+
+    /// Checks the settings and opens the [`Client`].
+    ///
+    /// It returns at once: a step that can wait finishes on the crate's thread, and its outcome
+    /// reaches you as [`Event::Ready`](crate::Event::Ready), or as [`Client::error`] and a call of
+    /// the [`notify`](Self::notify) hook.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::InvalidInput`] for a setting out of range, naming it.
+    /// - [`Error::Unsupported`] for a target with no backend (or, on Windows, a backend whose cargo
+    ///   feature is off).
+    /// - [`Error::Unavailable`], [`Error::Denied`] or [`Error::Os`] where the operating system
+    ///   refuses the first call.
+    /// - [`Error::ResourceBusy`] on macOS when the process already has a `Client`.
+    /// - [`Error::Thread`] if the operating system refuses the thread.
+    pub fn open(self) -> Result<Client, Error> {
+        Client::start(self.settings()?)
+    }
+
+    /// The checked settings.
+    pub(crate) fn settings(self) -> Result<Settings, Error> {
+        let name = match self.name {
+            Some(name) => check_name(name)?,
+            None => default_name(),
+        };
+        for (setting, value) in [
+            ("event_capacity", self.event_capacity),
+            ("scheduled_capacity", self.scheduled_capacity),
+            ("sysex_capacity", self.sysex_capacity),
+        ] {
+            if value == 0 {
+                return Err(Error::invalid(setting, "at least 1"));
+            }
+        }
+        for (setting, value) in [
+            ("watch_interval", self.watch_interval),
+            ("start_timeout", self.start_timeout),
+            ("publish_timeout", self.publish_timeout),
+        ] {
+            if value.is_zero() {
+                return Err(Error::invalid(setting, "non-zero"));
+            }
+        }
+        Ok(Settings {
+            name,
+            event_capacity: self.event_capacity,
+            scheduled_capacity: self.scheduled_capacity,
+            sysex_capacity: self.sysex_capacity,
+            watch_interval: self.watch_interval,
+            start_timeout: self.start_timeout,
+            publish_timeout: self.publish_timeout,
+            sysex: self.sysex,
+            notify: self.notify,
+            #[cfg(windows)]
+            api: self.api,
+        })
+    }
+}
+
+/// `name` if it is a client name: not empty, no NUL, and within the operating system's limit.
+fn check_name(name: String) -> Result<String, Error> {
+    if name.is_empty() {
+        return Err(Error::invalid("name", "at least one byte"));
+    }
+    if name.contains('\0') {
+        return Err(Error::invalid("name", "no NUL"));
+    }
+    if let Some(max) = MAX_NAME_BYTES
+        && name.len() > max
+    {
+        return Err(Error::invalid("name", format!("at most {max} bytes")));
+    }
+    Ok(name)
+}
+
+/// The executable's file name without its extension, cut to the operating system's limit at a
+/// character boundary, else [`FALLBACK_NAME`].
+fn default_name() -> String {
+    let stem = std::env::current_exe().ok().and_then(|path| {
+        path.file_stem()
+            .and_then(|stem| stem.to_str())
+            .map(str::to_owned)
+    });
+    let Some(mut stem) = stem.filter(|stem| !stem.is_empty() && !stem.contains('\0')) else {
+        return FALLBACK_NAME.to_owned();
+    };
+    if let Some(max) = MAX_NAME_BYTES {
+        while stem.len() > max {
+            stem.pop();
+        }
+    }
+    stem
+}
+
+#[cfg(test)]
+mod tests;
