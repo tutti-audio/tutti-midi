@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use tutti_ump::Instant;
 use tutti_ump::reserved::MaybeReserved;
+use tutti_units::Losses;
 use web_time::Instant as OsInstant;
 
 use std::net::SocketAddr;
@@ -57,8 +58,8 @@ fn next_event<E: Role + Send + 'static, T>(
     mut want: impl FnMut(&Event) -> Option<T>,
 ) -> T {
     loop {
-        while let Some(event) = link.next_event() {
-            if let Some(found) = want(&event) {
+        while let Some(arrival) = link.next_event() {
+            if let Some(found) = want(&arrival.event) {
                 return found;
             }
         }
@@ -137,10 +138,7 @@ fn a_session_runs_over_two_links_from_invitation_to_bye() {
     host.accept(peer).unwrap();
     assert_eq!(established(&host), identity("Laptop", "CLIENT-1"));
     assert_eq!(established(&client), identity("Studio", "HOST-1"));
-    assert_eq!(
-        client.with(|c, _| c.state()).unwrap(),
-        session::State::EstablishedSession
-    );
+    assert_eq!(client.state(), session::State::EstablishedSession);
 
     // Client to host and back.
     let notes = [note_on(60), note_on(64), note_on(67)];
@@ -161,9 +159,7 @@ fn a_session_runs_over_two_links_from_invitation_to_bye() {
     });
     assert_eq!(back, note_on(72));
 
-    client
-        .with(|c, now| c.close(now, bye::Reason::UserTerminatedSession))
-        .unwrap();
+    client.close_session().unwrap();
     let (ended_by, reason) = next_event(&host, |e| match e {
         Event::Closed {
             ended_by, reason, ..
@@ -184,7 +180,7 @@ fn a_session_runs_over_two_links_from_invitation_to_bye() {
         _ => None,
     });
     assert_eq!(ended_by, EndedBy::Local);
-    assert_eq!(client.with(|c, _| c.state()).unwrap(), session::State::Idle);
+    assert_eq!(client.state(), session::State::Idle);
 }
 
 /// A Client holding the secret a Host demands is admitted without the application's answer.
@@ -232,7 +228,7 @@ fn admit_all_establishes_a_session_with_no_answer_from_the_application() {
     let host = host_with(builder().admit_all(), identity("Studio", "HOST-1"));
     let client = client(identity("Laptop", "CLIENT-1"), host.local_addr().unwrap());
     assert_eq!(established(&client), identity("Studio", "HOST-1"));
-    assert_eq!(host.with(|h, _| h.session_count()).unwrap(), 1);
+    assert_eq!(host.session_count(), 1);
 }
 
 /// A device that serves a Client and is a Client of another Host at once,
@@ -254,12 +250,9 @@ fn a_device_serves_a_client_and_is_a_client_of_another_host_on_two_ports() {
     assert_eq!(established(&device_host), identity("Laptop", "CLIENT-1"));
     established(&device_client);
     established(&visitor);
-    assert_eq!(
-        device_client.with(|c, _| c.state()).unwrap(),
-        session::State::EstablishedSession
-    );
-    assert_eq!(device_host.with(|h, _| h.session_count()).unwrap(), 1);
-    assert_eq!(other_host.with(|h, _| h.session_count()).unwrap(), 1);
+    assert_eq!(device_client.state(), session::State::EstablishedSession);
+    assert_eq!(device_host.session_count(), 1);
+    assert_eq!(other_host.session_count(), 1);
 }
 
 /// A device with two UMP Endpoints runs a Host for each, each with its own
@@ -279,10 +272,10 @@ fn a_device_with_two_endpoints_runs_a_host_for_each_on_its_own_port_and_name() {
         established(c);
     }
     // Each Client learned the name of the Endpoint behind the port it chose.
-    assert_eq!(clients[0].with(|c, _| c.remote()).unwrap(), Some(keys));
-    assert_eq!(clients[1].with(|c, _| c.remote()).unwrap(), Some(synth));
-    assert_eq!(hosts[0].with(|h, _| h.session_count()).unwrap(), 1);
-    assert_eq!(hosts[1].with(|h, _| h.session_count()).unwrap(), 1);
+    assert_eq!(clients[0].remote(), Some(keys));
+    assert_eq!(clients[1].remote(), Some(synth));
+    assert_eq!(hosts[0].session_count(), 1);
+    assert_eq!(hosts[1].session_count(), 1);
 }
 
 /// A Host holds the one port it bound for as long as it lives: the address is
@@ -296,9 +289,7 @@ fn a_host_holds_the_one_port_it_bound_for_its_whole_life() {
     let client = client(identity("Laptop", "CLIENT-1"), address);
     established(&host);
     established(&client);
-    client
-        .with(|c, now| c.close(now, bye::Reason::UserTerminatedSession))
-        .unwrap();
+    client.close_session().unwrap();
     next_event(&host, |e| matches!(e, Event::Closed { .. }).then_some(()));
     assert_eq!(host.local_addr().unwrap(), address);
     let taken = std::net::UdpSocket::bind(address).unwrap_err();
@@ -351,7 +342,7 @@ fn a_second_session_to_one_host_runs_from_a_different_client_port() {
     established(&first);
     established(&second);
     assert_ne!(first.local_addr().unwrap(), second.local_addr().unwrap());
-    assert_eq!(host.with(|h, _| h.session_count()).unwrap(), 2);
+    assert_eq!(host.session_count(), 2);
     let taken = std::net::UdpSocket::bind(first.local_addr().unwrap()).unwrap_err();
     assert_eq!(taken.kind(), std::io::ErrorKind::AddrInUse);
 }
@@ -375,7 +366,7 @@ fn next_event_takes_only_what_is_queued_and_does_not_wait() {
     let hang_guard = OsInstant::now() + HANG_GUARD;
     while got.is_empty() {
         assert!(OsInstant::now() < hang_guard, "the UMP never arrived");
-        got.extend(host.next_event());
+        got.extend(host.next_event().map(|arrival| arrival.event));
         std::thread::yield_now();
     }
     assert!(matches!(&got[..], [Event::Ump { packet, .. }] if *packet == note_on(60)));
@@ -433,7 +424,7 @@ fn dropping_a_host_link_ends_every_session_at_its_clients() {
 }
 
 /// Closing a link says Bye to its peer and ends its Session: the peer sees the Bye
-/// from the closing end, and a send after the close finds no Session established.
+/// from the closing end, and a send after the close is refused as `Closed`.
 /// Closing again changes nothing.
 /// Spec: m2-124/6.16#1
 #[test]
@@ -457,9 +448,9 @@ fn close_says_bye_and_a_send_after_it_fails() {
     assert!(
         matches!(
             client.send(&[note_on(60)]),
-            Err(tutti_network_midi_udp::Error::Endpoint(_))
+            Err(tutti_network_midi_udp::Error::Closed)
         ),
-        "no Session is established after a close"
+        "a send on a closed link is refused as closed"
     );
     client.close();
 }
@@ -531,7 +522,7 @@ fn close_sends_a_bye_to_every_session_of_a_host_a_pending_one_included() {
     next_event(&host, |e| {
         matches!(e, Event::Invitation { .. }).then_some(())
     });
-    assert_eq!(host.with(|h, _| h.sessions().count()).unwrap(), 2);
+    assert_eq!(host.sessions().len(), 2);
 
     host.close();
     for c in [&accepted, &pending] {
@@ -669,14 +660,8 @@ fn a_default_host_admits_a_client_only_when_the_application_accepts() {
         _ => None,
     });
     assert_eq!(peer, seen_as(&client));
-    assert_eq!(
-        host.with(|h, _| h.state(peer)).unwrap(),
-        session::State::PendingInvitation
-    );
-    assert_eq!(
-        client.with(|c, _| c.state()).unwrap(),
-        session::State::PendingInvitation
-    );
+    assert_eq!(host.state(peer), session::State::PendingInvitation);
+    assert_eq!(client.state(), session::State::PendingInvitation);
     host.accept(peer).unwrap();
     established(&client);
     established(&host);
@@ -735,5 +720,146 @@ fn a_max_sessions_override_turns_the_second_client_away() {
         reason,
         MaybeReserved::from(bye::Reason::TooManyOpenedSessions)
     );
-    assert_eq!(host.with(|h, _| h.session_count()).unwrap(), 1);
+    assert_eq!(host.session_count(), 1);
+}
+
+/// The peer of the next `SessionReset` of `link`.
+fn session_reset_peer<E: Role + Send + 'static>(link: &Wired<E>) -> SocketAddr {
+    next_event(link, |e| match e {
+        Event::SessionReset { peer } => Some(*peer),
+        _ => None,
+    })
+}
+
+/// A Client's `session_reset` completes at both ends as a `SessionReset` event, and the Session is
+/// Established again with UMP flowing.
+/// Spec: m2-124/6.11#1
+#[test]
+fn a_clients_session_reset_completes_at_both_ends_and_the_session_carries_on() {
+    let host = host(identity("Studio", "HOST-1"));
+    let host_addr = host.local_addr().unwrap();
+    let client = client(identity("Laptop", "CLIENT-1"), host_addr);
+    established(&host);
+    established(&client);
+
+    client.session_reset().unwrap();
+    assert_eq!(session_reset_peer(&host), seen_as(&client));
+    assert_eq!(
+        session_reset_peer(&client),
+        SocketAddr::from(([127, 0, 0, 1], host_addr.port()))
+    );
+    assert_eq!(client.state(), session::State::EstablishedSession);
+    client.send(&[note_on(60)]).unwrap();
+    let received = next_event(&host, |e| match e {
+        Event::Ump { packet, .. } => Some(*packet),
+        _ => None,
+    });
+    assert_eq!(received, note_on(60));
+}
+
+/// A Host's `session_reset(peer)` completes at both ends as a `SessionReset` event.
+/// Spec: m2-124/6.11#1
+#[test]
+fn a_hosts_session_reset_completes_at_both_ends() {
+    let host = host(identity("Studio", "HOST-1"));
+    let host_addr = host.local_addr().unwrap();
+    let client = client(identity("Laptop", "CLIENT-1"), host_addr);
+    established(&host);
+    established(&client);
+
+    host.session_reset(seen_as(&client)).unwrap();
+    assert_eq!(session_reset_peer(&client).port(), host_addr.port());
+    assert_eq!(session_reset_peer(&host), seen_as(&client));
+    assert_eq!(
+        host.state(seen_as(&client)),
+        session::State::EstablishedSession
+    );
+}
+
+/// The operations that talk to the peer answer `Closed` on a closed link; the reads still answer.
+#[test]
+fn the_operations_of_a_closed_link_answer_closed_and_its_reads_still_answer() {
+    use tutti_network_midi_udp::Error;
+    let host = host(identity("Studio", "HOST-1"));
+    let client = client(identity("Laptop", "CLIENT-1"), host.local_addr().unwrap());
+    established(&host);
+    established(&client);
+    let peer = seen_as(&client);
+
+    host.close();
+    assert!(matches!(host.accept(peer), Err(Error::Closed)));
+    assert!(matches!(host.reject(peer), Err(Error::Closed)));
+    assert!(matches!(host.close_session(peer), Err(Error::Closed)));
+    assert!(matches!(host.session_reset(peer), Err(Error::Closed)));
+    assert!(matches!(
+        host.send(peer, &[note_on(60)]),
+        Err(Error::Closed)
+    ));
+    assert_eq!(host.state(peer), session::State::Idle);
+    assert_eq!(host.session_count(), 0);
+    assert!(host.sessions().is_empty());
+
+    next_event(&client, |e| matches!(e, Event::Closed { .. }).then_some(()));
+    client.close();
+    assert!(matches!(client.close_session(), Err(Error::Closed)));
+    assert!(matches!(client.session_reset(), Err(Error::Closed)));
+    assert!(matches!(client.send(&[note_on(60)]), Err(Error::Closed)));
+    assert_eq!(client.state(), session::State::Idle);
+    assert_eq!(client.remote(), None);
+}
+
+/// A link is `Send` and `Sync` in either role: every method takes `&self`.
+#[test]
+fn a_link_is_send_and_sync_in_either_role() {
+    fn assert_traits<T: Send + Sync>() {}
+    assert_traits::<NetworkLink<Client>>();
+    assert_traits::<NetworkLink<Host>>();
+    assert_traits::<Builder>();
+    assert_traits::<tutti_network_midi_udp::Error>();
+}
+
+/// Yields until `done` holds, within the hang guard.
+fn wait_until(mut done: impl FnMut() -> bool) {
+    let end = OsInstant::now() + HANG_GUARD;
+    while !done() {
+        assert!(OsInstant::now() < end, "no change within the hang guard");
+        std::thread::yield_now();
+    }
+}
+
+/// A Host that is not read fills its one queue (3 entries) and then keeps the events of a
+/// Session's life before the data: data past the cap is refused and counted `lost`, a `Closed`
+/// evicts the oldest data event and is counted `evicted`, the order is the order they arrived in,
+/// the times never go backwards and are no later than the link's clock, and `losses` is the one
+/// figure.
+/// Spec: m2-124/7.1#1
+#[test]
+fn a_host_that_is_not_read_keeps_its_sessions_life_before_data_past_its_cap() {
+    let host = host_with(
+        builder().admit_all().event_capacity(3),
+        identity("Studio", "HOST-1"),
+    );
+    let client = client(identity("Laptop", "CLIENT-1"), host.local_addr().unwrap());
+    let peer = seen_as(&client);
+    wait_until(|| host.state(peer) == session::State::EstablishedSession);
+    wait_until(|| client.state() == session::State::EstablishedSession);
+
+    // `Established` and the first two UMP fill the queue; the other four are refused.
+    for note in 60..66 {
+        client.send(&[note_on(note)]).unwrap();
+    }
+    wait_until(|| host.losses().lost == 4);
+    assert_eq!(host.losses(), Losses::lost(4));
+
+    // The Bye evicts the oldest data event, the first UMP.
+    client.close_session().unwrap();
+    wait_until(|| host.losses().evicted == 1);
+    let arrivals: Vec<_> = std::iter::from_fn(|| host.next_event()).collect();
+    assert_eq!(host.losses(), Losses::lost(4) + Losses::evicted(1));
+    assert!(matches!(arrivals[0].event, Event::Established { .. }));
+    assert!(matches!(&arrivals[1].event, Event::Ump { packet, .. } if *packet == note_on(61)));
+    assert!(matches!(arrivals[2].event, Event::Closed { .. }));
+    assert_eq!(arrivals.len(), 3);
+    assert!(arrivals.windows(2).all(|pair| pair[0].at <= pair[1].at));
+    assert!(arrivals[2].at <= host.now());
 }

@@ -6,12 +6,15 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs, UdpSocket}
 use std::sync::mpsc::TrySendError;
 use std::sync::{Arc, MutexGuard};
 use std::time::Duration;
+use thread_priority::{ThreadPriority, set_current_thread_priority};
 use tutti_rt_lock::Mutex;
+use tutti_rt_panic::{Fuse, Fused};
 use tutti_ump::Instant;
 use tutti_units::Losses;
 
+use crate::queue::Queue;
 use crate::{Error, Role};
-use tutti_network_midi::{Client, EndpointIdentity, Event, Host, Transmit, bye};
+use tutti_network_midi::{Client, EndpointIdentity, Event, Host, Transmit, bye, session};
 use tutti_ump::Ump;
 
 mod builder;
@@ -59,7 +62,7 @@ impl Clock {
 
 /// The application's wake-up hook ([`Builder::notify`]).
 #[derive(Clone)]
-struct Notify(Arc<dyn Fn() + Send + Sync + 'static>);
+pub(crate) struct Notify(pub(crate) Arc<dyn Fn() + Send + Sync + 'static>);
 
 impl core::fmt::Debug for Notify {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -67,10 +70,55 @@ impl core::fmt::Debug for Notify {
     }
 }
 
-/// What the lock guards: the endpoint, the packets `send_at` holds, the counts of what was lost,
-/// whether the link was closed and what ended its thread.
+/// An event of the link and the time it arrived: what [`NetworkLink::next_event`] returns.
+///
+/// `at` is an instant of the link's clock ([`NetworkLink::now`]), the one reading the thread took
+/// for the turn in which the endpoint raised `event`. Instants of two links do not compare (see
+/// the crate's "Time" section).
+///
+/// # Examples
+///
+/// ```no_run
+/// # use tutti_network_midi_udp::{NetworkLink, Arrival};
+/// # fn demo(link: NetworkLink<tutti_network_midi::Client>) {
+/// while let Some(Arrival { event, at }) = link.next_event() {
+///     println!("{event:?} at {} us", at.as_micros());
+/// }
+/// # }
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Arrival {
+    /// What happened: a Session changed, or MIDI arrived.
+    pub event: Event,
+    /// When the link's thread, or the call that raised it, took the event from the endpoint.
+    pub at: Instant,
+}
+
+/// Whether an event reports a Session's life rather than carrying data; a full queue keeps these
+/// before the others, as the endpoint's does.
+const fn is_lifecycle(event: &Event) -> bool {
+    // No wildcard: a variant the spec crate adds fails to compile here until it is classed.
+    match event {
+        Event::Established { .. }
+        | Event::Invitation { .. }
+        | Event::Closed { .. }
+        | Event::AuthenticationFailed { .. }
+        | Event::CryptoNonceError { .. } => true,
+        Event::Ump { .. }
+        | Event::UmpDataLost { .. }
+        | Event::SessionReset { .. }
+        | Event::Nak { .. } => false,
+    }
+}
+
+/// What the lock guards: the endpoint, the events it raised and the time of each, the packets
+/// `send_at` holds, the counts of what was lost, whether the link was closed and what ended its
+/// thread.
 struct Locked<E> {
     endpoint: E,
+    /// The events taken from the endpoint and not yet read, oldest first, each with the time it
+    /// was taken: the link's one bounded queue, of `event_capacity` entries.
+    arrivals: Queue<Arrival>,
     /// The UMP packets of `send_at` waiting for their time.
     scheduled: Schedule,
     /// UDP packets dropped because the OS refused them for their destination.
@@ -81,7 +129,7 @@ struct Locked<E> {
     /// holds no Session.
     closed: bool,
     /// The error that ended the thread.
-    failed: Option<io::Error>,
+    failed: Option<Error>,
     /// Set by `Drop`: the thread ends without waiting for Bye Replies.
     abandoned: bool,
 }
@@ -94,9 +142,10 @@ struct Waits {
 }
 
 impl<E: Role> Locked<E> {
-    fn new(endpoint: E, scheduled_capacity: usize) -> Self {
+    fn new(endpoint: E, scheduled_capacity: usize, event_capacity: usize) -> Self {
         Self {
             endpoint,
+            arrivals: Queue::new(event_capacity),
             scheduled: Schedule::new(scheduled_capacity),
             refused: Losses::ZERO,
             unsent: Losses::ZERO,
@@ -104,6 +153,25 @@ impl<E: Role> Locked<E> {
             failed: None,
             abandoned: false,
         }
+    }
+
+    /// Moves every event the endpoint holds into `arrivals`, each stamped `now`, which is the
+    /// reading of the clock the caller took under the lock. Called after every call that can make
+    /// the endpoint raise an event, so the endpoint's own queue is empty between calls and each
+    /// event carries the time it was read. A full `arrivals` evicts or drops as
+    /// [`Queue::push`] says: the events of a Session's life are kept before the data events, as
+    /// the endpoint keeps them.
+    fn collect(&mut self, now: Instant) {
+        while let Some(event) = self.endpoint.next_event() {
+            self.arrivals
+                .push(Arrival { event, at: now }, |held| is_lifecycle(&held.event));
+        }
+    }
+
+    /// What was lost: the endpoint's count (its own queue, in a burst past the capacity within one
+    /// call) and this link's queue's.
+    fn losses(&self) -> Losses {
+        self.endpoint.losses() + self.arrivals.lost()
     }
 
     /// The earliest time the thread has work at: the endpoint's deadline or the time of the
@@ -244,11 +312,17 @@ impl<E> Shared<E> {
 /// [`Builder::notify`] sets a hook that says an event may be waiting, so the application need
 /// not poll `next_event`.
 ///
-/// If events arrive faster than you read them, the excess is discarded and counted in
-/// [`losses`](Self::losses).
+/// If events arrive faster than you read them, the queue of
+/// [`event_capacity`](Builder::event_capacity) entries drops the excess as that setting says and
+/// counts it in [`losses`](Self::losses).
 ///
-/// If the thread fails (its socket reports an error), the link is closed and
-/// [`error`](Self::error) returns the error.
+/// The thread asks the OS for the highest priority it will give (best effort: a refusal leaves it
+/// at normal priority). If it fails (its socket reports an error) or panics, the link is closed,
+/// the [`Builder::notify`] hook is called and [`error`](Self::error) returns [`Error::Socket`]
+/// or [`Error::Panicked`].
+///
+/// `NetworkLink` is `Send` and `Sync`: every method takes `&self`, so a link can be shared
+/// between threads (in an `Arc`), and `close` can be called from any of them.
 ///
 /// # Closing and dropping
 ///
@@ -288,10 +362,28 @@ impl NetworkLink<Client> {
     ///
     /// # Errors
     ///
-    /// [`InvalidInput`](io::ErrorKind::InvalidInput) if `host_addr` yields no address; otherwise
-    /// the error from resolving it, binding the socket, sending the Invitation or starting the
-    /// thread.
-    pub fn connect(host_addr: impl ToSocketAddrs, identity: EndpointIdentity) -> io::Result<Self> {
+    /// [`Error::InvalidInput`] if `host_addr` yields no address; otherwise [`Error::Socket`] for
+    /// resolving it, binding the socket or sending the Invitation, and [`Error::Thread`] if the
+    /// thread cannot start.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_network_midi::EndpointIdentity;
+    /// use tutti_network_midi_udp::NetworkLink;
+    ///
+    /// let identity = EndpointIdentity::new("Laptop", "LAPTOP-1")?;
+    /// let link = NetworkLink::connect("192.168.1.20:5673", identity)?;
+    /// // The Host's answer arrives as an `Event::Established`.
+    /// while link.next_event().is_none() {
+    ///     std::thread::yield_now();
+    /// }
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn connect(
+        host_addr: impl ToSocketAddrs,
+        identity: EndpointIdentity,
+    ) -> Result<Self, Error> {
         Builder::new().connect(host_addr, identity)
     }
 
@@ -300,10 +392,22 @@ impl NetworkLink<Client> {
     /// # Errors
     ///
     /// [`Error::Endpoint`] if no Session is Established, and [`Error::Socket`] if the socket
-    /// failed to send. When both happen the socket's error is returned.
+    /// failed to send. When both happen the socket's error is returned. [`Error::Closed`] if the
+    /// link is closed; [`Error::Endpoint`] is for an open link with no Established Session.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # use tutti_network_midi_udp::NetworkLink;
+    /// # use tutti_ump::Ump;
+    /// # fn demo(link: NetworkLink<tutti_network_midi::Client>) -> Result<(), tutti_network_midi_udp::Error> {
+    /// let note_on = Ump::masked([0x4090_0000 | (60 << 8), 0x8000_0000, 0, 0]);
+    /// link.send(&[note_on])?;
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn send(&self, packets: &[Ump]) -> Result<(), Error> {
-        self.with(|client, now| client.send(now, packets))
-            .map_err(Error::Socket)?
+        self.with(|client, now| client.send(now, packets))?
             .map_err(Error::Endpoint)
     }
 
@@ -322,8 +426,62 @@ impl NetworkLink<Client> {
     /// [`TrySendError::Full`] with every packet of the call if holding them would pass the
     /// [`scheduled_capacity`](Builder::scheduled_capacity), and [`TrySendError::Disconnected`] with every
     /// packet if the link is closed; none of them is scheduled.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # use tutti_network_midi_udp::NetworkLink;
+    /// # use tutti_ump::Ump;
+    /// # fn demo(link: NetworkLink<tutti_network_midi::Client>, note_on: Ump) {
+    /// // 20 ms from now, on the link's clock.
+    /// let at = link.now() + std::time::Duration::from_millis(20);
+    /// if let Err(refused) = link.send_at(at, &[note_on]) {
+    ///     eprintln!("not scheduled: {refused}");
+    /// }
+    /// # }
+    /// ```
     pub fn send_at(&self, at: Instant, packets: &[Ump]) -> Result<(), TrySendError<Vec<Ump>>> {
         self.hold(at, None, packets)
+    }
+
+    /// Returns the Session State with respect to the Host (M2-124 section 6.1): `Idle` until
+    /// the Invitation is answered, `EstablishedSession` while MIDI can flow, and `Idle` again once the
+    /// Session has ended. It wraps [`Client::state`].
+    #[must_use]
+    pub fn state(&self) -> session::State {
+        self.shared.lock().endpoint.state()
+    }
+
+    /// Returns who the Host says it is, once it has accepted the Invitation (M2-124 section
+    /// 6.5), or `None` before that. It wraps [`Client::remote`].
+    #[must_use]
+    pub fn remote(&self) -> Option<EndpointIdentity> {
+        self.shared.lock().endpoint.remote()
+    }
+
+    /// Ends the Session with a Bye whose reason is "User terminated session" (M2-124 section
+    /// 6.16, Table 27) and keeps the link open: its thread repeats the Bye until the Host
+    /// answers or the repeat timeout passes, and the link can no longer send until it is made
+    /// anew. [`close`](Self::close) is the end of the whole link, with the reason Power Down. It
+    /// wraps [`Client::close`].
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Closed`] if the link is closed, and [`Error::Socket`] if the socket failed to
+    /// send.
+    pub fn close_session(&self) -> Result<(), Error> {
+        self.with(|client, now| client.close(now, bye::Reason::UserTerminatedSession))
+    }
+
+    /// Asks the Host to restart the numbering of UMP Data Commands at both ends (M2-124
+    /// section 6.11). UMP already queued is kept. It wraps [`Client::session_reset`].
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Closed`] if the link is closed, and [`Error::Socket`] if the socket failed to
+    /// send.
+    pub fn session_reset(&self) -> Result<(), Error> {
+        self.with(|client, now| client.session_reset(now))
     }
 }
 
@@ -346,9 +504,25 @@ impl NetworkLink<Host> {
     ///
     /// # Errors
     ///
-    /// [`InvalidInput`](io::ErrorKind::InvalidInput) if `bind_addr` yields no address; otherwise
-    /// the error from binding the socket or starting the thread.
-    pub fn host(bind_addr: impl ToSocketAddrs, identity: EndpointIdentity) -> io::Result<Self> {
+    /// [`Error::InvalidInput`] if `bind_addr` yields no address; otherwise [`Error::Socket`]
+    /// if the socket cannot be bound and [`Error::Thread`] if the thread cannot start.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_network_midi::{EndpointIdentity, Event};
+    /// use tutti_network_midi_udp::NetworkLink;
+    ///
+    /// let host = NetworkLink::host("0.0.0.0:5673", EndpointIdentity::new("Studio", "HOST-1")?)?;
+    /// // Every Invitation waits for the application's answer.
+    /// while let Some(arrival) = host.next_event() {
+    ///     if let Event::Invitation { peer, .. } = arrival.event {
+    ///         host.accept(peer)?;
+    ///     }
+    /// }
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn host(bind_addr: impl ToSocketAddrs, identity: EndpointIdentity) -> Result<Self, Error> {
         Builder::new().host(bind_addr, identity)
     }
 
@@ -356,11 +530,11 @@ impl NetworkLink<Host> {
     ///
     /// # Errors
     ///
-    /// [`Error::Endpoint`] if no Session is Established with `peer`, and [`Error::Socket`] if
-    /// the socket failed to send. When both happen the socket's error is returned.
+    /// [`Error::Endpoint`] if no Session is Established with `peer`, [`Error::Closed`] if the
+    /// link is closed, and [`Error::Socket`] if the socket failed to send. When both the Session
+    /// and the socket fail the socket's error is returned.
     pub fn send(&self, peer: SocketAddr, packets: &[Ump]) -> Result<(), Error> {
-        self.with(|host, now| host.send(now, peer, packets))
-            .map_err(Error::Socket)?
+        self.with(|host, now| host.send(now, peer, packets))?
             .map_err(Error::Endpoint)
     }
 
@@ -386,8 +560,13 @@ impl NetworkLink<Host> {
     ///
     /// # Errors
     ///
-    /// The error from the socket.
-    pub fn accept(&self, peer: SocketAddr) -> io::Result<()> {
+    /// [`Error::Closed`] if the link is closed, and [`Error::Socket`] if the socket failed to
+    /// send.
+    ///
+    /// # Examples
+    ///
+    /// See [`NetworkLink::host`].
+    pub fn accept(&self, peer: SocketAddr) -> Result<(), Error> {
         self.with(|host, now| host.accept(now, peer))
     }
 
@@ -396,8 +575,9 @@ impl NetworkLink<Host> {
     ///
     /// # Errors
     ///
-    /// The error from the socket.
-    pub fn reject(&self, peer: SocketAddr) -> io::Result<()> {
+    /// [`Error::Closed`] if the link is closed, and [`Error::Socket`] if the socket failed to
+    /// send.
+    pub fn reject(&self, peer: SocketAddr) -> Result<(), Error> {
         self.with(|host, now| host.reject(now, peer))
     }
 
@@ -409,9 +589,43 @@ impl NetworkLink<Host> {
     ///
     /// # Errors
     ///
-    /// The error from the socket.
-    pub fn close_session(&self, peer: SocketAddr) -> io::Result<()> {
+    /// [`Error::Closed`] if the link is closed, and [`Error::Socket`] if the socket failed to
+    /// send.
+    pub fn close_session(&self, peer: SocketAddr) -> Result<(), Error> {
         self.with(|host, now| host.close(now, peer, bye::Reason::UserTerminatedSession))
+    }
+
+    /// Returns the Session State with respect to the Client at `peer` (M2-124 section 6.1);
+    /// `Idle` for a peer the Host holds no Session with. It wraps [`Host::state`].
+    #[must_use]
+    pub fn state(&self, peer: SocketAddr) -> session::State {
+        self.shared.lock().endpoint.state(peer)
+    }
+
+    /// Returns how many Clients the Host holds a Session, an open Invitation or a pending
+    /// authentication with. It wraps [`Host::session_count`].
+    #[must_use]
+    pub fn session_count(&self) -> usize {
+        self.shared.lock().endpoint.session_count()
+    }
+
+    /// Returns the address of each Client the Host holds a Session with, an Invitation still
+    /// waiting for an answer included, in no particular order. It wraps [`Host::sessions`].
+    #[must_use]
+    pub fn sessions(&self) -> Vec<SocketAddr> {
+        self.shared.lock().endpoint.sessions().collect()
+    }
+
+    /// Asks the Client at `peer` to restart the numbering of UMP Data Commands at both ends
+    /// (M2-124 section 6.11). Nothing happens if there is no such Session. It wraps
+    /// [`Host::session_reset`].
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Closed`] if the link is closed, and [`Error::Socket`] if the socket failed to
+    /// send.
+    pub fn session_reset(&self, peer: SocketAddr) -> Result<(), Error> {
+        self.with(|host, now| host.session_reset(now, peer))
     }
 }
 
@@ -424,7 +638,11 @@ impl<E: Role + Send + 'static> NetworkLink<E> {
             socket,
             clock,
             waits: figures.waits,
-            locked: Mutex::new(Locked::new(endpoint, figures.scheduled_capacity)),
+            locked: Mutex::new(Locked::new(
+                endpoint,
+                figures.scheduled_capacity,
+                figures.event_capacity,
+            )),
             notify: figures.notify,
         });
         Self {
@@ -433,21 +651,32 @@ impl<E: Role + Send + 'static> NetworkLink<E> {
         }
     }
 
-    /// Starts the link's thread.
-    fn start(self) -> io::Result<Self> {
+    /// Starts the link's thread: it raises its own priority (best effort), then runs [`serve`]
+    /// under a [`Fuse`], so a panic ends the thread as [`Error::Panicked`] and no further.
+    fn start(self) -> Result<Self, Error> {
         let shared = Arc::clone(&self.shared);
         let handle = std::thread::Builder::new()
             .name(THREAD_NAME.to_owned())
             .spawn(move || {
-                if let Err(error) = serve(&shared) {
+                // The socket thread is the input path: a refusal (no permission to raise) leaves
+                // it at normal priority.
+                let _ = set_current_thread_priority(ThreadPriority::Max);
+                let ended = match Fuse::new().run(|| serve(&shared)) {
+                    Fused::Ran(Ok(())) => None,
+                    Fused::Ran(Err(error)) => Some(Error::socket(error)),
+                    Fused::Panicked | Fused::Skipped => Some(Error::Panicked),
+                };
+                if let Some(error) = ended {
                     {
                         let mut locked = shared.lock();
                         locked.failed = Some(error);
                         locked.closed = true;
                     }
-                    shared.notify();
+                    // The hook is the application's: a panic in it ends nothing more.
+                    let _ = Fuse::new().run(|| shared.notify());
                 }
-            })?;
+            })
+            .map_err(Error::thread)?;
         *self.thread.lock() = Some(handle);
         Ok(self)
     }
@@ -481,17 +710,14 @@ impl<E: Role + Send + 'static> NetworkLink<E> {
     ///
     /// # Errors
     ///
-    /// The error from the socket.
-    pub fn local_addr(&self) -> io::Result<SocketAddr> {
-        self.shared.socket.local_addr()
+    /// [`Error::Socket`] if the socket cannot tell.
+    pub fn local_addr(&self) -> Result<SocketAddr, Error> {
+        self.shared.socket.local_addr().map_err(Error::socket)
     }
 
-    /// Calls `f` with the [`Client`] or [`Host`] and the current time, then sends the UDP packets
-    /// the call produced, in order, before returning `f`'s result.
-    ///
-    /// Use it for what the other methods do not cover, for example
-    /// `link.with(|client, now| client.session_reset(now))`. The thread is woken if the call set
-    /// a timer that falls due earlier than the one it waits for.
+    /// Calls `f` with the endpoint and the current time, then sends the UDP packets the call
+    /// produced, in order, before returning `f`'s result. The thread is woken if the call set a
+    /// timer that falls due earlier than the one it waits for.
     ///
     /// If the operating system refuses a UDP packet because its destination cannot be reached (host
     /// unreachable, port closed) the UDP packet is dropped, as UDP allows, and counted in
@@ -499,34 +725,64 @@ impl<E: Role + Send + 'static> NetworkLink<E> {
     ///
     /// # Errors
     ///
-    /// Any other error of the socket. `f` has run, and the UDP packets after the one that failed
-    /// are discarded.
+    /// [`Error::Closed`] if the link is closed, checked under the lock `f` runs in: `f` does not
+    /// run. [`Error::Socket`] for any other error of the socket. `f` has run, and the UDP packets
+    /// after the one that failed are discarded.
     ///
     /// # Deadlocks
     ///
     /// `f` runs while the link's lock is held; calling another method of this link from inside
     /// `f` deadlocks.
-    pub fn with<R>(&self, f: impl FnOnce(&mut E, Instant) -> R) -> io::Result<R> {
+    fn with<R>(&self, f: impl FnOnce(&mut E, Instant) -> R) -> Result<R, Error> {
         let mut locked = self.shared.lock();
+        if locked.closed {
+            return Err(Error::Closed);
+        }
         let before = locked.due();
-        let result = f(&mut locked.endpoint, self.shared.clock.now());
+        let now = self.shared.clock.now();
+        let result = f(&mut locked.endpoint, now);
+        locked.collect(now);
         let sent = locked.send_all(|t| self.shared.socket.send_to(&t.udp_packet, t.to).map(drop));
         let earlier = moved_earlier(before, locked.due());
         drop(locked);
         if earlier {
             self.shared.wake_thread();
         }
-        sent.map(|()| result)
+        sent.map(|()| result).map_err(Error::socket)
     }
 
-    /// Removes and returns the next [`Event`] that has arrived, oldest first, or `None` if there
-    /// is none. It never waits; [`Builder::notify`] says when to call it.
-    pub fn next_event(&self) -> Option<Event> {
-        self.shared.lock().endpoint.next_event()
+    /// Removes and returns the next [`Arrival`]: an [`Event`] of any peer, with the time it was
+    /// read from the endpoint, oldest first, or `None` if there is none.
+    ///
+    /// It does not wait for an event; [`Builder::notify`] says when to call it. It takes the
+    /// link's lock for a moment, which [`send`](NetworkLink::send) and the thread also hold
+    /// (`send` across the socket's `send_to`), so it can wait that long behind them.
+    ///
+    /// A Host's link returns the events of every Client it has a Session with; the event names
+    /// the peer. A Client's link reports [`Event::Established`] when the Host accepts; see
+    /// [`Event`] for the rest.
+    ///
+    /// The time is the link's clock ([`now`](Self::now)) as the thread read it, under the lock, in
+    /// the turn that took the event from the endpoint: the times of the arrivals of one link never
+    /// go backwards. At most [`event_capacity`](Builder::event_capacity) arrivals are kept; see
+    /// [`losses`](Self::losses) for what a full queue drops.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # use tutti_network_midi_udp::NetworkLink;
+    /// # fn demo(link: NetworkLink<tutti_network_midi::Host>) {
+    /// while let Some(arrival) = link.next_event() {
+    ///     println!("{:?} at {} us", arrival.event, arrival.at.as_micros());
+    /// }
+    /// # }
+    /// ```
+    pub fn next_event(&self) -> Option<Arrival> {
+        self.shared.lock().arrivals.pop()
     }
 
     /// Returns the current time as an [`Instant`] counted from this link's origin, the same clock
-    /// [`with`](Self::with) gives its closure and [`send_at`](NetworkLink::send_at) takes.
+    /// that stamps an [`Arrival`] and that [`send_at`](NetworkLink::send_at) takes.
     #[must_use]
     pub fn now(&self) -> Instant {
         self.shared.clock.now()
@@ -538,10 +794,17 @@ impl<E: Role + Send + 'static> NetworkLink<E> {
         self.shared.lock().scheduled.len()
     }
 
-    /// Returns how many events were discarded because the queue was full before you read them.
+    /// Returns how many events were dropped because the queue was full before you read them:
+    /// the one figure of the link's queue and the endpoint's own (which is emptied at every call,
+    /// so it drops only a burst past [`event_capacity`](Builder::event_capacity) within one).
+    /// `lost` counts a data event that found the queue full and was refused; `evicted` counts a
+    /// data event that was stored and then discarded to make room for an event of a Session's
+    /// life (`Established`, `Invitation`, `Closed`, `AuthenticationFailed`,
+    /// `CryptoNonceError`), which a full queue keeps before the others. Cumulative, never reset
+    /// on read.
     #[must_use]
     pub fn losses(&self) -> Losses {
-        self.shared.lock().endpoint.losses()
+        self.shared.lock().losses()
     }
 
     /// Returns how many UDP packets the operating system refused because their destination
@@ -560,25 +823,24 @@ impl<E: Role + Send + 'static> NetworkLink<E> {
         self.shared.lock().unsent
     }
 
-    /// Returns whether the link is closed: [`close`](Self::close) was called, or the thread
-    /// ended on an error ([`error`](Self::error)). A closed link receives nothing from a peer it
-    /// has no Session with.
+    /// Returns whether the link is closed. Three things close it: [`close`](Self::close) was
+    /// called, the thread ended on an error of the socket, or the thread panicked
+    /// ([`error`](Self::error) says which of the last two). A closed link receives nothing from a
+    /// peer it has no Session with.
     #[must_use]
     pub fn is_closed(&self) -> bool {
         self.shared.lock().closed
     }
 
-    /// Returns the error that ended the link's thread, if one did: an error of the socket (its
-    /// address, its read timeout, a read, or a send of what the endpoint queued). The
-    /// [`Builder::notify`] hook is called when it happens. The error is rebuilt each time from
-    /// its kind and message.
+    /// Returns the error that ended the link's thread, or `None` while it runs and after a
+    /// [`close`](Self::close) that ended it cleanly. Two things end it with an error:
+    /// [`Error::Socket`] when the socket failed (its address, its read timeout, a read, or a send
+    /// of what the endpoint queued) and [`Error::Panicked`] when the thread or the
+    /// [`Builder::notify`] hook panicked. The hook is called when it happens. The error is a clone
+    /// of the one recorded: it keeps its source.
     #[must_use]
-    pub fn error(&self) -> Option<io::Error> {
-        self.shared
-            .lock()
-            .failed
-            .as_ref()
-            .map(|e| io::Error::new(e.kind(), e.to_string()))
+    pub fn error(&self) -> Option<Error> {
+        self.shared.lock().failed.clone()
     }
 
     /// Ends every Session gracefully: sends a Bye with the reason Power Down (M2-124 section
@@ -592,6 +854,16 @@ impl<E: Role + Send + 'static> NetworkLink<E> {
     /// [`Builder::notify`] hook it does not wait for the thread it runs on.
     ///
     /// Dropping the link does not do this: see the [type](NetworkLink)'s notes on `Drop`.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # use tutti_network_midi_udp::NetworkLink;
+    /// # fn demo(link: NetworkLink<tutti_network_midi::Client>) {
+    /// link.close();
+    /// assert!(link.is_closed());
+    /// # }
+    /// ```
     pub fn close(&self) {
         self.end(false);
     }
@@ -603,7 +875,9 @@ impl<E: Role + Send + 'static> NetworkLink<E> {
         let newly = !locked.closed;
         if newly {
             locked.closed = true;
-            locked.endpoint.power_down(self.shared.clock.now());
+            let now = self.shared.clock.now();
+            locked.endpoint.power_down(now);
+            locked.collect(now);
             // Nobody is left to tell of a Bye that cannot be sent.
             let _ = locked.send_all(|t| self.shared.socket.send_to(&t.udp_packet, t.to).map(drop));
         }
@@ -700,6 +974,7 @@ fn serve<E: Role + Send + 'static>(shared: &Shared<E>) -> io::Result<()> {
             arrived = true;
         }
         let fired = locked.turn(now);
+        locked.collect(now);
         let sent = locked.send_all(|t| socket.send_to(&t.udp_packet, t.to).map(drop));
         drop(locked);
         // After the unlock, so the hook may call the link.
@@ -714,6 +989,7 @@ fn serve<E: Role + Send + 'static>(shared: &Shared<E>) -> io::Result<()> {
 struct Figures {
     waits: Waits,
     scheduled_capacity: usize,
+    event_capacity: usize,
     notify: Option<Notify>,
 }
 

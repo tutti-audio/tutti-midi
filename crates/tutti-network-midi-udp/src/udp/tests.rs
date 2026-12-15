@@ -30,6 +30,8 @@ pub(super) struct Probe {
     pub(super) sent: Vec<(Instant, Option<SocketAddr>, Vec<Ump>)>,
     /// Whether `send_packets` refuses, as an endpoint with no Session does.
     pub(super) refuses: bool,
+    /// Whether `on_timeout` panics once `due` has passed.
+    pub(super) panics: bool,
 }
 
 /// The peer of the event a ringing [`Probe`] raises.
@@ -49,6 +51,7 @@ impl Probe {
             session: None,
             sent: Vec::new(),
             refuses: false,
+            panics: false,
         }
     }
 
@@ -63,6 +66,11 @@ impl Probe {
         }
     }
 
+    /// Holds `event` for `next_event`.
+    pub(super) fn push_event(&mut self, event: Event) {
+        self.events.push_back(event);
+    }
+
     /// Holds `count` events for `next_event`.
     pub(super) fn raise(&mut self, count: usize) {
         self.events.extend((0..count).map(|_| Event::SessionReset {
@@ -71,9 +79,9 @@ impl Probe {
     }
 }
 
-impl crate::role::sealed::Sealed for Probe {}
+impl Role for Probe {}
 
-impl Role for Probe {
+impl crate::role::Sealed for Probe {
     fn on_udp_packet(&mut self, from: SocketAddr, _: &[u8], _: Instant) {
         if self.echoes {
             self.events.push_back(Event::SessionReset { peer: from });
@@ -81,6 +89,7 @@ impl Role for Probe {
     }
     fn on_timeout(&mut self, now: Instant) {
         if self.due.is_some_and(|due| due <= now) {
+            assert!(!self.panics, "the probe panics when it is due");
             self.due = None;
             if self.rings {
                 self.raise(1);
@@ -127,11 +136,14 @@ impl Role for Probe {
 fn queued(count: u32) -> Locked<Probe> {
     let mut endpoint = Probe::new();
     endpoint.queue(count);
-    Locked::new(endpoint, SCHEDULED)
+    Locked::new(endpoint, SCHEDULED, EVENTS)
 }
 
 /// The most UMP packets the links of the tests hold for `send_at`.
 pub(super) const SCHEDULED: usize = 8;
+
+/// The most events the links of the tests queue for `next_event`.
+pub(super) const EVENTS: usize = 4;
 
 #[test]
 fn the_udp_packets_are_sent_in_the_order_the_endpoint_queued_them() {
@@ -226,6 +238,7 @@ pub(super) const WAITS: Waits = Waits {
 /// The figures of the links the tests make, with `notify` as their hook.
 pub(super) fn figures(notify: Option<Notify>) -> Figures {
     Figures {
+        event_capacity: EVENTS,
         waits: WAITS,
         scheduled_capacity: SCHEDULED,
         notify,
@@ -376,7 +389,7 @@ fn at(micros: u64) -> Instant {
 /// The test passes constructed instants: no clock is read.
 #[test]
 fn scheduled_packets_reach_the_endpoint_at_their_time_and_not_before() {
-    let mut locked = Locked::new(Probe::new(), SCHEDULED);
+    let mut locked = Locked::new(Probe::new(), SCHEDULED, EVENTS);
     let peer = Some("127.0.0.1:9".parse().unwrap());
     locked.scheduled.push(at(300), peer, &[note(3)]).unwrap();
     locked
@@ -410,7 +423,7 @@ fn scheduled_packets_reach_the_endpoint_at_their_time_and_not_before() {
 /// A time already past is sent at the next turn.
 #[test]
 fn scheduled_packets_of_a_past_time_are_sent_at_the_next_turn() {
-    let mut locked = Locked::new(Probe::new(), SCHEDULED);
+    let mut locked = Locked::new(Probe::new(), SCHEDULED, EVENTS);
     locked.scheduled.push(at(5), None, &[note(1)]).unwrap();
     locked.turn(at(1_000_000));
     assert_eq!(locked.endpoint.sent.len(), 1);
@@ -419,7 +432,7 @@ fn scheduled_packets_of_a_past_time_are_sent_at_the_next_turn() {
 /// The next turn is due at the earlier of the endpoint's deadline and the scheduled packets' time.
 #[test]
 fn the_thread_is_due_at_the_earlier_of_the_deadline_and_the_held_time() {
-    let mut locked = Locked::new(Probe::new(), SCHEDULED);
+    let mut locked = Locked::new(Probe::new(), SCHEDULED, EVENTS);
     assert_eq!(locked.due(), None);
     locked.endpoint.due = Some(at(50));
     assert_eq!(locked.due(), Some(at(50)));
@@ -432,7 +445,7 @@ fn the_thread_is_due_at_the_earlier_of_the_deadline_and_the_held_time() {
 /// Scheduled packets the endpoint refuses when their time comes are dropped and counted as unsent.
 #[test]
 fn scheduled_packets_the_endpoint_refuses_are_counted_unsent() {
-    let mut locked = Locked::new(Probe::new(), SCHEDULED);
+    let mut locked = Locked::new(Probe::new(), SCHEDULED, EVENTS);
     locked.endpoint.refuses = true;
     locked
         .scheduled
@@ -452,7 +465,7 @@ fn scheduled_packets_the_endpoint_refuses_are_counted_unsent() {
 /// `turn` reports a timer that was due, and only that.
 #[test]
 fn a_turn_reports_whether_a_timer_fell_due() {
-    let mut locked = Locked::new(Probe::new(), SCHEDULED);
+    let mut locked = Locked::new(Probe::new(), SCHEDULED, EVENTS);
     assert!(!locked.turn(at(10)), "no timer");
     locked.endpoint.due = Some(at(50));
     assert!(!locked.turn(at(49)));
@@ -472,4 +485,27 @@ fn send_at_wakes_the_thread_only_when_it_is_the_earliest_time() {
     link.hold(now + hour, None, &[note(3)]).unwrap();
     assert_eq!(wakes(&link), 1, "earlier");
     assert_eq!(link.scheduled(), 3);
+}
+
+/// The events of a Session's life are the ones the endpoint's own queue keeps first; `is_lifecycle`
+/// matches every `Event` variant without a wildcard, so a variant the spec crate adds fails to
+/// compile until it is classed.
+#[test]
+fn the_events_of_a_sessions_life_are_classed_apart_from_data() {
+    let peer: SocketAddr = "127.0.0.1:9".parse().unwrap();
+    let remote = tutti_network_midi::EndpointIdentity::new("Keys", "DEV-1").unwrap();
+    let reason =
+        tutti_ump::reserved::MaybeReserved::from(tutti_network_midi::bye::Reason::PowerDown);
+    assert!(is_lifecycle(&Event::Established { peer, remote }));
+    assert!(is_lifecycle(&Event::Invitation { peer, remote }));
+    assert!(is_lifecycle(&Event::Closed {
+        peer,
+        ended_by: tutti_network_midi::session::EndedBy::Local,
+        reason,
+    }));
+    assert!(!is_lifecycle(&Event::SessionReset { peer }));
+    assert!(!is_lifecycle(&Event::Ump {
+        peer,
+        packet: Ump::masked([0x4090_3C00, 0x8000_0000, 0, 0]),
+    }));
 }

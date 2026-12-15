@@ -2,9 +2,9 @@
 //! (M2-124 4), so a Client does not need to be told a Host's address.
 //!
 //! An [`Advertisement`] makes your Host visible; a [`Browser`] reports the Hosts others advertise
-//! as [`HostEvent`]s. What the records contain (service type, TXT keys, name and lifetime) is
-//! defined by `tutti-network-midi`; this module hands them to the `mdns-sd` crate and reads them
-//! back.
+//! as [`HostEvent`]s, which [`Browser::next_event`] returns and a [`Builder::notify`] hook
+//! announces. What the records contain (service type, TXT keys, name and lifetime) is defined by
+//! `tutti-network-midi`; this module hands them to the `mdns-sd` crate and reads them back.
 //!
 //! # Examples
 //!
@@ -13,49 +13,30 @@
 //!
 //! let browser = Browser::new()?;
 //! // Hosts arrive as they answer; read what has arrived so far without waiting.
-//! for event in browser.pending() {
+//! while let Some(event) = browser.next_event() {
 //!     if let HostEvent::Found(host) = event {
 //!         println!("{:?} at {:?}", host.identity, host.addresses);
 //!     }
 //! }
-//! # Ok::<(), tutti_network_midi_udp::mdns::MdnsError>(())
+//! # Ok::<(), tutti_network_midi_udp::Error>(())
 //! ```
 
 use std::net::{IpAddr, SocketAddr};
-use std::pin::Pin;
-use std::task::{Context, Poll};
-
-use futures_core::Stream;
+use std::sync::Arc;
 
 use mdns_sd::{ResolvedService, ServiceDaemon, ServiceEvent, ServiceInfo};
+use tutti_network_midi::EndpointIdentity;
 use tutti_network_midi::discovery::{
-    HostnameError, SERVICE_TYPE, TTL, local_hostname, read_txt, service_instance_name,
-    txt_properties,
+    SERVICE_TYPE, TTL, local_hostname, read_txt, service_instance_name, txt_properties,
 };
-use tutti_network_midi::{EndpointIdentity, discovery};
-use tutti_ump::unicode::BoundedTextError;
 
-/// Why finding or publishing a Host over mDNS failed.
-#[derive(Debug, thiserror::Error)]
-#[non_exhaustive]
-pub enum MdnsError {
-    /// The mDNS library reported an error, for example it could not open a network socket. The
-    /// source says why.
-    #[error("the mDNS daemon failed")]
-    Mdns(#[from] mdns_sd::Error),
-    /// The host name cannot be used in a DNS record, for example it is not ASCII.
-    #[error("the mDNS hostname is not publishable")]
-    Hostname(#[from] HostnameError),
-    /// The TXT record is missing a key or has an invalid value, so it does not describe a Host.
-    #[error("the TXT record is not a Host's identity")]
-    Discovery(#[from] discovery::Error),
-    /// The Host's service instance name is longer than a DNS label allows (63 bytes).
-    #[error("the service instance name is not a DNS label")]
-    ServiceInstanceName(#[from] BoundedTextError),
-    /// The service was found but lists no IP address to connect to.
-    #[error("the service has no address")]
-    NoAddress,
-}
+use tutti_rt_lock::Mutex;
+use tutti_rt_panic::{Fuse, Fused};
+use tutti_units::Losses;
+
+use crate::Error;
+use crate::queue::Queue;
+use crate::udp::Notify;
 
 /// The service record of the Host `identity`: the PTR, SRV and TXT records,
 /// and the A and AAAA records of `addresses`, or of every address of the
@@ -65,7 +46,7 @@ fn service_info(
     hostname: &str,
     addresses: &[IpAddr],
     port: u16,
-) -> Result<ServiceInfo, MdnsError> {
+) -> Result<ServiceInfo, Error> {
     let host = local_hostname(hostname)?;
     let ttl = u32::try_from(TTL.as_secs()).expect("the service TTL is one minute");
     let instance = service_instance_name(identity)?;
@@ -92,6 +73,8 @@ fn service_info(
 /// under [`SERVICE_TYPE`], the TXT keys of [`txt_properties`] and the A and AAAA records of the
 /// addresses given. Each record is valid for one minute, so if the program ends without dropping
 /// the advertisement other devices forget the Host within a minute.
+///
+/// `Advertisement` is `Send` and `Sync`.
 pub struct Advertisement {
     daemon: ServiceDaemon,
     fullname: String,
@@ -106,16 +89,30 @@ impl Advertisement {
     ///
     /// # Errors
     ///
-    /// [`MdnsError::Hostname`] for a hostname that is not ASCII (a DNS name of the SRV record),
-    /// [`MdnsError::ServiceInstanceName`] when the identity's service instance
+    /// [`Error::Hostname`] for a hostname that is not ASCII (a DNS name of the SRV record),
+    /// [`Error::ServiceInstanceName`] when the identity's service instance
     /// name is longer than a DNS label, and
-    /// [`MdnsError::Mdns`] when the daemon cannot start or publish.
+    /// [`Error::Mdns`] when the daemon cannot start or publish.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_network_midi::EndpointIdentity;
+    /// use tutti_network_midi_udp::mdns::Advertisement;
+    ///
+    /// // Advertise a Host that listens on port 5673, at every address of this computer.
+    /// let identity = EndpointIdentity::new("Studio", "HOST-1")?;
+    /// let advertisement = Advertisement::new(&identity, "studio", &[], 5673)?;
+    /// // Dropping it withdraws the advertisement.
+    /// drop(advertisement);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn new(
         identity: &EndpointIdentity,
         hostname: &str,
         addresses: &[IpAddr],
         port: u16,
-    ) -> Result<Self, MdnsError> {
+    ) -> Result<Self, Error> {
         let info = service_info(identity, hostname, addresses, port)?;
         let daemon = ServiceDaemon::new()?;
         let fullname = info.get_fullname().to_owned();
@@ -158,9 +155,9 @@ impl FoundHost {
     ///
     /// # Errors
     ///
-    /// Returns [`MdnsError::Discovery`] if a TXT key is missing or invalid and
-    /// [`MdnsError::NoAddress`] if the service lists no address.
-    pub fn from_service(service: &ResolvedService) -> Result<Self, MdnsError> {
+    /// Returns [`Error::Discovery`] if a TXT key is missing or invalid and
+    /// [`Error::NoAddress`] if the service lists no address.
+    pub fn from_service(service: &ResolvedService) -> Result<Self, Error> {
         let identity = read_txt(|key| service.get_property_val(key).flatten())?;
         let mut addresses: Vec<SocketAddr> = service
             .get_addresses()
@@ -168,7 +165,7 @@ impl FoundHost {
             .map(|ip| SocketAddr::new(ip.to_ip_addr(), service.get_port()))
             .collect();
         if addresses.is_empty() {
-            return Err(MdnsError::NoAddress);
+            return Err(Error::NoAddress);
         }
         addresses.sort();
         Ok(Self {
@@ -194,91 +191,276 @@ pub enum HostEvent {
         /// The service instance's full name.
         fullname: String,
         /// What is wrong.
-        error: MdnsError,
+        error: Error,
     },
+}
+
+/// How many Host events a [`Browser`] keeps for [`next_event`](Browser::next_event) unless
+/// [`Builder::event_capacity`] says otherwise.
+const DEFAULT_EVENT_CAPACITY: usize = 4096;
+
+/// The name of the thread a [`Browser`] starts.
+const THREAD_NAME: &str = "tutti-network-midi-udp-mdns";
+
+/// How many times a dropped [`Browser`] asks a busy daemon to stop before it gives up joining.
+const SHUTDOWN_ATTEMPTS: usize = 100;
+
+/// Chooses the figures of a [`Browser`] before it exists, then starts it with
+/// [`browse`](Self::browse).
+///
+/// In the shape of [`crate::Builder`]: [`new`](Self::new), one chained method per figure, then the
+/// finishing call. [`Browser::new`] uses the defaults.
+///
+/// # Examples
+///
+/// A browser that wakes a thread when a Host event is waiting:
+///
+/// ```no_run
+/// use std::sync::mpsc;
+/// use tutti_network_midi_udp::mdns::Builder;
+///
+/// let (wake, woken) = mpsc::sync_channel(1);
+/// let browser = Builder::new()
+///     .notify(move || {
+///         let _ = wake.try_send(());
+///     })
+///     .browse()?;
+/// woken.recv()?;
+/// while let Some(event) = browser.next_event() {
+///     println!("{event:?}");
+/// }
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+#[derive(Debug)]
+pub struct Builder {
+    notify: Option<Notify>,
+    event_capacity: usize,
+}
+
+impl Default for Builder {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Builder {
+    /// Creates a builder with every figure at its default.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            notify: None,
+            event_capacity: DEFAULT_EVENT_CAPACITY,
+        }
+    }
+
+    /// Sets how many Host events the browser keeps for [`Browser::next_event`]; an event that
+    /// finds the queue full is discarded and counted in [`Browser::losses`]. Zero is refused where
+    /// the browser is started.
+    ///
+    /// The default is 4096, as [`crate::Builder::event_capacity`].
+    #[must_use]
+    pub fn event_capacity(mut self, events: usize) -> Self {
+        self.event_capacity = events;
+        self
+    }
+
+    /// Sets a hook the browser's thread calls, with no payload, after a Host event was queued, and
+    /// when the thread ends ([`Browser::error`]). It tells the application to call
+    /// [`Browser::next_event`] until it returns `None`.
+    ///
+    /// The hook runs on the browser's thread, with no lock held, so it may call the browser. It
+    /// must not block: wake a thread, signal a channel or set a flag in it. A panic in it ends
+    /// the thread, which [`Browser::error`] reports as [`Error::Panicked`].
+    ///
+    /// By default there is no hook and the application polls.
+    #[must_use]
+    pub fn notify(mut self, notify: impl Fn() + Send + Sync + 'static) -> Self {
+        self.notify = Some(Notify(Arc::new(notify)));
+        self
+    }
+
+    /// Starts searching for Hosts and the thread that reads what the daemon finds.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidInput`] if the event capacity is zero, [`Error::Mdns`] if the mDNS daemon
+    /// cannot start, and [`Error::Thread`] if the browser's thread cannot start.
+    pub fn browse(self) -> Result<Browser, Error> {
+        if self.event_capacity == 0 {
+            return Err(Error::invalid("event_capacity", "at least 1"));
+        }
+        let daemon = ServiceDaemon::new()?;
+        let events = daemon.browse(SERVICE_TYPE)?;
+        let shared = Arc::new(Shared {
+            state: Mutex::new(State {
+                hosts: Queue::new(self.event_capacity),
+                failed: None,
+                closing: false,
+            }),
+            notify: self.notify,
+        });
+        let thread = spawn_pump(move || events.recv().ok(), Arc::clone(&shared));
+        match thread {
+            Ok(thread) => Ok(Browser {
+                daemon,
+                shared,
+                thread: Some(thread),
+            }),
+            Err(error) => {
+                let _ = daemon.shutdown();
+                Err(Error::thread(error))
+            }
+        }
+    }
+}
+
+/// What a [`Browser`] and its thread share.
+struct Shared {
+    state: Mutex<State>,
+    notify: Option<Notify>,
+}
+
+/// What the lock guards.
+struct State {
+    /// The Host events not yet read, oldest first: a queue whose room was taken when the browser
+    /// was made. A Host event is never protected, so one that finds it full is dropped and counted.
+    hosts: Queue<HostEvent>,
+    /// What ended the thread.
+    failed: Option<Error>,
+    /// Set by `Drop`: the thread ends without recording an error or calling the hook.
+    closing: bool,
+}
+
+impl Shared {
+    /// Queues `host`, or counts it lost when the queue is full.
+    fn push(&self, host: HostEvent) {
+        self.state.lock().hosts.push(host, |_| false);
+    }
+
+    /// Calls the application's hook, if any. Never called with the lock held.
+    fn notify(&self) {
+        if let Some(Notify(notify)) = &self.notify {
+            notify();
+        }
+    }
+
+    /// Records that the thread ended with `error`; returns whether the hook is to be called (not
+    /// when the browser is being dropped).
+    fn end(&self, error: Error) -> bool {
+        let mut state = self.state.lock();
+        if state.closing {
+            return false;
+        }
+        state.failed = Some(error);
+        true
+    }
+}
+
+/// Starts the thread that queues what `recv` yields until it answers `None`, and then records the
+/// end of the thread and calls the hook. A panic of the pump or of the hook is
+/// [`Error::Panicked`].
+fn spawn_pump(
+    recv: impl FnMut() -> Option<ServiceEvent> + Send + 'static,
+    shared: Arc<Shared>,
+) -> std::io::Result<std::thread::JoinHandle<()>> {
+    std::thread::Builder::new()
+        .name(THREAD_NAME.to_owned())
+        .spawn(move || {
+            let ended = match Fuse::new().run(|| pump(recv, &shared)) {
+                Fused::Ran(()) => Error::Mdns(mdns_sd::Error::DaemonShutdown),
+                Fused::Panicked | Fused::Skipped => Error::Panicked,
+            };
+            if shared.end(ended) {
+                // The hook is the application's: a panic in it ends nothing more.
+                let _ = Fuse::new().run(|| shared.notify());
+            }
+        })
+}
+
+/// Joins `thread`, unless this is the thread itself (a `Browser` dropped from inside its own
+/// hook), which cannot wait for its own end.
+fn join_unless_current(thread: std::thread::JoinHandle<()>) {
+    if thread.thread().id() != std::thread::current().id() {
+        let _ = thread.join();
+    }
+}
+
+/// The thread's body: queues the Host events of what `recv` yields and calls the hook after each,
+/// until `recv` answers `None` (the daemon stopped).
+fn pump(mut recv: impl FnMut() -> Option<ServiceEvent>, shared: &Shared) {
+    while let Some(event) = recv() {
+        if let Some(host) = host_event(event) {
+            shared.push(host);
+            shared.notify();
+        }
+    }
 }
 
 /// Searches the local network for Network MIDI 2.0 Hosts for as long as the value exists.
 ///
-/// It is a [`Stream`] of [`HostEvent`]s: `Found` when a Host appears or changes, `Removed` when
-/// it goes away. The stream ends (it returns `None`, and keeps returning `None`) if the mDNS
-/// service stops. Each event is delivered once, either through the stream or through
-/// [`pending`](Self::pending), not both.
+/// [`next_event`](Self::next_event) returns what has been found, as [`HostEvent`]s: `Found` when
+/// a Host appears or changes, `Removed` when it goes away. It never waits; [`Builder::notify`]
+/// sets a hook that says an event may be waiting. The browser starts one thread, named
+/// `tutti-network-midi-udp-mdns`, that reads the mDNS daemon's answers; dropping the browser stops
+/// the daemon and joins the thread (a daemon that keeps refusing to stop is not waited for).
+///
+/// If the mDNS daemon stops on its own, the thread ends, the hook is called and
+/// [`error`](Self::error) returns [`Error::Mdns`] (or [`Error::Panicked`] if the thread
+/// panicked); `next_event` then returns what was queued before and `None` after.
+///
+/// `Browser` is `Send` and `Sync`: the methods take `&self`.
+///
+/// # Examples
+///
+/// ```no_run
+/// use tutti_network_midi_udp::mdns::{Browser, HostEvent};
+///
+/// let browser = Browser::new()?;
+/// // Hosts arrive as they answer; read what has arrived so far without waiting.
+/// while let Some(event) = browser.next_event() {
+///     if let HostEvent::Found(host) = event {
+///         println!("{:?} at {:?}", host.identity, host.addresses);
+///     }
+/// }
+/// # Ok::<(), tutti_network_midi_udp::Error>(())
+/// ```
 pub struct Browser {
     daemon: ServiceDaemon,
-    /// The same channel the stream reads, for [`pending`](Self::pending).
-    events: mdns_sd::Receiver<ServiceEvent>,
-    stream: Pin<Box<dyn Stream<Item = ServiceEvent> + Send>>,
+    shared: Arc<Shared>,
+    /// The thread, until `Drop` joins it.
+    thread: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Browser {
-    /// Starts searching. Events arrive as Hosts answer.
+    /// Starts searching, with the defaults of a [`Builder`]. Events arrive as Hosts answer.
     ///
     /// # Errors
     ///
-    /// [`MdnsError::Mdns`] when the daemon cannot start.
-    pub fn new() -> Result<Self, MdnsError> {
-        let daemon = ServiceDaemon::new()?;
-        let events = daemon.browse(SERVICE_TYPE)?;
-        let stream = Box::pin(events.clone().into_stream());
-        Ok(Self {
-            daemon,
-            events,
-            stream,
-        })
+    /// [`Error::Mdns`] if the daemon cannot start, and [`Error::Thread`] if the browser's thread
+    /// cannot start.
+    pub fn new() -> Result<Self, Error> {
+        Builder::new().browse()
     }
 
-    /// Returns an iterator over the Host events that have arrived and not yet been read, oldest
-    /// first, removing each as it is yielded. It never waits.
-    pub fn pending(&self) -> PendingHosts<'_> {
-        PendingHosts { browser: self }
+    /// Removes and returns the next [`HostEvent`] that has arrived, oldest first, or `None` if
+    /// there is none. It never waits; [`Builder::notify`] says when to call it.
+    pub fn next_event(&self) -> Option<HostEvent> {
+        self.shared.state.lock().hosts.pop()
     }
-}
 
-impl Stream for Browser {
-    type Item = HostEvent;
-
-    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<HostEvent>> {
-        poll_hosts(&mut self.get_mut().stream, cx)
+    /// Returns how many events were discarded because the queue was full before you read them
+    /// ([`Builder::event_capacity`]).
+    #[must_use]
+    pub fn losses(&self) -> Losses {
+        self.shared.state.lock().hosts.lost()
     }
-}
 
-/// An iterator over the Host events a [`Browser`] has received and not yet delivered, returned by
-/// [`Browser::pending`].
-#[derive(Debug)]
-pub struct PendingHosts<'a> {
-    browser: &'a Browser,
-}
-
-impl Iterator for PendingHosts<'_> {
-    type Item = HostEvent;
-
-    fn next(&mut self) -> Option<HostEvent> {
-        while let Ok(event) = self.browser.events.try_recv() {
-            if let Some(host) = host_event(event) {
-                return Some(host);
-            }
-        }
-        None
-    }
-}
-
-/// The next Host event of the daemon's `events`, skipping the ones that name no
-/// Host; `None` once they have ended.
-fn poll_hosts<S: Stream<Item = ServiceEvent> + Unpin + ?Sized>(
-    events: &mut S,
-    cx: &mut Context<'_>,
-) -> Poll<Option<HostEvent>> {
-    loop {
-        match Pin::new(&mut *events).poll_next(cx) {
-            Poll::Ready(Some(event)) => {
-                if let Some(host) = host_event(event) {
-                    return Poll::Ready(Some(host));
-                }
-            }
-            Poll::Ready(None) => return Poll::Ready(None),
-            Poll::Pending => return Poll::Pending,
-        }
+    /// Returns what ended the browser's thread, if it ended: [`Error::Mdns`] when the daemon
+    /// stopped, [`Error::Panicked`] when the thread or the hook panicked. The [`Builder::notify`]
+    /// hook is called when it happens.
+    #[must_use]
+    pub fn error(&self) -> Option<Error> {
+        self.shared.state.lock().failed.clone()
     }
 }
 
@@ -305,8 +487,31 @@ impl std::fmt::Debug for Browser {
 }
 
 impl Drop for Browser {
+    /// Stops the daemon, which ends the thread's reads, and joins the thread; a drop from inside
+    /// the [`Builder::notify`] hook does not join the thread it runs on. A daemon that is already
+    /// gone has nothing left to stop. A daemon that is still refusing the command after
+    /// 100 attempts (its command queue stays full) is not waited for: the thread is left to end
+    /// when the daemon does, and is not joined.
     fn drop(&mut self) {
-        let _ = self.daemon.shutdown();
+        self.shared.state.lock().closing = true;
+        let mut stopped = false;
+        for _ in 0..SHUTDOWN_ATTEMPTS {
+            match self.daemon.shutdown() {
+                // The daemon's command queue is full for now: it is draining it.
+                Err(mdns_sd::Error::Again) => std::thread::yield_now(),
+                // Asked to stop, or already stopped: the thread's reads end either way.
+                _ => {
+                    stopped = true;
+                    break;
+                }
+            }
+        }
+        // A daemon that never took the command keeps the thread reading: leave it, not join it.
+        if let Some(thread) = self.thread.take()
+            && stopped
+        {
+            join_unless_current(thread);
+        }
     }
 }
 
