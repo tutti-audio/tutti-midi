@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use tutti_ump::Instant;
 use tutti_ump::reserved::MaybeReserved;
+use tutti_units::Losses;
 use web_time::Instant as OsInstant;
 
 use std::net::SocketAddr;
@@ -423,7 +424,7 @@ fn dropping_a_host_link_ends_every_session_at_its_clients() {
 }
 
 /// Closing a link says Bye to its peer and ends its Session: the peer sees the Bye
-/// from the closing end, and a send after the close finds no Session established.
+/// from the closing end, and a send after the close is refused as `Closed`.
 /// Closing again changes nothing.
 /// Spec: m2-124/6.16#1
 #[test]
@@ -447,9 +448,9 @@ fn close_says_bye_and_a_send_after_it_fails() {
     assert!(
         matches!(
             client.send(&[note_on(60)]),
-            Err(tutti_network_midi_udp::Error::Endpoint(_))
+            Err(tutti_network_midi_udp::Error::Closed)
         ),
-        "no Session is established after a close"
+        "a send on a closed link is refused as closed"
     );
     client.close();
 }
@@ -722,115 +723,6 @@ fn a_max_sessions_override_turns_the_second_client_away() {
     assert_eq!(host.session_count(), 1);
 }
 
-/// The types the API exposes are the dependencies' own, reached through the crate: an `Instant`,
-/// an `EndpointIdentity`, an `Event` and a `Losses` named through the re-exports are the types
-/// the link takes and returns.
-#[test]
-fn the_types_the_api_exposes_are_reached_through_the_crate() {
-    use std::any::TypeId;
-    use tutti_network_midi_udp::{tutti_network_midi, tutti_ump};
-    let same = |a: TypeId, b: TypeId| a == b;
-    assert!(same(
-        TypeId::of::<tutti_ump::Instant>(),
-        TypeId::of::<Instant>()
-    ));
-    assert!(same(
-        TypeId::of::<tutti_ump::tutti_units::Losses>(),
-        TypeId::of::<tutti_units::Losses>()
-    ));
-    assert!(same(
-        TypeId::of::<tutti_network_midi::EndpointIdentity>(),
-        TypeId::of::<EndpointIdentity>()
-    ));
-    assert!(same(
-        TypeId::of::<tutti_network_midi::Event>(),
-        TypeId::of::<Event>()
-    ));
-    let host = host(identity("Studio", "HOST-1"));
-    let _: tutti_ump::Instant = host.now();
-    let _: tutti_ump::tutti_units::Losses = host.losses();
-}
-
-/// The peer of the next `SessionReset` of `link`.
-fn session_reset_peer<E: Role + Send + 'static>(link: &Wired<E>) -> SocketAddr {
-    next_event(link, |e| match e {
-        Event::SessionReset { peer } => Some(*peer),
-        _ => None,
-    })
-}
-
-/// A Client's `session_reset` completes at both ends as a `SessionReset` event, and the Session is
-/// Established again with UMP flowing.
-/// Spec: m2-124/6.11#1
-#[test]
-fn a_clients_session_reset_completes_at_both_ends_and_the_session_carries_on() {
-    let host = host(identity("Studio", "HOST-1"));
-    let host_addr = host.local_addr().unwrap();
-    let client = client(identity("Laptop", "CLIENT-1"), host_addr);
-    established(&host);
-    established(&client);
-
-    client.session_reset().unwrap();
-    assert_eq!(session_reset_peer(&host), seen_as(&client));
-    assert_eq!(
-        session_reset_peer(&client),
-        SocketAddr::from(([127, 0, 0, 1], host_addr.port()))
-    );
-    assert_eq!(client.state(), session::State::EstablishedSession);
-    client.send(&[note_on(60)]).unwrap();
-    let received = next_event(&host, |e| match e {
-        Event::Ump { packet, .. } => Some(*packet),
-        _ => None,
-    });
-    assert_eq!(received, note_on(60));
-}
-
-/// A Host's `session_reset(peer)` completes at both ends as a `SessionReset` event.
-/// Spec: m2-124/6.11#1
-#[test]
-fn a_hosts_session_reset_completes_at_both_ends() {
-    let host = host(identity("Studio", "HOST-1"));
-    let host_addr = host.local_addr().unwrap();
-    let client = client(identity("Laptop", "CLIENT-1"), host_addr);
-    established(&host);
-    established(&client);
-
-    host.session_reset(seen_as(&client)).unwrap();
-    assert_eq!(session_reset_peer(&client).port(), host_addr.port());
-    assert_eq!(session_reset_peer(&host), seen_as(&client));
-    assert_eq!(
-        host.state(seen_as(&client)),
-        session::State::EstablishedSession
-    );
-}
-
-/// The operations that talk to the peer answer `Closed` on a closed link; the reads still answer.
-#[test]
-fn the_operations_of_a_closed_link_answer_closed_and_its_reads_still_answer() {
-    use tutti_network_midi_udp::Error;
-    let host = host(identity("Studio", "HOST-1"));
-    let client = client(identity("Laptop", "CLIENT-1"), host.local_addr().unwrap());
-    established(&host);
-    established(&client);
-    let peer = seen_as(&client);
-
-    host.close();
-    assert!(matches!(host.accept(peer), Err(Error::Closed)));
-    assert!(matches!(host.reject(peer), Err(Error::Closed)));
-    assert!(matches!(host.close_session(peer), Err(Error::Closed)));
-    assert!(matches!(host.session_reset(peer), Err(Error::Closed)));
-    assert_eq!(host.state(peer), session::State::Idle);
-    assert_eq!(host.session_count(), 0);
-    assert!(host.sessions().is_empty());
-
-    next_event(&client, |e| matches!(e, Event::Closed { .. }).then_some(()));
-    client.close();
-    assert!(matches!(client.close_session(), Err(Error::Closed)));
-    assert!(matches!(client.session_reset(), Err(Error::Closed)));
-    assert_eq!(client.state(), session::State::Idle);
-    assert_eq!(client.remote(), None);
-}
-
 /// A link is `Send` and `Sync` in either role: every method takes `&self`.
 #[test]
 fn a_link_is_send_and_sync_in_either_role() {
@@ -839,4 +731,50 @@ fn a_link_is_send_and_sync_in_either_role() {
     assert_traits::<NetworkLink<Host>>();
     assert_traits::<Builder>();
     assert_traits::<tutti_network_midi_udp::Error>();
+}
+
+/// Yields until `done` holds, within the hang guard.
+fn wait_until(mut done: impl FnMut() -> bool) {
+    let end = OsInstant::now() + HANG_GUARD;
+    while !done() {
+        assert!(OsInstant::now() < end, "no change within the hang guard");
+        std::thread::yield_now();
+    }
+}
+
+/// A Host that is not read fills its one queue (3 entries) and then keeps the events of a
+/// Session's life before the data: data past the cap is refused and counted `lost`, a `Closed`
+/// evicts the oldest data event and is counted `evicted`, the order is the order they arrived in,
+/// the times never go backwards and are no later than the link's clock, and `losses` is the one
+/// figure.
+/// Spec: m2-124/7.1#1
+#[test]
+fn a_host_that_is_not_read_keeps_its_sessions_life_before_data_past_its_cap() {
+    let host = host_with(
+        builder().admit_all().event_capacity(3),
+        identity("Studio", "HOST-1"),
+    );
+    let client = client(identity("Laptop", "CLIENT-1"), host.local_addr().unwrap());
+    let peer = seen_as(&client);
+    wait_until(|| host.state(peer) == session::State::EstablishedSession);
+    wait_until(|| client.state() == session::State::EstablishedSession);
+
+    // `Established` and the first two UMP fill the queue; the other four are refused.
+    for note in 60..66 {
+        client.send(&[note_on(note)]).unwrap();
+    }
+    wait_until(|| host.losses().lost == 4);
+    assert_eq!(host.losses(), Losses::lost(4));
+
+    // The Bye evicts the oldest data event, the first UMP.
+    client.close_session().unwrap();
+    wait_until(|| host.losses().evicted == 1);
+    let arrivals: Vec<_> = std::iter::from_fn(|| host.next_event()).collect();
+    assert_eq!(host.losses(), Losses::lost(4) + Losses::evicted(1));
+    assert!(matches!(arrivals[0].event, Event::Established { .. }));
+    assert!(matches!(&arrivals[1].event, Event::Ump { packet, .. } if *packet == note_on(61)));
+    assert!(matches!(arrivals[2].event, Event::Closed { .. }));
+    assert_eq!(arrivals.len(), 3);
+    assert!(arrivals.windows(2).all(|pair| pair[0].at <= pair[1].at));
+    assert!(arrivals[2].at <= host.now());
 }

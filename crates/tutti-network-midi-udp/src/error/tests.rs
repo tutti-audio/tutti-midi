@@ -136,3 +136,17 @@ fn each_mdns_cause_converts_into_its_variant() {
         "the TXT value of UMPEndpointName is empty"
     );
 }
+
+/// The cause of `Error::Mdns` is reached as the library's own error through the `source` chain,
+/// and that type is the one the crate re-exports as `mdns_sd`.
+#[test]
+fn the_mdns_source_downcasts_to_the_re_exported_librarys_error() {
+    let error = Error::from(mdns_sd::Error::Msg("no interface".to_owned()));
+    let cause = error
+        .source()
+        .unwrap()
+        .downcast_ref::<crate::mdns_sd::Error>()
+        .unwrap();
+    assert_eq!(cause, &mdns_sd::Error::Msg("no interface".to_owned()));
+    assert!(cause.source().is_none());
+}

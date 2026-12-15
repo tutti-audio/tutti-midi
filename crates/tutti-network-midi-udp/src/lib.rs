@@ -95,6 +95,23 @@
 //! [`Error::Panicked`]) and the causes of mDNS discovery. It is [`Clone`] and converts into
 //! [`std::io::Error`]. A link whose thread ends records the error for [`NetworkLink::error`].
 //!
+//! A failure that ends a link is read with [`NetworkLink::error`]; print it with its causes by
+//! following [`source`](std::error::Error::source):
+//!
+//! ```no_run
+//! use std::error::Error as _;
+//! # fn demo(link: tutti_network_midi_udp::NetworkLink<tutti_network_midi::Client>) {
+//! if let Some(error) = link.error() {
+//!     eprintln!("the link ended: {error}");
+//!     let mut cause = error.source();
+//!     while let Some(e) = cause {
+//!         eprintln!("  caused by: {e}");
+//!         cause = e.source();
+//!     }
+//! }
+//! # }
+//! ```
+//!
 //! # Threads
 //!
 //! A [`NetworkLink`] starts one thread of its own and a [`mdns::Browser`] another; both are
@@ -104,10 +121,22 @@
 //!
 //! # Types of the API
 //!
-//! The API's types come from two crates this one re-exports under their own names, so an
+//! The API's types come from three crates this one re-exports under their own names, so an
 //! application names them through this crate and has the version the link was built with:
-//! [`tutti_network_midi`] (`Event`, `EndpointIdentity`, `Client`, `Host`) and [`tutti_ump`]
-//! (`Ump`, `Instant`, and `tutti_ump::tutti_units::Losses`, the type of the loss counts).
+//! [`tutti_network_midi`] (`Event`, `EndpointIdentity`, `Client`, `Host`), [`tutti_ump`] (`Ump`,
+//! `Instant`, and `tutti_ump::tutti_units::Losses`, the type of the loss counts) and [`mdns_sd`]
+//! (the cause inside [`Error::Mdns`], and the `ResolvedService` that
+//! [`mdns::FoundHost::from_service`] takes). The re-exports are the dependencies' own types:
+//!
+//! ```no_run
+//! use tutti_network_midi_udp::{tutti_network_midi, tutti_ump, NetworkLink};
+//!
+//! # fn demo(link: NetworkLink<tutti_network_midi::Host>) {
+//! let _: tutti_ump::Instant = link.now();
+//! let _: tutti_ump::tutti_units::Losses = link.losses();
+//! let _: Option<tutti_network_midi::Event> = link.next_event().map(|arrival| arrival.event);
+//! # }
+//! ```
 //!
 //! # Time
 //!
@@ -121,10 +150,12 @@
 mod error;
 pub mod mdns;
 mod nonce;
+mod queue;
 mod role;
 mod udp;
 
 pub use error::Error;
+pub use mdns_sd;
 pub use nonce::OsNonceSource;
 pub use role::Role;
 pub use tutti_network_midi;

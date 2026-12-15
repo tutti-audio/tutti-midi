@@ -21,7 +21,6 @@
 //! # Ok::<(), tutti_network_midi_udp::Error>(())
 //! ```
 
-use std::collections::VecDeque;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
@@ -36,6 +35,7 @@ use tutti_rt_panic::{Fuse, Fused};
 use tutti_units::Losses;
 
 use crate::Error;
+use crate::queue::Queue;
 use crate::udp::Notify;
 
 /// The service record of the Host `identity`: the PTR, SRV and TXT records,
@@ -292,30 +292,14 @@ impl Builder {
         let daemon = ServiceDaemon::new()?;
         let events = daemon.browse(SERVICE_TYPE)?;
         let shared = Arc::new(Shared {
-            queue: Mutex::new(Queue {
-                hosts: VecDeque::new(),
-                capacity: self.event_capacity,
-                lost: Losses::ZERO,
+            state: Mutex::new(State {
+                hosts: Queue::new(self.event_capacity),
                 failed: None,
                 closing: false,
             }),
             notify: self.notify,
         });
-        let thread = {
-            let shared = Arc::clone(&shared);
-            std::thread::Builder::new()
-                .name(THREAD_NAME.to_owned())
-                .spawn(move || {
-                    let ended = match Fuse::new().run(|| pump(|| events.recv().ok(), &shared)) {
-                        Fused::Ran(()) => Error::Mdns(mdns_sd::Error::DaemonShutdown),
-                        Fused::Panicked | Fused::Skipped => Error::Panicked,
-                    };
-                    if shared.end(ended) {
-                        // The hook is the application's: a panic in it ends nothing more.
-                        let _ = Fuse::new().run(|| shared.notify());
-                    }
-                })
-        };
+        let thread = spawn_pump(move || events.recv().ok(), Arc::clone(&shared));
         match thread {
             Ok(thread) => Ok(Browser {
                 daemon,
@@ -332,17 +316,15 @@ impl Builder {
 
 /// What a [`Browser`] and its thread share.
 struct Shared {
-    queue: Mutex<Queue>,
+    state: Mutex<State>,
     notify: Option<Notify>,
 }
 
 /// What the lock guards.
-struct Queue {
-    /// The Host events not yet read, oldest first; at most `capacity`.
-    hosts: VecDeque<HostEvent>,
-    capacity: usize,
-    /// The events dropped because `hosts` was full.
-    lost: Losses,
+struct State {
+    /// The Host events not yet read, oldest first: a queue whose room was taken when the browser
+    /// was made. A Host event is never protected, so one that finds it full is dropped and counted.
+    hosts: Queue<HostEvent>,
     /// What ended the thread.
     failed: Option<Error>,
     /// Set by `Drop`: the thread ends without recording an error or calling the hook.
@@ -352,12 +334,7 @@ struct Queue {
 impl Shared {
     /// Queues `host`, or counts it lost when the queue is full.
     fn push(&self, host: HostEvent) {
-        let mut queue = self.queue.lock();
-        if queue.hosts.len() < queue.capacity {
-            queue.hosts.push_back(host);
-        } else {
-            queue.lost += Losses::lost(1);
-        }
+        self.state.lock().hosts.push(host, |_| false);
     }
 
     /// Calls the application's hook, if any. Never called with the lock held.
@@ -370,12 +347,41 @@ impl Shared {
     /// Records that the thread ended with `error`; returns whether the hook is to be called (not
     /// when the browser is being dropped).
     fn end(&self, error: Error) -> bool {
-        let mut queue = self.queue.lock();
-        if queue.closing {
+        let mut state = self.state.lock();
+        if state.closing {
             return false;
         }
-        queue.failed = Some(error);
+        state.failed = Some(error);
         true
+    }
+}
+
+/// Starts the thread that queues what `recv` yields until it answers `None`, and then records the
+/// end of the thread and calls the hook. A panic of the pump or of the hook is
+/// [`Error::Panicked`].
+fn spawn_pump(
+    recv: impl FnMut() -> Option<ServiceEvent> + Send + 'static,
+    shared: Arc<Shared>,
+) -> std::io::Result<std::thread::JoinHandle<()>> {
+    std::thread::Builder::new()
+        .name(THREAD_NAME.to_owned())
+        .spawn(move || {
+            let ended = match Fuse::new().run(|| pump(recv, &shared)) {
+                Fused::Ran(()) => Error::Mdns(mdns_sd::Error::DaemonShutdown),
+                Fused::Panicked | Fused::Skipped => Error::Panicked,
+            };
+            if shared.end(ended) {
+                // The hook is the application's: a panic in it ends nothing more.
+                let _ = Fuse::new().run(|| shared.notify());
+            }
+        })
+}
+
+/// Joins `thread`, unless this is the thread itself (a `Browser` dropped from inside its own
+/// hook), which cannot wait for its own end.
+fn join_unless_current(thread: std::thread::JoinHandle<()>) {
+    if thread.thread().id() != std::thread::current().id() {
+        let _ = thread.join();
     }
 }
 
@@ -396,7 +402,7 @@ fn pump(mut recv: impl FnMut() -> Option<ServiceEvent>, shared: &Shared) {
 /// a Host appears or changes, `Removed` when it goes away. It never waits; [`Builder::notify`]
 /// sets a hook that says an event may be waiting. The browser starts one thread, named
 /// `tutti-network-midi-udp-mdns`, that reads the mDNS daemon's answers; dropping the browser stops
-/// the daemon and joins the thread.
+/// the daemon and joins the thread (a daemon that keeps refusing to stop is not waited for).
 ///
 /// If the mDNS daemon stops on its own, the thread ends, the hook is called and
 /// [`error`](Self::error) returns [`Error::Mdns`] (or [`Error::Panicked`] if the thread
@@ -439,14 +445,14 @@ impl Browser {
     /// Removes and returns the next [`HostEvent`] that has arrived, oldest first, or `None` if
     /// there is none. It never waits; [`Builder::notify`] says when to call it.
     pub fn next_event(&self) -> Option<HostEvent> {
-        self.shared.queue.lock().hosts.pop_front()
+        self.shared.state.lock().hosts.pop()
     }
 
     /// Returns how many events were discarded because the queue was full before you read them
     /// ([`Builder::event_capacity`]).
     #[must_use]
     pub fn losses(&self) -> Losses {
-        self.shared.queue.lock().lost
+        self.shared.state.lock().hosts.lost()
     }
 
     /// Returns what ended the browser's thread, if it ended: [`Error::Mdns`] when the daemon
@@ -454,7 +460,7 @@ impl Browser {
     /// hook is called when it happens.
     #[must_use]
     pub fn error(&self) -> Option<Error> {
-        self.shared.queue.lock().failed.clone()
+        self.shared.state.lock().failed.clone()
     }
 }
 
@@ -481,10 +487,13 @@ impl std::fmt::Debug for Browser {
 }
 
 impl Drop for Browser {
-    /// Stops the daemon, which ends the thread's reads, and joins the thread. A daemon that is
-    /// already gone has nothing left to stop.
+    /// Stops the daemon, which ends the thread's reads, and joins the thread; a drop from inside
+    /// the [`Builder::notify`] hook does not join the thread it runs on. A daemon that is already
+    /// gone has nothing left to stop. A daemon that is still refusing the command after
+    /// 100 attempts (its command queue stays full) is not waited for: the thread is left to end
+    /// when the daemon does, and is not joined.
     fn drop(&mut self) {
-        self.shared.queue.lock().closing = true;
+        self.shared.state.lock().closing = true;
         let mut stopped = false;
         for _ in 0..SHUTDOWN_ATTEMPTS {
             match self.daemon.shutdown() {
@@ -501,7 +510,7 @@ impl Drop for Browser {
         if let Some(thread) = self.thread.take()
             && stopped
         {
-            let _ = thread.join();
+            join_unless_current(thread);
         }
     }
 }

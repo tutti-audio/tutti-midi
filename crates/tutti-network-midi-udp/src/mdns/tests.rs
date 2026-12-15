@@ -13,30 +13,26 @@ fn removed(name: &str) -> ServiceEvent {
 fn shared(capacity: usize) -> (Shared, Arc<AtomicUsize>) {
     let calls = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&calls);
-    let shared = Shared {
-        queue: Mutex::new(Queue {
-            hosts: VecDeque::new(),
-            capacity,
-            lost: Losses::ZERO,
-            failed: None,
-            closing: false,
-        }),
-        notify: Some(Notify(Arc::new(move || {
-            counted.fetch_add(1, Ordering::Relaxed);
-        }))),
-    };
-    (shared, calls)
+    (
+        Shared {
+            state: Mutex::new(State {
+                hosts: Queue::new(capacity),
+                failed: None,
+                closing: false,
+            }),
+            notify: Some(Notify(Arc::new(move || {
+                counted.fetch_add(1, Ordering::Relaxed);
+            }))),
+        },
+        calls,
+    )
 }
 
 /// What a pump leaves queued, as the full names of the removed Hosts.
 fn queued_names(shared: &Shared) -> Vec<String> {
-    shared
-        .queue
-        .lock()
-        .hosts
-        .iter()
+    std::iter::from_fn(|| shared.state.lock().hosts.pop())
         .map(|event| match event {
-            HostEvent::Removed { fullname } => fullname.clone(),
+            HostEvent::Removed { fullname } => fullname,
             other => panic!("not a removal: {other:?}"),
         })
         .collect()
@@ -72,7 +68,7 @@ fn a_full_queue_drops_the_newest_event_and_counts_it() {
         queued_names(&shared),
         ["A._midi2._udp.local.", "B._midi2._udp.local."]
     );
-    assert_eq!(shared.queue.lock().lost, Losses::lost(2));
+    assert_eq!(shared.state.lock().hosts.lost(), Losses::lost(2));
 }
 
 /// The thread's end is recorded and announced, unless the browser is being dropped.
@@ -80,11 +76,11 @@ fn a_full_queue_drops_the_newest_event_and_counts_it() {
 fn the_end_of_the_thread_is_recorded_unless_the_browser_is_closing() {
     let (shared, _) = shared(1);
     assert!(shared.end(Error::Panicked));
-    assert!(matches!(shared.queue.lock().failed, Some(Error::Panicked)));
+    assert!(matches!(shared.state.lock().failed, Some(Error::Panicked)));
     let (closing, _) = self::shared(1);
-    closing.queue.lock().closing = true;
+    closing.state.lock().closing = true;
     assert!(!closing.end(Error::Panicked));
-    assert!(closing.queue.lock().failed.is_none());
+    assert!(closing.state.lock().failed.is_none());
 }
 
 /// A capacity of zero is refused before a daemon starts.
@@ -200,4 +196,89 @@ fn the_published_record_carries_the_txt_properties_of_the_identity() {
         Some("173ACEHDI3nVAUiFH")
     );
     assert_eq!(info.get_properties().iter().count(), 2);
+}
+
+/// The thread ends when the daemon's events end: the end is recorded as the daemon's stop and the
+/// hook is called once for it, after the events were queued.
+#[test]
+fn the_thread_records_the_daemons_end_and_calls_the_hook() {
+    let (shared, calls) = shared(4);
+    let shared = Arc::new(shared);
+    let mut events = vec![removed("Keys")].into_iter();
+    let thread = spawn_pump(move || events.next(), Arc::clone(&shared)).unwrap();
+    thread.join().unwrap();
+    assert!(matches!(
+        shared.state.lock().failed,
+        Some(Error::Mdns(mdns_sd::Error::DaemonShutdown))
+    ));
+    // One call for the queued event and one for the end.
+    assert_eq!(calls.load(Ordering::Relaxed), 2);
+    assert_eq!(queued_names(&shared), ["Keys._midi2._udp.local."]);
+}
+
+/// A panic in the application's hook ends the thread as `Panicked` and nothing unwinds out of it.
+#[test]
+fn a_panic_of_the_hook_ends_the_thread_as_panicked() {
+    let (mut shared, _) = shared(4);
+    shared.notify = Some(Notify(Arc::new(|| panic!("the hook panics"))));
+    let shared = Arc::new(shared);
+    let mut events = vec![removed("Keys")].into_iter();
+    let thread = spawn_pump(move || events.next(), Arc::clone(&shared)).unwrap();
+    thread.join().expect("the panic does not escape the thread");
+    assert!(matches!(shared.state.lock().failed, Some(Error::Panicked)));
+}
+
+/// A panic of the daemon's receiver is contained the same way.
+#[test]
+fn a_panic_of_the_pump_ends_the_thread_as_panicked() {
+    let (shared, calls) = shared(4);
+    let shared = Arc::new(shared);
+    let thread = spawn_pump(|| panic!("the receiver panics"), Arc::clone(&shared)).unwrap();
+    thread.join().expect("the panic does not escape the thread");
+    assert!(matches!(shared.state.lock().failed, Some(Error::Panicked)));
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+}
+
+/// A drop from inside the thread's own hook does not join the thread it runs on; from another
+/// thread the join waits for the end.
+#[test]
+fn joining_skips_the_thread_it_runs_on_and_waits_for_any_other() {
+    let ran = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&ran);
+    join_unless_current(std::thread::spawn(move || {
+        counted.store(1, Ordering::Relaxed);
+    }));
+    assert_eq!(
+        ran.load(Ordering::Relaxed),
+        1,
+        "the join waited for the other thread"
+    );
+
+    let slot = Arc::new(std::sync::Mutex::new(None));
+    let inner = Arc::clone(&slot);
+    let (done, finished) = std::sync::mpsc::channel();
+    let thread = std::thread::spawn(move || {
+        // The handle is not there yet when the thread starts: wait for it by yielding.
+        let handle = loop {
+            if let Some(handle) = inner.lock().unwrap().take() {
+                break handle;
+            }
+            std::thread::yield_now();
+        };
+        join_unless_current(handle);
+        done.send(()).unwrap();
+    });
+    // Put the thread's own handle in the slot: it joins itself, which returns at once.
+    *slot.lock().unwrap() = Some(thread);
+    finished
+        .recv_timeout(std::time::Duration::from_secs(30))
+        .expect("the thread did not join itself");
+}
+
+/// Dropping a browser that started its daemon stops the daemon and joins the thread.
+#[test]
+fn dropping_a_browser_joins_its_thread() {
+    let browser = Browser::new().expect("the mDNS daemon starts");
+    assert!(browser.error().is_none());
+    drop(browser);
 }

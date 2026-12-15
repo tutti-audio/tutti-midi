@@ -334,9 +334,13 @@ impl Builder {
         self
     }
 
-    /// Sets how many events the link keeps for [`next_event`](NetworkLink::next_event); an event
-    /// that finds the queue full is discarded and counted in
-    /// [`losses`](NetworkLink::losses).
+    /// Sets how many events the link keeps for [`next_event`](NetworkLink::next_event): the one
+    /// bounded queue, whose room is taken when the link is made. An event that finds it full is
+    /// dropped and counted in [`losses`](NetworkLink::losses): a data event (`Ump`,
+    /// `UmpDataLost`, `SessionReset`, `Nak`) is refused, and an event of a Session's life
+    /// (`Established`, `Invitation`, `Closed`, `AuthenticationFailed`, `CryptoNonceError`) evicts
+    /// the oldest data event, or the oldest event when none is data. The endpoint's own queue
+    /// takes the same figure but is emptied at every call.
     ///
     /// The default is 4096: this crate's choice; M2-124 gives no figure.
     #[must_use]
@@ -476,7 +480,9 @@ impl Builder {
 
     /// Sets a hook the link's thread calls, with no payload, after a UDP packet arrived or a
     /// timer fired, which is when an event may have been queued; and when the thread ends on an
-    /// error ([`error`](NetworkLink::error)). It tells the application to call
+    /// error ([`error`](NetworkLink::error)). It is not called for an event the application's own
+    /// call raised (for example the `Closed` that [`close_session`](NetworkLink::close_session)
+    /// queues): the caller of that method knows, and reads it with `next_event`. It tells the application to call
     /// [`next_event`](NetworkLink::next_event) until it returns `None`; some calls find nothing,
     /// as not every UDP packet raises an event.
     ///

@@ -66,6 +66,11 @@ impl Probe {
         }
     }
 
+    /// Holds `event` for `next_event`.
+    pub(super) fn push_event(&mut self, event: Event) {
+        self.events.push_back(event);
+    }
+
     /// Holds `count` events for `next_event`.
     pub(super) fn raise(&mut self, count: usize) {
         self.events.extend((0..count).map(|_| Event::SessionReset {

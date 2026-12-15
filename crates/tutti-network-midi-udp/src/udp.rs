@@ -1,7 +1,6 @@
 //! [`NetworkLink`]: a Client or Host running over a `std::net::UdpSocket`, fed by a thread the
 //! link starts and owns.
 
-use std::collections::VecDeque;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::sync::mpsc::TrySendError;
@@ -13,6 +12,7 @@ use tutti_rt_panic::{Fuse, Fused};
 use tutti_ump::Instant;
 use tutti_units::Losses;
 
+use crate::queue::Queue;
 use crate::{Error, Role};
 use tutti_network_midi::{Client, EndpointIdentity, Event, Host, Transmit, bye, session};
 use tutti_ump::Ump;
@@ -94,16 +94,27 @@ pub struct Arrival {
     pub at: Instant,
 }
 
+/// Whether an event reports a Session's life rather than carrying data; a full queue keeps these
+/// before the others, as the endpoint's does.
+const fn is_lifecycle(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::Established { .. }
+            | Event::Invitation { .. }
+            | Event::Closed { .. }
+            | Event::AuthenticationFailed { .. }
+            | Event::CryptoNonceError { .. }
+    )
+}
+
 /// What the lock guards: the endpoint, the events it raised and the time of each, the packets
 /// `send_at` holds, the counts of what was lost, whether the link was closed and what ended its
 /// thread.
 struct Locked<E> {
     endpoint: E,
-    /// The events taken from the endpoint and not yet read, oldest first, each with the turn's
-    /// time. At most `event_capacity`: past it the events wait in the endpoint, whose own cap
-    /// (the same figure) drops and counts them.
-    arrivals: VecDeque<Arrival>,
-    event_capacity: usize,
+    /// The events taken from the endpoint and not yet read, oldest first, each with the time it
+    /// was taken: the link's one bounded queue, of `event_capacity` entries.
+    arrivals: Queue<Arrival>,
     /// The UMP packets of `send_at` waiting for their time.
     scheduled: Schedule,
     /// UDP packets dropped because the OS refused them for their destination.
@@ -130,8 +141,7 @@ impl<E: Role> Locked<E> {
     fn new(endpoint: E, scheduled_capacity: usize, event_capacity: usize) -> Self {
         Self {
             endpoint,
-            arrivals: VecDeque::new(),
-            event_capacity,
+            arrivals: Queue::new(event_capacity),
             scheduled: Schedule::new(scheduled_capacity),
             refused: Losses::ZERO,
             unsent: Losses::ZERO,
@@ -141,16 +151,23 @@ impl<E: Role> Locked<E> {
         }
     }
 
-    /// Moves the events the endpoint holds into `arrivals`, stamped `now`, until it holds none or
-    /// `arrivals` is full. Called after every call that can make the endpoint raise an event,
-    /// with that call's reading of the clock.
+    /// Moves every event the endpoint holds into `arrivals`, each stamped `now`, which is the
+    /// reading of the clock the caller took under the lock. Called after every call that can make
+    /// the endpoint raise an event, so the endpoint's own queue is empty between calls and each
+    /// event carries the time it was read. A full `arrivals` evicts or drops as
+    /// [`Queue::push`] says: the events of a Session's life are kept before the data events, as
+    /// the endpoint keeps them.
     fn collect(&mut self, now: Instant) {
-        while self.arrivals.len() < self.event_capacity {
-            let Some(event) = self.endpoint.next_event() else {
-                break;
-            };
-            self.arrivals.push_back(Arrival { event, at: now });
+        while let Some(event) = self.endpoint.next_event() {
+            self.arrivals
+                .push(Arrival { event, at: now }, |held| is_lifecycle(&held.event));
         }
+    }
+
+    /// What was lost: the endpoint's count (its own queue, in a burst past the capacity within one
+    /// call) and this link's queue's.
+    fn losses(&self) -> Losses {
+        self.endpoint.losses() + self.arrivals.lost()
     }
 
     /// The earliest time the thread has work at: the endpoint's deadline or the time of the
@@ -291,8 +308,9 @@ impl<E> Shared<E> {
 /// [`Builder::notify`] sets a hook that says an event may be waiting, so the application need
 /// not poll `next_event`.
 ///
-/// If events arrive faster than you read them, the excess is discarded and counted in
-/// [`losses`](Self::losses).
+/// If events arrive faster than you read them, the queue of
+/// [`event_capacity`](Builder::event_capacity) entries drops the excess as that setting says and
+/// counts it in [`losses`](Self::losses).
 ///
 /// The thread asks the OS for the highest priority it will give (best effort: a refusal leaves it
 /// at normal priority). If it fails (its socket reports an error) or panics, the link is closed,
@@ -370,8 +388,8 @@ impl NetworkLink<Client> {
     /// # Errors
     ///
     /// [`Error::Endpoint`] if no Session is Established, and [`Error::Socket`] if the socket
-    /// failed to send. When both happen the socket's error is returned. A closed link has no
-    /// Session: [`Error::Endpoint`].
+    /// failed to send. When both happen the socket's error is returned. [`Error::Closed`] if the
+    /// link is closed; [`Error::Endpoint`] is for an open link with no Established Session.
     ///
     /// # Examples
     ///
@@ -385,7 +403,7 @@ impl NetworkLink<Client> {
     /// # }
     /// ```
     pub fn send(&self, packets: &[Ump]) -> Result<(), Error> {
-        self.with(|client, now| client.send(now, packets))?
+        self.operate(|client, now| client.send(now, packets))?
             .map_err(Error::Endpoint)
     }
 
@@ -508,10 +526,11 @@ impl NetworkLink<Host> {
     ///
     /// # Errors
     ///
-    /// [`Error::Endpoint`] if no Session is Established with `peer`, and [`Error::Socket`] if
-    /// the socket failed to send. When both happen the socket's error is returned.
+    /// [`Error::Endpoint`] if no Session is Established with `peer`, [`Error::Closed`] if the
+    /// link is closed, and [`Error::Socket`] if the socket failed to send. When both the Session
+    /// and the socket fail the socket's error is returned.
     pub fn send(&self, peer: SocketAddr, packets: &[Ump]) -> Result<(), Error> {
-        self.with(|host, now| host.send(now, peer, packets))?
+        self.operate(|host, now| host.send(now, peer, packets))?
             .map_err(Error::Endpoint)
     }
 
@@ -733,17 +752,21 @@ impl<E: Role + Send + 'static> NetworkLink<E> {
         self.with(f)
     }
 
-    /// Removes and returns the next [`Arrival`]: an [`Event`] of any peer, with the time it
-    /// arrived, oldest first, or `None` if there is none. It never waits;
-    /// [`Builder::notify`] says when to call it.
+    /// Removes and returns the next [`Arrival`]: an [`Event`] of any peer, with the time it was
+    /// read from the endpoint, oldest first, or `None` if there is none.
+    ///
+    /// It does not wait for an event; [`Builder::notify`] says when to call it. It takes the
+    /// link's lock for a moment, which [`send`](NetworkLink::send) and the thread also hold
+    /// (`send` across the socket's `send_to`), so it can wait that long behind them.
     ///
     /// A Host's link returns the events of every Client it has a Session with; the event names
-    /// the peer. The time is the link's reading for the turn that raised the event, as
-    /// [`now`](Self::now) gives it. An event the queue had no room for when it was raised
-    /// ([`event_capacity`](Builder::event_capacity)) is stamped when room appears.
+    /// the peer. A Client's link reports [`Event::Established`] when the Host accepts; see
+    /// [`Event`] for the rest.
     ///
-    /// A Client's link reports [`Event::Established`] when the Host accepts, and a Host's link
-    /// one for each Client; see [`Event`] for the rest.
+    /// The time is the link's clock ([`now`](Self::now)) as the thread read it, under the lock, in
+    /// the turn that took the event from the endpoint: the times of the arrivals of one link never
+    /// go backwards. At most [`event_capacity`](Builder::event_capacity) arrivals are kept; see
+    /// [`losses`](Self::losses) for what a full queue drops.
     ///
     /// # Examples
     ///
@@ -756,10 +779,7 @@ impl<E: Role + Send + 'static> NetworkLink<E> {
     /// # }
     /// ```
     pub fn next_event(&self) -> Option<Arrival> {
-        let now = self.shared.clock.now();
-        let mut locked = self.shared.lock();
-        locked.collect(now);
-        locked.arrivals.pop_front()
+        self.shared.lock().arrivals.pop()
     }
 
     /// Returns the current time as an [`Instant`] counted from this link's origin, the same clock
@@ -775,10 +795,17 @@ impl<E: Role + Send + 'static> NetworkLink<E> {
         self.shared.lock().scheduled.len()
     }
 
-    /// Returns how many events were discarded because the queue was full before you read them.
+    /// Returns how many events were dropped because the queue was full before you read them:
+    /// the one figure of the link's queue and the endpoint's own (which is emptied at every call,
+    /// so it drops only a burst past [`event_capacity`](Builder::event_capacity) within one).
+    /// `lost` counts a data event that found the queue full and was refused; `evicted` counts a
+    /// data event that was stored and then discarded to make room for an event of a Session's
+    /// life (`Established`, `Invitation`, `Closed`, `AuthenticationFailed`,
+    /// `CryptoNonceError`), which a full queue keeps before the others. Cumulative, never reset
+    /// on read.
     #[must_use]
     pub fn losses(&self) -> Losses {
-        self.shared.lock().endpoint.losses()
+        self.shared.lock().losses()
     }
 
     /// Returns how many UDP packets the operating system refused because their destination
