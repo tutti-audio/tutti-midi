@@ -74,9 +74,9 @@ impl Probe {
     }
 }
 
-impl crate::role::sealed::Sealed for Probe {}
+impl Role for Probe {}
 
-impl Role for Probe {
+impl crate::role::Sealed for Probe {
     fn on_udp_packet(&mut self, from: SocketAddr, _: &[u8], _: Instant) {
         if self.echoes {
             self.events.push_back(Event::SessionReset { peer: from });
