@@ -1,0 +1,51 @@
+//! Opens the input port named on the command line (or the first one) and prints what arrives.
+//!
+//! `cargo run -p tutti-midi-os --example monitor -- "Keystep: Keystep MIDI 1"`
+
+use std::sync::mpsc;
+use std::time::Duration;
+
+use tutti_midi_os::{Builder, Event};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let wanted = std::env::args().nth(1);
+    let (wake, woken) = mpsc::sync_channel(1);
+    let client = Builder::new()
+        .notify(move || {
+            let _ = wake.try_send(());
+        })
+        .open()?;
+
+    // The first listing is complete at `Ready`; the ports are listed by then.
+    'listed: loop {
+        while let Some(event) = client.next_event() {
+            if matches!(event, Event::Ready) {
+                break 'listed;
+            }
+        }
+        woken.recv_timeout(Duration::from_secs(10))?;
+    }
+
+    let port = client
+        .ports()
+        .into_iter()
+        .filter(|port| port.direction.is_input())
+        .find(|port| wanted.as_ref().is_none_or(|name| &port.name == name))
+        .ok_or("no such input port")?;
+    println!("reading {} ({})", port.name, port.protocol);
+    let input = client.open_input(&port)?;
+
+    loop {
+        while let Some(arrival) = input.next_event() {
+            println!(
+                "{:>12} us  {:08x?}",
+                arrival.at.as_micros(),
+                arrival.ump.words()
+            );
+        }
+        if let Some(error) = input.error() {
+            return Err(error.into());
+        }
+        let _ = woken.recv_timeout(Duration::from_secs(1));
+    }
+}
