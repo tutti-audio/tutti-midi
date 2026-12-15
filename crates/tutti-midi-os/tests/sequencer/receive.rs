@@ -1,0 +1,173 @@
+//! Receiving: what a peer sends arrives as UMP, with the time it arrived.
+
+use tutti_midi_os::tutti_ump::Ump;
+use tutti_midi_os::tutti_ump::midi1::channel_voice::{Message as Voice, NoteNumber};
+use tutti_midi_os::tutti_ump::midi1::{MidiChannel, U7};
+use tutti_midi_os::tutti_ump::stream::Protocol;
+use tutti_midi_os::{Arrival, Input};
+
+use crate::support::{Device, Rig, endpoint_peer, sink, source};
+
+/// Reads `count` arrivals, waiting for the hook between reads.
+fn arrivals(rig: &Rig, input: &Input, count: usize) -> Vec<Arrival> {
+    let mut got = Vec::new();
+    while got.len() < count {
+        match input.next_event() {
+            Some(arrival) => got.push(arrival),
+            None => rig.wait(),
+        }
+    }
+    got
+}
+
+/// A legacy peer's Note On arrives as the MIDI 1.0 Channel Voice packet of M2-104 section 7.3
+/// (`0x2090_3C64`), not converted to MIDI 2.0, and its time is never after the read.
+#[test]
+fn a_legacy_peers_note_arrives_as_midi1_ump() {
+    let rig = Rig::open("receive");
+    let device = Device::legacy("device", source());
+    let port = rig.listed(&device.listed_as());
+    let input = rig.client.open_input(&port).expect("an input");
+    assert_eq!(input.protocol(), Protocol::Midi1);
+    assert_eq!(input.port(), port.handle);
+    assert!(input.next_event().is_none(), "next_event never waits");
+
+    let note_on = Voice::note_on(NoteNumber::new(60).unwrap(), U7::new(100).unwrap());
+    device
+        .client
+        .send_channel_voice(device.port, MidiChannel::MIN, &note_on)
+        .expect("a send");
+    let [arrival] = arrivals(&rig, &input, 1)[..] else {
+        unreachable!()
+    };
+    let read = rig.client.now();
+    assert_eq!(arrival.ump.words(), [0x2090_3C64]);
+    assert!(arrival.at <= read, "an arrival is never after the read");
+}
+
+/// Arrivals keep the order they came in, and their times never run backward.
+#[test]
+fn arrivals_are_in_order_and_their_times_do_not_run_backward() {
+    let rig = Rig::open("order");
+    let device = Device::legacy("device", source());
+    let input = rig
+        .client
+        .open_input(&rig.listed(&device.listed_as()))
+        .expect("an input");
+    for key in 40..48 {
+        let note = Voice::note_on(NoteNumber::new(key).unwrap(), U7::new(100).unwrap());
+        device
+            .client
+            .send_channel_voice(device.port, MidiChannel::MIN, &note)
+            .expect("a send");
+    }
+    let got = arrivals(&rig, &input, 8);
+    let keys: Vec<u32> = got.iter().map(|a| (a.ump.words()[0] >> 8) & 0x7F).collect();
+    assert_eq!(keys, (40..48).collect::<Vec<u32>>());
+    assert!(got.windows(2).all(|pair| pair[0].at <= pair[1].at));
+}
+
+/// A UMP peer that has an Endpoint in MIDI 2.0 is opened as a MIDI 2.0 client: its four-word
+/// packet arrives whole and unconverted.
+#[test]
+fn a_ump_peers_four_word_packet_arrives_whole() {
+    let rig = Rig::open("four");
+    let peer = endpoint_peer("four", Protocol::Midi2);
+    let source = rig.listed_where(|port| port.name == format!("{}: out", peer.name));
+    assert_eq!(source.protocol, Protocol::Midi2);
+    let input = rig.client.open_input(&source).expect("an input");
+    assert_eq!(input.protocol(), Protocol::Midi2);
+    // SysEx8 (M2-104 section 7.8): a message of the 128-bit Data type.
+    let sysex8 = Ump::from_words(&[0x5008_0102, 0x0304_0506, 0x0708_090A, 0x0B0C_0D0E])
+        .expect("a four-word packet");
+    peer.client
+        .send_to_subscribers(peer.out, &sysex8)
+        .expect("a send");
+    let [arrival] = arrivals(&rig, &input, 1)[..] else {
+        unreachable!()
+    };
+    assert_eq!(arrival.ump, sysex8);
+}
+
+/// An input whose queue is full counts what it cannot keep, and keeps what it has.
+#[test]
+fn a_full_queue_counts_what_it_loses() {
+    let rig = Rig::with("lose", |builder| builder.event_capacity(4));
+    let device = Device::legacy("device", source());
+    let input = rig
+        .client
+        .open_input(&rig.listed(&device.listed_as()))
+        .expect("an input");
+    let note = Voice::note_on(NoteNumber::new(60).unwrap(), U7::new(100).unwrap());
+    for _ in 0..16 {
+        device
+            .client
+            .send_channel_voice(device.port, MidiChannel::MIN, &note)
+            .expect("a send");
+    }
+    // 4 are kept and 12 are lost, once all 16 have been delivered.
+    rig.until_true(|| input.losses().lost == 12);
+    assert_eq!(arrivals(&rig, &input, 4).len(), 4);
+    assert!(input.next_event().is_none());
+    assert_eq!(
+        input.losses().lost,
+        12,
+        "a loss is cumulative, not reset by reading"
+    );
+}
+
+/// An input that is closed reads closed, and the port is released.
+#[test]
+fn a_closed_input_reads_closed() {
+    let rig = Rig::open("close");
+    let device = Device::legacy("device", source());
+    let input = rig
+        .client
+        .open_input(&rig.listed(&device.listed_as()))
+        .expect("an input");
+    assert!(!input.is_closed());
+    assert!(input.error().is_none());
+    let port = input.port();
+    input.close().expect("a close");
+    // The handle is not reused: opening again works.
+    let again = rig.client.open_input(port).expect("an input again");
+    assert!(!again.is_closed());
+}
+
+/// A port that goes away ends the input that reads it, naming the port.
+#[test]
+fn an_input_whose_port_vanishes_ends() {
+    let rig = Rig::open("vanish");
+    let device = Device::legacy("device", source());
+    let port = rig.listed(&device.listed_as());
+    let input = rig.client.open_input(&port).expect("an input");
+    drop(device);
+    rig.until_true(|| input.is_closed());
+    assert!(matches!(
+        input.error(),
+        Some(tutti_midi_os::Error::NotFound(handle)) if handle == port.handle
+    ));
+}
+
+/// A direction the port does not allow, and a handle that is not listed, are named.
+#[test]
+fn an_open_names_what_is_wrong() {
+    let rig = Rig::open("wrong");
+    let reading = Device::legacy("reads", source());
+    let writing = Device::legacy("writes", sink());
+    let reads = rig.listed(&reading.listed_as());
+    let writes = rig.listed(&writing.listed_as());
+    assert!(matches!(
+        rig.client.open_input(&writes),
+        Err(tutti_midi_os::Error::WrongDirection { handle, .. }) if handle == writes.handle
+    ));
+    assert!(matches!(
+        rig.client.open_output(&reads),
+        Err(tutti_midi_os::Error::WrongDirection { handle, .. }) if handle == reads.handle
+    ));
+    // Nothing is listed under this number.
+    assert!(matches!(
+        rig.client.open_input(1_u64 << 33),
+        Err(tutti_midi_os::Error::NotFound(_))
+    ));
+}

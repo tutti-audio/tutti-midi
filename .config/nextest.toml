@@ -1,0 +1,8 @@
+# The sequencer has 64 dynamic client slots and each test of the Linux suite opens a few: at most
+# four at a time (`tests/sequencer`, run with `--features sequencer-tests`).
+[test-groups]
+sequencer = { max-threads = 4 }
+
+[[profile.default.overrides]]
+filter = 'binary(sequencer)'
+test-group = 'sequencer'

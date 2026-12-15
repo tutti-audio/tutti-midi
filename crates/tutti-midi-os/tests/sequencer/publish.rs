@@ -1,0 +1,176 @@
+//! Publishing: a virtual Endpoint other applications see, read and write.
+
+use tutti_alsa::{Client as Peer, PortCaps, PortType, UmpVersion};
+use tutti_midi_os::tutti_rt_main_thread::MainThreadMarker;
+use tutti_midi_os::tutti_ump::Group;
+use tutti_midi_os::tutti_ump::discovery::{Capabilities, Endpoint, Protocols};
+use tutti_midi_os::tutti_ump::function_block::{Block, Direction, GroupRange, Number};
+use tutti_midi_os::tutti_ump::stream::{EndpointName, Protocol};
+
+use crate::support::{
+    Announcements, Rig, clients_named, midi2_note_on, next_ump, sink, source, unique,
+};
+use tutti_midi_os::tutti_ump::function_block::GroupsSpanned;
+
+fn main_thread() -> MainThreadMarker {
+    // SAFETY: the sequencer's Endpoint needs no main thread, and no other code of these tests
+    // takes a main-thread token.
+    unsafe { MainThreadMarker::new_unchecked() }
+}
+
+/// An Endpoint of one bidirectional block over Groups 1 and 2.
+fn endpoint(name: &str, protocol: Protocol) -> Endpoint {
+    let groups = GroupRange::new(Group::MIN, GroupsSpanned::new(2).unwrap()).unwrap();
+    Endpoint::builder(Capabilities::new(Protocols::Both), protocol)
+        .name(EndpointName::new(name).unwrap())
+        .block(Block::new(Direction::Bidirectional, groups))
+        .static_function_blocks()
+        .build()
+        .unwrap()
+}
+
+/// The Endpoint's client as another application sees it, and the address of its Endpoint port.
+fn endpoint_client(looker: &Peer, name: &str) -> (tutti_alsa::ClientId, tutti_alsa::Address) {
+    let [id] = clients_named(looker, name)[..] else {
+        panic!("one client is named {name}");
+    };
+    let ports: Vec<_> = looker
+        .ports(id)
+        .expect("the port query")
+        .map(|port| port.expect("a port"))
+        .collect();
+    let endpoint = ports
+        .iter()
+        .find(|port| port.caps.contains(PortCaps::UMP_ENDPOINT))
+        .expect("an Endpoint port");
+    (id, endpoint.address)
+}
+
+/// The peer sees the Endpoint's record: its protocol, its name and its blocks, and the Endpoint's
+/// own client is not offered back in the list.
+#[test]
+fn a_published_endpoint_shows_its_blocks_to_a_peer() {
+    let rig = Rig::open("publish");
+    let name = unique("published");
+    let published = rig
+        .client
+        .publish(main_thread(), &endpoint(&name, Protocol::Midi2))
+        .expect("an Endpoint");
+    assert_eq!(published.protocol(), Protocol::Midi2);
+    assert_eq!(published.blocks(), [Number::new(0).unwrap()]);
+
+    let peer = Peer::open(&unique("peer"), UmpVersion::Midi2).expect("a peer");
+    let (id, _) = endpoint_client(&peer, &name);
+    let record = peer
+        .endpoint_info(id)
+        .expect("the record query")
+        .expect("a record");
+    assert_eq!(record.name.as_deref(), Some(name.as_str()));
+    assert_eq!(record.blocks.len(), 1);
+    assert_eq!(
+        record.blocks[0].info.direction,
+        tutti_midi_os::tutti_ump::reserved::MaybeReserved::Value(Direction::Bidirectional)
+    );
+
+    // Listed after the others had every chance to be: the Endpoint is not.
+    let marker = crate::support::Device::legacy("marker", sink());
+    rig.listed(&marker.listed_as());
+    assert!(
+        rig.client
+            .ports()
+            .iter()
+            .all(|port| !port.name.contains(&name)),
+        "{:#?}",
+        rig.client.ports()
+    );
+}
+
+/// What a peer writes to the Endpoint arrives, as the peer sent it.
+#[test]
+fn what_a_peer_writes_to_the_endpoint_arrives() {
+    let rig = Rig::open("publish");
+    let name = unique("published");
+    let published = rig
+        .client
+        .publish(main_thread(), &endpoint(&name, Protocol::Midi2))
+        .expect("an Endpoint");
+    assert!(published.next_event().is_none(), "next_event never waits");
+
+    let peer = Peer::open(&unique("peer"), UmpVersion::Midi2).expect("a peer");
+    let (_, address) = endpoint_client(&peer, &name);
+    let out = peer
+        .open_port(
+            "out",
+            source(),
+            PortType::MIDI_GENERIC | PortType::APPLICATION,
+        )
+        .expect("a port");
+    peer.connect_to(out, address)
+        .expect("a subscription to the Endpoint");
+    peer.send_to_subscribers(out, &midi2_note_on())
+        .expect("a send");
+    let arrival = loop {
+        match published.next_event() {
+            Some(arrival) => break arrival,
+            None => rig.wait(),
+        }
+    };
+    assert_eq!(arrival.ump, midi2_note_on());
+    assert!(arrival.at <= rig.client.now());
+}
+
+/// What the Endpoint sends reaches a peer subscribed to it.
+#[test]
+fn what_the_endpoint_sends_reaches_a_subscriber() {
+    let rig = Rig::open("publish");
+    let name = unique("published");
+    let published = rig
+        .client
+        .publish(main_thread(), &endpoint(&name, Protocol::Midi2))
+        .expect("an Endpoint");
+
+    let peer = Peer::open(&unique("peer"), UmpVersion::Midi2).expect("a peer");
+    let (_, address) = endpoint_client(&peer, &name);
+    let into = peer
+        .open_port("in", sink(), PortType::MIDI_GENERIC | PortType::APPLICATION)
+        .expect("a port");
+    peer.connect_from(into, address)
+        .expect("a subscription from the Endpoint");
+    published.send(&[midi2_note_on()]).expect("a send");
+    assert_eq!(next_ump(&peer), midi2_note_on());
+    assert_eq!(published.scheduled(), 0);
+}
+
+/// Dropping the Endpoint removes it from the system: its client exits.
+#[test]
+fn dropping_the_endpoint_removes_it() {
+    let rig = Rig::open("publish");
+    let name = unique("published");
+    let published = rig
+        .client
+        .publish(main_thread(), &endpoint(&name, Protocol::Midi1))
+        .expect("an Endpoint");
+    assert_eq!(published.protocol(), Protocol::Midi1);
+    let peer = Peer::open(&unique("peer"), UmpVersion::Midi2).expect("a peer");
+    endpoint_client(&peer, &name);
+    let announcements = Announcements::open();
+    drop(published);
+    announcements.until(|| clients_named(&peer, &name).is_empty());
+}
+
+/// Closing the Endpoint is the same removal, and the client's other handles go on.
+#[test]
+fn closing_the_endpoint_removes_it() {
+    let rig = Rig::open("publish");
+    let name = unique("published");
+    let published = rig
+        .client
+        .publish(main_thread(), &endpoint(&name, Protocol::Midi2))
+        .expect("an Endpoint");
+    let peer = Peer::open(&unique("peer"), UmpVersion::Midi2).expect("a peer");
+    endpoint_client(&peer, &name);
+    let announcements = Announcements::open();
+    published.close().expect("a close");
+    announcements.until(|| clients_named(&peer, &name).is_empty());
+    assert!(!rig.client.is_closed());
+}
