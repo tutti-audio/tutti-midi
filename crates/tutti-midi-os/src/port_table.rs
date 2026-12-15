@@ -107,22 +107,27 @@ impl PortTable {
 }
 
 /// Handles for the ports of a backend whose operating system gives none: a counter, never reused
-/// in the process. Built under test until the backends that use it (Windows MIDI Services, WinMM
-/// and Web MIDI) arrive.
-#[cfg(test)]
+/// in the process.
+#[cfg(any(services_backend, winmm_backend, test))]
 #[derive(Debug)]
 pub(crate) struct Handles<K: Ord> {
     next: u64,
     handles: BTreeMap<K, PortHandle>,
 }
 
-#[cfg(test)]
+#[cfg(any(services_backend, winmm_backend, test))]
 impl<K: Ord> Handles<K> {
     pub(crate) fn new() -> Self {
         Self {
             next: 0,
             handles: BTreeMap::new(),
         }
+    }
+
+    /// The handle `key` has, if it ever had one.
+    #[cfg(any(services_backend, test))]
+    pub(crate) fn get(&self, key: &K) -> Option<PortHandle> {
+        self.handles.get(key).copied()
     }
 
     /// The handle of the port `key` names: the one it had, or a new one. A key that disappears and
@@ -140,7 +145,7 @@ impl<K: Ord> Handles<K> {
 /// Each key with its occurrence: the position among the keys before it that are equal to it. Two
 /// identical devices have the keys `(key, 0)` and `(key, 1)`, so a list that shifts when another
 /// device goes keeps each device's key.
-#[cfg(test)]
+#[cfg(any(winmm_backend, test))]
 pub(crate) fn with_occurrences<K: Ord + Clone>(keys: &[K]) -> Vec<(K, usize)> {
     let mut seen: BTreeMap<K, usize> = BTreeMap::new();
     keys.iter()

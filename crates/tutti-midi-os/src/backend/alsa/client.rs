@@ -49,9 +49,20 @@ impl ThreadState {
 }
 
 impl Platform {
+    /// The backend: ALSA's.
+    pub(crate) fn backend(&self) -> crate::Backend {
+        crate::Backend::Alsa
+    }
+
     /// Wakes the thread out of its wait. A socket that is full has the thread woken already.
     pub(crate) fn wake(&self) {
         let _ = (&self.wake).write(&[1]);
+    }
+
+    /// Called when the client closes: wakes the thread, which sees it.
+    pub(crate) fn close(&self) -> Result<(), Error> {
+        self.wake();
+        Ok(())
     }
 
     /// Notes that `id` is a client of this crate's, until the returned guard drops.

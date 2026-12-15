@@ -11,8 +11,8 @@ use crate::{Arrival, Error, PortHandle, backend};
 
 /// A port opened for input: the packets the port sends arrive here as [`Arrival`]s.
 ///
-/// [`Client::open_input`](crate::Client::open_input) opens one. The crate's thread reads the port
-/// and queues what arrives; [`next_event`](Self::next_event) takes it, oldest first, and never
+/// [`Client::open_input`](crate::Client::open_input) opens one. The crate's thread, or the
+/// system's, queues what the port sends; [`next_event`](Self::next_event) takes it, oldest first, and never
 /// waits. [`Builder::notify`](crate::Builder::notify) says when something may be waiting. If
 /// arrivals come faster than they are read, the excess is discarded and counted in
 /// [`losses`](Self::losses).
@@ -24,8 +24,8 @@ use crate::{Arrival, Error, PortHandle, backend};
 ///
 /// [`close`](Self::close) releases the port and returns the result of the release. Dropping the
 /// input does the same without a result, and never waits. The handle keeps the client's state, so
-/// it outlives the [`Client`](crate::Client) value; the client's thread stops when the last of
-/// them is gone.
+/// it outlives the [`Client`](crate::Client) value; what delivers to the client stops when the last
+/// of them is gone.
 ///
 /// # Thread safety
 ///
@@ -115,16 +115,21 @@ impl Input {
             .or_else(|| self.owner.core.status.error())
     }
 
-    /// Releases the port and waits until it is released, for at most
-    /// [`Builder::close_timeout`](crate::Builder::close_timeout): when it returns, the system no
-    /// longer holds the subscription. The arrivals that are queued are dropped with the input.
+    /// Releases the port and waits until it is released: when it returns, the system no longer
+    /// holds the subscription. ALSA waits for the sequencer client to be let go, and WinMM for the
+    /// driver to confirm the close, each for at most
+    /// [`Builder::close_timeout`](crate::Builder::close_timeout) (WinMM for each of three steps:
+    /// the callbacks that are running, the worker that gives buffers back, and the driver);
+    /// Windows MIDI Services waits for nothing. The arrivals that are queued are dropped with the
+    /// input.
     ///
     /// Do not call it from the [`Builder::notify`](crate::Builder::notify) hook: the release is
-    /// made by the thread that calls the hook.
+    /// made by the thread that calls the hook, or, on WinMM, waits for it.
     ///
     /// # Errors
     ///
-    /// [`Error::TimedOut`] if the port is not released at the bound.
+    /// [`Error::TimedOut`] if the port is not released at the bound, and [`Error::Os`] where the
+    /// system refuses to close it.
     pub fn close(self) -> Result<(), Error> {
         self.backend.close()
     }

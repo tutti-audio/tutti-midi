@@ -266,5 +266,8 @@ fn close_names_the_wait_it_gave_up() {
             &[midi1_note_on()],
         )
         .expect("a scheduled send");
-    assert!(matches!(output.close(), Err(Error::TimedOut(_))));
+    assert!(matches!(
+        output.close(),
+        Err(Error::TimedOut { unsent, .. }) if unsent.lost == 1
+    ));
 }

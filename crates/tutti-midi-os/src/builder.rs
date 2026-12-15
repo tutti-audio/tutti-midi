@@ -63,8 +63,7 @@ pub struct Builder {
     close_timeout: Duration,
     sysex: bool,
     notify: Option<Notify>,
-    #[cfg(windows)]
-    pub(crate) api: Option<crate::windows::Api>,
+    pub(crate) backend: Option<crate::Backend>,
 }
 
 impl Default for Builder {
@@ -90,8 +89,7 @@ pub(crate) struct Settings {
     pub(crate) close_timeout: Duration,
     pub(crate) sysex: bool,
     pub(crate) notify: Option<Notify>,
-    #[cfg(windows)]
-    pub(crate) api: Option<crate::windows::Api>,
+    pub(crate) backend: Option<crate::Backend>,
 }
 
 impl Builder {
@@ -103,13 +101,12 @@ impl Builder {
             scheduled_capacity: 1024,
             sysex_capacity: 65_536,
             watch_interval: Duration::from_secs(1),
-            start_timeout: Duration::from_secs(10),
+            start_timeout: Duration::from_secs(30),
             publish_timeout: Duration::from_secs(2),
             close_timeout: Duration::from_secs(5),
             sysex: true,
             notify: None,
-            #[cfg(windows)]
-            api: None,
+            backend: None,
         }
     }
 
@@ -137,7 +134,7 @@ impl Builder {
     /// crate holds the packets (WinMM, whose driver takes no time on a send); elsewhere the
     /// operating system holds them, within its own limits.
     ///
-    /// No effect in this release: ALSA's queue holds the packets.
+    /// ALSA's queue and Windows MIDI Services hold the packets, so this does not bind there.
     pub fn scheduled_capacity(mut self, packets: usize) -> Self {
         self.scheduled_capacity = packets;
         self
@@ -145,9 +142,7 @@ impl Builder {
 
     /// The most bytes of one System Exclusive message this crate assembles for a backend that
     /// speaks MIDI 1.0 bytes (WinMM, Web MIDI); a longer one is dropped whole and counted. At
-    /// least 1. Default 65 536. Ignored by the other backends.
-    ///
-    /// No effect in this release: ALSA carries System Exclusive as UMP.
+    /// least 1. Default 65 536. Ignored by the other backends, which carry System Exclusive as UMP.
     pub fn sysex_capacity(mut self, bytes: usize) -> Self {
         self.sysex_capacity = bytes;
         self
@@ -155,18 +150,25 @@ impl Builder {
 
     /// How often a backend whose operating system gives no notice of a change lists the ports
     /// again (WinMM, and Core MIDI when its run loop has no source). Non-zero. Default one second.
-    /// Ignored by the other backends.
-    ///
-    /// No effect in this release: ALSA announces every change.
+    /// Ignored by the other backends, which announce every change.
     pub fn watch_interval(mut self, interval: Duration) -> Self {
         self.watch_interval = interval;
         self
     }
 
-    /// How long Core MIDI's client creation is retried while the MIDI server starts. Non-zero.
-    /// Default 10 seconds. Ignored by the other backends.
+    /// How long the start of the system's MIDI service may take, from [`open`](Self::open) to the
+    /// service being started: Windows MIDI Services starts the service if it is stopped, and Core
+    /// MIDI retries the client creation while its server starts. Non-zero. Default 30 seconds, which
+    /// is this crate's choice: starting a stopped Windows MIDI Services took a little over ten
+    /// seconds where it was measured (Windows 11 25H2, Preview 15). Past the bound the client ends with [`Error::TimedOut`], reported by
+    /// [`Client::error`] and the [`notify`](Self::notify) hook at once; [`Client::close`] and the
+    /// drop of the client still wait until the start's call of the system returns. Ignored by the other backends.
     ///
-    /// No effect in this release: Core MIDI follows.
+    /// A start cannot be cancelled once it is in the system's call: on Windows the call waits for the
+    /// Service Control Manager, which bounds a service start itself, and a client that is closed or
+    /// dropped while it waits is joined after the call returns.
+    ///
+    /// Core MIDI follows, and has no effect in this release.
     pub fn start_timeout(mut self, timeout: Duration) -> Self {
         self.start_timeout = timeout;
         self
@@ -185,8 +187,8 @@ impl Builder {
     /// How long [`Output::close`](crate::Output::close), [`Input::close`](crate::Input::close) and
     /// [`VirtualEndpoint::close`](crate::VirtualEndpoint::close) wait: an output for the packets it
     /// scheduled with [`send_at`](crate::Output::send_at) to be delivered, an input for the system
-    /// to be let go. A wait that reaches the bound ends with [`Error::TimedOut`]. Non-zero.
-    /// Default 5 seconds.
+    /// to be let go (on WinMM, for each of three steps). A wait that reaches the bound ends with
+    /// [`Error::TimedOut`]. Non-zero. Default 5 seconds.
     pub fn close_timeout(mut self, timeout: Duration) -> Self {
         self.close_timeout = timeout;
         self
@@ -201,15 +203,17 @@ impl Builder {
         self
     }
 
-    /// A hook the crate's thread calls, with no payload, after it queued an arrival on an
+    /// A hook the crate calls, with no payload, after it queued an arrival on an
     /// [`Input`](crate::Input) or [`VirtualEndpoint`](crate::VirtualEndpoint) or an event on the [`Client`],
     /// and when the client or a handle ends on an error: the way to wake the thread that reads,
     /// instead of polling.
     ///
     /// It is called on whichever thread delivered, with no lock of this crate held, at most once
     /// per delivered batch (some calls find nothing). It must not block, and must not close or
-    /// drop a handle: it should signal a channel or wake a thread. A hook that panics ends the
-    /// thread with [`Error::Panicked`]. It is not called for what a call of this API does.
+    /// drop a handle: it should signal a channel or wake a thread. A hook that panics is
+    /// contained and ends what called it with [`Error::Panicked`]: the client, where this crate's
+    /// thread or the system's watcher called it, or the input the system delivered to. It is not
+    /// called for what a call of this API does.
     pub fn notify(mut self, notify: impl Fn() + Send + Sync + 'static) -> Self {
         self.notify = Some(Notify::new(notify));
         self
@@ -219,14 +223,14 @@ impl Builder {
     ///
     /// It returns at once: a step that can wait finishes on the crate's thread, and its outcome
     /// reaches you as [`Event::Ready`](crate::Event::Ready), or as [`Client::error`] and a call of
-    /// the [`notify`](Self::notify) hook.
+    /// the [`notify`](Self::notify) hook; a start that has not finished within
+    /// [`start_timeout`](Self::start_timeout) ends the client with [`Error::TimedOut`].
     ///
     /// # Errors
     ///
     /// - [`Error::InvalidInput`] for a setting out of range, naming it.
     /// - [`Error::Unsupported`] for a target with no backend, a Linux build without alsa-lib 1.2.13
-    ///   or newer (or, on Windows, a backend whose cargo
-    ///   feature is off).
+    ///   or newer, and on Windows a backend whose cargo feature is off, or neither on.
     /// - [`Error::Unavailable`], [`Error::Denied`] or [`Error::Os`] where the operating system
     ///   refuses the first call.
     /// - [`Error::ResourceBusy`] on macOS when the process already has a `Client`.
@@ -271,8 +275,7 @@ impl Builder {
             close_timeout: self.close_timeout,
             sysex: self.sysex,
             notify: self.notify,
-            #[cfg(windows)]
-            api: self.api,
+            backend: self.backend,
         })
     }
 }

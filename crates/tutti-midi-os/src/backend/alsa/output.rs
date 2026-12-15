@@ -13,14 +13,14 @@ use tutti_rt_lock::Mutex;
 use tutti_ump::assembler::message_len;
 use tutti_ump::tutti_units::Losses;
 use tutti_ump::{Instant, Ump};
-use web_time::Instant as Moment;
 
 use super::clock::pair;
 use super::os_error;
 use super::own::client_name;
 use super::ports::{address_of, live_identity};
-use super::seq_client::{Latch, SeqClient, version_for};
+use super::seq_client::{SeqClient, version_for};
 use crate::core::Core;
+use crate::latch::Latch;
 use crate::output_state::OutputState;
 use crate::{Error, Port};
 
@@ -158,23 +158,27 @@ impl Output {
     ///
     /// # Errors
     ///
-    /// [`Error::TimedOut`] if packets are still queued at the bound; they are counted in `unsent`
-    /// when the output drops, which follows. [`Error::Os`] if the queue cannot be read.
+    /// [`Error::TimedOut`] if packets are still queued at the bound, which it counts; they are
+    /// counted in `unsent` when the output drops, which follows. [`Error::Os`] if the queue cannot be read.
     pub(crate) fn close(self) -> Result<(), Error> {
         let timeout = self.core.settings.close_timeout;
-        let started = Moment::now();
+        let started = web_time::Instant::now();
         let latest = *self.latest.lock();
         if let Some(latest) = latest {
             let due = latest.saturating_duration_since(self.core.clock.now());
             std::thread::sleep(due.min(timeout));
         }
         loop {
-            if self.queued()? == 0 {
+            let queued = self.queued()?;
+            if queued == 0 {
                 return Ok(());
             }
-            let waited = Moment::now().saturating_duration_since(started);
+            let waited = web_time::Instant::now().saturating_duration_since(started);
             if waited >= timeout {
-                return Err(Error::TimedOut("the scheduled packets to be delivered"));
+                return Err(Error::timed_out_unsent(
+                    "the scheduled packets to be delivered",
+                    Losses::lost(queued as u64),
+                ));
             }
             std::thread::sleep(POLL_INTERVAL.min(timeout - waited));
         }
@@ -237,7 +241,7 @@ pub(crate) fn open_output(
         client,
         queue,
         own,
-        Arc::new(Latch::default()),
+        Arc::new(Latch::<()>::default()),
     )));
     Ok(Output::new(seq, local, Arc::clone(core), Arc::clone(state)))
 }

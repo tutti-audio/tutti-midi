@@ -3,11 +3,11 @@ name = "tutti-midi-os"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "The operating system's MIDI service as one safe handle, speaking UMP, with the thread it needs owned and joined by the crate: ALSA in this release; Core MIDI, Windows MIDI Services, WinMM and Web MIDI follow"
+description = "The operating system's MIDI service as one safe handle, speaking UMP, with the thread it needs owned and joined by the crate: ALSA, Windows MIDI Services and WinMM in this release; Core MIDI and Web MIDI follow"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
-keywords = ["midi", "midi2", "ump", "alsa", "audio"]
+keywords = ["midi", "midi2", "ump", "alsa", "windows"]
 categories = ["multimedia::audio", "hardware-support"]
 exclude = ["tests/"]
 
@@ -15,16 +15,22 @@ exclude = ["tests/"]
 workspace = true
 
 [features]
+default = ["midi-services"]
 # Windows MIDI Services (Windows 11 25H2 or later): UMP end to end. The default Windows backend.
-# No effect in this release: the Windows backends follow.
-midi-services = []
+# No effect off Windows.
+midi-services = ["dep:tutti-midi-services"]
 # Windows Multimedia (winmm), MIDI 1.0 bytes. Additive: it may be on with `midi-services`, and
-# the application chooses at run time (`windows::BuilderExt::api`).
-winmm = []
+# the application chooses at run time (`Builder::backend`). No effect off Windows.
+winmm = ["dep:tutti-winmm", "dep:arrayvec", "dep:thread-priority"]
 # `Serialize` and `Deserialize` on `PortDirection`, `OsPortIdentity` and `WinMmPort`.
 serde = ["dep:serde", "tutti-ump/serde"]
 # The Linux suite that needs the kernel's `snd-seq` loaded and `/dev/snd/seq` open to the user.
 sequencer-tests = []
+# The Windows MIDI Services suite: it needs the service running, its `midi` tool on the PATH, and
+# `Windows.Devices.Midi2.dll` beside the test binaries (tutti-midi-services' docs, "The API's DLL").
+services-tests = []
+# The WinMM suite: it needs the same, and winmm lists the loopback pairs the service makes.
+winmm-tests = []
 
 [dependencies]
 web-time = { workspace = true }
@@ -39,12 +45,24 @@ tutti-alsa = { workspace = true }
 thread-priority = { workspace = true }
 rustix = { workspace = true, features = ["std", "event"] }
 
-# The byte-stream packing of `midi1` is built under test until the WinMM and Web MIDI backends that
-# use it arrive; it then moves to the dependencies of Windows and of `wasm32`.
+[target.'cfg(windows)'.dependencies]
+tutti-midi-services = { workspace = true, optional = true }
+tutti-winmm = { workspace = true, optional = true }
+thread-priority = { workspace = true, optional = true }
+# The two-message scratch of the byte-stream reader, WinMM's. It is a dev-dependency too, because the
+# packing of `midi1` is tested on every target.
+arrayvec = { workspace = true, optional = true }
+
+# The peers of the Windows suites: another application, through the bindings' public API.
+[target.'cfg(windows)'.dev-dependencies]
+tutti-midi-services = { workspace = true }
+tutti-winmm = { workspace = true }
+
 [dev-dependencies]
 arrayvec = { workspace = true }
 serde_json = "1.0.100"
 
 [package.metadata.docs.rs]
 all-features = true
+targets = ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]
 rustdoc-args = ["--cfg", "docsrs"]

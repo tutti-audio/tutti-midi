@@ -29,7 +29,15 @@ use crate::{Error, PortHandle, backend};
 /// [`send_at`](Self::send_at) to be delivered, for at most
 /// [`Builder::close_timeout`](crate::Builder::close_timeout), and ends with [`Error::TimedOut`] if
 /// some are still waiting at the bound. Dropping does not wait: the packets still scheduled are
-/// dropped with the output, and counted in [`unsent`](Self::unsent).
+/// discarded. The count is not readable after a drop; call `close` to learn what was lost
+/// ([`Error::TimedOut`] carries it).
+///
+/// # Real-time use
+///
+/// [`send`](Self::send) and [`send_at`](Self::send_at) take locks, and allocate: they copy the
+/// packets for the thread that sends them (WinMM), take the lock of the system's queue (ALSA), or
+/// call the system's API (Windows MIDI Services). They are not for an audio thread: hand the packets
+/// to a thread that is not one.
 ///
 /// # Thread safety
 ///
@@ -251,10 +259,11 @@ impl Output {
     /// # Errors
     ///
     /// [`Error::TimedOut`] if packets are still scheduled at the bound. They are lost with the
-    /// output, as at a drop, and counted in its [`unsent`](Self::unsent), which `close` consumes:
-    /// the number is not given back, so close earlier, or give a longer
+    /// output, as at a drop, and the count is in the error (`unsent`), because `close` consumes the
+    /// output and [`unsent`](Self::unsent) cannot be read after it. So close earlier, or give a longer
     /// [`Builder::close_timeout`](crate::Builder::close_timeout), to have them delivered.
-    /// [`Error::Os`] where the system cannot say how many packets it holds.
+    /// [`Error::Os`] where the system cannot say how many packets it holds, or refuses to close the
+    /// port.
     ///
     /// The queue reports no packets once the last has left it, which can be an instant before the
     /// receiver has it: `close` ends when the system has delivered, not when the application at

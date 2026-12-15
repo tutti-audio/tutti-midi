@@ -4,7 +4,7 @@ use std::sync::{Arc, Weak};
 use std::thread::JoinHandle;
 
 use tutti_rt_lock::Mutex;
-use tutti_rt_panic::{Fuse, Fused};
+use tutti_rt_panic::Fuse;
 use tutti_ump::tutti_units::Losses;
 
 use crate::builder::Settings;
@@ -13,6 +13,20 @@ use crate::queue::Queue;
 use crate::status::Status;
 use crate::time::Clock;
 use crate::{Error, Event, Port, PortDirection, PortHandle, backend};
+
+#[cfg(any(services_backend, winmm_backend))]
+/// What an open handle lets go of when its client closes: the operating system's object, so that
+/// the port is free for other applications and nothing is delivered to a client that is closed.
+///
+/// `release` takes none of this crate's locks for a wait. A WinMM input's port is dropped in it,
+/// and that drop waits for the driver's callbacks that are running to return (the binding's drop
+/// joins the input's worker and looks at the callbacks once), so `Client::close` can wait for the
+/// driver for that long.
+pub(crate) trait Release: std::fmt::Debug + Send + Sync {
+    /// Lets go of the operating system's object, without waiting for it. It does nothing the second
+    /// time.
+    fn release(&self);
+}
 
 /// What a client's handles and its thread share.
 #[derive(Debug)]
@@ -26,6 +40,9 @@ pub(crate) struct Core {
     /// The handles of the ports that handles are open on, and the state of each handle: a port
     /// that goes away ends them.
     open_handles: Mutex<Vec<(PortHandle, Weak<Status>)>>,
+    /// The handles the client lets go of when it closes.
+    #[cfg(any(services_backend, winmm_backend))]
+    releases: Mutex<Vec<Weak<dyn Release>>>,
 }
 
 impl Core {
@@ -38,6 +55,8 @@ impl Core {
             status: Status::default(),
             platform,
             open_handles: Mutex::new(Vec::new()),
+            #[cfg(any(services_backend, winmm_backend))]
+            releases: Mutex::new(Vec::new()),
         }
     }
 
@@ -70,15 +89,64 @@ impl Core {
         }
     }
 
+    /// Calls the hook from a thread of the operating system's, which this crate did not start and
+    /// whose body it does not guard: a panic of the hook ends the client with [`Error::Panicked`].
+    #[cfg(services_backend)]
+    pub(crate) fn notify_contained(&self) {
+        if let Some(notify) = &self.settings.notify
+            && !notify.call_contained()
+        {
+            self.status.fail(Error::Panicked);
+        }
+    }
+
     pub(crate) fn is_closed(&self) -> bool {
         self.status.is_closed()
     }
 
-    /// Closes the client and wakes its thread. Returns whether it was open.
+    /// Closes the client, and has the backend see it: its thread is woken, or what delivers to
+    /// it is stopped. The handles that hold an operating system object let it go. Returns whether
+    /// it was open.
+    ///
+    /// A backend that cannot see the close (the wake of its thread failed) makes it the client's
+    /// error: the thread then ends at its next turn, at most a [`watch_interval`] later.
+    ///
+    /// [`watch_interval`]: crate::Builder::watch_interval
     pub(crate) fn close(&self) -> bool {
         let was_open = self.status.close();
-        self.platform.wake();
+        if let Err(error) = self.platform.close() {
+            self.status.fail(error);
+        }
+        #[cfg(any(services_backend, winmm_backend))]
+        self.release_handles();
         was_open
+    }
+
+    /// Registers `handle`, which lets go of its operating system object when the client closes,
+    /// and does so now if the client is closed already.
+    #[cfg(any(services_backend, winmm_backend))]
+    pub(crate) fn release_on_close(&self, handle: &Arc<dyn Release>) {
+        {
+            let mut releases = self.releases.lock();
+            releases.retain(|release| release.strong_count() > 0);
+            releases.push(Arc::downgrade(handle));
+        }
+        // After registering: a close either follows the registration and releases the handle, or
+        // came before it and the client is seen closed here.
+        if self.is_closed() {
+            self.release_handles();
+        }
+    }
+
+    /// Has every registered handle let go.
+    #[cfg(any(services_backend, winmm_backend))]
+    fn release_handles(&self) {
+        let releases = std::mem::take(&mut *self.releases.lock());
+        for release in releases {
+            if let Some(release) = release.upgrade() {
+                release.release();
+            }
+        }
     }
 
     /// Ends the client on `error` (its first), then calls the hook. A hook that panics ends
@@ -89,11 +157,14 @@ impl Core {
     }
 
     /// The body of every thread this crate starts: a failure or a panic ends the client.
+    #[cfg(any(all(target_os = "linux", alsa_backend), winmm_backend))]
     pub(crate) fn run_thread(&self, body: impl FnOnce() -> Result<(), Error>) {
         match Fuse::new().run(body) {
-            Fused::Ran(Ok(())) => {}
-            Fused::Ran(Err(error)) => self.fail(error),
-            Fused::Panicked | Fused::Skipped => self.fail(Error::Panicked),
+            tutti_rt_panic::Fused::Ran(Ok(())) => {}
+            tutti_rt_panic::Fused::Ran(Err(error)) => self.fail(error),
+            tutti_rt_panic::Fused::Panicked | tutti_rt_panic::Fused::Skipped => {
+                self.fail(Error::Panicked)
+            }
         }
     }
 

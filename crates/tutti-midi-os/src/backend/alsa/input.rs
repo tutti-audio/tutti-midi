@@ -12,10 +12,11 @@ use super::own::client_name;
 use super::poll::Readiness;
 use super::ports::{address_of, live_identity};
 use super::read_failures::ReadFailures;
-use super::seq_client::{Latch, SeqClient, version_for};
+use super::seq_client::{SeqClient, version_for};
 use super::watch::descriptors_of;
 use crate::core::Core;
 use crate::input_state::InputState;
+use crate::latch::Latch;
 use crate::pairing::Arrivals;
 use crate::status::Status;
 use crate::{Arrival, Error, Port};
@@ -123,11 +124,11 @@ impl ThreadInput {
 pub(crate) struct Input {
     core: Arc<Core>,
     status: Arc<Status>,
-    latch: Arc<Latch>,
+    latch: Arc<Latch<()>>,
 }
 
 impl Input {
-    pub(super) fn new(core: Arc<Core>, status: Arc<Status>, latch: Arc<Latch>) -> Self {
+    pub(super) fn new(core: Arc<Core>, status: Arc<Status>, latch: Arc<Latch<()>>) -> Self {
         Self {
             core,
             status,
@@ -144,10 +145,10 @@ impl Input {
             // No thread is left to take an input that was handed to it too late.
             drop(self.core.platform.take_pending());
         }
-        if self.latch.wait(self.core.settings.close_timeout) {
+        if self.latch.wait(self.core.settings.close_timeout).is_some() {
             Ok(())
         } else {
-            Err(Error::TimedOut("the sequencer client to be released"))
+            Err(Error::timed_out("the sequencer client to be released"))
         }
     }
 }
@@ -203,7 +204,7 @@ pub(crate) fn open_input(
         return Err(Error::NotFound(port.handle));
     }
     let descriptors = descriptors_of(&client)?;
-    let latch = Arc::new(Latch::default());
+    let latch = Arc::new(Latch::<()>::default());
     let seq = Arc::new(Mutex::new(SeqClient::new(
         client,
         queue,

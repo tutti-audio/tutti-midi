@@ -15,7 +15,8 @@ use crate::output_state::OutputState;
 use crate::status::Status;
 use crate::time::Clock;
 use crate::{
-    Builder, Error, Event, Input, Output, Port, PortDirection, PortHandle, VirtualEndpoint, backend,
+    Backend, Builder, Error, Event, Input, Output, Port, PortDirection, PortHandle,
+    VirtualEndpoint, backend,
 };
 
 /// The process's connection to the operating system's MIDI service: it lists the ports the
@@ -27,10 +28,16 @@ use crate::{
 /// Core MIDI's run loop, WinMM's list and timed sends), the client starts one, named
 /// `tutti-midi-os`, and owns it: [`close`](Self::close), and dropping the last of the client and
 /// its [`Input`], [`Output`] and [`VirtualEndpoint`] handles, stop it and join it. Nothing about the
-/// thread is in the API. Read what happens with [`next_event`](Self::next_event), which never
+/// thread is in the API. Windows MIDI Services and Web MIDI need none: the system's threads
+/// deliver. Read what happens with [`next_event`](Self::next_event), which never
 /// waits; [`Builder::notify`] sets a hook that says an event may be waiting.
 ///
 /// Every handle keeps the client's shared state, so it outlives the `Client` value.
+///
+/// Dropping the last of them joins the client's thread, and the join waits for the thread to be out
+/// of what it is doing, which can be a call of the system's driver (WinMM's `midiOutShortMsg` may
+/// not return until the device has the message), or, on Windows MIDI Services, the start of the
+/// service, which Windows ends. The drop of a client is not for an audio thread either.
 ///
 /// # Thread safety
 ///
@@ -328,12 +335,20 @@ impl Client {
         self.owner.core.status.error()
     }
 
+    /// The backend this client uses: the one [`Builder::backend`] chose, or the first of
+    /// [`Backend::available`].
+    #[must_use]
+    pub fn backend(&self) -> Backend {
+        self.owner.core.platform.backend()
+    }
+
     /// Closes the client: its handles then report [`is_closed`](Input::is_closed) and refuse sends
-    /// with [`Error::Closed`], and it stops the thread and joins it. It waits for nothing the
-    /// system owes: packets an [`Output`] scheduled and the queue has not delivered are lost, so
-    /// close the outputs first to have them delivered. Closing a client that is closed does
-    /// nothing, and called from the [`Builder::notify`] hook it does not join the thread it runs
-    /// on.
+    /// with [`Error::Closed`], and it stops what delivers to the client and joins its thread, if it
+    /// has one. It waits for nothing the system owes, except a start of the system's service that
+    /// is still inside the system's call, which Windows ends. Packets an [`Output`] scheduled and
+    /// the system has not delivered are lost, so close the outputs first to have them delivered.
+    /// Closing a client that is closed does nothing, and called from the [`Builder::notify`] hook
+    /// it does not join the thread it runs on.
     ///
     /// Dropping the last of the client and its handles does the same.
     pub fn close(&self) {

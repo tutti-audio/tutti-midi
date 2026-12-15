@@ -168,3 +168,34 @@ fn the_end_of_a_message_forgets_running_status() {
     reader.push(&[0x90, 0x3E, 0x40], |ump| words.push(ump.words()[0]));
     assert_eq!(words, [0x2090_3C64, 0x2090_3E40]);
 }
+
+/// A reset forgets a System Exclusive message in progress: the bytes that follow are read afresh,
+/// not as the rest of it.
+#[test]
+fn a_reset_forgets_a_sysex_message_in_progress() {
+    let mut reader = Reader::new();
+    let mut packets = Vec::new();
+    reader.push(&[0xF0, 0x7E, 0x7F], |ump| packets.push(ump));
+    reader.reset();
+    reader.push(&[0x06, 0x01, 0xF7], |ump| packets.push(ump));
+    assert!(
+        packets.is_empty(),
+        "the end of a message that was forgotten completes nothing"
+    );
+    reader.push(&[0x90, 0x3C, 0x64], |ump| packets.push(ump));
+    assert_eq!(packets.len(), 1);
+    assert_eq!(packets[0].words()[0], 0x2090_3C64);
+}
+
+/// A Registered Parameter Number is four Control Changes on the wire, 101, 100, 6 and 38 (the
+/// parameter's MSB and LSB, then the value's), and a byte stream is no more than that: each is
+/// its own MIDI 1.0 Channel Voice packet, in order, with running status carried between them.
+#[test]
+fn an_rpn_is_four_control_changes() {
+    let mut reader = Reader::new();
+    let mut words = Vec::new();
+    reader.push(&[0xB0, 101, 0, 100, 0, 6, 12, 38, 0], |ump| {
+        words.push(ump.words()[0])
+    });
+    assert_eq!(words, [0x20B0_6500, 0x20B0_6400, 0x20B0_060C, 0x20B0_2600]);
+}

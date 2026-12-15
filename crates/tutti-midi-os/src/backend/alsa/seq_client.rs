@@ -2,43 +2,20 @@
 //! signal that says it is closed.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use tutti_alsa::{Client, Queue, UmpVersion};
-use tutti_rt_lock::{Condvar, Mutex};
 use tutti_ump::stream::Protocol;
 
 use super::own::OwnClient;
-
-/// Whether a client has been closed, for the one that waits for it.
-#[derive(Debug, Default)]
-pub(super) struct Latch {
-    closed: Mutex<bool>,
-    changed: Condvar,
-}
-
-impl Latch {
-    fn signal(&self) {
-        *self.closed.lock() = true;
-        self.changed.notify_all();
-    }
-
-    /// Waits until the client is closed, for at most `timeout`. Returns whether it is.
-    pub(super) fn wait(&self, timeout: Duration) -> bool {
-        let (closed, _) = self
-            .changed
-            .wait_timeout_while(self.closed.lock(), timeout, |closed| !*closed);
-        *closed
-    }
-}
+use crate::latch::Latch;
 
 /// Signals [`Latch`] when it drops.
 #[derive(Debug)]
-struct SignalOnDrop(Arc<Latch>);
+struct SignalOnDrop(Arc<Latch<()>>);
 
 impl Drop for SignalOnDrop {
     fn drop(&mut self) {
-        self.0.signal();
+        self.0.set(());
     }
 }
 
@@ -59,7 +36,7 @@ pub(super) struct SeqClient {
 }
 
 impl SeqClient {
-    pub(super) fn new(client: Client, queue: Queue, own: OwnClient, latch: Arc<Latch>) -> Self {
+    pub(super) fn new(client: Client, queue: Queue, own: OwnClient, latch: Arc<Latch<()>>) -> Self {
         Self {
             client,
             queue,

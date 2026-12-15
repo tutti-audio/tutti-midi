@@ -16,9 +16,10 @@ use tutti_ump::discovery::Endpoint;
 
 use super::input::{Input, ThreadInput};
 use super::output::Output;
-use super::seq_client::{Latch, SeqClient};
+use super::seq_client::SeqClient;
 use crate::core::Core;
 use crate::input_state::InputState;
+use crate::latch::Latch;
 use crate::output_state::OutputState;
 use crate::{Error, PortHandle};
 use tutti_alsa::PortId;
@@ -28,7 +29,7 @@ use tutti_ump::stream::Protocol;
 #[derive(Debug)]
 pub(crate) struct EndpointClient {
     seq: Arc<Mutex<SeqClient>>,
-    latch: Arc<Latch>,
+    latch: Arc<Latch<()>>,
     descriptors: Vec<OwnedFd>,
     port: PortId,
     handle: PortHandle,
@@ -110,7 +111,7 @@ pub(crate) fn publish(
     let queue = client.set_port_timestamping(port).map_err(os_error)?;
     let handle = handle_of(Address::new(client.id(), port));
     let descriptors = super::watch::descriptors_of(&client)?;
-    let latch = Arc::new(Latch::default());
+    let latch = Arc::new(Latch::<()>::default());
     Ok(EndpointClient {
         seq: Arc::new(Mutex::new(SeqClient::new(
             client,

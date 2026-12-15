@@ -14,6 +14,8 @@ use std::fmt;
 use std::sync::Arc;
 
 use tutti_rt_lock::Mutex;
+#[cfg(any(services_backend, winmm_backend))]
+use tutti_rt_panic::{Fuse, Fused};
 use tutti_ump::tutti_units::Losses;
 
 /// The application's wake-up hook ([`Builder::notify`](crate::Builder::notify)).
@@ -28,6 +30,13 @@ impl Notify {
     /// Calls the hook. The caller holds no lock of this crate.
     pub(crate) fn call(&self) {
         (self.0)();
+    }
+
+    /// Calls the hook from a thread that is the operating system's, not this crate's, and so has
+    /// no `run_thread` to contain a panic. Returns whether the hook returned.
+    #[cfg(any(services_backend, winmm_backend))]
+    pub(crate) fn call_contained(&self) -> bool {
+        !matches!(Fuse::new().run(|| self.call()), Fused::Panicked)
     }
 }
 

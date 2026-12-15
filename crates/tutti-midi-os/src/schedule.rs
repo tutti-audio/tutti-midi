@@ -79,6 +79,11 @@ impl Schedule {
         std::mem::take(&mut self.packets)
     }
 
+    /// How many more packets the schedule takes.
+    pub(crate) const fn room(&self) -> usize {
+        self.capacity - self.packets
+    }
+
     /// How many UMP packets are scheduled.
     pub(crate) const fn len(&self) -> usize {
         self.packets

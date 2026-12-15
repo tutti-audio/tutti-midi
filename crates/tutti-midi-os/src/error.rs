@@ -5,6 +5,8 @@ use std::fmt;
 use std::io;
 use std::sync::Arc;
 
+use tutti_ump::tutti_units::Losses;
+
 use crate::PortDirection;
 use crate::PortHandle;
 
@@ -78,9 +80,16 @@ pub enum Error {
     },
     /// The client or the handle is closed.
     Closed,
-    /// A wait for the system ended at its bound: the text says what it was waiting for. See
+    /// A wait for the system ended at its bound. See
     /// [`Builder::close_timeout`](crate::Builder::close_timeout).
-    TimedOut(&'static str),
+    TimedOut {
+        /// What it was waiting for.
+        waiting_for: &'static str,
+        /// The packets an [`Output`](crate::Output) gave up on at the bound, which are lost with
+        /// it (the output is consumed, so this is where its [`unsent`](crate::Output::unsent) is
+        /// last given): none for a wait that is not an output's.
+        unsent: Losses,
+    },
     /// A callback of the operating system, or the thread of this crate, panicked.
     Panicked,
     /// The operating system refused the thread this crate needs.
@@ -114,7 +123,7 @@ impl fmt::Display for Error {
             }
             Self::NoMidi1Form { index } => write!(f, "packet {index} has no MIDI 1.0 form"),
             Self::Closed => f.write_str("the client or handle is closed"),
-            Self::TimedOut(what) => write!(f, "timed out waiting for {what}"),
+            Self::TimedOut { waiting_for, .. } => write!(f, "timed out waiting for {waiting_for}"),
             Self::Panicked => f.write_str("a callback of the MIDI service panicked"),
             Self::Thread(_) => f.write_str("the MIDI thread could not start"),
             Self::Os { call, .. } => write!(f, "{call} failed"),
@@ -174,6 +183,22 @@ impl Error {
         }
     }
 
+    /// A wait that reached its bound with no packets given up on.
+    pub(crate) fn timed_out(waiting_for: &'static str) -> Self {
+        Self::TimedOut {
+            waiting_for,
+            unsent: Losses::ZERO,
+        }
+    }
+
+    /// A wait of an output that reached its bound, and the packets it gave up on.
+    pub(crate) fn timed_out_unsent(waiting_for: &'static str, unsent: Losses) -> Self {
+        Self::TimedOut {
+            waiting_for,
+            unsent,
+        }
+    }
+
     /// A refused setting.
     pub(crate) fn invalid(setting: &'static str, rule: impl Into<String>) -> Self {
         Self::InvalidInput {
@@ -213,7 +238,7 @@ impl From<Error> for io::Error {
             Error::Denied => io::ErrorKind::PermissionDenied,
             Error::NotReady => io::ErrorKind::NotConnected,
             Error::Closed => io::ErrorKind::BrokenPipe,
-            Error::TimedOut(_) => io::ErrorKind::TimedOut,
+            Error::TimedOut { .. } => io::ErrorKind::TimedOut,
             Error::Thread(source) => source.kind(),
             Error::Unavailable(_) | Error::Panicked | Error::Os { .. } => io::ErrorKind::Other,
         };

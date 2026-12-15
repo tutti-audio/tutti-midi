@@ -29,7 +29,11 @@ const REASON: &str = "no MIDI backend for this target";
 pub(crate) struct Platform(Infallible);
 
 impl Platform {
-    pub(crate) fn wake(&self) {
+    pub(crate) fn backend(&self) -> crate::Backend {
+        match self.0 {}
+    }
+
+    pub(crate) fn close(&self) -> Result<(), Error> {
         match self.0 {}
     }
 }

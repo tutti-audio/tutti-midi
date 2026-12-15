@@ -4,6 +4,10 @@ use std::sync::Arc;
 
 use tutti_ump::stream::Protocol;
 
+#[cfg(any(services_backend, winmm_backend))]
+use crate::Error;
+#[cfg(any(services_backend, winmm_backend))]
+use crate::queue::Notify;
 use crate::queue::Queue;
 use crate::status::Status;
 use crate::{Arrival, PortHandle};
@@ -31,6 +35,25 @@ impl InputState {
             protocol,
             arrivals: Queue::new(capacity),
             status,
+        }
+    }
+}
+
+#[cfg(any(services_backend, winmm_backend))]
+impl InputState {
+    /// Calls the hook, from a thread of the operating system's that delivered to this input: a
+    /// panic of the hook is contained and ends the input with [`Error::Panicked`].
+    ///
+    /// An input its application closed has no use for the hook: it is not called unless the input
+    /// `ended` on this delivery, which the application is told of.
+    pub(crate) fn wake(&self, notify: Option<&Notify>, ended: bool) {
+        if !ended && self.status.is_closed() {
+            return;
+        }
+        if let Some(notify) = notify
+            && !notify.call_contained()
+        {
+            self.status.fail(Error::Panicked);
         }
     }
 }

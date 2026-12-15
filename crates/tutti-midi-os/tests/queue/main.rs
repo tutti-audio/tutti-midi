@@ -1,8 +1,10 @@
 //! The queue between the thread that delivers and the reader: order, capacity, losses, and that a
-//! delivery never allocates once the queue is made.
+//! delivery never allocates once the queue is made; and the same of the packing of MIDI 1.0 bytes
+//! into UMP and back that a byte-stream backend does on its way to the queue.
 //!
-//! The queue is private to the crate; this binary compiles its source file, so what it tests is the
-//! code the crate ships. Its own binary, because the counting allocator is global.
+//! The queue and the packing are private to the crate; this binary compiles their source files, so
+//! what it tests is the code the crate ships. Its own binary, because the counting allocator is
+//! global.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -12,6 +14,14 @@ use tutti_ump::tutti_units::Losses;
 #[path = "../../src/queue.rs"]
 mod queue;
 
+#[path = "../../src/midi1/bytes.rs"]
+#[expect(
+    dead_code,
+    reason = "the file is the crate's own, of which this binary tests a part"
+)]
+mod bytes;
+
+use bytes::{Reader, Wire, Writer};
 use queue::{Notify, Queue};
 
 thread_local! {
@@ -202,4 +212,71 @@ fn a_push_and_a_pop_allocate_nothing() {
         queue.lose(3);
     });
     assert_eq!(allocations, 0);
+}
+
+/// A hook called from a thread of the operating system's that panics is contained: the call says it
+/// did not return, and the next call of a hook that does not panic returns. Containing it allocates
+/// nothing for the call that does not panic.
+#[cfg(any(services_backend, winmm_backend))]
+#[test]
+fn a_hook_that_panics_is_contained() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let armed = Arc::new(AtomicBool::new(true));
+    let notify = {
+        let armed = Arc::clone(&armed);
+        Notify::new(move || {
+            assert!(!armed.load(Ordering::SeqCst), "the hook panics");
+        })
+    };
+    assert!(!notify.call_contained(), "the panic did not unwind out");
+    armed.store(false, Ordering::SeqCst);
+    assert!(notify.call_contained());
+    let ((), allocations) = allocations(|| {
+        assert!(notify.call_contained());
+    });
+    assert_eq!(allocations, 0);
+}
+
+/// Reading bytes into packets and joining packets into messages allocate nothing once the reader
+/// and the writer are made: the delivery path of a byte-stream input and the send path of its
+/// output, whatever the bytes are (running status, a message split over reads, a long System
+/// Exclusive message, one past the writer's capacity).
+#[test]
+fn packing_bytes_allocates_nothing() {
+    use tutti_ump::Ump;
+
+    let mut reader = Reader::new();
+    let mut writer = Writer::new(32).expect("a writer");
+    let long: Vec<u8> = std::iter::once(0xF0)
+        .chain((1..=40).map(|byte| byte % 100 + 1))
+        .chain(std::iter::once(0xF7))
+        .collect();
+    let packets = [
+        Ump::masked([0x2090_3C64, 0, 0, 0]),
+        Ump::masked([0x10F8_0000, 0, 0, 0]),
+        Ump::masked([0x3016_0102, 0x0304_0506, 0, 0]),
+        Ump::masked([0x3032_0708, 0, 0, 0]),
+        Ump::masked([0, 0, 0, 0]),
+    ];
+    let mut read = 0_usize;
+    let mut written = 0_usize;
+    let ((), allocations) = allocations(|| {
+        for _ in 0..16 {
+            reader.push(&[0x90, 0x3C, 0x64, 0x3E, 0x40, 0xF8, 0xC3], |_| read += 1);
+            reader.push(&[0x0A, 0xF0, 0x7E, 0x7F], |_| read += 1);
+            reader.push(&[0x06, 0x01, 0xF7], |_| read += 1);
+            reader.push(&long, |_| read += 1);
+            reader.reset();
+            for ump in packets {
+                if !matches!(writer.push(ump), Wire::Nothing) {
+                    written += 1;
+                }
+            }
+            let _ = writer.dropped();
+        }
+    });
+    assert_eq!(allocations, 0);
+    assert!(read > 0 && written > 0, "the loop did the work it measured");
 }

@@ -15,7 +15,7 @@ fn the_defaults_are_as_documented() {
     assert_eq!(settings.scheduled_capacity, 1024);
     assert_eq!(settings.sysex_capacity, 65_536);
     assert_eq!(settings.watch_interval, Duration::from_secs(1));
-    assert_eq!(settings.start_timeout, Duration::from_secs(10));
+    assert_eq!(settings.start_timeout, Duration::from_secs(30));
     assert_eq!(settings.publish_timeout, Duration::from_secs(2));
     assert_eq!(settings.close_timeout, Duration::from_secs(5));
     assert!(settings.sysex);

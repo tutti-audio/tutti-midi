@@ -21,7 +21,7 @@ fn every_variant() -> Vec<Error> {
         Error::WouldBlock { taken: 2 },
         Error::NoMidi1Form { index: 1 },
         Error::Closed,
-        Error::TimedOut("the scheduled packets to be delivered"),
+        Error::timed_out("the scheduled packets to be delivered"),
         Error::Panicked,
         Error::Thread(Arc::new(io::Error::from_raw_os_error(11))),
         os_error(Some(-5)),
@@ -64,7 +64,7 @@ fn a_message_names_the_setting_the_port_the_call_and_the_count() {
     assert_eq!(os_error(None).to_string(), "snd_seq_open failed");
     assert_eq!(Error::Closed.to_string(), "the client or handle is closed");
     assert_eq!(
-        Error::TimedOut("the queue").to_string(),
+        Error::timed_out("the queue").to_string(),
         "timed out waiting for the queue"
     );
     assert_eq!(
@@ -157,7 +157,7 @@ fn an_error_converts_into_the_io_error_kind_of_its_cause() {
     assert_eq!(kind(Error::WouldBlock { taken: 0 }), Kind::WouldBlock);
     assert_eq!(kind(Error::NoMidi1Form { index: 0 }), Kind::InvalidInput);
     assert_eq!(kind(Error::Closed), Kind::BrokenPipe);
-    assert_eq!(kind(Error::TimedOut("x")), Kind::TimedOut);
+    assert_eq!(kind(Error::timed_out("x")), Kind::TimedOut);
     assert_eq!(kind(Error::Panicked), Kind::Other);
     assert_eq!(
         kind(Error::Thread(Arc::new(io::Error::from(Kind::WouldBlock)))),

@@ -69,3 +69,13 @@ fn discarding_returns_the_count_and_empties_the_schedule() {
     assert_eq!(scheduled.len(), 0);
     assert_eq!(scheduled.next_due(), None);
 }
+
+#[test]
+fn the_room_is_what_the_capacity_leaves() {
+    let mut scheduled = Schedule::new(3);
+    assert_eq!(scheduled.room(), 3);
+    scheduled.push(at(1), &[note(1), note(2)]).unwrap();
+    assert_eq!(scheduled.room(), 1);
+    scheduled.take_due(at(1)).unwrap();
+    assert_eq!(scheduled.room(), 3);
+}

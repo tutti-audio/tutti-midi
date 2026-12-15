@@ -1,0 +1,101 @@
+//! The choice between the two backends when both are compiled in.
+
+use tutti_midi_os::Backend;
+use tutti_midi_os::tutti_ump::stream::Protocol;
+use tutti_midi_os::{Builder, OsPortIdentity, PortDirection};
+
+use crate::support::{HANG_GUARD, Pair, Rig, WATCH_INTERVAL, slot, unique};
+
+/// With no choice made a client uses Windows MIDI Services: one port, reading and writing, for each
+/// endpoint of a pair. With WinMM named it lists the MIDI 1.0 inputs and outputs of the same pair,
+/// and a client opened one way does not see the other's ports.
+#[test]
+fn the_default_is_windows_midi_services_and_a_named_backend_is_used() {
+    let _slot = slot();
+    assert_eq!(
+        Backend::available(),
+        [Backend::MidiServices, Backend::WinMm]
+    );
+    let (wake, woken) = std::sync::mpsc::sync_channel(1);
+    let default = Builder::new()
+        .name(&unique("choice"))
+        .notify(move || {
+            let _ = wake.try_send(());
+        })
+        .open()
+        .expect("a client opens with the default backend");
+    assert_eq!(default.backend(), Backend::MidiServices);
+    let winmm = Rig::with(Backend::WinMm, "choicewm", |builder| {
+        builder.watch_interval(WATCH_INTERVAL)
+    });
+    assert_eq!(winmm.client.backend(), Backend::WinMm);
+    let services = Rig::open(Backend::MidiServices, "choicesvc");
+    let pair = Pair::create("choice");
+    winmm.until_true(|| {
+        winmm
+            .client
+            .ports()
+            .iter()
+            .filter(|port| port.name.contains(&pair.a))
+            .count()
+            >= 2
+    });
+    services.port(&pair.a, |_| true);
+    let named = |client: &tutti_midi_os::Client| -> Vec<_> {
+        client
+            .ports()
+            .into_iter()
+            .filter(|port| port.name.contains(&pair.a))
+            .collect()
+    };
+    // The default client lists what the Windows MIDI Services client does.
+    let listed = loop {
+        let ports = named(&default);
+        if !ports.is_empty() {
+            break ports;
+        }
+        woken
+            .recv_timeout(HANG_GUARD)
+            .expect("the default client lists the pair");
+    };
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].direction, PortDirection::Bidirectional);
+    assert!(matches!(
+        listed[0].identity,
+        OsPortIdentity::MidiServices(_)
+    ));
+    assert_eq!(named(&services.client).len(), 1);
+
+    let winmm_ports = named(&winmm.client);
+    assert_eq!(winmm_ports.len(), 2);
+    assert!(
+        winmm_ports
+            .iter()
+            .all(|port| port.protocol == Protocol::Midi1
+                && matches!(
+                    port.identity,
+                    OsPortIdentity::WinMmInput(_) | OsPortIdentity::WinMmOutput(_)
+                ))
+    );
+    for direction in [PortDirection::Input, PortDirection::Output] {
+        assert_eq!(
+            winmm_ports
+                .iter()
+                .filter(|port| port.direction == direction)
+                .count(),
+            1,
+            "one {direction:?}"
+        );
+    }
+}
+
+/// Each backend opens on its own, and closes without an error.
+#[test]
+fn each_backend_opens_on_its_own() {
+    let _slot = slot();
+    for api in [Backend::MidiServices, Backend::WinMm] {
+        let client = Builder::new().backend(api).open().expect("a client");
+        client.close();
+        assert!(client.error().is_none());
+    }
+}

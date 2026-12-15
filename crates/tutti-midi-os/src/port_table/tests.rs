@@ -162,6 +162,18 @@ fn minted_handles_are_never_reused() {
     assert!(c != a && c != b);
 }
 
+/// A key that was never given a handle has none to look up, and a key that was keeps it though it
+/// went away.
+#[test]
+fn a_handle_is_looked_up_without_minting() {
+    let mut minter = Handles::new();
+    assert_eq!(minter.get(&"a"), None);
+    let a = minter.handle("a");
+    assert_eq!(minter.get(&"a"), Some(a));
+    assert_eq!(minter.get(&"b"), None, "looking up mints nothing");
+    assert_ne!(minter.handle("b"), a);
+}
+
 /// Two identical devices have two occurrences, so a device that goes keeps the others' keys.
 #[test]
 fn a_shifted_list_keeps_each_devices_handle() {

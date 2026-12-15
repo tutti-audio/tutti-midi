@@ -78,7 +78,10 @@ fn a_close_that_gives_up_counts_what_it_still_holds() {
     output
         .send_at(&core, &state, an_hour, &[NOTE, NOTE])
         .expect("scheduled");
-    assert!(matches!(output.close(), Err(Error::TimedOut(_))));
+    assert!(matches!(
+        output.close(),
+        Err(Error::TimedOut { unsent, .. }) if unsent == Losses::lost(2)
+    ));
     assert_eq!(state.unsent(), Losses::lost(2));
 }
 

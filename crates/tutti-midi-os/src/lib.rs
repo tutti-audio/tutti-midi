@@ -67,29 +67,38 @@
 //!
 //! # Features
 //!
-//! - `midi-services` and `winmm`: the Windows backends. Both may be on; the application chooses at
-//!   run time with `windows::BuilderExt::api`, and a backend whose feature is off is refused by
-//!   name at [`Builder::open`]. No effect in this release: the Windows backends follow, and
-//!   [`Builder::open`] is [`Error::Unsupported`] there.
+//! - `midi-services` (on by default) and `winmm`: the Windows backends, Windows MIDI Services and
+//!   WinMM. Both may be on, and neither replaces the other: the application chooses at run time with
+//!   [`Builder::backend`] among [`Backend::available`], and a backend whose feature is off is refused by
+//!   name at [`Builder::open`]. There is no silent fallback: where Windows MIDI Services is missing
+//!   or stopped, [`Client::error`] is [`Error::Unavailable`] and the application may open WinMM. They have no
+//!   effect off Windows.
 //! - `serde`: `Serialize` and `Deserialize` on [`PortDirection`], [`OsPortIdentity`] and
 //!   [`WinMmPort`].
 //! - `sequencer-tests`: the Linux suite that needs `snd-seq`. Off by default.
 //!
-//! ALSA, Core MIDI and Web MIDI have no feature: the target selects them. This release has the
-//! ALSA backend, which needs alsa-lib 1.2.13 or newer when the crate is built; without it the
-//! crate builds and [`Builder::open`] is [`Error::Unsupported`], naming the reason. Core MIDI, the
-//! Windows backends and Web MIDI follow.
+//! ALSA, Core MIDI and Web MIDI have no feature: the target selects them. This release has the ALSA
+//! backend, which needs alsa-lib 1.2.13 or newer when the crate is built (without it the crate
+//! builds and [`Builder::open`] is [`Error::Unsupported`], naming the reason), and the two Windows
+//! backends. Core MIDI and Web MIDI follow.
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![cfg_attr(
-    not(all(target_os = "linux", alsa_backend)),
+    not(any(
+        all(target_os = "linux", alsa_backend),
+        services_backend,
+        winmm_backend
+    )),
     allow(
         dead_code,
-        reason = "no backend but ALSA's opens a client yet, so what a client does is not reached; this allow goes as the backends arrive"
+        reason = "no backend opens a client on this target, so what a client does is not reached; this allow goes as the backends arrive"
     )
 )]
 #![forbid(unsafe_code)]
 
 mod backend;
+mod backends;
+#[cfg(any(services_backend, winmm_backend, test))]
+mod batch;
 mod builder;
 mod client;
 mod core;
@@ -99,22 +108,24 @@ mod event;
 mod identity;
 mod input;
 mod input_state;
+#[cfg(any(all(target_os = "linux", alsa_backend), winmm_backend, test))]
+mod latch;
 mod midi1;
 mod output;
 mod output_state;
+#[cfg(any(all(target_os = "linux", alsa_backend), services_backend, test))]
 mod pairing;
 mod port;
 mod port_table;
 mod queue;
 mod virtual_endpoint;
-// Built under test until WinMM, the backend that holds timed sends, arrives.
-#[cfg(test)]
+// WinMM's: the one backend that holds the packets of `send_at` itself.
+#[cfg(any(winmm_backend, test))]
 mod schedule;
 mod status;
 mod time;
-#[cfg(windows)]
-pub mod windows;
 
+pub use backends::Backend;
 pub use builder::Builder;
 pub use client::Client;
 pub use endpoint_info::{EndpointInfo, FunctionBlockInfo};
