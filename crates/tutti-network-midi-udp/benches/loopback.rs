@@ -60,7 +60,7 @@ fn note_on(note: u8) -> Ump {
 /// The next UMP of `link`, skipping the other events; `None` once the Session closes.
 fn next_ump<E: Role + Send + 'static>(link: &NetworkLink<E>) -> Option<Ump> {
     loop {
-        match link.next_event() {
+        match link.next_event().map(|arrival| arrival.event) {
             Some(Event::Ump { packet, .. }) => return Some(packet),
             Some(Event::Closed { .. }) => return None,
             Some(_) => {}
@@ -87,7 +87,10 @@ impl Pair {
         let client = builder()
             .connect(front, identity("Laptop", "CLIENT-1"))
             .unwrap();
-        while !matches!(client.next_event(), Some(Event::Established { .. })) {
+        while !matches!(
+            client.next_event().map(|arrival| arrival.event),
+            Some(Event::Established { .. })
+        ) {
             std::thread::yield_now();
         }
 

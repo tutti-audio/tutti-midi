@@ -1,6 +1,7 @@
 //! [`NetworkLink`]: a Client or Host running over a `std::net::UdpSocket`, fed by a thread the
 //! link starts and owns.
 
+use std::collections::VecDeque;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::sync::mpsc::TrySendError;
@@ -69,10 +70,40 @@ impl core::fmt::Debug for Notify {
     }
 }
 
-/// What the lock guards: the endpoint, the packets `send_at` holds, the counts of what was lost,
-/// whether the link was closed and what ended its thread.
+/// An event of the link and the time it arrived: what [`NetworkLink::next_event`] returns.
+///
+/// `at` is an instant of the link's clock ([`NetworkLink::now`]), the one reading the thread took
+/// for the turn in which the endpoint raised `event`. Instants of two links do not compare (see
+/// the crate's "Time" section).
+///
+/// # Examples
+///
+/// ```no_run
+/// # use tutti_network_midi_udp::{NetworkLink, Arrival};
+/// # fn demo(link: NetworkLink<tutti_network_midi::Client>) {
+/// while let Some(Arrival { event, at }) = link.next_event() {
+///     println!("{event:?} at {} us", at.as_micros());
+/// }
+/// # }
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Arrival {
+    /// What happened: a Session changed, or MIDI arrived.
+    pub event: Event,
+    /// When the link's thread, or the call that raised it, took the event from the endpoint.
+    pub at: Instant,
+}
+
+/// What the lock guards: the endpoint, the events it raised and the time of each, the packets
+/// `send_at` holds, the counts of what was lost, whether the link was closed and what ended its
+/// thread.
 struct Locked<E> {
     endpoint: E,
+    /// The events taken from the endpoint and not yet read, oldest first, each with the turn's
+    /// time. At most `event_capacity`: past it the events wait in the endpoint, whose own cap
+    /// (the same figure) drops and counts them.
+    arrivals: VecDeque<Arrival>,
+    event_capacity: usize,
     /// The UMP packets of `send_at` waiting for their time.
     scheduled: Schedule,
     /// UDP packets dropped because the OS refused them for their destination.
@@ -96,15 +127,29 @@ struct Waits {
 }
 
 impl<E: Role> Locked<E> {
-    fn new(endpoint: E, scheduled_capacity: usize) -> Self {
+    fn new(endpoint: E, scheduled_capacity: usize, event_capacity: usize) -> Self {
         Self {
             endpoint,
+            arrivals: VecDeque::new(),
+            event_capacity,
             scheduled: Schedule::new(scheduled_capacity),
             refused: Losses::ZERO,
             unsent: Losses::ZERO,
             closed: false,
             failed: None,
             abandoned: false,
+        }
+    }
+
+    /// Moves the events the endpoint holds into `arrivals`, stamped `now`, until it holds none or
+    /// `arrivals` is full. Called after every call that can make the endpoint raise an event,
+    /// with that call's reading of the clock.
+    fn collect(&mut self, now: Instant) {
+        while self.arrivals.len() < self.event_capacity {
+            let Some(event) = self.endpoint.next_event() else {
+                break;
+            };
+            self.arrivals.push_back(Arrival { event, at: now });
         }
     }
 
@@ -429,7 +474,11 @@ impl<E: Role + Send + 'static> NetworkLink<E> {
             socket,
             clock,
             waits: figures.waits,
-            locked: Mutex::new(Locked::new(endpoint, figures.scheduled_capacity)),
+            locked: Mutex::new(Locked::new(
+                endpoint,
+                figures.scheduled_capacity,
+                figures.event_capacity,
+            )),
             notify: figures.notify,
         });
         Self {
@@ -525,7 +574,9 @@ impl<E: Role + Send + 'static> NetworkLink<E> {
     pub fn with<R>(&self, f: impl FnOnce(&mut E, Instant) -> R) -> Result<R, Error> {
         let mut locked = self.shared.lock();
         let before = locked.due();
-        let result = f(&mut locked.endpoint, self.shared.clock.now());
+        let now = self.shared.clock.now();
+        let result = f(&mut locked.endpoint, now);
+        locked.collect(now);
         let sent = locked.send_all(|t| self.shared.socket.send_to(&t.udp_packet, t.to).map(drop));
         let earlier = moved_earlier(before, locked.due());
         drop(locked);
@@ -535,10 +586,19 @@ impl<E: Role + Send + 'static> NetworkLink<E> {
         sent.map(|()| result).map_err(Error::socket)
     }
 
-    /// Removes and returns the next [`Event`] that has arrived, oldest first, or `None` if there
-    /// is none. It never waits; [`Builder::notify`] says when to call it.
-    pub fn next_event(&self) -> Option<Event> {
-        self.shared.lock().endpoint.next_event()
+    /// Removes and returns the next [`Arrival`]: an [`Event`] of any peer, with the time it
+    /// arrived, oldest first, or `None` if there is none. It never waits;
+    /// [`Builder::notify`] says when to call it.
+    ///
+    /// A Host's link returns the events of every Client it has a Session with; the event names
+    /// the peer. The time is the link's reading for the turn that raised the event, as
+    /// [`now`](Self::now) gives it. An event the queue had no room for when it was raised
+    /// ([`event_capacity`](Builder::event_capacity)) is stamped when room appears.
+    pub fn next_event(&self) -> Option<Arrival> {
+        let now = self.shared.clock.now();
+        let mut locked = self.shared.lock();
+        locked.collect(now);
+        locked.arrivals.pop_front()
     }
 
     /// Returns the current time as an [`Instant`] counted from this link's origin, the same clock
@@ -615,7 +675,9 @@ impl<E: Role + Send + 'static> NetworkLink<E> {
         let newly = !locked.closed;
         if newly {
             locked.closed = true;
-            locked.endpoint.power_down(self.shared.clock.now());
+            let now = self.shared.clock.now();
+            locked.endpoint.power_down(now);
+            locked.collect(now);
             // Nobody is left to tell of a Bye that cannot be sent.
             let _ = locked.send_all(|t| self.shared.socket.send_to(&t.udp_packet, t.to).map(drop));
         }
@@ -712,6 +774,7 @@ fn serve<E: Role + Send + 'static>(shared: &Shared<E>) -> io::Result<()> {
             arrived = true;
         }
         let fired = locked.turn(now);
+        locked.collect(now);
         let sent = locked.send_all(|t| socket.send_to(&t.udp_packet, t.to).map(drop));
         drop(locked);
         // After the unlock, so the hook may call the link.
@@ -726,6 +789,7 @@ fn serve<E: Role + Send + 'static>(shared: &Shared<E>) -> io::Result<()> {
 struct Figures {
     waits: Waits,
     scheduled_capacity: usize,
+    event_capacity: usize,
     notify: Option<Notify>,
 }
 

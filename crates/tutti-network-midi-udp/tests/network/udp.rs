@@ -57,8 +57,8 @@ fn next_event<E: Role + Send + 'static, T>(
     mut want: impl FnMut(&Event) -> Option<T>,
 ) -> T {
     loop {
-        while let Some(event) = link.next_event() {
-            if let Some(found) = want(&event) {
+        while let Some(arrival) = link.next_event() {
+            if let Some(found) = want(&arrival.event) {
                 return found;
             }
         }
@@ -375,7 +375,7 @@ fn next_event_takes_only_what_is_queued_and_does_not_wait() {
     let hang_guard = OsInstant::now() + HANG_GUARD;
     while got.is_empty() {
         assert!(OsInstant::now() < hang_guard, "the UMP never arrived");
-        got.extend(host.next_event());
+        got.extend(host.next_event().map(|arrival| arrival.event));
         std::thread::yield_now();
     }
     assert!(matches!(&got[..], [Event::Ump { packet, .. }] if *packet == note_on(60)));

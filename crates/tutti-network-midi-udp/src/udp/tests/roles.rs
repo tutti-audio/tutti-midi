@@ -4,10 +4,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tutti_network_midi::Event;
+use tutti_ump::Instant;
 use tutti_ump::Ump;
 use tutti_units::Losses;
 
-use super::{Probe, RING, SCHEDULED};
+use super::{EVENTS, Probe, RING, SCHEDULED};
 use crate::udp::{Clock, Figures, Notify, Waits};
 use crate::{Error, NetworkLink};
 
@@ -54,6 +55,7 @@ impl Rig {
                     shortest: SHORTEST_WAIT,
                 },
                 scheduled_capacity: SCHEDULED,
+                event_capacity: EVENTS,
                 notify: Some(notify),
             },
         )
@@ -77,8 +79,8 @@ impl Rig {
     /// waits for the hook, and never sleeps.
     fn wait_for<T>(&self, mut want: impl FnMut(&Event) -> Option<T>) -> T {
         loop {
-            while let Some(event) = self.link.next_event() {
-                if let Some(found) = want(&event) {
+            while let Some(arrival) = self.link.next_event() {
+                if let Some(found) = want(&arrival.event) {
                     return found;
                 }
             }
@@ -106,9 +108,10 @@ fn session_reset_peer(event: &Event) -> Option<std::net::SocketAddr> {
     }
 }
 
-/// The link keeps no queue of its own: every event the endpoint yields is read, however many,
-/// and the losses are the endpoint's alone (the cap that drops an event is the endpoint's,
-/// given at its construction); 8192 is more than any cap a test endpoint is given.
+/// The link's queue adds no cap and no losses to the endpoint's: every event the endpoint yields
+/// is read however many (the link's queue holds `EVENTS` and the rest wait in the endpoint), and
+/// the losses are the endpoint's alone (the cap that drops an event is the endpoint's, given at its
+/// construction); 8192 is more than any cap a test endpoint is given.
 #[test]
 fn the_link_adds_no_cap_and_no_losses_to_the_endpoints() {
     let rig = Rig::new(Probe::new(), LONGEST_WAIT);
@@ -121,6 +124,70 @@ fn the_link_adds_no_cap_and_no_losses_to_the_endpoints() {
         .unwrap();
     assert_eq!(std::iter::from_fn(|| rig.link.next_event()).count(), events);
     assert_eq!(rig.link.losses(), Losses::lost(7));
+}
+
+/// An event raised by a call is stamped with the time that call read, which is the `now` its
+/// closure was given; events of one call share it and a later call's are not earlier.
+#[test]
+fn an_event_arrives_with_the_time_of_the_call_that_raised_it() {
+    let rig = Rig::new(Probe::new(), A_MINUTE);
+    let first = rig
+        .link
+        .with(|probe, now| {
+            probe.raise(2);
+            now
+        })
+        .unwrap();
+    let second = rig
+        .link
+        .with(|probe, now| {
+            probe.raise(1);
+            now
+        })
+        .unwrap();
+    let times: Vec<Instant> = std::iter::from_fn(|| rig.link.next_event())
+        .map(|arrival| arrival.at)
+        .collect();
+    assert_eq!(times, [first, first, second]);
+    assert!(first <= second);
+}
+
+/// An event a timer raises on the thread is stamped with the turn's reading, not before its
+/// deadline and not after the link's clock when the hook is called.
+#[test]
+fn an_event_a_timer_raises_arrives_with_the_time_of_the_turn() {
+    let mut alarm = Probe::new();
+    alarm.rings = true;
+    let rig = Rig::new(alarm, A_MINUTE);
+    let due = rig.link.now() + Duration::from_millis(10);
+    rig.link.with(|probe, _| probe.due = Some(due)).unwrap();
+    rig.woken();
+    let arrival = rig.link.next_event().expect("the timer raised an event");
+    assert!(
+        arrival.at >= due,
+        "the turn that fired the timer is not early"
+    );
+    assert!(arrival.at <= rig.link.now());
+}
+
+/// Events the queue had no room for keep their order and are stamped when room appears, never
+/// earlier than the call that raised them.
+#[test]
+fn events_past_the_queue_are_read_in_order_and_stamped_no_earlier_than_their_call() {
+    let rig = Rig::new(Probe::new(), A_MINUTE);
+    let raised = rig
+        .link
+        .with(|probe, now| {
+            probe.raise(EVENTS + 3);
+            now
+        })
+        .unwrap();
+    let times: Vec<Instant> = std::iter::from_fn(|| rig.link.next_event())
+        .map(|arrival| arrival.at)
+        .collect();
+    assert_eq!(times.len(), EVENTS + 3);
+    assert!(times[..EVENTS].iter().all(|at| *at == raised));
+    assert!(times.windows(2).all(|pair| pair[0] <= pair[1]));
 }
 
 /// `next_event` answers at once: a link with nothing queued yields `None` and does not wait.
@@ -202,7 +269,9 @@ fn notify_fires_after_a_udp_packet_arrives_and_the_event_is_queued() {
     other.send_to(b"x", rig.link.local_addr().unwrap()).unwrap();
     rig.woken();
     assert_eq!(
-        rig.link.next_event().as_ref().and_then(session_reset_peer),
+        rig.link
+            .next_event()
+            .and_then(|arrival| session_reset_peer(&arrival.event)),
         Some(other.local_addr().unwrap()),
         "the event is queued before the hook is called"
     );
@@ -219,7 +288,9 @@ fn notify_fires_when_a_timer_raises_an_event() {
         .unwrap();
     rig.woken();
     assert_eq!(
-        rig.link.next_event().as_ref().and_then(session_reset_peer),
+        rig.link
+            .next_event()
+            .and_then(|arrival| session_reset_peer(&arrival.event)),
         Some(RING.parse().unwrap())
     );
 }
@@ -298,6 +369,7 @@ fn a_thread_that_fails_reports_its_error_and_calls_the_hook() {
                 shortest: Duration::ZERO,
             },
             scheduled_capacity: SCHEDULED,
+            event_capacity: EVENTS,
             notify: Some(notify),
         },
     )
@@ -344,6 +416,7 @@ fn a_panic_of_the_hook_ends_the_link_as_panicked() {
                 shortest: SHORTEST_WAIT,
             },
             scheduled_capacity: SCHEDULED,
+            event_capacity: EVENTS,
             notify: Some(Notify(Arc::new(|| panic!("the hook panics")))),
         },
     )

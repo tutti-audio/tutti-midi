@@ -25,8 +25,8 @@
 //! // Read events until the Host's answer arrives.
 //! 'established: loop {
 //!     woken.recv()?;
-//!     while let Some(event) = link.next_event() {
-//!         if matches!(event, Event::Established { .. }) {
+//!     while let Some(arrival) = link.next_event() {
+//!         if matches!(arrival.event, Event::Established { .. }) {
 //!             break 'established;
 //!         }
 //!     }
@@ -102,4 +102,4 @@ mod udp;
 pub use error::Error;
 pub use nonce::OsNonceSource;
 pub use role::Role;
-pub use udp::{Builder, NetworkLink};
+pub use udp::{Arrival, Builder, NetworkLink};

@@ -679,6 +679,7 @@ impl Builder {
         Figures {
             waits: self.waits,
             scheduled_capacity: self.scheduled_capacity,
+            event_capacity: self.event_capacity,
             notify: self.notify.clone(),
         }
     }
