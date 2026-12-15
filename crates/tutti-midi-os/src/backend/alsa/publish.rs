@@ -16,8 +16,7 @@ use tutti_ump::discovery::Endpoint;
 
 use super::input::{Input, Registered};
 use super::output::Output;
-use crate::client::Core;
-use crate::input::InputState;
+use crate::shared::{Core, InputState};
 use crate::{Error, PortHandle};
 use tutti_ump::stream::Protocol;
 
@@ -75,10 +74,10 @@ pub(crate) fn publish(
     use tutti_alsa::{Address, Client};
     use tutti_ump::reserved::MaybeReserved;
 
-    use super::client::client_name;
     use super::endpoint_info::to_record;
     use super::input::version_for;
     use super::os_error;
+    use super::own::client_name;
     use super::ports::handle_of;
 
     let protocol = match endpoint.configuration().protocol {

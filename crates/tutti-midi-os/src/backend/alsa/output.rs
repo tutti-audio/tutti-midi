@@ -13,35 +13,19 @@ use tutti_ump::assembler::message_len;
 use tutti_ump::tutti_units::Losses;
 use tutti_ump::{Instant, Ump};
 
-use super::client::client_name;
 use super::clock::pair;
 use super::input::{Seq, version_for};
 use super::os_error;
+use super::own::client_name;
 use super::ports::address_of;
-use crate::client::Core;
-use crate::output::OutputState;
-use crate::{Error, Port, PortHandle};
-
-/// `EBUSY`: another client holds what was asked for.
-const EBUSY: i32 = 16;
-/// `ENOENT` and `ENXIO`: the client or port is not there.
-const GONE: [i32; 2] = [2, 6];
+use crate::shared::{Core, OutputState};
+use crate::{Error, Port};
 
 /// The backend half of an output: the client, its port and its queue.
 #[derive(Debug)]
 pub(crate) struct Output {
     seq: Arc<Mutex<Seq>>,
     port: PortId,
-}
-
-/// The error of a subscription alsa-lib refused: another client holds the port, or the port went
-/// away between the listing and the call.
-pub(super) fn subscription_error(error: tutti_alsa::Error, handle: PortHandle) -> Error {
-    match error.raw_os_error() {
-        Some(code) if code == -EBUSY => Error::ResourceBusy,
-        Some(code) if GONE.iter().any(|gone| code == -gone) => Error::NotFound(handle),
-        _ => os_error(error),
-    }
 }
 
 impl Output {
@@ -170,16 +154,13 @@ pub(crate) fn open_output(
         .map_err(os_error)?;
     client
         .connect_to(local, dest)
-        .map_err(|error| subscription_error(error, port.handle))?;
+        .map_err(|error| super::subscription_error(error, port.handle))?;
     // The queue that holds scheduled packets: a queue the client never created is refused a
     // scheduled send.
     let queue = client.start_queue().map_err(os_error)?;
-    core.watch_port(port.handle, &state.status);
+    core.opened_on(port.handle, &state.status);
     Ok(Output::new(
         Arc::new(Mutex::new(Seq::new(client, queue, own))),
         local,
     ))
 }
-
-#[cfg(test)]
-mod tests;

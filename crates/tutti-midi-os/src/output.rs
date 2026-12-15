@@ -4,150 +4,13 @@ use std::borrow::Cow;
 use std::sync::Arc;
 use std::sync::mpsc::TrySendError;
 
-use tutti_rt_lock::Mutex;
 use tutti_ump::stream::Protocol;
 use tutti_ump::tutti_units::Losses;
 use tutti_ump::{Instant, Ump};
 
-use crate::client::{Owner, Status};
 use crate::midi1::{first_without_midi1_form, has_midi1_form};
+use crate::shared::{OutputState, Owner};
 use crate::{Error, PortHandle, backend};
-
-/// What an output and the thread that serves it share: the packets taken and not sent, and
-/// whether it is closed.
-#[derive(Debug)]
-pub(crate) struct OutputState {
-    pub(crate) port: PortHandle,
-    pub(crate) protocol: Protocol,
-    unsent: Mutex<Losses>,
-    pub(crate) status: Arc<Status>,
-}
-
-impl OutputState {
-    /// The state of an output to `port`, in `protocol`; `status` is shared with the input half
-    /// of a [`Published`](crate::Published).
-    pub(crate) fn new(port: PortHandle, protocol: Protocol, status: Arc<Status>) -> Self {
-        Self {
-            port,
-            protocol,
-            unsent: Mutex::new(Losses::ZERO),
-            status,
-        }
-    }
-
-    /// Counts packets taken and then not sent.
-    pub(crate) fn lose(&self, losses: Losses) {
-        *self.unsent.lock() += losses;
-    }
-}
-
-/// The sending half of an [`Output`] and of a [`Published`](crate::Published).
-#[derive(Debug)]
-pub(crate) struct Sender {
-    owner: Arc<Owner>,
-    state: Arc<OutputState>,
-    backend: backend::Output,
-}
-
-impl Sender {
-    pub(crate) fn new(
-        owner: Arc<Owner>,
-        state: Arc<OutputState>,
-        backend: backend::Output,
-    ) -> Self {
-        Self {
-            owner,
-            state,
-            backend,
-        }
-    }
-
-    pub(crate) fn port(&self) -> PortHandle {
-        self.state.port
-    }
-
-    pub(crate) fn protocol(&self) -> Protocol {
-        self.state.protocol
-    }
-
-    pub(crate) fn is_closed(&self) -> bool {
-        self.state.status.is_closed() || self.owner.core.is_closed()
-    }
-
-    pub(crate) fn error(&self) -> Option<Error> {
-        self.state
-            .status
-            .error()
-            .or_else(|| self.owner.core.status.error())
-    }
-
-    pub(crate) fn send(&self, packets: &[Ump]) -> Result<(), Error> {
-        if self.is_closed() {
-            return Err(Error::Closed);
-        }
-        if self.state.protocol == Protocol::Midi1
-            && let Some(index) = first_without_midi1_form(packets)
-        {
-            return Err(Error::NoMidi1Form { index });
-        }
-        if packets.is_empty() {
-            return Ok(());
-        }
-        self.backend.send(&self.state, packets)
-    }
-
-    pub(crate) fn send_at(
-        &self,
-        at: Instant,
-        packets: &[Ump],
-    ) -> Result<(), TrySendError<Vec<Ump>>> {
-        if self.is_closed() {
-            return Err(TrySendError::Disconnected(packets.to_vec()));
-        }
-        // A packet with no MIDI 1.0 form on a MIDI 1.0 port is counted refused at the call, and
-        // the call is otherwise accepted.
-        let (kept, refused): (Cow<'_, [Ump]>, usize) = if self.state.protocol == Protocol::Midi1 {
-            let kept: Vec<Ump> = packets
-                .iter()
-                .copied()
-                .filter(|ump| has_midi1_form(*ump))
-                .collect();
-            let refused = packets.len() - kept.len();
-            if refused == 0 {
-                (Cow::Borrowed(packets), 0)
-            } else {
-                (Cow::Owned(kept), refused)
-            }
-        } else {
-            (Cow::Borrowed(packets), 0)
-        };
-        if !kept.is_empty() {
-            self.backend
-                .send_at(&self.owner.core, &self.state, at, &kept)
-                .map_err(|error| match error {
-                    TrySendError::Full(()) => TrySendError::Full(packets.to_vec()),
-                    TrySendError::Disconnected(()) => TrySendError::Disconnected(packets.to_vec()),
-                })?;
-        }
-        if refused > 0 {
-            self.state.lose(Losses::refused(refused as u64));
-        }
-        Ok(())
-    }
-
-    pub(crate) fn scheduled(&self) -> usize {
-        self.backend.scheduled()
-    }
-
-    pub(crate) fn unsent(&self) -> Losses {
-        *self.state.unsent.lock()
-    }
-
-    pub(crate) fn close(self) -> Result<(), Error> {
-        self.state.status.close();
-        self.backend.close()
-    }
-}
 
 /// A port opened for output: the packets sent here go to the port.
 ///
@@ -191,7 +54,9 @@ impl Sender {
 /// ```
 #[derive(Debug)]
 pub struct Output {
-    sender: Sender,
+    owner: Arc<Owner>,
+    state: Arc<OutputState>,
+    backend: backend::Output,
 }
 
 impl Output {
@@ -201,7 +66,9 @@ impl Output {
         backend: backend::Output,
     ) -> Self {
         Self {
-            sender: Sender::new(owner, state, backend),
+            owner,
+            state,
+            backend,
         }
     }
 
@@ -239,7 +106,18 @@ impl Output {
     /// # }
     /// ```
     pub fn send(&self, packets: &[Ump]) -> Result<(), Error> {
-        self.sender.send(packets)
+        if self.is_closed() {
+            return Err(Error::Closed);
+        }
+        if self.state.protocol == Protocol::Midi1
+            && let Some(index) = first_without_midi1_form(packets)
+        {
+            return Err(Error::NoMidi1Form { index });
+        }
+        if packets.is_empty() {
+            return Ok(());
+        }
+        self.backend.send(&self.state, packets)
     }
 
     /// Sends `packets` at `at`, an instant of the client's clock ([`Client::now`](crate::Client::now));
@@ -279,47 +157,81 @@ impl Output {
     /// # }
     /// ```
     pub fn send_at(&self, at: Instant, packets: &[Ump]) -> Result<(), TrySendError<Vec<Ump>>> {
-        self.sender.send_at(at, packets)
+        if self.is_closed() {
+            return Err(TrySendError::Disconnected(packets.to_vec()));
+        }
+        // A packet with no MIDI 1.0 form on a MIDI 1.0 port is counted refused at the call, and
+        // the call is otherwise accepted.
+        let (kept, refused): (Cow<'_, [Ump]>, usize) = if self.state.protocol == Protocol::Midi1 {
+            let kept: Vec<Ump> = packets
+                .iter()
+                .copied()
+                .filter(|ump| has_midi1_form(*ump))
+                .collect();
+            let refused = packets.len() - kept.len();
+            if refused == 0 {
+                (Cow::Borrowed(packets), 0)
+            } else {
+                (Cow::Owned(kept), refused)
+            }
+        } else {
+            (Cow::Borrowed(packets), 0)
+        };
+        if !kept.is_empty() {
+            self.backend
+                .send_at(&self.owner.core, &self.state, at, &kept)
+                .map_err(|error| match error {
+                    TrySendError::Full(()) => TrySendError::Full(packets.to_vec()),
+                    TrySendError::Disconnected(()) => TrySendError::Disconnected(packets.to_vec()),
+                })?;
+        }
+        if refused > 0 {
+            self.state.lose(Losses::refused(refused as u64));
+        }
+        Ok(())
     }
 
     /// The port this output writes.
     #[must_use]
     pub fn port(&self) -> PortHandle {
-        self.sender.port()
+        self.state.port
     }
 
     /// The protocol the destination takes.
     #[must_use]
     pub fn protocol(&self) -> Protocol {
-        self.sender.protocol()
+        self.state.protocol
     }
 
     /// How many packets this crate holds for [`send_at`](Self::send_at): 0 where the system
     /// holds them.
     #[must_use]
     pub fn scheduled(&self) -> usize {
-        self.sender.scheduled()
+        self.backend.scheduled()
     }
 
     /// The packets taken and then not sent: refused when their time came, cut inside a message,
     /// or discarded at close. Cumulative, never reset on read.
     #[must_use]
     pub fn unsent(&self) -> Losses {
-        self.sender.unsent()
+        self.state.unsent()
     }
 
     /// Whether the output is closed: it was closed, the port is gone, a send failed for good, or
     /// the client is closed.
     #[must_use]
     pub fn is_closed(&self) -> bool {
-        self.sender.is_closed()
+        self.state.status.is_closed() || self.owner.core.is_closed()
     }
 
     /// Why the output ended, if it ended on an error. The
     /// [`Builder::notify`](crate::Builder::notify) hook is called when it happens.
     #[must_use]
     pub fn error(&self) -> Option<Error> {
-        self.sender.error()
+        self.state
+            .status
+            .error()
+            .or_else(|| self.owner.core.status.error())
     }
 
     /// Releases the port and returns the result of the release.
@@ -328,6 +240,7 @@ impl Output {
     ///
     /// The system's error, as [`Error::Os`], where the release fails.
     pub fn close(self) -> Result<(), Error> {
-        self.sender.close()
+        self.state.status.close();
+        self.backend.close()
     }
 }

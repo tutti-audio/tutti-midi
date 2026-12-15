@@ -27,6 +27,7 @@ mod clock;
 mod endpoint_info;
 mod input;
 mod output;
+mod own;
 mod poll;
 mod ports;
 mod publish;
@@ -39,7 +40,7 @@ pub(crate) use publish::publish;
 
 use tutti_alsa::Error as AlsaError;
 
-use crate::Error;
+use crate::{Error, PortHandle};
 
 /// A failed call of alsa-lib as this crate's error: the call named, its code, and the binding's
 /// error as the source.
@@ -51,3 +52,21 @@ fn os_error(error: AlsaError) -> Error {
     let code = error.raw_os_error();
     Error::os(call, code, error)
 }
+
+/// `EBUSY`: another client holds what was asked for.
+const EBUSY: i32 = 16;
+/// `ENOENT` and `ENXIO`: the client or port is not there.
+const GONE: [i32; 2] = [2, 6];
+
+/// The error of a subscription alsa-lib refused: another client holds the port, or the port went
+/// away between the listing and the call.
+fn subscription_error(error: AlsaError, handle: PortHandle) -> Error {
+    match error.raw_os_error() {
+        Some(code) if code == -EBUSY => Error::ResourceBusy,
+        Some(code) if GONE.iter().any(|gone| code == -gone) => Error::NotFound(handle),
+        _ => os_error(error),
+    }
+}
+
+#[cfg(test)]
+mod tests;

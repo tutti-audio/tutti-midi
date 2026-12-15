@@ -5,36 +5,8 @@ use std::sync::Arc;
 use tutti_ump::stream::Protocol;
 use tutti_ump::tutti_units::Losses;
 
-use crate::client::{Owner, Status};
-use crate::queue::Queue;
+use crate::shared::{InputState, Owner};
 use crate::{Arrival, Error, PortHandle, backend};
-
-/// What an input and its thread share: the arrivals, and whether it is closed.
-#[derive(Debug)]
-pub(crate) struct InputState {
-    pub(crate) port: PortHandle,
-    pub(crate) protocol: Protocol,
-    pub(crate) arrivals: Queue<Arrival>,
-    pub(crate) status: Arc<Status>,
-}
-
-impl InputState {
-    /// The state of an input of `port`, in `protocol`; `status` is shared with the output half
-    /// of a [`Published`](crate::Published).
-    pub(crate) fn new(
-        port: PortHandle,
-        protocol: Protocol,
-        capacity: usize,
-        status: Arc<Status>,
-    ) -> Self {
-        Self {
-            port,
-            protocol,
-            arrivals: Queue::new(capacity),
-            status,
-        }
-    }
-}
 
 /// A port opened for input: the packets the port sends arrive here as [`Arrival`]s.
 ///

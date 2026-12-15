@@ -140,7 +140,7 @@ fn the_events_replayed_over_the_old_list_give_the_new_list() {
 /// A minted handle is never given to another key, not even after the first key is gone.
 #[test]
 fn minted_handles_are_never_reused() {
-    let mut minter = Minter::new();
+    let mut minter = Handles::new();
     let a = minter.handle("a");
     let b = minter.handle("b");
     assert_ne!(a, b);
@@ -152,7 +152,7 @@ fn minted_handles_are_never_reused() {
 /// Two identical devices have two occurrences, so a device that goes keeps the others' keys.
 #[test]
 fn a_shifted_list_keeps_each_devices_handle() {
-    let mut minter = Minter::new();
+    let mut minter = Handles::new();
     let mut key = |list: &[&'static str]| -> Vec<PortHandle> {
         with_occurrences(list)
             .into_iter()

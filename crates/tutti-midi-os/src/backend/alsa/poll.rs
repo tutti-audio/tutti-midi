@@ -1,4 +1,4 @@
-//! Waiting on the sequencer's descriptors, and the thread's loop.
+//! Waiting on the sequencer's descriptors.
 //!
 //! A non-blocking client is read until it is empty, then waited on here. The sequencer's
 //! descriptors are level-triggered, so an event that arrives between the last read and the wait
@@ -13,12 +13,6 @@ use std::time::Duration;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::io::Errno;
 use web_time::Instant;
-
-use super::client::Parts;
-use super::input::Registered;
-use super::watch::Watch;
-use crate::Error;
-use crate::client::Core;
 
 /// Read errors in a row a reader puts up with before it stops.
 pub(super) const MAX_DRAIN_ERRORS: usize = 8;
@@ -130,109 +124,9 @@ fn timespec(duration: Duration) -> Timespec {
 }
 
 /// Reads and discards what the wake socket holds; it is non-blocking.
-fn drain_wake(mut wake: &UnixStream) {
+pub(super) fn drain_wake(mut wake: &UnixStream) {
     let mut sink = [0_u8; 64];
     while matches!(wake.read(&mut sink), Ok(n) if n > 0) {}
-}
-
-/// The thread's body: lists the ports, then waits on the wake socket, the watch and every input,
-/// and reads what is ready, until the client is closed.
-///
-/// Every wake is bounded: at most [`MAX_DRAIN_EVENTS`](super::watch) events of the watch and of
-/// each input.
-///
-/// # Errors
-///
-/// What ends the client: a failed wait or a failed descriptor of the watch.
-pub(super) fn run(core: &Core, parts: Parts) -> Result<(), Error> {
-    let (mut watch, wake, _own) = parts.into_thread();
-    let mut inputs: Vec<Registered> = Vec::new();
-
-    // The first listing: the announcements read until a quiet look are those of the ports it
-    // lists. Until a look succeeds, the retry timer asks for another.
-    let first = {
-        let Watch {
-            client, tracker, ..
-        } = &mut watch;
-        tracker.seed(
-            || Watch::drain(client),
-            || super::ports::look(client, |id| core.platform.is_own(id)),
-        )
-    };
-    if let Some(report) = first
-        && core.list(report.present, |handle| report.replaced.contains(&handle))
-    {
-        core.notify();
-    }
-
-    loop {
-        if core.is_closed() {
-            return Ok(());
-        }
-        inputs.extend(core.platform.take_pending());
-        inputs.retain(|input| !input.state.status.is_closed());
-
-        let timeout = watch.tracker.retry_after();
-        let waited = {
-            let groups: Vec<&[OwnedFd]> = std::iter::once(&watch.descriptors[..])
-                .chain(inputs.iter().map(|input| &input.descriptors[..]))
-                .collect();
-            wait(&wake, &groups, timeout)
-                .map_err(|error| Error::os("poll", error.raw_os_error(), error))?
-        };
-        if waited.woken {
-            drain_wake(&wake);
-        }
-        // Stop is checked first.
-        if core.is_closed() {
-            return Ok(());
-        }
-
-        let mut delivered = false;
-        let timed_out = !waited.woken
-            && timeout.is_some()
-            && waited.groups.iter().all(|group| *group == Readiness::Idle);
-        match waited.groups[0] {
-            Readiness::Broken => {
-                return Err(Error::os(
-                    "poll",
-                    None,
-                    io::Error::other("the descriptor of the sequencer's announce port failed"),
-                ));
-            }
-            Readiness::Ready => delivered |= look(core, &mut watch, true),
-            Readiness::Idle if timed_out => delivered |= look(core, &mut watch, false),
-            Readiness::Idle => {}
-        }
-        for (input, readiness) in inputs.iter_mut().zip(&waited.groups[1..]) {
-            if *readiness != Readiness::Idle {
-                delivered |= input.read(core);
-            }
-        }
-        if delivered {
-            core.notify();
-        }
-    }
-}
-
-/// One look at the ports and what it reports, after a wake that read the announce port
-/// (`announced`) or a retry timer. Returns whether an event was queued.
-fn look(core: &Core, watch: &mut Watch, announced: bool) -> bool {
-    let Watch {
-        client, tracker, ..
-    } = watch;
-    let first = if announced {
-        Watch::drain(client)
-    } else {
-        Default::default()
-    };
-    let report = tracker.step(
-        first,
-        || Watch::drain(client),
-        || super::ports::look(client, |id| core.platform.is_own(id)),
-    );
-    report
-        .is_some_and(|report| core.list(report.present, |handle| report.replaced.contains(&handle)))
 }
 
 #[cfg(test)]

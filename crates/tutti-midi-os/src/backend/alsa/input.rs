@@ -6,15 +6,14 @@ use std::sync::Arc;
 use tutti_alsa::{Client, Event, PortCaps, PortType, Queue, UmpVersion};
 use tutti_rt_lock::Mutex;
 
-use super::client::{Own, client_name};
 use super::clock::pair;
 use super::os_error;
+use super::own::{OwnClient, client_name};
 use super::poll::ErrorRun;
 use super::ports::address_of;
 use super::watch::descriptors_of;
-use crate::client::{Core, Status};
-use crate::input::InputState;
 use crate::pairing::Arrivals;
+use crate::shared::{Core, InputState, Status};
 use crate::{Arrival, Error, Port};
 use tutti_ump::stream::Protocol;
 
@@ -30,11 +29,11 @@ pub(super) struct Seq {
     pub(super) queue: Queue,
     /// The client is this crate's until it closes: declared after the client, so it is removed
     /// from the set when the client is gone.
-    _own: Own,
+    _own: OwnClient,
 }
 
 impl Seq {
-    pub(super) fn new(client: Client, queue: Queue, own: Own) -> Self {
+    pub(super) fn new(client: Client, queue: Queue, own: OwnClient) -> Self {
         Self {
             client,
             queue,
@@ -190,10 +189,10 @@ pub(crate) fn open_input(
     let queue = client.set_port_timestamping(local).map_err(os_error)?;
     client
         .connect_from(local, source)
-        .map_err(|error| super::output::subscription_error(error, port.handle))?;
+        .map_err(|error| super::subscription_error(error, port.handle))?;
     let descriptors = descriptors_of(&client)?;
     let seq = Arc::new(Mutex::new(Seq::new(client, queue, own)));
-    core.watch_port(port.handle, &state.status);
+    core.opened_on(port.handle, &state.status);
     core.platform
         .register(Registered::new(seq, descriptors, Arc::clone(state)));
     Ok(Input::new(Arc::clone(core), Arc::clone(&state.status)))

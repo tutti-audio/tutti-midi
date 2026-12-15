@@ -6,7 +6,7 @@ use crate::{Port, PortHandle};
 
 /// A change of the list of ports, read with [`Client::next_event`](crate::Client::next_event).
 ///
-/// The kept list ([`Client::ports`](crate::Client::ports)) is updated before an event is
+/// The list [`Client::ports`](crate::Client::ports) returns is updated before an event is
 /// queued, so the list and the events are one reading. The failure of the whole client is not an
 /// event: it is [`Client::error`](crate::Client::error), [`Client::is_closed`](crate::Client::is_closed)
 /// and a call of the [`Builder::notify`](crate::Builder::notify) hook.
@@ -31,7 +31,7 @@ use crate::{Port, PortHandle};
 /// # Ok(())
 /// # }
 /// ```
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 #[allow(
     clippy::large_enum_variant,

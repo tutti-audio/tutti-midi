@@ -105,6 +105,7 @@ mod queue;
 // Built under test until WinMM, the backend that holds timed sends, arrives.
 #[cfg(test)]
 mod schedule;
+mod shared;
 mod time;
 #[cfg(windows)]
 pub mod windows;

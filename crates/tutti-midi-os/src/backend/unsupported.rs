@@ -12,9 +12,7 @@ use tutti_ump::stream::Protocol;
 use tutti_ump::{Instant, Ump};
 
 use crate::builder::Settings;
-use crate::client::Core;
-use crate::input::InputState;
-use crate::output::OutputState;
+use crate::shared::{Core, InputState, OutputState};
 use crate::{Error, Port, PortHandle};
 
 /// Why [`open`] refuses.
@@ -32,7 +30,7 @@ impl Platform {
 
 /// What the thread owns: nothing.
 #[derive(Debug)]
-pub(crate) struct Parts(Infallible);
+pub(crate) struct ThreadState(Infallible);
 
 /// The backend half of an input.
 #[derive(Debug)]
@@ -91,12 +89,12 @@ impl Created {
 }
 
 /// Refuses: this target has no backend.
-pub(crate) fn open(_settings: &Settings) -> Result<(Platform, Parts), Error> {
+pub(crate) fn open(_settings: &Settings) -> Result<(Platform, ThreadState), Error> {
     Err(Error::Unsupported(REASON))
 }
 
 /// Starts nothing.
-pub(crate) fn spawn(_core: Arc<Core>, parts: Parts) -> Result<Option<JoinHandle<()>>, Error> {
+pub(crate) fn spawn(_core: Arc<Core>, parts: ThreadState) -> Result<Option<JoinHandle<()>>, Error> {
     match parts.0 {}
 }
 

@@ -90,13 +90,13 @@ impl PortTable {
 /// and Web MIDI) arrive.
 #[cfg(test)]
 #[derive(Debug)]
-pub(crate) struct Minter<K: Ord> {
+pub(crate) struct Handles<K: Ord> {
     next: u64,
     handles: BTreeMap<K, PortHandle>,
 }
 
 #[cfg(test)]
-impl<K: Ord> Minter<K> {
+impl<K: Ord> Handles<K> {
     pub(crate) fn new() -> Self {
         Self {
             next: 0,

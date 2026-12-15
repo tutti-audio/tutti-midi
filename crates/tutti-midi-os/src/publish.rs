@@ -10,17 +10,15 @@ use tutti_ump::stream::Protocol;
 use tutti_ump::tutti_units::Losses;
 use tutti_ump::{Instant, Ump};
 
-use crate::client::{Owner, Status};
-use crate::input::InputState;
-use crate::output::{OutputState, Sender};
-use crate::{Arrival, Error, PortHandle, backend};
+use crate::shared::{InputState, OutputState, Owner, Status};
+use crate::{Arrival, Error, Output, PortHandle, backend};
 
 /// A virtual UMP Endpoint this process publishes: other applications see it as a port, read what
 /// [`send`](Self::send) writes to it, and write to it what arrives at
 /// [`next_event`](Self::next_event).
 ///
 /// [`Client::publish`](crate::Client::publish) makes one. It has the methods of an
-/// [`Input`](crate::Input) and an [`Output`](crate::Output) together: reading never waits,
+/// [`Input`](crate::Input) and an [`Output`] together: reading never waits,
 /// sending never waits, and the same counts are kept. Dropping it, or [`close`](Self::close),
 /// removes the Endpoint from the system.
 ///
@@ -54,7 +52,7 @@ use crate::{Arrival, Error, PortHandle, backend};
 #[derive(Debug)]
 pub struct Published {
     input: Arc<InputState>,
-    sender: Sender,
+    output: Output,
     blocks: Vec<Number>,
     release: backend::Input,
 }
@@ -82,7 +80,7 @@ impl Published {
         let (sender, release) = created.start(core, &input);
         Ok(Self {
             input,
-            sender: Sender::new(Arc::clone(owner), output, sender),
+            output: Output::new(Arc::clone(owner), output, sender),
             blocks: endpoint.number_of_function_blocks().ids().collect(),
             release,
         })
@@ -101,7 +99,7 @@ impl Published {
     ///
     /// As [`Output::send`](crate::Output::send).
     pub fn send(&self, packets: &[Ump]) -> Result<(), Error> {
-        self.sender.send(packets)
+        self.output.send(packets)
     }
 
     /// Sends `packets` at `at`, an instant of the client's clock. See
@@ -111,7 +109,7 @@ impl Published {
     ///
     /// As [`Output::send_at`](crate::Output::send_at).
     pub fn send_at(&self, at: Instant, packets: &[Ump]) -> Result<(), TrySendError<Vec<Ump>>> {
-        self.sender.send_at(at, packets)
+        self.output.send_at(at, packets)
     }
 
     /// The Function Block numbers other applications read, in block order. Core MIDI numbers the
@@ -144,26 +142,26 @@ impl Published {
     /// them.
     #[must_use]
     pub fn scheduled(&self) -> usize {
-        self.sender.scheduled()
+        self.output.scheduled()
     }
 
     /// The packets taken and then not sent. See [`Output::unsent`](crate::Output::unsent).
     #[must_use]
     pub fn unsent(&self) -> Losses {
-        self.sender.unsent()
+        self.output.unsent()
     }
 
     /// Whether the Endpoint is closed: it was closed, delivery failed, or the client is closed.
     #[must_use]
     pub fn is_closed(&self) -> bool {
-        self.sender.is_closed()
+        self.output.is_closed()
     }
 
     /// Why the Endpoint ended, if it ended on an error. The
     /// [`Builder::notify`](crate::Builder::notify) hook is called when it happens.
     #[must_use]
     pub fn error(&self) -> Option<Error> {
-        self.sender.error()
+        self.output.error()
     }
 
     /// Removes the Endpoint from the system and returns the result of the release.
@@ -172,7 +170,7 @@ impl Published {
     ///
     /// The system's error, as [`Error::Os`], where the release fails.
     pub fn close(self) -> Result<(), Error> {
-        let sent = self.sender.close();
+        let sent = self.output.close();
         let released = self.release.close();
         sent.and(released)
     }

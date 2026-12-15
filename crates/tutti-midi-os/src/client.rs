@@ -1,214 +1,19 @@
-//! [`Client`]: the process's connection to the operating system's MIDI service, and the state
-//! its handles share.
+//! [`Client`]: the process's connection to the operating system's MIDI service.
 
-use std::sync::{Arc, Weak};
-use std::thread::JoinHandle;
+use std::sync::Arc;
 
 use tutti_rt_lock::Mutex;
 use tutti_rt_main_thread::MainThreadMarker;
-use tutti_rt_panic::{Fuse, Fused};
 use tutti_ump::Instant;
 use tutti_ump::discovery::Endpoint;
 use tutti_ump::tutti_units::Losses;
 
 use crate::builder::Settings;
-use crate::input::InputState;
-use crate::output::OutputState;
-use crate::ports::PortTable;
-use crate::queue::Queue;
+use crate::shared::{Core, InputState, OutputState, Owner, Status};
 use crate::time::Clock;
 use crate::{
     Builder, Error, Event, Input, Output, Port, PortDirection, PortHandle, Published, backend,
 };
-
-/// Whether a client or a handle is closed, and why it ended if it ended on an error.
-#[derive(Debug, Default)]
-pub(crate) struct Status(Mutex<Ended>);
-
-#[derive(Debug, Default)]
-struct Ended {
-    closed: bool,
-    error: Option<Error>,
-}
-
-impl Status {
-    pub(crate) fn is_closed(&self) -> bool {
-        self.0.lock().closed
-    }
-
-    /// The first error that ended it.
-    pub(crate) fn error(&self) -> Option<Error> {
-        self.0.lock().error.clone()
-    }
-
-    /// Closes it. Returns whether it was open.
-    pub(crate) fn close(&self) -> bool {
-        !std::mem::replace(&mut self.0.lock().closed, true)
-    }
-
-    /// Ends it on `error`, which is kept if it is the first. Returns whether it was open.
-    pub(crate) fn fail(&self, error: Error) -> bool {
-        let mut ended = self.0.lock();
-        ended.error.get_or_insert(error);
-        !std::mem::replace(&mut ended.closed, true)
-    }
-}
-
-/// What a client's handles and its thread share.
-#[derive(Debug)]
-pub(crate) struct Core {
-    pub(crate) clock: Clock,
-    pub(crate) settings: Settings,
-    events: Queue<Event>,
-    table: Mutex<PortTable>,
-    pub(crate) status: Status,
-    pub(crate) platform: backend::Platform,
-    /// The handles of the ports that handles are open on, and the state of each handle: a port
-    /// that goes away ends them.
-    users: Mutex<Vec<(PortHandle, Weak<Status>)>>,
-}
-
-impl Core {
-    fn new(clock: Clock, settings: Settings, platform: backend::Platform) -> Self {
-        Self {
-            clock,
-            events: Queue::new(settings.event_capacity),
-            settings,
-            table: Mutex::new(PortTable::new()),
-            status: Status::default(),
-            platform,
-            users: Mutex::new(Vec::new()),
-        }
-    }
-
-    /// Notes that a handle with `status` is open on the port `handle`: when the port goes away,
-    /// it ends with [`Error::NotFound`].
-    pub(crate) fn watch_port(&self, handle: PortHandle, status: &Arc<Status>) {
-        let mut users = self.users.lock();
-        users.retain(|(_, user)| user.strong_count() > 0);
-        users.push((handle, Arc::downgrade(status)));
-    }
-
-    /// Calls the application's hook, if there is one. The caller holds no lock of this crate.
-    pub(crate) fn notify(&self) {
-        if let Some(notify) = &self.settings.notify {
-            notify.call();
-        }
-    }
-
-    pub(crate) fn is_closed(&self) -> bool {
-        self.status.is_closed()
-    }
-
-    /// Closes the client and wakes its thread. Returns whether it was open.
-    pub(crate) fn close(&self) -> bool {
-        let was_open = self.status.close();
-        self.platform.wake();
-        was_open
-    }
-
-    /// Ends the client on `error` (its first), then calls the hook. A hook that panics ends
-    /// nothing more.
-    pub(crate) fn fail(&self, error: Error) {
-        self.status.fail(error);
-        let _ = Fuse::new().run(|| self.notify());
-    }
-
-    /// The body of every thread this crate starts: a failure or a panic ends the client.
-    pub(crate) fn run_thread(&self, body: impl FnOnce() -> Result<(), Error>) {
-        match Fuse::new().run(body) {
-            Fused::Ran(Ok(())) => {}
-            Fused::Ran(Err(error)) => self.fail(error),
-            Fused::Panicked | Fused::Skipped => self.fail(Error::Panicked),
-        }
-    }
-
-    /// Makes `present` (the whole list of one look) the kept list, and queues the events that say
-    /// what changed, then `Ready` if this is the first complete listing. Returns whether any event
-    /// was queued; the caller then calls the hook, with no lock held.
-    ///
-    /// `departed` names the handles whose port has a new occupant though the look shows an
-    /// identical one: they are reported `Gone` and `Present` again.
-    pub(crate) fn list(&self, present: Vec<Port>, departed: impl Fn(PortHandle) -> bool) -> bool {
-        let mut table = self.table.lock();
-        let mut events = table.update(present, departed);
-        events.extend(table.finish_listing());
-        let queued = !events.is_empty();
-        // The kept list is updated: a reader that sees an event sees the list that goes with it.
-        for event in events {
-            if let Event::Gone(handle) = &event {
-                self.end_users(*handle);
-            }
-            self.events.push(event);
-        }
-        queued
-    }
-
-    /// Ends the handles that are open on the port `handle`, which is gone.
-    fn end_users(&self, handle: PortHandle) {
-        let mut users = self.users.lock();
-        users.retain(|(_, user)| user.strong_count() > 0);
-        for (_, user) in users.iter().filter(|(user, _)| *user == handle) {
-            if let Some(status) = user.upgrade() {
-                status.fail(Error::NotFound(handle));
-            }
-        }
-        users.retain(|(user, _)| *user != handle);
-    }
-
-    /// The listed port `handle` that allows `direction`.
-    fn port(&self, handle: PortHandle, direction: PortDirection) -> Result<Port, Error> {
-        if self.is_closed() {
-            return Err(Error::Closed);
-        }
-        let table = self.table.lock();
-        if !table.is_ready() {
-            return Err(Error::NotReady);
-        }
-        let port = table.get(handle).ok_or(Error::NotFound(handle))?;
-        let allowed = match direction {
-            PortDirection::Input => port.direction.is_input(),
-            _ => port.direction.is_output(),
-        };
-        if allowed {
-            Ok(port)
-        } else {
-            Err(Error::WrongDirection {
-                handle,
-                needed: direction,
-            })
-        }
-    }
-}
-
-/// The owner of the thread: the last of a client and its handles to drop stops it and joins it.
-#[derive(Debug)]
-pub(crate) struct Owner {
-    pub(crate) core: Arc<Core>,
-    thread: Mutex<Option<JoinHandle<()>>>,
-}
-
-impl Owner {
-    /// Closes the client, then stops its thread and joins it. It does nothing the second time,
-    /// and does not join the thread it is called on.
-    fn end(&self) {
-        self.core.close();
-        let thread = self.thread.lock().take();
-        if let Some(thread) = thread
-            && thread.thread().id() != std::thread::current().id()
-        {
-            // A panic of the thread was contained and recorded as the client's error.
-            let _ = thread.join();
-        }
-    }
-}
-
-impl Drop for Owner {
-    /// Stops the thread and joins it, without waiting on the operating system.
-    fn drop(&mut self) {
-        self.end();
-    }
-}
 
 /// The process's connection to the operating system's MIDI service: it lists the ports the
 /// system offers, reports ports that appear or vanish, opens ports for input and output, and
@@ -313,7 +118,7 @@ impl Client {
     /// ```
     #[must_use]
     pub fn ports(&self) -> Vec<Port> {
-        self.owner.core.table.lock().ports()
+        self.owner.core.ports()
     }
 
     /// Removes and returns the oldest [`Event`], or `None` if there is none. It never waits;
@@ -335,7 +140,7 @@ impl Client {
     /// # }
     /// ```
     pub fn next_event(&self) -> Option<Event> {
-        self.owner.core.events.pop()
+        self.owner.core.next_event()
     }
 
     /// Opens `port` for input. `port` is a [`PortHandle`], a `&Port`, or the handle's number.
@@ -480,7 +285,7 @@ impl Client {
     /// reset on read.
     #[must_use]
     pub fn losses(&self) -> Losses {
-        self.owner.core.events.losses()
+        self.owner.core.event_losses()
     }
 
     /// Whether the client is closed: [`close`](Self::close) was called, or the client ended on an
