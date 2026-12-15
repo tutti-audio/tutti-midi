@@ -4,8 +4,8 @@
 //! The client is a UMP client in the protocol the Endpoint is in. It records the Endpoint (its
 //! protocol, Device Identity, Product Instance Id and Function Blocks) with
 //! `snd_seq_create_ump_endpoint`, so an application that lists it reads the protocol it carries
-//! instead of taking it for a legacy port. That needs alsa-lib 1.2.13 or newer
-//! (`cfg(alsa_ump_create)`); below it the call is refused by name.
+//! instead of taking it for a legacy port. That needs alsa-lib 1.2.13 or newer, which the backend
+//! needs as a whole.
 
 use std::os::fd::OwnedFd;
 use std::sync::Arc;
@@ -70,9 +70,7 @@ impl EndpointClient {
 ///
 /// # Errors
 ///
-/// [`Error::Unsupported`] below alsa-lib 1.2.13, and [`Error::Os`] for the call of alsa-lib that
-/// failed.
-#[cfg(alsa_ump_create)]
+/// [`Error::Os`] for the call of alsa-lib that failed.
 pub(crate) fn publish(
     core: &Arc<Core>,
     _main: MainThreadMarker,
@@ -126,19 +124,4 @@ pub(crate) fn publish(
         handle,
         protocol,
     })
-}
-
-/// Refuses: below alsa-lib 1.2.13 there is no call to record a UMP Endpoint for the client, and a
-/// port published without its record would be read as a legacy port.
-///
-/// # Errors
-///
-/// Always [`Error::Unsupported`].
-#[cfg(not(alsa_ump_create))]
-pub(crate) fn publish(
-    _core: &Arc<Core>,
-    _main: MainThreadMarker,
-    _endpoint: &Endpoint,
-) -> Result<EndpointClient, Error> {
-    Err(Error::Unsupported("alsa-lib older than 1.2.13"))
 }

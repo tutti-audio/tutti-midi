@@ -10,7 +10,7 @@
 //! `cargo nextest`). Every client a test opens has a name no other test or process shares.
 //!
 //! No test asserts a time: waits are for an event, with a generous bound that only guards a hang.
-#![cfg(all(target_os = "linux", feature = "sequencer-tests"))]
+#![cfg(all(target_os = "linux", alsa_backend, feature = "sequencer-tests"))]
 
 mod lifecycle;
 mod list;

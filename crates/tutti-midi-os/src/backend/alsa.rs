@@ -1,6 +1,6 @@
 //! The Linux backend: ALSA's UMP sequencer, through `tutti-alsa`.
 //!
-//! Built only where alsa-lib is 1.2.10 or newer (`cfg(alsa_ump)`, from `build.rs`).
+//! Built only where alsa-lib is 1.2.13 or newer (`cfg(alsa_backend)`, from `build.rs`).
 //!
 //! # Clients
 //!

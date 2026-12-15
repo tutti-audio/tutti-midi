@@ -13,7 +13,7 @@
 //!
 //! The binary holds one test, so the counts are of that test's threads alone. It needs `snd-seq`:
 //! run it with `--features sequencer-tests`.
-#![cfg(all(target_os = "linux", feature = "sequencer-tests"))]
+#![cfg(all(target_os = "linux", alsa_backend, feature = "sequencer-tests"))]
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;

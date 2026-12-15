@@ -6,7 +6,7 @@
 
 The operating system's MIDI service as one safe handle: list the ports, open one for input or output, and publish a virtual UMP Endpoint, with `Ump` on every platform.
 
-**This release: ALSA on Linux.** Core MIDI, Windows MIDI Services, WinMM and Web MIDI follow; on every other target `Client::open` ends with `Error::Unsupported`, so the one public surface compiles everywhere. The settings and features only those backends read have no effect yet, and their documentation says so.
+**This release: ALSA on Linux.** Core MIDI, Windows MIDI Services, WinMM and Web MIDI follow; on every other target `Client::open` ends with `Error::Unsupported`, so the one public surface compiles everywhere. Linux needs alsa-lib 1.2.13 or newer when the crate is built (`libasound2-dev` and `pkg-config`); without it the crate still builds, and `Client::open` ends with `Error::Unsupported`, naming the reason. The settings and features only those backends read have no effect yet, and their documentation says so.
 
 - `Client::open` (or `Builder` for the settings) returns the handle. It lists the ports the system offers (`Client::ports`), reports ports that appear or vanish (`Client::next_event`: `Event::Present`, `Event::Gone`, and `Event::Ready` when the first listing is complete), and opens them: `Client::open_input` gives an `Input` whose `next_event` returns each `Arrival` (the packet and the time it arrived), `Client::open_output` an `Output` that sends now (`send`) or at a time of the client's clock (`send_at`), and `Client::publish` a `VirtualEndpoint`, a virtual Endpoint other applications see.
 - It owns the thread each system needs and starts none for the application: ALSA's poll loop, Core MIDI's run loop, WinMM's list and timed sends. The thread is named `tutti-midi-os`, asks for high priority where it reads input, and is joined by `Client::close` and when the last of the client and its handles drops. Nothing about it is in the API. `next_event` never waits, and `Builder::notify` sets a hook that says something may be waiting.
@@ -15,7 +15,7 @@ The operating system's MIDI service as one safe handle: list the ports, open one
 
 | Target | Backend | Publish | Release |
 |---|---|---|---|
-| Linux (alsa-lib 1.2.10 or newer) | ALSA's UMP sequencer | alsa-lib 1.2.13 or newer | this one |
+| Linux (alsa-lib 1.2.13 or newer, at build time) | ALSA's UMP sequencer | yes | this one |
 | macOS | Core MIDI | macOS 15 and later | next |
 | Windows | Windows MIDI Services and WinMM | no | to follow |
 | `wasm32-unknown-unknown` | Web MIDI | no | to follow |

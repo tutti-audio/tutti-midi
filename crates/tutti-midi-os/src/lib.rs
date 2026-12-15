@@ -76,10 +76,12 @@
 //! - `sequencer-tests`: the Linux suite that needs `snd-seq`. Off by default.
 //!
 //! ALSA, Core MIDI and Web MIDI have no feature: the target selects them. This release has the
-//! ALSA backend; Core MIDI, the Windows backends and Web MIDI follow.
+//! ALSA backend, which needs alsa-lib 1.2.13 or newer when the crate is built; without it the
+//! crate builds and [`Builder::open`] is [`Error::Unsupported`], naming the reason. Core MIDI, the
+//! Windows backends and Web MIDI follow.
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![cfg_attr(
-    not(all(target_os = "linux", alsa_ump)),
+    not(all(target_os = "linux", alsa_backend)),
     allow(
         dead_code,
         reason = "no backend but ALSA's opens a client yet, so what a client does is not reached; this allow goes as the backends arrive"

@@ -253,8 +253,7 @@ impl Client {
     /// # Errors
     ///
     /// - [`Error::Closed`] if the client is closed.
-    /// - [`Error::Unsupported`] where the system has no virtual Endpoint: Windows, the web, and
-    ///   ALSA older than alsa-lib 1.2.13.
+    /// - [`Error::Unsupported`] where the system has no virtual Endpoint: Windows and the web.
     /// - [`Error::Os`] for a call of the system that failed.
     ///
     /// # Examples

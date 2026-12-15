@@ -224,7 +224,8 @@ impl Builder {
     /// # Errors
     ///
     /// - [`Error::InvalidInput`] for a setting out of range, naming it.
-    /// - [`Error::Unsupported`] for a target with no backend (or, on Windows, a backend whose cargo
+    /// - [`Error::Unsupported`] for a target with no backend, a Linux build without alsa-lib 1.2.13
+    ///   or newer (or, on Windows, a backend whose cargo
     ///   feature is off).
     /// - [`Error::Unavailable`], [`Error::Denied`] or [`Error::Os`] where the operating system
     ///   refuses the first call.

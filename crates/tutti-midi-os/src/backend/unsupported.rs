@@ -17,7 +17,11 @@ use crate::input_state::InputState;
 use crate::output_state::OutputState;
 use crate::{Error, Port, PortHandle};
 
-/// Why [`open`] refuses.
+/// Why [`open`] refuses: on Linux, that alsa-lib was missing or older than 1.2.13 when the crate
+/// was built.
+#[cfg(target_os = "linux")]
+const REASON: &str = "no ALSA backend: this build had no alsa-lib 1.2.13 or newer";
+#[cfg(not(target_os = "linux"))]
 const REASON: &str = "no MIDI backend for this target";
 
 /// What the client shares with its thread: nothing, since no client is made.
