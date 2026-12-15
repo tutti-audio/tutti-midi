@@ -58,7 +58,7 @@ mod bytes {
     }
 
     /// A MIDI 1.0 byte stream into UMP, one byte at a time. A byte yields at most two messages,
-    /// held in an array of the reader, so a delivery never allocates.
+    /// held in an array of the reader, not a `Vec`.
     #[derive(Clone, Debug)]
     pub(crate) struct Reader {
         reader: byte_stream::Reader,

@@ -8,8 +8,9 @@ use tutti_ump::stream::Protocol;
 use tutti_ump::tutti_units::Losses;
 use tutti_ump::{Instant, Ump};
 
+use crate::core::Owner;
 use crate::midi1::{first_without_midi1_form, has_midi1_form};
-use crate::shared::{OutputState, Owner};
+use crate::output_state::OutputState;
 use crate::{Error, PortHandle, backend};
 
 /// A port opened for output: the packets sent here go to the port.
@@ -24,9 +25,11 @@ use crate::{Error, PortHandle, backend};
 ///
 /// # Closing and dropping
 ///
-/// [`close`](Self::close) releases the port and returns the result of the release; the packets
-/// this crate still holds for [`send_at`](Self::send_at) are discarded and counted in
-/// [`unsent`](Self::unsent). Dropping does the same without a result, and never waits.
+/// [`close`](Self::close) is the graceful end: it waits for the packets scheduled with
+/// [`send_at`](Self::send_at) to be delivered, for at most
+/// [`Builder::close_timeout`](crate::Builder::close_timeout), and ends with [`Error::TimedOut`] if
+/// some are still waiting at the bound. Dropping does not wait: the packets still scheduled are
+/// dropped with the output, and counted in [`unsent`](Self::unsent).
 ///
 /// # Thread safety
 ///
@@ -40,7 +43,9 @@ use crate::{Error, PortHandle, backend};
 ///
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// let client = tutti_midi_os::Client::open()?;
-/// # std::thread::sleep(Duration::from_millis(200));
+/// # while !matches!(client.next_event(), Some(tutti_midi_os::Event::Ready)) {
+/// #     std::thread::yield_now();
+/// # }
 /// let port = client.ports().into_iter().find(|port| port.direction.is_output()).unwrap();
 /// let output = client.open_output(&port)?;
 /// let note_on = Ump::masked([0x2090_3C64, 0, 0, 0]);
@@ -48,6 +53,7 @@ use crate::{Error, PortHandle, backend};
 /// output.send(&[note_on])?;
 /// // The note ends half a second from now, by the client's clock.
 /// output.send_at(client.now() + Duration::from_millis(500), &[note_off])?;
+/// // Closing waits for the note off to be delivered; dropping the output instead would lose it.
 /// output.close()?;
 /// # Ok(())
 /// # }
@@ -162,20 +168,21 @@ impl Output {
         }
         // A packet with no MIDI 1.0 form on a MIDI 1.0 port is counted refused at the call, and
         // the call is otherwise accepted.
-        let (kept, refused): (Cow<'_, [Ump]>, usize) = if self.state.protocol == Protocol::Midi1 {
-            let kept: Vec<Ump> = packets
-                .iter()
-                .copied()
-                .filter(|ump| has_midi1_form(*ump))
-                .collect();
-            let refused = packets.len() - kept.len();
-            if refused == 0 {
-                (Cow::Borrowed(packets), 0)
-            } else {
-                (Cow::Owned(kept), refused)
-            }
+        let refused = if self.state.protocol == Protocol::Midi1 {
+            packets.iter().filter(|ump| !has_midi1_form(**ump)).count()
         } else {
-            (Cow::Borrowed(packets), 0)
+            0
+        };
+        let kept: Cow<'_, [Ump]> = if refused == 0 {
+            Cow::Borrowed(packets)
+        } else {
+            Cow::Owned(
+                packets
+                    .iter()
+                    .copied()
+                    .filter(|ump| has_midi1_form(*ump))
+                    .collect(),
+            )
         };
         if !kept.is_empty() {
             self.backend
@@ -234,11 +241,17 @@ impl Output {
             .or_else(|| self.owner.core.status.error())
     }
 
-    /// Releases the port and returns the result of the release.
+    /// Waits for the packets scheduled with [`send_at`](Self::send_at) to be delivered, for at most
+    /// [`Builder::close_timeout`](crate::Builder::close_timeout), then releases the port. Calls
+    /// of this output that follow are refused as closed.
+    ///
+    /// Do not call it from the [`Builder::notify`](crate::Builder::notify) hook: the wait would
+    /// block the thread that calls the hook.
     ///
     /// # Errors
     ///
-    /// The system's error, as [`Error::Os`], where the release fails.
+    /// [`Error::TimedOut`] if packets are still scheduled at the bound; they are counted lost, as
+    /// at a drop. [`Error::Os`] where the system cannot say how many packets it holds.
     pub fn close(self) -> Result<(), Error> {
         self.state.status.close();
         self.backend.close()

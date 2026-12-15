@@ -35,10 +35,9 @@ tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "23e2d
 # The MIDI specification crates, pinned by revision of their repository until they are on crates.io.
 tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "9f0fd38ffd13368930373f6a9e7938834c012b5c", version = "0.1.0", default-features = false }
 # The bindings to the operating systems' MIDI services, pinned by revision of their repository.
-tutti-alsa = { git = "https://github.com/tutti-audio/tutti-midi-platform", rev = "bd24bc387e7b7ae335613eac0591759f83fb3391", version = "0.1.0" }
+tutti-alsa = { git = "https://github.com/tutti-audio/tutti-midi-platform", rev = "c0ae888369e09c38fb8c477614ab433928e329a9", version = "0.1.0" }
 tutti-network-midi = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "9f0fd38ffd13368930373f6a9e7938834c012b5c", version = "0.1.0" }
 # Pinned to the revision of the tutti-rt repository the other tutti crates resolve to; not on crates.io yet.
-tutti-rt-capped-vec = { git = "https://github.com/tutti-audio/tutti-rt", rev = "107df38c922971f816c809a874fa36eec90ebfbe", version = "0.1.0" }
 tutti-rt-main-thread = { git = "https://github.com/tutti-audio/tutti-rt", rev = "107df38c922971f816c809a874fa36eec90ebfbe", version = "0.1.0" }
 tutti-rt-panic = { git = "https://github.com/tutti-audio/tutti-rt", rev = "107df38c922971f816c809a874fa36eec90ebfbe", version = "0.1.0" }
 tutti-rt-lock = { git = "https://github.com/tutti-audio/tutti-rt", rev = "107df38c922971f816c809a874fa36eec90ebfbe", version = "0.1.0" }
@@ -47,6 +46,5 @@ thread-priority = "3.1"
 rustix = { version = "1", default-features = false }
 arrayvec = { version = "0.7", default-features = false }
 serde = { version = "1.0.200", default-features = false, features = ["derive", "std"] }
-thiserror = { version = "2", default-features = false }
 getrandom = "0.4.3"
 mdns-sd = "0.22.1"

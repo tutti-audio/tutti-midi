@@ -9,7 +9,10 @@ use tutti_ump::discovery::Endpoint;
 use tutti_ump::tutti_units::Losses;
 
 use crate::builder::Settings;
-use crate::shared::{Core, InputState, OutputState, Owner, Status};
+use crate::core::{Core, Owner};
+use crate::input_state::InputState;
+use crate::output_state::OutputState;
+use crate::status::Status;
 use crate::time::Clock;
 use crate::{
     Builder, Error, Event, Input, Output, Port, PortDirection, PortHandle, VirtualEndpoint, backend,
@@ -45,10 +48,16 @@ use crate::{
 /// List the ports, then read the changes as they come:
 ///
 /// ```no_run
-/// use tutti_midi_os::{Client, Event};
+/// use std::sync::mpsc;
+/// use tutti_midi_os::{Builder, Event};
 ///
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
-/// let client = Client::open()?;
+/// let (wake, woken) = mpsc::sync_channel(1);
+/// let client = Builder::new()
+///     .notify(move || {
+///         let _ = wake.try_send(());
+///     })
+///     .open()?;
 /// loop {
 ///     while let Some(event) = client.next_event() {
 ///         match event {
@@ -58,8 +67,12 @@ use crate::{
 ///             _ => {}
 ///         }
 ///     }
-///     std::thread::sleep(std::time::Duration::from_millis(100));
+///     if client.is_closed() {
+///         break;
+///     }
+///     woken.recv()?;
 /// }
+/// # Ok(())
 /// # }
 /// ```
 #[derive(Debug)]
@@ -109,7 +122,9 @@ impl Client {
     /// ```no_run
     /// # fn main() -> Result<(), tutti_midi_os::Error> {
     /// let client = tutti_midi_os::Client::open()?;
-    /// # std::thread::sleep(std::time::Duration::from_millis(200));
+    /// # while !matches!(client.next_event(), Some(tutti_midi_os::Event::Ready)) {
+    /// #     std::thread::yield_now();
+    /// # }
     /// for port in client.ports().iter().filter(|port| port.direction.is_output()) {
     ///     println!("{}", port.name);
     /// }
@@ -132,7 +147,9 @@ impl Client {
     /// ```no_run
     /// # fn main() -> Result<(), tutti_midi_os::Error> {
     /// let client = tutti_midi_os::Client::open()?;
-    /// # std::thread::sleep(std::time::Duration::from_millis(200));
+    /// # while !matches!(client.next_event(), Some(tutti_midi_os::Event::Ready)) {
+    /// #     std::thread::yield_now();
+    /// # }
     /// while let Some(event) = client.next_event() {
     ///     println!("{event:?}");
     /// }
@@ -163,7 +180,9 @@ impl Client {
     /// ```no_run
     /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
     /// let client = tutti_midi_os::Client::open()?;
-    /// # std::thread::sleep(std::time::Duration::from_millis(200));
+    /// # while !matches!(client.next_event(), Some(tutti_midi_os::Event::Ready)) {
+    /// #     std::thread::yield_now();
+    /// # }
     /// let port = client.ports().into_iter().find(|port| port.direction.is_input()).unwrap();
     /// let input = client.open_input(&port)?;
     /// while let Some(arrival) = input.next_event() {
@@ -202,7 +221,9 @@ impl Client {
     ///
     /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
     /// let client = tutti_midi_os::Client::open()?;
-    /// # std::thread::sleep(std::time::Duration::from_millis(200));
+    /// # while !matches!(client.next_event(), Some(tutti_midi_os::Event::Ready)) {
+    /// #     std::thread::yield_now();
+    /// # }
     /// let port = client.ports().into_iter().find(|port| port.direction.is_output()).unwrap();
     /// let output = client.open_output(&port)?;
     /// // MIDI 1.0 Note On, channel 1, key 60, velocity 100 (M2-104 section 7.3).
@@ -275,8 +296,9 @@ impl Client {
     /// ```no_run
     /// # fn main() -> Result<(), tutti_midi_os::Error> {
     /// let client = tutti_midi_os::Client::open()?;
+    /// // 10 milliseconds from now, for `Output::send_at`.
     /// let at = client.now() + std::time::Duration::from_millis(10);
-    /// assert!(at > client.now() || at == client.now());
+    /// println!("{} us", at.as_micros());
     /// # Ok(())
     /// # }
     /// ```
@@ -307,10 +329,12 @@ impl Client {
         self.owner.core.status.error()
     }
 
-    /// Closes every handle of the client (each then reads [`Error::Closed`]), stops the thread
-    /// and joins it. It does not wait on a reply of the system. Closing a client that is
-    /// closed does nothing, and called from the [`Builder::notify`] hook it does not join the
-    /// thread it runs on.
+    /// Closes the client: its handles then report [`is_closed`](Input::is_closed) and refuse sends
+    /// with [`Error::Closed`], and it stops the thread and joins it. It waits for nothing the
+    /// system owes: packets an [`Output`] scheduled and the queue has not delivered are lost, so
+    /// close the outputs first to have them delivered. Closing a client that is closed does
+    /// nothing, and called from the [`Builder::notify`] hook it does not join the thread it runs
+    /// on.
     ///
     /// Dropping the last of the client and its handles does the same.
     pub fn close(&self) {

@@ -67,20 +67,22 @@
 //!
 //! # Features
 //!
-//! - `midi-services` (default) and `winmm`: the Windows backends. Both may be on; the application
-//!   chooses at run time with `windows::BuilderExt::api`. A backend whose feature is off is refused
-//!   by name at [`Builder::open`].
+//! - `midi-services` and `winmm`: the Windows backends. Both may be on; the application chooses at
+//!   run time with `windows::BuilderExt::api`, and a backend whose feature is off is refused by
+//!   name at [`Builder::open`]. No effect in this release: the Windows backends follow, and
+//!   [`Builder::open`] is [`Error::Unsupported`] there.
 //! - `serde`: `Serialize` and `Deserialize` on [`PortDirection`], [`OsPortIdentity`] and
 //!   [`WinMmPort`].
 //! - `sequencer-tests`: the Linux suite that needs `snd-seq`. Off by default.
 //!
-//! ALSA, Core MIDI and Web MIDI have no feature: the target selects them.
+//! ALSA, Core MIDI and Web MIDI have no feature: the target selects them. This release has the
+//! ALSA backend; Core MIDI, the Windows backends and Web MIDI follow.
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![cfg_attr(
     not(all(target_os = "linux", alsa_ump)),
     allow(
         dead_code,
-        reason = "no backend but ALSA's opens a client yet, so what a client does is not reached"
+        reason = "no backend but ALSA's opens a client yet, so what a client does is not reached; this allow goes as the backends arrive"
     )
 )]
 #![forbid(unsafe_code)]
@@ -88,22 +90,25 @@
 mod backend;
 mod builder;
 mod client;
+mod core;
 mod endpoint_info;
 mod error;
 mod event;
 mod identity;
 mod input;
+mod input_state;
 mod midi1;
 mod output;
+mod output_state;
 mod pairing;
 mod port;
-mod ports;
-mod publish;
+mod port_table;
 mod queue;
+mod virtual_endpoint;
 // Built under test until WinMM, the backend that holds timed sends, arrives.
 #[cfg(test)]
 mod schedule;
-mod shared;
+mod status;
 mod time;
 #[cfg(windows)]
 pub mod windows;
@@ -117,6 +122,6 @@ pub use identity::{OsPortIdentity, WinMmPort};
 pub use input::Input;
 pub use output::Output;
 pub use port::{Port, PortDirection, PortHandle};
-pub use publish::VirtualEndpoint;
 pub use tutti_rt_main_thread;
 pub use tutti_ump;
+pub use virtual_endpoint::VirtualEndpoint;

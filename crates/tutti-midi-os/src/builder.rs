@@ -60,6 +60,7 @@ pub struct Builder {
     watch_interval: Duration,
     start_timeout: Duration,
     publish_timeout: Duration,
+    close_timeout: Duration,
     sysex: bool,
     notify: Option<Notify>,
     #[cfg(windows)]
@@ -76,7 +77,7 @@ impl Default for Builder {
 #[derive(Clone, Debug)]
 #[allow(
     dead_code,
-    reason = "each backend reads the settings it has; a setting no backend reads yet is for the backends to come"
+    reason = "each backend reads the settings it has; a setting no backend reads yet is for the backends to come, and this allow goes as they arrive"
 )]
 pub(crate) struct Settings {
     pub(crate) name: String,
@@ -86,6 +87,7 @@ pub(crate) struct Settings {
     pub(crate) watch_interval: Duration,
     pub(crate) start_timeout: Duration,
     pub(crate) publish_timeout: Duration,
+    pub(crate) close_timeout: Duration,
     pub(crate) sysex: bool,
     pub(crate) notify: Option<Notify>,
     #[cfg(windows)]
@@ -103,6 +105,7 @@ impl Builder {
             watch_interval: Duration::from_secs(1),
             start_timeout: Duration::from_secs(10),
             publish_timeout: Duration::from_secs(2),
+            close_timeout: Duration::from_secs(5),
             sysex: true,
             notify: None,
             #[cfg(windows)]
@@ -121,6 +124,9 @@ impl Builder {
     /// The most events or arrivals each queue holds before it counts the next one lost: one queue
     /// for the [`Client`]'s events, and one for every [`Input`](crate::Input) and
     /// [`VirtualEndpoint`](crate::VirtualEndpoint). At least 1. Default 4096.
+    ///
+    /// A queue is made with room for its capacity: at the default, about 100 KiB for an input's
+    /// arrivals and about 900 KiB for the client's events (a `Port` is large).
     pub fn event_capacity(mut self, events: usize) -> Self {
         self.event_capacity = events;
         self
@@ -130,6 +136,8 @@ impl Builder {
     /// [`send_at`](crate::Output::send_at). At least 1. Default 1024. It binds only where this
     /// crate holds the packets (WinMM, whose driver takes no time on a send); elsewhere the
     /// operating system holds them, within its own limits.
+    ///
+    /// No effect in this release: ALSA's queue holds the packets.
     pub fn scheduled_capacity(mut self, packets: usize) -> Self {
         self.scheduled_capacity = packets;
         self
@@ -138,6 +146,8 @@ impl Builder {
     /// The most bytes of one System Exclusive message this crate assembles for a backend that
     /// speaks MIDI 1.0 bytes (WinMM, Web MIDI); a longer one is dropped whole and counted. At
     /// least 1. Default 65 536. Ignored by the other backends.
+    ///
+    /// No effect in this release: ALSA carries System Exclusive as UMP.
     pub fn sysex_capacity(mut self, bytes: usize) -> Self {
         self.sysex_capacity = bytes;
         self
@@ -146,6 +156,8 @@ impl Builder {
     /// How often a backend whose operating system gives no notice of a change lists the ports
     /// again (WinMM, and Core MIDI when its run loop has no source). Non-zero. Default one second.
     /// Ignored by the other backends.
+    ///
+    /// No effect in this release: ALSA announces every change.
     pub fn watch_interval(mut self, interval: Duration) -> Self {
         self.watch_interval = interval;
         self
@@ -153,6 +165,8 @@ impl Builder {
 
     /// How long Core MIDI's client creation is retried while the MIDI server starts. Non-zero.
     /// Default 10 seconds. Ignored by the other backends.
+    ///
+    /// No effect in this release: Core MIDI follows.
     pub fn start_timeout(mut self, timeout: Duration) -> Self {
         self.start_timeout = timeout;
         self
@@ -161,13 +175,27 @@ impl Builder {
     /// How long each step of [`Client::publish`] is retried on Core MIDI while the system refuses
     /// it (`kMIDINotPermitted`), which blocks the calling thread. Non-zero. Default 2 seconds. Ignored by
     /// the other backends.
+    ///
+    /// No effect in this release: Core MIDI follows.
     pub fn publish_timeout(mut self, timeout: Duration) -> Self {
         self.publish_timeout = timeout;
         self
     }
 
+    /// How long [`Output::close`](crate::Output::close), [`Input::close`](crate::Input::close) and
+    /// [`VirtualEndpoint::close`](crate::VirtualEndpoint::close) wait: an output for the packets it
+    /// scheduled with [`send_at`](crate::Output::send_at) to be delivered, an input for the system
+    /// to be let go. A wait that reaches the bound ends with [`Error::TimedOut`]. Non-zero.
+    /// Default 5 seconds.
+    pub fn close_timeout(mut self, timeout: Duration) -> Self {
+        self.close_timeout = timeout;
+        self
+    }
+
     /// Whether System Exclusive messages are allowed, for Web MIDI, which asks the user for it
     /// (`MIDIOptions.sysex`). Default `true`. Ignored off the web.
+    ///
+    /// No effect in this release: Web MIDI follows.
     pub fn sysex(mut self, enabled: bool) -> Self {
         self.sysex = enabled;
         self
@@ -225,6 +253,7 @@ impl Builder {
             ("watch_interval", self.watch_interval),
             ("start_timeout", self.start_timeout),
             ("publish_timeout", self.publish_timeout),
+            ("close_timeout", self.close_timeout),
         ] {
             if value.is_zero() {
                 return Err(Error::invalid(setting, "non-zero"));
@@ -238,6 +267,7 @@ impl Builder {
             watch_interval: self.watch_interval,
             start_timeout: self.start_timeout,
             publish_timeout: self.publish_timeout,
+            close_timeout: self.close_timeout,
             sysex: self.sysex,
             notify: self.notify,
             #[cfg(windows)]

@@ -14,26 +14,28 @@ use tutti_rt_lock::Mutex;
 use tutti_rt_main_thread::MainThreadMarker;
 use tutti_ump::discovery::Endpoint;
 
-use super::input::{Input, Registered};
+use super::input::{Input, ThreadInput};
 use super::output::Output;
-use crate::shared::{Core, InputState};
+use super::seq::{Released, Seq};
+use crate::core::Core;
+use crate::input_state::InputState;
+use crate::output_state::OutputState;
 use crate::{Error, PortHandle};
+use tutti_alsa::PortId;
 use tutti_ump::stream::Protocol;
 
-use super::input::Seq;
-use tutti_alsa::PortId;
-
-/// An Endpoint the sequencer made, before it is attached to its queue.
+/// A client that has made its Endpoint, before the thread reads it.
 #[derive(Debug)]
-pub(crate) struct Created {
+pub(crate) struct EndpointClient {
     seq: Arc<Mutex<Seq>>,
+    released: Arc<Released>,
     descriptors: Vec<OwnedFd>,
     port: PortId,
     handle: PortHandle,
     protocol: Protocol,
 }
 
-impl Created {
+impl EndpointClient {
     /// The Endpoint's port, which other applications list and subscribe to.
     pub(crate) fn handle(&self) -> PortHandle {
         self.handle
@@ -46,15 +48,20 @@ impl Created {
 
     /// Hands the client to the thread, which reads what other applications write to it, and
     /// returns the sending half and the releasing half.
-    pub(crate) fn start(self, core: &Arc<Core>, input: &Arc<InputState>) -> (Output, Input) {
-        core.platform.register(Registered::new(
+    pub(crate) fn start(
+        self,
+        core: &Arc<Core>,
+        input: &Arc<InputState>,
+        output: &Arc<OutputState>,
+    ) -> (Output, Input) {
+        core.platform.register(ThreadInput::new(
             Arc::clone(&self.seq),
             self.descriptors,
             Arc::clone(input),
         ));
         (
-            Output::new(self.seq, self.port),
-            Input::new(Arc::clone(core), Arc::clone(&input.status)),
+            Output::new(self.seq, self.port, Arc::clone(core), Arc::clone(output)),
+            Input::new(Arc::clone(core), Arc::clone(&input.status), self.released),
         )
     }
 }
@@ -70,15 +77,15 @@ pub(crate) fn publish(
     core: &Arc<Core>,
     _main: MainThreadMarker,
     endpoint: &Endpoint,
-) -> Result<Created, Error> {
+) -> Result<EndpointClient, Error> {
     use tutti_alsa::{Address, Client};
     use tutti_ump::reserved::MaybeReserved;
 
     use super::endpoint_info::to_record;
-    use super::input::version_for;
     use super::os_error;
     use super::own::client_name;
     use super::ports::handle_of;
+    use super::seq::version_for;
 
     let protocol = match endpoint.configuration().protocol {
         MaybeReserved::Value(Protocol::Midi2) => Protocol::Midi2,
@@ -105,8 +112,15 @@ pub(crate) fn publish(
     let queue = client.set_port_timestamping(port).map_err(os_error)?;
     let handle = handle_of(Address::new(client.id(), port));
     let descriptors = super::watch::descriptors_of(&client)?;
-    Ok(Created {
-        seq: Arc::new(Mutex::new(Seq::new(client, queue, own))),
+    let released = Arc::new(Released::default());
+    Ok(EndpointClient {
+        seq: Arc::new(Mutex::new(Seq::new(
+            client,
+            queue,
+            own,
+            Arc::clone(&released),
+        ))),
+        released,
         descriptors,
         port,
         handle,
@@ -125,6 +139,6 @@ pub(crate) fn publish(
     _core: &Arc<Core>,
     _main: MainThreadMarker,
     _endpoint: &Endpoint,
-) -> Result<Created, Error> {
+) -> Result<EndpointClient, Error> {
     Err(Error::Unsupported("alsa-lib older than 1.2.13"))
 }

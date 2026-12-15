@@ -30,14 +30,18 @@ mod output;
 mod own;
 mod poll;
 mod ports;
-mod publish;
+mod read_failures;
+mod seq;
+mod thread;
+mod virtual_endpoint;
 mod watch;
 
 pub(crate) use client::{Platform, open, spawn};
 pub(crate) use input::{Input, open_input};
 pub(crate) use output::{Output, open_output};
-pub(crate) use publish::publish;
+pub(crate) use virtual_endpoint::publish;
 
+use rustix::io::Errno;
 use tutti_alsa::Error as AlsaError;
 
 use crate::{Error, PortHandle};
@@ -53,17 +57,13 @@ fn os_error(error: AlsaError) -> Error {
     Error::os(call, code, error)
 }
 
-/// `EBUSY`: another client holds what was asked for.
-const EBUSY: i32 = 16;
-/// `ENOENT` and `ENXIO`: the client or port is not there.
-const GONE: [i32; 2] = [2, 6];
-
 /// The error of a subscription alsa-lib refused: another client holds the port, or the port went
 /// away between the listing and the call.
 fn subscription_error(error: AlsaError, handle: PortHandle) -> Error {
-    match error.raw_os_error() {
-        Some(code) if code == -EBUSY => Error::ResourceBusy,
-        Some(code) if GONE.iter().any(|gone| code == -gone) => Error::NotFound(handle),
+    // alsa-lib answers a negative errno.
+    match error.raw_os_error().map(|code| Errno::from_raw_os_error(-code)) {
+        Some(Errno::BUSY) => Error::ResourceBusy,
+        Some(Errno::NOENT | Errno::NXIO) => Error::NotFound(handle),
         _ => os_error(error),
     }
 }

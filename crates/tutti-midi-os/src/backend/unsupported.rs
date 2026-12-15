@@ -12,7 +12,9 @@ use tutti_ump::stream::Protocol;
 use tutti_ump::{Instant, Ump};
 
 use crate::builder::Settings;
-use crate::shared::{Core, InputState, OutputState};
+use crate::core::Core;
+use crate::input_state::InputState;
+use crate::output_state::OutputState;
 use crate::{Error, Port, PortHandle};
 
 /// Why [`open`] refuses.
@@ -72,9 +74,9 @@ impl Output {
 
 /// An Endpoint the system made, before it is attached to its queue.
 #[derive(Debug)]
-pub(crate) struct Created(Infallible);
+pub(crate) struct EndpointClient(Infallible);
 
-impl Created {
+impl EndpointClient {
     pub(crate) fn handle(&self) -> PortHandle {
         match self.0 {}
     }
@@ -83,7 +85,12 @@ impl Created {
         match self.0 {}
     }
 
-    pub(crate) fn start(self, _core: &Arc<Core>, _input: &Arc<InputState>) -> (Output, Input) {
+    pub(crate) fn start(
+        self,
+        _core: &Arc<Core>,
+        _input: &Arc<InputState>,
+        _output: &Arc<OutputState>,
+    ) -> (Output, Input) {
         match self.0 {}
     }
 }
@@ -118,6 +125,6 @@ pub(crate) fn publish(
     _core: &Arc<Core>,
     _main: MainThreadMarker,
     _endpoint: &Endpoint,
-) -> Result<Created, Error> {
+) -> Result<EndpointClient, Error> {
     Err(Error::Unsupported(REASON))
 }

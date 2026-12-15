@@ -53,14 +53,13 @@ impl Pairing {
 
     /// The operating system clock's reading at `at`, the inverse of [`arrival`](Self::arrival):
     /// the pairing's reading plus as long as `at` is after the client's, less as long before,
-    /// never below zero. `None` where the reading is past what a `Duration` holds.
-    pub(crate) fn departure(self, at: Instant) -> Option<Duration> {
+    /// never below zero, and saturating at what a `Duration` holds.
+    pub(crate) fn departure(self, at: Instant) -> Duration {
         match at.checked_duration_since(self.program) {
-            Some(after) => self.os.checked_add(after),
-            None => Some(
-                self.os
-                    .saturating_sub(self.program.saturating_duration_since(at)),
-            ),
+            Some(after) => self.os.saturating_add(after),
+            None => self
+                .os
+                .saturating_sub(self.program.saturating_duration_since(at)),
         }
     }
 

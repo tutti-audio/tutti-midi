@@ -17,6 +17,7 @@ fn the_defaults_are_as_documented() {
     assert_eq!(settings.watch_interval, Duration::from_secs(1));
     assert_eq!(settings.start_timeout, Duration::from_secs(10));
     assert_eq!(settings.publish_timeout, Duration::from_secs(2));
+    assert_eq!(settings.close_timeout, Duration::from_secs(5));
     assert!(settings.sysex);
     assert!(settings.notify.is_none());
     assert!(!settings.name.is_empty());
@@ -116,6 +117,7 @@ fn the_settings_given_are_the_settings_kept() {
         .watch_interval(Duration::from_millis(10))
         .start_timeout(Duration::from_millis(11))
         .publish_timeout(Duration::from_millis(12))
+        .close_timeout(Duration::from_millis(13))
         .sysex(false)
         .notify(|| {})
         .settings()
@@ -131,6 +133,7 @@ fn the_settings_given_are_the_settings_kept() {
     assert_eq!(settings.watch_interval, Duration::from_millis(10));
     assert_eq!(settings.start_timeout, Duration::from_millis(11));
     assert_eq!(settings.publish_timeout, Duration::from_millis(12));
+    assert_eq!(settings.close_timeout, Duration::from_millis(13));
     assert!(!settings.sysex);
     assert!(settings.notify.is_some());
 }

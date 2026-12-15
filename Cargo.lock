@@ -211,6 +211,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "itoa"
+version = "1.0.19"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
+
+[[package]]
 name = "js-sys"
 version = "0.3.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -445,6 +451,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "serde_json"
+version = "1.0.157"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
+dependencies = [
+ "itoa",
+ "memchr",
+ "serde",
+ "serde_core",
+ "zmij",
+]
+
+[[package]]
 name = "sha2"
 version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -634,7 +653,7 @@ dependencies = [
 [[package]]
 name = "tutti-alsa"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-midi-platform?rev=bd24bc387e7b7ae335613eac0591759f83fb3391#bd24bc387e7b7ae335613eac0591759f83fb3391"
+source = "git+https://github.com/tutti-audio/tutti-midi-platform?rev=c0ae888369e09c38fb8c477614ab433928e329a9#c0ae888369e09c38fb8c477614ab433928e329a9"
 dependencies = [
  "libc",
  "pkg-config",
@@ -660,10 +679,9 @@ dependencies = [
  "arrayvec",
  "rustix",
  "serde",
- "thiserror",
+ "serde_json",
  "thread-priority",
  "tutti-alsa",
- "tutti-rt-capped-vec",
  "tutti-rt-lock",
  "tutti-rt-main-thread",
  "tutti-rt-panic",
@@ -747,11 +765,6 @@ dependencies = [
  "quote",
  "syn 2.0.119",
 ]
-
-[[package]]
-name = "tutti-rt-capped-vec"
-version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-rt?rev=107df38c922971f816c809a874fa36eec90ebfbe#107df38c922971f816c809a874fa36eec90ebfbe"
 
 [[package]]
 name = "tutti-rt-gauge"
@@ -1037,3 +1050,9 @@ checksum = "3949bd5b99cafdf1c7ca86b43ca564028dfe27d66958f2470940f73d86d75b37"
 dependencies = [
  "windows-link",
 ]
+
+[[package]]
+name = "zmij"
+version = "1.0.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"

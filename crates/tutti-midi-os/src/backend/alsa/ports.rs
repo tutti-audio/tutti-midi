@@ -49,6 +49,22 @@ pub(super) fn protocol_of(endpoint: Option<&EndpointInfo>) -> Protocol {
     }
 }
 
+/// The identity of the port at `address` as the sequencer has it now: its client's name and its
+/// own. `None` if there is no such port.
+pub(super) fn live_identity(client: &Client, address: Address) -> Option<OsPortIdentity> {
+    let owner = client
+        .clients()
+        .ok()?
+        .filter_map(Result::ok)
+        .find(|owner| owner.id == address.client())?;
+    let port = client
+        .ports(address.client())
+        .ok()?
+        .filter_map(Result::ok)
+        .find(|port| port.address == address)?;
+    Some(OsPortIdentity::alsa(owner.name, port.name))
+}
+
 /// Every port the sequencer lists that another client can subscribe to, read on `seq`. The
 /// system client and the clients `is_own` names (this crate's, which would be offered back) are
 /// skipped.

@@ -1,52 +1,18 @@
-//! What a client, its handles and its thread share: whether each is closed, the list of ports and
-//! the queue of events, and the owner of the thread.
+//! [`Core`]: what a client, its handles and its thread share; and [`Owner`], which owns the thread.
 
 use std::sync::{Arc, Weak};
 use std::thread::JoinHandle;
 
 use tutti_rt_lock::Mutex;
 use tutti_rt_panic::{Fuse, Fused};
-use tutti_ump::stream::Protocol;
 use tutti_ump::tutti_units::Losses;
 
 use crate::builder::Settings;
-use crate::ports::PortTable;
+use crate::port_table::PortTable;
 use crate::queue::Queue;
+use crate::status::Status;
 use crate::time::Clock;
-use crate::{Arrival, Error, Event, Port, PortDirection, PortHandle, backend};
-
-/// Whether a client or a handle is closed, and why it ended if it ended on an error.
-#[derive(Debug, Default)]
-pub(crate) struct Status(Mutex<Ended>);
-
-#[derive(Debug, Default)]
-struct Ended {
-    closed: bool,
-    error: Option<Error>,
-}
-
-impl Status {
-    pub(crate) fn is_closed(&self) -> bool {
-        self.0.lock().closed
-    }
-
-    /// The first error that ended it.
-    pub(crate) fn error(&self) -> Option<Error> {
-        self.0.lock().error.clone()
-    }
-
-    /// Closes it. Returns whether it was open.
-    pub(crate) fn close(&self) -> bool {
-        !std::mem::replace(&mut self.0.lock().closed, true)
-    }
-
-    /// Ends it on `error`, which is kept if it is the first. Returns whether it was open.
-    pub(crate) fn fail(&self, error: Error) -> bool {
-        let mut ended = self.0.lock();
-        ended.error.get_or_insert(error);
-        !std::mem::replace(&mut ended.closed, true)
-    }
-}
+use crate::{Error, Event, Port, PortDirection, PortHandle, backend};
 
 /// What a client's handles and its thread share.
 #[derive(Debug)]
@@ -77,10 +43,24 @@ impl Core {
 
     /// Notes that a handle with `status` is open on the port `handle`: when the port goes away,
     /// it ends with [`Error::NotFound`].
-    pub(crate) fn opened_on(&self, handle: PortHandle, status: &Arc<Status>) {
-        let mut open = self.open_handles.lock();
-        open.retain(|(_, status)| status.strong_count() > 0);
-        open.push((handle, Arc::downgrade(status)));
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NotFound`] if the port is not listed any more: it went away before the handle was
+    /// noted, so no report of it would end the handle.
+    pub(crate) fn opened_on(&self, handle: PortHandle, status: &Arc<Status>) -> Result<(), Error> {
+        {
+            let mut open = self.open_handles.lock();
+            open.retain(|(_, status)| status.strong_count() > 0);
+            open.push((handle, Arc::downgrade(status)));
+        }
+        // After noting the handle: a report that removes the port either follows the note, and
+        // ends the handle, or came before it, and the list has lost the port.
+        if self.table.lock().has(handle) {
+            Ok(())
+        } else {
+            Err(Error::NotFound(handle))
+        }
     }
 
     /// Calls the application's hook, if there is one. The caller holds no lock of this crate.
@@ -121,11 +101,11 @@ impl Core {
     /// what changed, then `Ready` if this is the first complete listing. Returns whether any event
     /// was queued; the caller then calls the hook, with no lock held.
     ///
-    /// `departed` names the handles whose port has a new occupant though the look shows an
+    /// `replaced` names the handles whose port has a new owner though the look shows an
     /// identical one: they are reported `Gone` and `Present` again.
-    pub(crate) fn list(&self, present: Vec<Port>, departed: impl Fn(PortHandle) -> bool) -> bool {
+    pub(crate) fn list(&self, present: Vec<Port>, replaced: impl Fn(PortHandle) -> bool) -> bool {
         let mut table = self.table.lock();
-        let mut events = table.update(present, departed);
+        let mut events = table.update(present, replaced);
         events.extend(table.finish_listing());
         let queued = !events.is_empty();
         // The list is updated: a reader that sees an event sees the list that goes with it.
@@ -166,27 +146,15 @@ impl Core {
     }
 
     /// The listed port `handle` that allows `direction`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Closed`] if the client is closed, and those of [`PortTable::port`].
     pub(crate) fn port(&self, handle: PortHandle, direction: PortDirection) -> Result<Port, Error> {
         if self.is_closed() {
             return Err(Error::Closed);
         }
-        let table = self.table.lock();
-        if !table.is_ready() {
-            return Err(Error::NotReady);
-        }
-        let port = table.get(handle).ok_or(Error::NotFound(handle))?;
-        let allowed = match direction {
-            PortDirection::Input => port.direction.is_input(),
-            _ => port.direction.is_output(),
-        };
-        if allowed {
-            Ok(port)
-        } else {
-            Err(Error::WrongDirection {
-                handle,
-                needed: direction,
-            })
-        }
+        self.table.lock().port(handle, direction)
     }
 }
 
@@ -218,66 +186,3 @@ impl Drop for Owner {
         self.end();
     }
 }
-
-/// What an input and its thread share: the arrivals, and whether it is closed.
-#[derive(Debug)]
-pub(crate) struct InputState {
-    pub(crate) port: PortHandle,
-    pub(crate) protocol: Protocol,
-    pub(crate) arrivals: Queue<Arrival>,
-    pub(crate) status: Arc<Status>,
-}
-
-impl InputState {
-    /// The state of an input of `port`, in `protocol`; `status` is shared with the output half
-    /// of a [`VirtualEndpoint`](crate::VirtualEndpoint).
-    pub(crate) fn new(
-        port: PortHandle,
-        protocol: Protocol,
-        capacity: usize,
-        status: Arc<Status>,
-    ) -> Self {
-        Self {
-            port,
-            protocol,
-            arrivals: Queue::new(capacity),
-            status,
-        }
-    }
-}
-
-/// What an output and the thread that serves it share: the packets taken and not sent, and
-/// whether it is closed.
-#[derive(Debug)]
-pub(crate) struct OutputState {
-    pub(crate) port: PortHandle,
-    pub(crate) protocol: Protocol,
-    unsent: Mutex<Losses>,
-    pub(crate) status: Arc<Status>,
-}
-
-impl OutputState {
-    /// The state of an output to `port`, in `protocol`; `status` is shared with the input half
-    /// of a [`VirtualEndpoint`](crate::VirtualEndpoint).
-    pub(crate) fn new(port: PortHandle, protocol: Protocol, status: Arc<Status>) -> Self {
-        Self {
-            port,
-            protocol,
-            unsent: Mutex::new(Losses::ZERO),
-            status,
-        }
-    }
-
-    /// The packets taken and then not sent.
-    pub(crate) fn unsent(&self) -> Losses {
-        *self.unsent.lock()
-    }
-
-    /// Counts packets taken and then not sent.
-    pub(crate) fn lose(&self, losses: Losses) {
-        *self.unsent.lock() += losses;
-    }
-}
-
-#[cfg(test)]
-mod tests;

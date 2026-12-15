@@ -1,41 +1,36 @@
-//! Waiting on the sequencer's descriptors.
+//! Waiting on the sequencer's descriptors and the wake socket.
 //!
-//! A non-blocking client is read until it is empty, then waited on here. The sequencer's
-//! descriptors are level-triggered, so an event that arrives between the last read and the wait
-//! wakes it, and "read until empty, then poll" loses nothing. `POLLERR`, `POLLHUP` and
-//! `POLLNVAL` on a descriptor mean the client failed; the read that follows reports it.
+//! An epoll object holds every descriptor the thread waits on, so a wait takes no memory: the
+//! descriptors are added and removed when a client opens and closes, and a wait fills a buffer
+//! made once. The sequencer's descriptors are level-triggered, so an event that arrives between
+//! the last read and the wait wakes it. That covers what the kernel holds. alsa-lib also holds
+//! events in a buffer of its own that no descriptor shows, so a reader that stops before it has
+//! read everything (at its cap per wake) asks to be read again without a wait.
+//! `EPOLLERR` and `EPOLLHUP` on a descriptor mean the client failed; the read that follows
+//! reports it.
 
 use std::io::{self, Read};
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
-use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use rustix::buffer::spare_capacity;
+use rustix::event::Timespec;
+use rustix::event::epoll::{self, EventData, EventFlags};
 use rustix::io::Errno;
-use web_time::Instant;
 
-/// Read errors in a row a reader puts up with before it stops.
-pub(super) const MAX_DRAIN_ERRORS: usize = 8;
+/// The token of the wake socket.
+pub(super) const WAKE: u64 = 0;
+/// The token of the watch client's descriptors.
+pub(super) const WATCH: u64 = 1;
+/// The first token of an input; each takes the next.
+pub(super) const FIRST_INPUT: u64 = 2;
 
-/// Read errors in a row, which end a reader at [`MAX_DRAIN_ERRORS`]. A read that succeeds starts
-/// the count again, so scattered errors in a long burst do not end the reader with events unread.
-#[derive(Clone, Copy, Debug, Default)]
-pub(super) struct ErrorRun(usize);
+/// The most descriptors one wait reports. Those it does not report are reported by the next
+/// wait: the descriptors are level-triggered.
+const MAX_REPORTED: usize = 64;
 
-impl ErrorRun {
-    /// Counts an error; true when the run has reached the limit.
-    pub(super) fn failed(&mut self) -> bool {
-        self.0 += 1;
-        self.0 >= MAX_DRAIN_ERRORS
-    }
-
-    /// A read succeeded.
-    pub(super) fn read(&mut self) {
-        self.0 = 0;
-    }
-}
-
-/// What a wait found on one descriptor.
+/// What a wait found on a descriptor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Readiness {
     /// Nothing.
@@ -46,76 +41,94 @@ pub(super) enum Readiness {
     Broken,
 }
 
-/// What `revents` says: broken first, then readable.
-fn classify(revents: PollFlags) -> Readiness {
-    if revents.intersects(PollFlags::ERR | PollFlags::HUP | PollFlags::NVAL) {
-        Readiness::Broken
-    } else if revents.contains(PollFlags::IN) {
-        Readiness::Ready
-    } else {
-        Readiness::Idle
-    }
-}
-
-/// The worse of two readings of one client's descriptors: broken, then ready, then idle.
-fn worse(a: Readiness, b: Readiness) -> Readiness {
-    match (a, b) {
-        (Readiness::Broken, _) | (_, Readiness::Broken) => Readiness::Broken,
-        (Readiness::Ready, _) | (_, Readiness::Ready) => Readiness::Ready,
-        _ => Readiness::Idle,
-    }
-}
-
-/// What one wait found.
-#[derive(Debug)]
-pub(super) struct Waited {
-    /// Whether the wake socket is readable.
-    pub(super) woken: bool,
-    /// One reading per group of descriptors, in the order given.
-    pub(super) groups: Vec<Readiness>,
-}
-
-/// Waits until the wake socket or a descriptor of a group is readable or failed, or `timeout`
-/// passes (no timeout waits for ever). An interrupted wait goes again with the time left.
-///
-/// # Errors
-///
-/// The operating system's error of `poll`, but an interrupted wait.
-pub(super) fn wait(
-    wake: &impl AsFd,
-    groups: &[&[OwnedFd]],
-    timeout: Option<Duration>,
-) -> io::Result<Waited> {
-    let deadline = timeout.and_then(|timeout| Instant::now().checked_add(timeout));
-    let mut polls = Vec::with_capacity(1 + groups.iter().map(|group| group.len()).sum::<usize>());
-    polls.push(PollFd::new(wake, PollFlags::IN));
-    for descriptor in groups.iter().flat_map(|group| group.iter()) {
-        polls.push(PollFd::new(descriptor, PollFlags::IN));
-    }
-    loop {
-        let left =
-            deadline.map(|deadline| timespec(deadline.saturating_duration_since(Instant::now())));
-        match poll(&mut polls, left.as_ref()) {
-            Ok(_) => break,
-            Err(Errno::INTR) => {}
-            Err(errno) => return Err(errno.into()),
+impl Readiness {
+    /// What `flags` says: broken first, then readable.
+    fn of(flags: EventFlags) -> Self {
+        if flags.intersects(EventFlags::ERR | EventFlags::HUP) {
+            Self::Broken
+        } else if flags.contains(EventFlags::IN) {
+            Self::Ready
+        } else {
+            Self::Idle
         }
     }
-    let woken = !polls[0].revents().is_empty();
-    let mut revents = polls[1..].iter().map(|poll| classify(poll.revents()));
-    let groups = groups
-        .iter()
-        .map(|group| {
-            revents
-                .by_ref()
-                .take(group.len())
-                .fold(Readiness::Idle, worse)
-        })
-        .collect();
-    Ok(Waited { woken, groups })
+
+    /// The worse of two readings of one client's descriptors: broken, then ready, then idle.
+    pub(super) fn worse(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Broken, _) | (_, Self::Broken) => Self::Broken,
+            (Self::Ready, _) | (_, Self::Ready) => Self::Ready,
+            _ => Self::Idle,
+        }
+    }
 }
 
-/// `poll`'s timeout for `duration`, saturating.
+/// The descriptors the thread waits on.
+pub(super) struct Poller {
+    epoll: OwnedFd,
+    reported: Vec<epoll::Event>,
+}
+
+impl std::fmt::Debug for Poller {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Poller").finish_non_exhaustive()
+    }
+}
+
+impl Poller {
+    /// An epoll object, and the buffer its waits fill.
+    pub(super) fn new() -> io::Result<Self> {
+        Ok(Self {
+            epoll: epoll::create(epoll::CreateFlags::CLOEXEC)?,
+            reported: Vec::with_capacity(MAX_REPORTED),
+        })
+    }
+
+    /// Waits on `descriptor`, reporting it as `token`.
+    pub(super) fn add(&self, descriptor: &impl AsFd, token: u64) -> io::Result<()> {
+        epoll::add(
+            &self.epoll,
+            descriptor,
+            EventData::new_u64(token),
+            EventFlags::IN,
+        )?;
+        Ok(())
+    }
+
+    /// Stops waiting on `descriptor`, which is still open.
+    pub(super) fn remove(&self, descriptor: &impl AsFd) {
+        // A descriptor that is not there is already not waited on.
+        let _ = epoll::delete(&self.epoll, descriptor);
+    }
+
+    /// Waits until a descriptor is readable or failed, or `timeout` passes (no timeout waits for
+    /// ever; a zero one does not wait). Returns the descriptors found, one reading each, as the
+    /// token it was added under. An interrupted wait goes again.
+    pub(super) fn wait(
+        &mut self,
+        timeout: Option<Duration>,
+    ) -> io::Result<impl Iterator<Item = (u64, Readiness)> + '_> {
+        let timeout = timeout.map(timespec);
+        loop {
+            self.reported.clear();
+            match epoll::wait(
+                &self.epoll,
+                spare_capacity(&mut self.reported),
+                timeout.as_ref(),
+            ) {
+                Ok(_) => break,
+                Err(Errno::INTR) => {}
+                Err(errno) => return Err(errno.into()),
+            }
+        }
+        Ok(self.reported.drain(..).map(|event| {
+            let flags = event.flags;
+            (event.data.u64(), Readiness::of(flags))
+        }))
+    }
+}
+
+/// `epoll`'s timeout for `duration`, saturating.
 fn timespec(duration: Duration) -> Timespec {
     Timespec {
         tv_sec: i64::try_from(duration.as_secs()).unwrap_or(i64::MAX),

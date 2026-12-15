@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::{Event, Port, PortHandle};
+use crate::{Error, Event, Port, PortDirection, PortHandle};
 
 /// The list of ports as the events have reported it so far.
 ///
@@ -24,8 +24,8 @@ impl PortTable {
     /// Makes `present`, the whole list of one look, the kept list, and returns the events:
     ///
     /// - `Gone` for each kept port that is not in `present`, whose identity is another in
-    ///   `present` (the operating system gave its handle to another device), or that `departed`
-    ///   names (a new occupant the operating system's announcements told of, though the look
+    ///   `present` (the operating system gave its handle to another device), or that `replaced`
+    ///   names (a new owner the operating system's announcements told of, though the look
     ///   shows an identical one). A handle is never reported under another identity without this
     ///   pair.
     /// - Then `Present` for each port of `present` that is new, was reported `Gone` above, or
@@ -34,28 +34,28 @@ impl PortTable {
     pub(crate) fn update(
         &mut self,
         present: Vec<Port>,
-        departed: impl Fn(PortHandle) -> bool,
+        replaced: impl Fn(PortHandle) -> bool,
     ) -> Vec<Event> {
         let now: BTreeMap<PortHandle, Port> = present
             .into_iter()
             .map(|port| (port.handle, port))
             .collect();
-        let replaced = |handle: &PortHandle, kept: &Port| {
+        let is_replaced = |handle: &PortHandle, kept: &Port| {
             now.get(handle)
                 .is_none_or(|port| port.identity != kept.identity)
-                || departed(*handle)
+                || replaced(*handle)
         };
         let mut events: Vec<Event> = self
             .kept
             .iter()
-            .filter(|(handle, kept)| replaced(handle, kept))
+            .filter(|(handle, kept)| is_replaced(handle, kept))
             .map(|(handle, _)| Event::Gone(*handle))
             .collect();
         for (handle, port) in &now {
             let unchanged = self
                 .kept
                 .get(handle)
-                .is_some_and(|kept| !replaced(handle, kept) && kept == port);
+                .is_some_and(|kept| !is_replaced(handle, kept) && kept == port);
             if !unchanged {
                 events.push(Event::Present(port.clone()));
             }
@@ -64,24 +64,45 @@ impl PortTable {
         events
     }
 
+    /// The listed port `handle` that allows `direction`, for a call that opens it.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NotReady`] before the first listing is complete, [`Error::NotFound`] for a handle
+    /// that is not listed, and [`Error::WrongDirection`] for a port that does not allow
+    /// `direction` (`Input` or `Output`).
+    pub(crate) fn port(&self, handle: PortHandle, direction: PortDirection) -> Result<Port, Error> {
+        if !self.ready {
+            return Err(Error::NotReady);
+        }
+        let port = self.kept.get(&handle).ok_or(Error::NotFound(handle))?;
+        let allowed = match direction {
+            PortDirection::Input => port.direction.is_input(),
+            _ => port.direction.is_output(),
+        };
+        if allowed {
+            Ok(port.clone())
+        } else {
+            Err(Error::WrongDirection {
+                handle,
+                needed: direction,
+            })
+        }
+    }
+
+    /// Whether `handle` is listed.
+    pub(crate) fn has(&self, handle: PortHandle) -> bool {
+        self.kept.contains_key(&handle)
+    }
+
     /// The `Ready` event, the first time the first listing is complete, and `None` after.
     pub(crate) fn finish_listing(&mut self) -> Option<Event> {
         (!std::mem::replace(&mut self.ready, true)).then_some(Event::Ready)
     }
 
-    /// Whether the first listing is complete.
-    pub(crate) fn is_ready(&self) -> bool {
-        self.ready
-    }
-
     /// The kept list, by handle.
     pub(crate) fn ports(&self) -> Vec<Port> {
         self.kept.values().cloned().collect()
-    }
-
-    /// The kept port with `handle`.
-    pub(crate) fn get(&self, handle: PortHandle) -> Option<Port> {
-        self.kept.get(&handle).cloned()
     }
 }
 

@@ -39,20 +39,20 @@ fn a_stamp_before_the_origin_lands_on_the_reading() {
 fn a_departure_is_the_clock_reading_at_the_instant() {
     let clock = Duration::from_secs(5);
     let pairing = Pairing::new(at(10_000), clock);
-    assert_eq!(pairing.departure(at(10_030)), Some(clock + ms(30)));
-    assert_eq!(pairing.departure(at(9_970)), Some(clock - ms(30)));
-    assert_eq!(pairing.departure(at(10_000)), Some(clock));
+    assert_eq!(pairing.departure(at(10_030)), clock + ms(30));
+    assert_eq!(pairing.departure(at(9_970)), clock - ms(30));
+    assert_eq!(pairing.departure(at(10_000)), clock);
     let near_zero = Pairing::new(at(10_000), ms(10));
-    assert_eq!(near_zero.departure(at(9_970)), Some(Duration::ZERO));
+    assert_eq!(near_zero.departure(at(9_970)), Duration::ZERO);
     let stamped = clock - ms(30);
-    assert_eq!(pairing.departure(pairing.arrival(stamped)), Some(stamped));
+    assert_eq!(pairing.departure(pairing.arrival(stamped)), stamped);
 }
 
-/// A reading past what a `Duration` holds is `None`, not a wrapped one.
+/// A reading past what a `Duration` holds saturates, never wraps.
 #[test]
-fn a_departure_past_what_a_duration_holds_is_none() {
+fn a_departure_past_what_a_duration_holds_saturates() {
     let pairing = Pairing::new(at(0), Duration::MAX);
-    assert_eq!(pairing.departure(at(1)), None);
+    assert_eq!(pairing.departure(at(1)), Duration::MAX);
 }
 
 /// A pairing is taken at the midpoint of the two readings of the client's clock the other was read
@@ -63,7 +63,7 @@ fn a_pairing_is_the_midpoint_of_the_readings_around_the_clock() {
     // The midpoint is 10 ms after `before`, so 1 s after `before` is 990 ms after it.
     assert_eq!(
         pairing.departure(at(1_000)),
-        Some(Duration::from_secs(7) + ms(990))
+        Duration::from_secs(7) + ms(990)
     );
     assert_eq!(pairing.arrival(Duration::from_secs(7)), at(10));
 }

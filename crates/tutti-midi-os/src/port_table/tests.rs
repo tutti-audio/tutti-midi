@@ -34,12 +34,19 @@ fn never(_: PortHandle) -> bool {
 #[test]
 fn the_first_listing_is_a_present_per_port_then_ready() {
     let mut table = PortTable::new();
-    assert!(!table.is_ready());
+    assert!(matches!(
+        table.port(PortHandle::from(1), PortDirection::Input),
+        Err(Error::NotReady)
+    ));
     let events = table.update(vec![port(2, "b"), port(1, "a")], never);
     assert_eq!(shape(&events), ["+a", "+b"]);
     assert!(matches!(table.finish_listing(), Some(Event::Ready)));
     assert!(table.finish_listing().is_none(), "Ready is reported once");
-    assert!(table.is_ready());
+    assert!(
+        table
+            .port(PortHandle::from(1), PortDirection::Input)
+            .is_ok()
+    );
     assert_eq!(table.ports().len(), 2);
 }
 
@@ -56,6 +63,7 @@ fn an_unchanged_repeat_reports_nothing() {
 fn a_changed_port_is_present_again_without_gone() {
     let mut table = PortTable::new();
     table.update(vec![port(1, "a")], never);
+    table.finish_listing();
     let mut renamed = port(1, "a");
     renamed.name = "A renamed".to_owned();
     assert_eq!(shape(&table.update(vec![renamed], never)), ["+A renamed"]);
@@ -64,7 +72,12 @@ fn a_changed_port_is_present_again_without_gone() {
     assert_eq!(shape(&table.update(vec![midi2.clone()], never)), ["+a"]);
     midi2.direction = PortDirection::Bidirectional;
     assert_eq!(shape(&table.update(vec![midi2.clone()], never)), ["+a"]);
-    assert_eq!(table.get(PortHandle::from(1)), Some(midi2));
+    assert_eq!(
+        table
+            .port(PortHandle::from(1), PortDirection::Bidirectional)
+            .ok(),
+        Some(midi2)
+    );
 }
 
 /// A port that is no longer listed is Gone, and is not kept.
@@ -73,7 +86,7 @@ fn a_removed_port_is_gone() {
     let mut table = PortTable::new();
     table.update(vec![port(1, "a"), port(2, "b")], never);
     assert_eq!(shape(&table.update(vec![port(2, "b")], never)), ["-1"]);
-    assert_eq!(table.get(PortHandle::from(1)), None);
+    assert!(!table.has(PortHandle::from(1)));
     assert_eq!(table.ports().len(), 1);
 }
 
@@ -167,4 +180,36 @@ fn a_shifted_list_keeps_each_devices_handle() {
     // The synth, which was first in the list, goes: the others shift by one place.
     let after = key(&["pad", "pad"]);
     assert_eq!(after, before[1..]);
+}
+
+/// Opening is refused before the first listing is complete, for a handle that is not listed, and
+/// for a direction the port does not allow; otherwise it names the port.
+#[test]
+fn a_port_opens_only_when_listed_ready_and_allowing_the_direction() {
+    let mut table = PortTable::new();
+    let handle = PortHandle::from(1);
+    table.update(vec![port(1, "a")], never);
+    assert!(
+        matches!(
+            table.port(handle, PortDirection::Input),
+            Err(Error::NotReady)
+        ),
+        "the first listing is not complete"
+    );
+    table.finish_listing();
+    assert_eq!(table.port(handle, PortDirection::Input).unwrap().name, "a");
+    assert!(matches!(
+        table.port(PortHandle::from(2), PortDirection::Input),
+        Err(Error::NotFound(missing)) if missing == PortHandle::from(2)
+    ));
+    assert!(matches!(
+        table.port(handle, PortDirection::Output),
+        Err(Error::WrongDirection { handle: wrong, needed: PortDirection::Output }) if wrong == handle
+    ));
+    let mut duplex = port(3, "b");
+    duplex.direction = PortDirection::Bidirectional;
+    table.update(vec![duplex], never);
+    for direction in [PortDirection::Input, PortDirection::Output] {
+        assert!(table.port(PortHandle::from(3), direction).is_ok());
+    }
 }

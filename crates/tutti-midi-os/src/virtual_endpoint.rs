@@ -10,7 +10,10 @@ use tutti_ump::stream::Protocol;
 use tutti_ump::tutti_units::Losses;
 use tutti_ump::{Instant, Ump};
 
-use crate::shared::{InputState, OutputState, Owner, Status};
+use crate::core::Owner;
+use crate::input_state::InputState;
+use crate::output_state::OutputState;
+use crate::status::Status;
 use crate::{Arrival, Error, Output, PortHandle, backend};
 
 /// A virtual UMP Endpoint this process publishes: other applications see it as a port, read what
@@ -24,7 +27,7 @@ use crate::{Arrival, Error, Output, PortHandle, backend};
 ///
 /// # Thread safety
 ///
-/// `VirtualEndpoint` is `Send` and `Sync`, except on macOS, where it is `!Send`: a main-thread object.
+/// `VirtualEndpoint` is `Send` and `Sync`.
 ///
 /// # Examples
 ///
@@ -64,20 +67,20 @@ impl VirtualEndpoint {
         endpoint: &Endpoint,
     ) -> Result<Self, Error> {
         let core = &owner.core;
-        let created = backend::publish(core, main, endpoint)?;
+        let endpoint_client = backend::publish(core, main, endpoint)?;
         let status = Arc::new(Status::default());
         let input = Arc::new(InputState::new(
-            created.handle(),
-            created.protocol(),
+            endpoint_client.handle(),
+            endpoint_client.protocol(),
             core.settings.event_capacity,
             Arc::clone(&status),
         ));
         let output = Arc::new(OutputState::new(
-            created.handle(),
-            created.protocol(),
+            endpoint_client.handle(),
+            endpoint_client.protocol(),
             status,
         ));
-        let (sender, release) = created.start(core, &input);
+        let (sender, release) = endpoint_client.start(core, &input, &output);
         Ok(Self {
             input,
             output: Output::new(Arc::clone(owner), output, sender),
@@ -119,7 +122,9 @@ impl VirtualEndpoint {
         &self.blocks
     }
 
-    /// The Endpoint's port in the client's list.
+    /// The Endpoint's own port, as the handle other applications subscribe to. The client's own
+    /// ports are never listed, so this handle is not in [`Client::ports`](crate::Client::ports)
+    /// and cannot be given to [`Client::open_input`](crate::Client::open_input).
     #[must_use]
     pub fn port(&self) -> PortHandle {
         self.input.port
@@ -164,11 +169,15 @@ impl VirtualEndpoint {
         self.output.error()
     }
 
-    /// Removes the Endpoint from the system and returns the result of the release.
+    /// Waits for the packets scheduled with [`send_at`](Self::send_at) to be delivered, as
+    /// [`Output::close`](crate::Output::close) does, then removes the Endpoint from the system and
+    /// waits, for at most [`Builder::close_timeout`](crate::Builder::close_timeout), until it is
+    /// gone.
     ///
     /// # Errors
     ///
-    /// The system's error, as [`Error::Os`], where the release fails.
+    /// [`Error::TimedOut`] if packets are still scheduled, or the Endpoint is still there, at the
+    /// bound.
     pub fn close(self) -> Result<(), Error> {
         let sent = self.output.close();
         let released = self.release.close();

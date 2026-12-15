@@ -21,6 +21,7 @@ fn every_variant() -> Vec<Error> {
         Error::WouldBlock { taken: 2 },
         Error::NoMidi1Form { index: 1 },
         Error::Closed,
+        Error::TimedOut("the scheduled packets to be delivered"),
         Error::Panicked,
         Error::Thread(Arc::new(io::Error::from_raw_os_error(11))),
         os_error(Some(-5)),
@@ -61,6 +62,11 @@ fn a_message_names_the_setting_the_port_the_call_and_the_count() {
         "packet 4 has no MIDI 1.0 form"
     );
     assert_eq!(os_error(None).to_string(), "snd_seq_open failed");
+    assert_eq!(Error::Closed.to_string(), "the client or handle is closed");
+    assert_eq!(
+        Error::TimedOut("the queue").to_string(),
+        "timed out waiting for the queue"
+    );
     assert_eq!(
         Error::Unavailable(Unavailable::ApiMissing).to_string(),
         "the MIDI service is unavailable: the API is not installed"
@@ -73,6 +79,21 @@ fn every_variant_has_a_message() {
     for error in every_variant() {
         assert!(!error.to_string().is_empty(), "{error:?}");
     }
+}
+
+/// A refused setting has no source: nothing of another type was refused.
+#[test]
+fn a_refused_setting_has_no_source() {
+    assert!(
+        Error::invalid("event_capacity", "at least 1")
+            .source()
+            .is_none()
+    );
+    assert!(
+        Error::Unavailable(Unavailable::ApiMissing)
+            .source()
+            .is_none()
+    );
 }
 
 /// The cause is the source, as its own type.
@@ -135,7 +156,8 @@ fn an_error_converts_into_the_io_error_kind_of_its_cause() {
     assert_eq!(kind(Error::NotReady), Kind::NotConnected);
     assert_eq!(kind(Error::WouldBlock { taken: 0 }), Kind::WouldBlock);
     assert_eq!(kind(Error::NoMidi1Form { index: 0 }), Kind::InvalidInput);
-    assert_eq!(kind(Error::Closed), Kind::NotConnected);
+    assert_eq!(kind(Error::Closed), Kind::BrokenPipe);
+    assert_eq!(kind(Error::TimedOut("x")), Kind::TimedOut);
     assert_eq!(kind(Error::Panicked), Kind::Other);
     assert_eq!(
         kind(Error::Thread(Arc::new(io::Error::from(Kind::WouldBlock)))),

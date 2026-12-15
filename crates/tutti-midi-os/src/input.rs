@@ -5,7 +5,8 @@ use std::sync::Arc;
 use tutti_ump::stream::Protocol;
 use tutti_ump::tutti_units::Losses;
 
-use crate::shared::{InputState, Owner};
+use crate::core::Owner;
+use crate::input_state::InputState;
 use crate::{Arrival, Error, PortHandle, backend};
 
 /// A port opened for input: the packets the port sends arrive here as [`Arrival`]s.
@@ -35,7 +36,9 @@ use crate::{Arrival, Error, PortHandle, backend};
 /// ```no_run
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// let client = tutti_midi_os::Client::open()?;
-/// # std::thread::sleep(std::time::Duration::from_millis(200));
+/// # while !matches!(client.next_event(), Some(tutti_midi_os::Event::Ready)) {
+/// #     std::thread::yield_now();
+/// # }
 /// let port = client.ports().into_iter().find(|port| port.direction.is_input()).unwrap();
 /// let input = client.open_input(&port)?;
 /// while let Some(arrival) = input.next_event() {
@@ -112,12 +115,16 @@ impl Input {
             .or_else(|| self.owner.core.status.error())
     }
 
-    /// Releases the port and returns the result of the release: the arrivals that are queued
-    /// are dropped with the input.
+    /// Releases the port and waits until it is released, for at most
+    /// [`Builder::close_timeout`](crate::Builder::close_timeout): when it returns, the system no
+    /// longer holds the subscription. The arrivals that are queued are dropped with the input.
+    ///
+    /// Do not call it from the [`Builder::notify`](crate::Builder::notify) hook: the release is
+    /// made by the thread that calls the hook.
     ///
     /// # Errors
     ///
-    /// The system's error, as [`Error::Os`], where the release fails.
+    /// [`Error::TimedOut`] if the port is not released at the bound.
     pub fn close(self) -> Result<(), Error> {
         self.backend.close()
     }

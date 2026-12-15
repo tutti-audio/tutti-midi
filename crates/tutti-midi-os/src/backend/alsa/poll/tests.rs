@@ -3,48 +3,30 @@ use std::os::unix::net::UnixStream;
 
 use super::*;
 
-/// A pair of sockets whose far end is `OwnedFd`, as a sequencer's descriptor is.
-fn pair() -> (UnixStream, OwnedFd) {
-    let (near, far) = UnixStream::pair().unwrap();
-    (near, OwnedFd::from(far))
-}
-
 /// Long enough to be a failure of the wait to end, not a race: only guards a hang.
 const HANG_GUARD: Duration = Duration::from_secs(30);
 
-/// Errors only end a drain when they come in a row.
-#[test]
-fn scattered_errors_do_not_end_a_drain_but_a_run_of_them_does() {
-    let mut errors = ErrorRun::default();
-    for _ in 0..100 {
-        assert!(!errors.failed());
-        errors.read();
-    }
-    for _ in 0..MAX_DRAIN_ERRORS - 1 {
-        assert!(!errors.failed());
-    }
-    assert!(errors.failed(), "the {MAX_DRAIN_ERRORS}th in a row ends it");
+fn found(poller: &mut Poller, timeout: Option<Duration>) -> Vec<(u64, Readiness)> {
+    poller.wait(timeout).unwrap().collect()
 }
 
-/// Hang-up, error and invalid descriptor are broken, ahead of readable; readable is ready.
+/// Hang-up and error are broken, ahead of readable; readable is ready; the worse of two readings
+/// is the one that matters for a client with several descriptors.
 #[test]
 fn a_descriptor_is_broken_before_it_is_ready() {
-    assert_eq!(classify(PollFlags::empty()), Readiness::Idle);
-    assert_eq!(classify(PollFlags::IN), Readiness::Ready);
-    assert_eq!(classify(PollFlags::HUP), Readiness::Broken);
-    assert_eq!(classify(PollFlags::ERR), Readiness::Broken);
-    assert_eq!(classify(PollFlags::NVAL), Readiness::Broken);
-    assert_eq!(classify(PollFlags::IN | PollFlags::HUP), Readiness::Broken);
-}
-
-/// A client with several descriptors is as bad as its worst.
-#[test]
-fn a_group_is_as_bad_as_its_worst_descriptor() {
+    assert_eq!(Readiness::of(EventFlags::empty()), Readiness::Idle);
+    assert_eq!(Readiness::of(EventFlags::IN), Readiness::Ready);
+    assert_eq!(Readiness::of(EventFlags::HUP), Readiness::Broken);
+    assert_eq!(Readiness::of(EventFlags::ERR), Readiness::Broken);
+    assert_eq!(
+        Readiness::of(EventFlags::IN | EventFlags::HUP),
+        Readiness::Broken
+    );
     use Readiness::{Broken, Idle, Ready};
-    assert_eq!(worse(Idle, Idle), Idle);
-    assert_eq!(worse(Idle, Ready), Ready);
-    assert_eq!(worse(Ready, Broken), Broken);
-    assert_eq!(worse(Broken, Idle), Broken);
+    assert_eq!(Idle.worse(Idle), Idle);
+    assert_eq!(Idle.worse(Ready), Ready);
+    assert_eq!(Ready.worse(Broken), Broken);
+    assert_eq!(Broken.worse(Idle), Broken);
 }
 
 /// A timeout is whole seconds and the nanoseconds past them, saturating.
@@ -55,48 +37,56 @@ fn a_timeout_is_seconds_and_nanoseconds() {
     assert_eq!(timespec(Duration::MAX).tv_sec, i64::MAX);
 }
 
-/// Two sockets stand in for a sequencer's descriptor and the wake socket, so the wait is tested
-/// without the sequencer: nothing readable ends at the timeout, a readable one is `Ready`, a
-/// hung-up one is `Broken`, and the wake socket is `woken` whatever the groups say.
+/// Sockets stand in for the sequencer's descriptors and the wake socket, so the wait is tested
+/// without the sequencer: nothing readable ends at the timeout, a readable one is reported as its
+/// token and `Ready`, and a hung-up one as `Broken`; a descriptor removed is not reported.
 #[test]
-fn the_wait_reports_wake_input_and_hang_up() {
+fn the_wait_reports_each_descriptor_under_its_token() {
+    let mut poller = Poller::new().unwrap();
     let (mut wake_tx, wake_rx) = UnixStream::pair().unwrap();
     wake_rx.set_nonblocking(true).unwrap();
-    let (mut seq_tx, seq_rx) = pair();
-    let (other_tx, other_rx) = pair();
-    let groups = [
-        std::slice::from_ref(&seq_rx),
-        std::slice::from_ref(&other_rx),
-    ];
+    let (mut seq_tx, seq_rx) = UnixStream::pair().unwrap();
+    let (other_tx, other_rx) = UnixStream::pair().unwrap();
+    poller.add(&wake_rx, WAKE).unwrap();
+    poller.add(&seq_rx, FIRST_INPUT).unwrap();
+    poller.add(&other_rx, FIRST_INPUT + 1).unwrap();
 
-    let idle = wait(&wake_rx, &groups, Some(Duration::from_millis(5))).unwrap();
-    assert!(!idle.woken);
-    assert_eq!(idle.groups, [Readiness::Idle, Readiness::Idle]);
+    assert!(found(&mut poller, Some(Duration::from_millis(5))).is_empty());
+    assert!(
+        found(&mut poller, Some(Duration::ZERO)).is_empty(),
+        "a zero wait does not wait"
+    );
 
     seq_tx.write_all(b"x").unwrap();
-    let ready = wait(&wake_rx, &groups, Some(HANG_GUARD)).unwrap();
-    assert_eq!(ready.groups, [Readiness::Ready, Readiness::Idle]);
-
+    assert_eq!(
+        found(&mut poller, Some(HANG_GUARD)),
+        [(FIRST_INPUT, Readiness::Ready)]
+    );
+    poller.remove(&seq_rx);
     wake_tx.write_all(b"x").unwrap();
-    let woken = wait(&wake_rx, &groups, Some(HANG_GUARD)).unwrap();
-    assert!(woken.woken);
-
+    assert_eq!(
+        found(&mut poller, Some(HANG_GUARD)),
+        [(WAKE, Readiness::Ready)]
+    );
     drain_wake(&wake_rx);
+
     drop(other_tx);
-    let broken = wait(&wake_rx, &groups, Some(HANG_GUARD)).unwrap();
-    assert!(!broken.woken);
-    assert_eq!(broken.groups[1], Readiness::Broken);
+    assert_eq!(
+        found(&mut poller, Some(HANG_GUARD)),
+        [(FIRST_INPUT + 1, Readiness::Broken)]
+    );
 }
 
 /// A wake socket is read empty, whatever was written to it.
 #[test]
 fn the_wake_socket_is_drained() {
+    let mut poller = Poller::new().unwrap();
     let (mut tx, rx) = UnixStream::pair().unwrap();
     rx.set_nonblocking(true).unwrap();
+    poller.add(&rx, WAKE).unwrap();
     for _ in 0..100 {
         tx.write_all(&[1; 10]).unwrap();
     }
     drain_wake(&rx);
-    let quiet = wait(&rx, &[], Some(Duration::from_millis(5))).unwrap();
-    assert!(!quiet.woken);
+    assert!(found(&mut poller, Some(Duration::from_millis(5))).is_empty());
 }

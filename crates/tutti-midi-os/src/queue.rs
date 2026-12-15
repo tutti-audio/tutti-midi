@@ -1,9 +1,9 @@
 //! The bounded queue between a thread that delivers and the reader that calls `next_event`.
 
+use std::collections::VecDeque;
 use std::fmt;
 use std::sync::Arc;
 
-use tutti_rt_capped_vec::CappedVec;
 use tutti_rt_lock::Mutex;
 use tutti_ump::tutti_units::Losses;
 
@@ -30,21 +30,18 @@ impl fmt::Debug for Notify {
 
 /// What the lock guards.
 struct Locked<T> {
-    /// What the delivering thread has pushed since the last swap, oldest first.
-    inbox: CappedVec<T>,
-    /// What the reader owns: the items of an earlier swap, reversed, so a pop takes the oldest.
-    outbox: CappedVec<T>,
+    /// The items, oldest first. Made with room for the capacity and never grown past it.
+    items: VecDeque<T>,
     /// The items a push refused because the queue was full.
     losses: Losses,
 }
 
 /// A first-in first-out queue of at most `capacity` items, under a [`Mutex`].
 ///
-/// The delivering thread pushes into an inbox. The reader swaps it with its own outbox when the
-/// outbox is empty, reverses it and pops, so a push is O(1), the lock is held a few
-/// instructions, and neither a push nor a pop allocates after the queue is made. A push past the
-/// capacity is refused and counted in [`losses`](Self::losses), under the lock. Both are
-/// `CappedVec`s of the capacity, made when the queue is.
+/// A push appends and a pop takes the oldest, each in constant time with the lock held a few
+/// instructions. The ring is made with room for `capacity` items and a push past it is refused,
+/// so neither a push nor a pop allocates after the queue is made. A refused push is counted in
+/// [`losses`](Self::losses), under the lock.
 pub(crate) struct Queue<T> {
     capacity: usize,
     locked: Mutex<Locked<T>>,
@@ -56,8 +53,7 @@ impl<T> Queue<T> {
         Self {
             capacity,
             locked: Mutex::new(Locked {
-                inbox: CappedVec::with_capacity(capacity),
-                outbox: CappedVec::with_capacity(capacity),
+                items: VecDeque::with_capacity(capacity),
                 losses: Losses::ZERO,
             }),
         }
@@ -67,12 +63,12 @@ impl<T> Queue<T> {
     /// was kept.
     pub(crate) fn push(&self, item: T) -> bool {
         let mut locked = self.locked.lock();
-        if locked.inbox.len() + locked.outbox.len() >= self.capacity {
+        if locked.items.len() >= self.capacity {
             locked.losses += Losses::lost(1);
             return false;
         }
-        // Room was checked above, so the inbox takes it.
-        locked.inbox.push_within_capacity(item).is_ok()
+        locked.items.push_back(item);
+        true
     }
 
     /// Counts `n` items lost that never reached the queue (unreadable data, a driver's error).
@@ -82,13 +78,7 @@ impl<T> Queue<T> {
 
     /// Removes and returns the oldest item, or `None` if the queue is empty. Never waits.
     pub(crate) fn pop(&self) -> Option<T> {
-        let mut guard = self.locked.lock();
-        let locked = &mut *guard;
-        if locked.outbox.is_empty() {
-            std::mem::swap(&mut locked.inbox, &mut locked.outbox);
-            locked.outbox.as_mut_slice().reverse();
-        }
-        locked.outbox.pop()
+        self.locked.lock().items.pop_front()
     }
 
     /// The items lost so far: cumulative, never reset on read.
@@ -104,6 +94,3 @@ impl<T> fmt::Debug for Queue<T> {
             .finish_non_exhaustive()
     }
 }
-
-#[cfg(test)]
-mod tests;
