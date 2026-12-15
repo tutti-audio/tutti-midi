@@ -1,31 +1,112 @@
 use super::*;
-use futures_lite::StreamExt;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use tutti_network_midi::discovery::{TXT_KEY_PRODUCT_INSTANCE_ID, TXT_KEY_UMP_ENDPOINT_NAME};
 
-fn browsing(events: Vec<ServiceEvent>) -> impl Stream<Item = HostEvent> {
-    futures_lite::stream::poll_fn({
-        let mut events = futures_lite::stream::iter(events);
-        move |cx| poll_hosts(&mut events, cx)
-    })
+fn removed(name: &str) -> ServiceEvent {
+    ServiceEvent::ServiceRemoved(
+        SERVICE_TYPE.to_owned(),
+        format!("{name}._midi2._udp.local."),
+    )
 }
 
-/// Events that name no Host are skipped, and once the daemon's events have
-/// ended the stream answers `None` every time after.
+/// A shared state with a queue of `capacity` and a hook that counts its calls.
+fn shared(capacity: usize) -> (Shared, Arc<AtomicUsize>) {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&calls);
+    let shared = Shared {
+        queue: Mutex::new(Queue {
+            hosts: VecDeque::new(),
+            capacity,
+            lost: Losses::ZERO,
+            failed: None,
+            closing: false,
+        }),
+        notify: Some(Notify(Arc::new(move || {
+            counted.fetch_add(1, Ordering::Relaxed);
+        }))),
+    };
+    (shared, calls)
+}
+
+/// What a pump leaves queued, as the full names of the removed Hosts.
+fn queued_names(shared: &Shared) -> Vec<String> {
+    shared
+        .queue
+        .lock()
+        .hosts
+        .iter()
+        .map(|event| match event {
+            HostEvent::Removed { fullname } => fullname.clone(),
+            other => panic!("not a removal: {other:?}"),
+        })
+        .collect()
+}
+
+/// Events that name no Host are skipped, the rest are queued oldest first with one call of the hook
+/// each, and the pump returns when the daemon's events have ended.
 #[test]
-fn a_browse_skips_events_naming_no_host_and_ends_with_none_for_good() {
-    let mut hosts = Box::pin(browsing(vec![
+fn the_pump_queues_the_host_events_in_order_and_calls_the_hook_for_each() {
+    let (shared, calls) = shared(8);
+    let mut events = vec![
         ServiceEvent::SearchStarted(SERVICE_TYPE.to_owned()),
-        ServiceEvent::ServiceRemoved(
-            SERVICE_TYPE.to_owned(),
-            "Keys._midi2._udp.local.".to_owned(),
-        ),
-    ]));
-    let first = futures_lite::future::block_on(hosts.next());
-    assert!(
-        matches!(first, Some(HostEvent::Removed { fullname }) if fullname == "Keys._midi2._udp.local.")
+        removed("Keys"),
+        ServiceEvent::SearchStopped(SERVICE_TYPE.to_owned()),
+        removed("Synth"),
+    ]
+    .into_iter();
+    pump(|| events.next(), &shared);
+    assert_eq!(
+        queued_names(&shared),
+        ["Keys._midi2._udp.local.", "Synth._midi2._udp.local."]
     );
-    assert!(futures_lite::future::block_on(hosts.next()).is_none());
-    assert!(futures_lite::future::block_on(hosts.next()).is_none());
+    assert_eq!(calls.load(Ordering::Relaxed), 2);
+}
+
+/// A full queue drops the event and counts it; the oldest events stay.
+#[test]
+fn a_full_queue_drops_the_newest_event_and_counts_it() {
+    let (shared, _) = shared(2);
+    let mut events = vec![removed("A"), removed("B"), removed("C"), removed("D")].into_iter();
+    pump(|| events.next(), &shared);
+    assert_eq!(
+        queued_names(&shared),
+        ["A._midi2._udp.local.", "B._midi2._udp.local."]
+    );
+    assert_eq!(shared.queue.lock().lost, Losses::lost(2));
+}
+
+/// The thread's end is recorded and announced, unless the browser is being dropped.
+#[test]
+fn the_end_of_the_thread_is_recorded_unless_the_browser_is_closing() {
+    let (shared, _) = shared(1);
+    assert!(shared.end(Error::Panicked));
+    assert!(matches!(shared.queue.lock().failed, Some(Error::Panicked)));
+    let (closing, _) = self::shared(1);
+    closing.queue.lock().closing = true;
+    assert!(!closing.end(Error::Panicked));
+    assert!(closing.queue.lock().failed.is_none());
+}
+
+/// A capacity of zero is refused before a daemon starts.
+#[test]
+fn a_zero_event_capacity_is_refused_before_any_daemon_starts() {
+    let refused = Builder::new().event_capacity(0).browse().unwrap_err();
+    assert!(matches!(
+        refused,
+        Error::InvalidInput {
+            setting: "event_capacity",
+            ..
+        }
+    ));
+    assert_eq!(refused.to_string(), "event_capacity: at least 1");
+}
+
+#[test]
+fn the_handles_are_send_and_sync() {
+    fn assert_traits<T: Send + Sync>() {}
+    assert_traits::<Browser>();
+    assert_traits::<Advertisement>();
+    assert_traits::<Builder>();
 }
 
 /// A removal is the Host's full name; a search that starts says nothing of any Host.

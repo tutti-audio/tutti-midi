@@ -62,7 +62,7 @@ impl Clock {
 
 /// The application's wake-up hook ([`Builder::notify`]).
 #[derive(Clone)]
-struct Notify(Arc<dyn Fn() + Send + Sync + 'static>);
+pub(crate) struct Notify(pub(crate) Arc<dyn Fn() + Send + Sync + 'static>);
 
 impl core::fmt::Debug for Notify {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {

@@ -39,7 +39,5 @@ tutti-rt-panic = { git = "https://github.com/tutti-audio/tutti-rt", rev = "107df
 tutti-rt-lock = { git = "https://github.com/tutti-audio/tutti-rt", rev = "107df38c922971f816c809a874fa36eec90ebfbe", version = "0.1.0" }
 web-time = "1.1"
 thread-priority = "3.1"
-futures-core = { version = "0.3.34", default-features = false }
-futures-lite = "2.6.1"
 getrandom = "0.4.3"
 mdns-sd = "0.22.1"
