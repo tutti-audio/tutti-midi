@@ -18,6 +18,7 @@ use rustix::buffer::spare_capacity;
 use rustix::event::Timespec;
 use rustix::event::epoll::{self, EventData, EventFlags};
 use rustix::io::Errno;
+use web_time::Instant;
 
 /// The token of the wake socket.
 pub(super) const WAKE: u64 = 0;
@@ -108,13 +109,16 @@ impl Poller {
         &mut self,
         timeout: Option<Duration>,
     ) -> io::Result<impl Iterator<Item = (u64, Readiness)> + '_> {
-        let timeout = timeout.map(timespec);
+        let deadline = timeout.and_then(|timeout| Instant::now().checked_add(timeout));
         loop {
+            // After an interruption the wait goes on for the time that is left.
+            let left = deadline
+                .map(|deadline| timespec(deadline.saturating_duration_since(Instant::now())));
             self.reported.clear();
             match epoll::wait(
                 &self.epoll,
                 spare_capacity(&mut self.reported),
-                timeout.as_ref(),
+                left.as_ref(),
             ) {
                 Ok(_) => break,
                 Err(Errno::INTR) => {}

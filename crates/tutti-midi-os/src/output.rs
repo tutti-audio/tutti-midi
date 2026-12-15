@@ -250,8 +250,15 @@ impl Output {
     ///
     /// # Errors
     ///
-    /// [`Error::TimedOut`] if packets are still scheduled at the bound; they are counted lost, as
-    /// at a drop. [`Error::Os`] where the system cannot say how many packets it holds.
+    /// [`Error::TimedOut`] if packets are still scheduled at the bound. They are lost with the
+    /// output, as at a drop, and counted in its [`unsent`](Self::unsent), which `close` consumes:
+    /// the number is not given back, so close earlier, or give a longer
+    /// [`Builder::close_timeout`](crate::Builder::close_timeout), to have them delivered.
+    /// [`Error::Os`] where the system cannot say how many packets it holds.
+    ///
+    /// The queue reports no packets once the last has left it, which can be an instant before the
+    /// receiver has it: `close` ends when the system has delivered, not when the application at
+    /// the other end has read.
     pub fn close(self) -> Result<(), Error> {
         self.state.status.close();
         self.backend.close()

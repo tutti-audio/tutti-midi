@@ -1,4 +1,13 @@
 //! The bounded queue between a thread that delivers and the reader that calls `next_event`.
+//!
+//! It is a `VecDeque`: a first-in first-out ring, which `tutti_rt_capped_vec::CappedVec` is not.
+//! It is made with room for its capacity and a push checks the length first, so it is never
+//! grown, and neither a push nor a pop allocates. The producer is this crate's input thread, not
+//! an audio thread, which is the case the engineering rule for `CappedVec` is about;
+//! `tutti-network-midi-udp` keeps its events the same way.
+//!
+//! `tests/queue` includes this file by its path, to test the code the crate ships: it keeps no
+//! `crate::` import.
 
 use std::collections::VecDeque;
 use std::fmt;

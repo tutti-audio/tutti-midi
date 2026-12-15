@@ -23,7 +23,7 @@
 //! change the listing shows by itself. Both matter once, for a handle a look that did not quiet
 //! lists under another identity: a rename of its owner (whose start was read) or a new
 //! owner (whose start is yet to come). The first announcement read for it tells
-//! ([`Reported::change_of`]): a change is the rename and costs no start read; a port exit or a start
+//! ([`PortReports::change_of`]): a change is the rename and costs no start read; a port exit or a start
 //! is the new owner. The classification cannot tell a change read for an earlier rename from
 //! the rename of the listed identity, so a replug that follows a rename read in the same look can
 //! be reported twice, never missed.
@@ -141,7 +141,7 @@ pub(super) struct Report {
 /// What the watch keeps between wakes: what it needs to tell a new owner of a number from the
 /// one already reported.
 #[derive(Debug, Default)]
-pub(super) struct Reported {
+pub(super) struct PortReports {
     /// The identity each reported handle was reported under.
     known: BTreeMap<PortHandle, OsPortIdentity>,
     /// The handles of the last look reported.
@@ -151,7 +151,7 @@ pub(super) struct Reported {
     /// handle listed by a quiet look is not here, because the quiet read proves its client's
     /// start has been read.
     start_unread: BTreeSet<PortHandle>,
-    /// Reported handles a non-quiet look lists under another identity, and in `start_unread` for
+    /// PortReports handles a non-quiet look lists under another identity, and in `start_unread` for
     /// it: a rename of the owner (whose start was read) or a new owner (whose start is yet
     /// to come). The first announcement read for the handle tells: a change is the rename, a port
     /// exit or a client start the new owner.
@@ -187,7 +187,7 @@ fn on_client(handle: PortHandle, client: ClientId) -> bool {
     address_of(handle).is_some_and(|at| at.client() == client)
 }
 
-impl Reported {
+impl PortReports {
     /// When to wake without an announcement: while the last wake had no look, a removal it has
     /// read would otherwise wait for an unrelated announcement; and at once, while the last read
     /// did not come to a quiet one.
@@ -224,7 +224,7 @@ impl Reported {
     /// Takes the ports of a look as the ports there already were. The announcements read until a
     /// quiet read are those of the ports it lists (their starts), so none is held for later. If
     /// no look succeeds, the first wake that has one reports the ports.
-    pub(super) fn first_look(
+    pub(super) fn first_report(
         &mut self,
         read_announcements: impl FnMut() -> Announcements,
         look: impl Fn() -> Option<Vec<Port>>,
@@ -261,7 +261,7 @@ impl Reported {
 
     /// One wake: looks until quiet, then reports the look with the handles `first` and the later reads say
     /// have a new owner. `None` if no look succeeded.
-    pub(super) fn on_wake(
+    pub(super) fn next_report(
         &mut self,
         first: Announcements,
         read_announcements: impl FnMut() -> Announcements,
@@ -314,7 +314,7 @@ impl Reported {
     /// after one that did not quiet, those listed first by it or listed under another identity
     /// that no start read in `events` names and whose first announcement in `events` is not a
     /// change (a change is a rename of the owner whose start was read; a rename not yet read
-    /// is [`Reported::renamed_or_replaced`] until its first announcement), and those that were start_unread
+    /// is [`PortReports::renamed_or_replaced`] until its first announcement), and those that were start_unread
     /// before and still are.
     fn start_unread_after(
         kept: BTreeSet<PortHandle>,
@@ -360,7 +360,7 @@ impl Reported {
         })
     }
 
-    /// The handles in [`Reported::renamed_or_replaced`] after a look: those that were and still are, and the
+    /// The handles in [`PortReports::renamed_or_replaced`] after a look: those that were and still are, and the
     /// reported handles it lists under another identity whose `events` do not tell yet.
     fn renamed_or_replaced_after(
         kept: BTreeSet<PortHandle>,
@@ -457,12 +457,12 @@ impl Reported {
     }
 }
 
-/// What [`Reported::read_starts`] found.
+/// What [`PortReports::read_starts`] found.
 struct Starts {
-    /// Reported handles with a new owner.
+    /// PortReports handles with a new owner.
     replaced: BTreeSet<PortHandle>,
     start_unread: BTreeSet<PortHandle>,
-    /// [`Reported::renamed_or_replaced`] after the starts, changes and exits read.
+    /// [`PortReports::renamed_or_replaced`] after the starts, changes and exits read.
     renamed_or_replaced: BTreeSet<PortHandle>,
     port_start_unread: BTreeSet<PortHandle>,
 }
@@ -484,7 +484,7 @@ pub(super) struct Watch {
     /// The client's input descriptors, duplicated: the thread polls these without holding the
     /// client, and they refer to the same sequencer.
     pub(super) descriptors: Vec<OwnedFd>,
-    pub(super) reported: Reported,
+    pub(super) reports: PortReports,
 }
 
 impl Watch {
@@ -507,7 +507,7 @@ impl Watch {
         Ok(Self {
             client,
             descriptors,
-            reported: Reported::default(),
+            reports: PortReports::default(),
         })
     }
 

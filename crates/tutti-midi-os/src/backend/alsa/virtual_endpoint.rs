@@ -16,7 +16,7 @@ use tutti_ump::discovery::Endpoint;
 
 use super::input::{Input, ThreadInput};
 use super::output::Output;
-use super::seq::{Released, Seq};
+use super::seq_client::{Latch, SeqClient};
 use crate::core::Core;
 use crate::input_state::InputState;
 use crate::output_state::OutputState;
@@ -27,8 +27,8 @@ use tutti_ump::stream::Protocol;
 /// A client that has made its Endpoint, before the thread reads it.
 #[derive(Debug)]
 pub(crate) struct EndpointClient {
-    seq: Arc<Mutex<Seq>>,
-    released: Arc<Released>,
+    seq: Arc<Mutex<SeqClient>>,
+    latch: Arc<Latch>,
     descriptors: Vec<OwnedFd>,
     port: PortId,
     handle: PortHandle,
@@ -61,7 +61,7 @@ impl EndpointClient {
         ));
         (
             Output::new(self.seq, self.port, Arc::clone(core), Arc::clone(output)),
-            Input::new(Arc::clone(core), Arc::clone(&input.status), self.released),
+            Input::new(Arc::clone(core), Arc::clone(&input.status), self.latch),
         )
     }
 }
@@ -85,7 +85,7 @@ pub(crate) fn publish(
     use super::os_error;
     use super::own::client_name;
     use super::ports::handle_of;
-    use super::seq::version_for;
+    use super::seq_client::version_for;
 
     let protocol = match endpoint.configuration().protocol {
         MaybeReserved::Value(Protocol::Midi2) => Protocol::Midi2,
@@ -112,15 +112,15 @@ pub(crate) fn publish(
     let queue = client.set_port_timestamping(port).map_err(os_error)?;
     let handle = handle_of(Address::new(client.id(), port));
     let descriptors = super::watch::descriptors_of(&client)?;
-    let released = Arc::new(Released::default());
+    let latch = Arc::new(Latch::default());
     Ok(EndpointClient {
-        seq: Arc::new(Mutex::new(Seq::new(
+        seq: Arc::new(Mutex::new(SeqClient::new(
             client,
             queue,
             own,
-            Arc::clone(&released),
+            Arc::clone(&latch),
         ))),
-        released,
+        latch,
         descriptors,
         port,
         handle,

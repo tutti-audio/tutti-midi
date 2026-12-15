@@ -1,4 +1,4 @@
-//! [`Seq`]: an open sequencer client with the queue its port reads timestamps from, and the
+//! [`SeqClient`]: an open sequencer client with the queue its port reads timestamps from, and the
 //! signal that says it is closed.
 
 use std::sync::Arc;
@@ -12,12 +12,12 @@ use super::own::OwnClient;
 
 /// Whether a client has been closed, for the one that waits for it.
 #[derive(Debug, Default)]
-pub(super) struct Released {
+pub(super) struct Latch {
     closed: Mutex<bool>,
     changed: Condvar,
 }
 
-impl Released {
+impl Latch {
     fn signal(&self) {
         *self.closed.lock() = true;
         self.changed.notify_all();
@@ -32,9 +32,9 @@ impl Released {
     }
 }
 
-/// Signals [`Released`] when it drops.
+/// Signals [`Latch`] when it drops.
 #[derive(Debug)]
-struct SignalOnDrop(Arc<Released>);
+struct SignalOnDrop(Arc<Latch>);
 
 impl Drop for SignalOnDrop {
     fn drop(&mut self) {
@@ -49,7 +49,7 @@ impl Drop for SignalOnDrop {
 /// The fields drop in order: the client closes, then it stops being this crate's, then the
 /// signal that it is closed is given.
 #[derive(Debug)]
-pub(super) struct Seq {
+pub(super) struct SeqClient {
     pub(super) client: Client,
     pub(super) queue: Queue,
     #[allow(dead_code, reason = "held until the client is closed, for its drop")]
@@ -58,18 +58,13 @@ pub(super) struct Seq {
     closed: SignalOnDrop,
 }
 
-impl Seq {
-    pub(super) fn new(
-        client: Client,
-        queue: Queue,
-        own: OwnClient,
-        released: Arc<Released>,
-    ) -> Self {
+impl SeqClient {
+    pub(super) fn new(client: Client, queue: Queue, own: OwnClient, latch: Arc<Latch>) -> Self {
         Self {
             client,
             queue,
             own,
-            closed: SignalOnDrop(released),
+            closed: SignalOnDrop(latch),
         }
     }
 }

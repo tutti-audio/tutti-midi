@@ -173,14 +173,14 @@ impl Model {
     }
 }
 
-/// A `Reported` whose reports a `PortTable` takes, as the thread does, and the events the table
+/// A `PortReports` whose reports a `PortTable` takes, as the thread does, and the events the table
 /// gave that the test has not read yet, and the model.
 struct World {
     table: PortTable,
     /// What the table said, as `("added" | "removed", name)`.
     events: Vec<(&'static str, String)>,
     names: BTreeMap<PortHandle, String>,
-    reported: Reported,
+    reports: PortReports,
     model: Model,
 }
 
@@ -202,12 +202,12 @@ impl World {
             table: PortTable::new(),
             events: Vec::new(),
             names: BTreeMap::new(),
-            reported: Reported::default(),
+            reports: PortReports::default(),
             model,
         };
         let seeded = world
-            .reported
-            .first_look(|| world.model.read_announcements(), || world.model.look());
+            .reports
+            .first_report(|| world.model.read_announcements(), || world.model.look());
         if let Some(report) = seeded {
             world.apply(report);
         }
@@ -265,8 +265,8 @@ impl World {
             model.look()
         };
         let report = self
-            .reported
-            .on_wake(first, || model.read_announcements(), look);
+            .reports
+            .next_report(first, || model.read_announcements(), look);
         if let Some(report) = report {
             self.apply(report);
         }
@@ -597,12 +597,12 @@ fn a_removal_read_while_every_look_fails_is_reported_by_the_retry() {
         },
     );
     assert_eq!(world.shape(), Vec::new());
-    assert!(world.reported.retry_after().is_some());
+    assert!(world.reports.retry_after().is_some());
     world.model.failing.set(0);
     world.timeout_wake();
     assert_eq!(world.shape(), vec![("removed", "One".to_string())]);
     assert!(
-        world.reported.retry_after().is_none(),
+        world.reports.retry_after().is_none(),
         "a look ends the retries"
     );
 }
@@ -621,11 +621,11 @@ fn the_retry_backs_off_to_a_second() {
 fn a_first_look_that_fails_is_retried() {
     let mut world = World::build("One", &[], 1000);
     assert!(world.table.ports().is_empty());
-    assert!(world.reported.retry_after().is_some());
+    assert!(world.reports.retry_after().is_some());
     world.model.failing.set(0);
     world.timeout_wake();
     assert_eq!(world.shape(), vec![("added", "One".to_string())]);
-    assert!(world.reported.retry_after().is_none());
+    assert!(world.reports.retry_after().is_none());
 }
 
 /// Announcements held while no look succeeds are bounded; past the bound they are
@@ -635,12 +635,12 @@ fn pending_announcements_are_bounded() {
     let mut world = World::with("One", &[]);
     world.model.failing.set(10_000);
     world.wake(read_of(&[Notification::PortChange(addr(5, 0)); 3]), |_| {});
-    assert_eq!(world.reported.pending.len(), 3);
+    assert_eq!(world.reports.pending.len(), 3);
     world.wake(
         read_of(&vec![Notification::PortChange(addr(5, 0)); MAX_PENDING + 1]),
         |_| {},
     );
-    assert!(world.reported.pending.is_empty());
+    assert!(world.reports.pending.is_empty());
     world.model.failing.set(0);
     world.timeout_wake();
     assert_eq!(world.shape(), Vec::new());

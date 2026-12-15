@@ -6,14 +6,14 @@
 //! nothing. Listing the ports does.
 //!
 //! Every wake is bounded: the watch's read takes at most 4096 events, and each input's at most
-//! [`MAX_READ_EVENTS`](super::input::MAX_READ_EVENTS). What is left in alsa-lib's own buffer is read at the next turn, which
+//! [`MAX_READ_EVENTS`]. What is left in alsa-lib's own buffer is read at the next turn, which
 //! waits for nothing.
 
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
 use super::client::ThreadState;
-use super::input::ThreadInput;
+use super::input::{MAX_READ_EVENTS, ThreadInput};
 use super::poll::{FIRST_INPUT, Poller, Readiness, WAKE, WATCH, drain_wake};
 use super::ports::look;
 use super::watch::Watch;
@@ -52,9 +52,9 @@ fn serve(core: &Core, mut watch: Watch, wake: &UnixStream) -> Result<(), Error> 
     // lists. Until a look succeeds, the retry timer asks for another.
     let first = {
         let Watch {
-            client, reported, ..
+            client, reports, ..
         } = &mut watch;
-        reported.first_look(
+        reports.first_report(
             || Watch::read_announcements(client),
             || look(client, |id| core.platform.is_own(id)),
         )
@@ -97,7 +97,7 @@ fn serve(core: &Core, mut watch: Watch, wake: &UnixStream) -> Result<(), Error> 
         }
 
         let buffered = inputs.iter().any(|input| input.buffered);
-        let retry = watch.reported.retry_after();
+        let retry = watch.reports.retry_after();
         let timeout = if buffered {
             Some(Duration::ZERO)
         } else {
@@ -147,7 +147,7 @@ fn serve(core: &Core, mut watch: Watch, wake: &UnixStream) -> Result<(), Error> 
         for input in &mut inputs {
             let readiness = std::mem::replace(&mut input.readiness, Readiness::Idle);
             if readiness != Readiness::Idle || input.buffered {
-                delivered |= input.read(core);
+                delivered |= input.read(core, MAX_READ_EVENTS);
             }
         }
         if delivered {
@@ -160,14 +160,14 @@ fn serve(core: &Core, mut watch: Watch, wake: &UnixStream) -> Result<(), Error> 
 /// (`announced`) or a retry timer. Returns whether an event was queued.
 fn look_again(core: &Core, watch: &mut Watch, announced: bool) -> bool {
     let Watch {
-        client, reported, ..
+        client, reports, ..
     } = watch;
     let first = if announced {
         Watch::read_announcements(client)
     } else {
         Default::default()
     };
-    let report = reported.on_wake(
+    let report = reports.next_report(
         first,
         || Watch::read_announcements(client),
         || look(client, |id| core.platform.is_own(id)),

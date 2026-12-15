@@ -19,14 +19,14 @@ use super::clock::pair;
 use super::os_error;
 use super::own::client_name;
 use super::ports::{address_of, live_identity};
-use super::seq::{Released, Seq, version_for};
+use super::seq_client::{Latch, SeqClient, version_for};
 use crate::core::Core;
 use crate::output_state::OutputState;
 use crate::{Error, Port};
 
 /// How long [`Output::close`] sleeps between looks at the queue once the time of the last packet
 /// it holds has passed.
-const NAP: Duration = Duration::from_millis(1);
+const POLL_INTERVAL: Duration = Duration::from_millis(1);
 
 /// The backend half of an output: the client, its port and its queue.
 ///
@@ -35,7 +35,7 @@ const NAP: Duration = Duration::from_millis(1);
 /// deliver them; dropping the output counts the ones it still holds in `unsent`.
 #[derive(Debug)]
 pub(crate) struct Output {
-    seq: Arc<Mutex<Seq>>,
+    seq: Arc<Mutex<SeqClient>>,
     port: PortId,
     core: Arc<Core>,
     state: Arc<OutputState>,
@@ -45,7 +45,7 @@ pub(crate) struct Output {
 
 impl Output {
     pub(super) fn new(
-        seq: Arc<Mutex<Seq>>,
+        seq: Arc<Mutex<SeqClient>>,
         port: PortId,
         core: Arc<Core>,
         state: Arc<OutputState>,
@@ -62,7 +62,7 @@ impl Output {
     /// How many packets the queue holds, undelivered.
     fn queued(&self) -> Result<usize, Error> {
         let mut seq = self.seq.lock();
-        let Seq { client, queue, .. } = &mut *seq;
+        let SeqClient { client, queue, .. } = &mut *seq;
         queue.events(client).map_err(os_error)
     }
 
@@ -108,7 +108,7 @@ impl Output {
         packets: &[Ump],
     ) -> Result<(), TrySendError<()>> {
         let mut guard = self.seq.lock();
-        let Seq { client, queue, .. } = &mut *guard;
+        let SeqClient { client, queue, .. } = &mut *guard;
         match client.output_free() {
             Ok(free) if free >= packets.len() => {}
             Ok(_) => return Err(TrySendError::Full(())),
@@ -176,7 +176,7 @@ impl Output {
             if waited >= timeout {
                 return Err(Error::TimedOut("the scheduled packets to be delivered"));
             }
-            std::thread::sleep(NAP.min(timeout - waited));
+            std::thread::sleep(POLL_INTERVAL.min(timeout - waited));
         }
     }
 }
@@ -233,11 +233,11 @@ pub(crate) fn open_output(
     // The queue that holds scheduled packets: a queue the client never created is refused a
     // scheduled send.
     let queue = client.start_queue().map_err(os_error)?;
-    let seq = Arc::new(Mutex::new(Seq::new(
+    let seq = Arc::new(Mutex::new(SeqClient::new(
         client,
         queue,
         own,
-        Arc::new(Released::default()),
+        Arc::new(Latch::default()),
     )));
     Ok(Output::new(seq, local, Arc::clone(core), Arc::clone(state)))
 }

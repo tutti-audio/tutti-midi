@@ -12,7 +12,7 @@ use super::own::client_name;
 use super::poll::Readiness;
 use super::ports::{address_of, live_identity};
 use super::read_failures::ReadFailures;
-use super::seq::{Released, Seq, version_for};
+use super::seq_client::{Latch, SeqClient, version_for};
 use super::watch::descriptors_of;
 use crate::core::Core;
 use crate::input_state::InputState;
@@ -20,13 +20,13 @@ use crate::pairing::Arrivals;
 use crate::status::Status;
 use crate::{Arrival, Error, Port};
 
-/// The most events one wake reads from one input.
+/// The most events one turn of the thread reads from one input.
 pub(super) const MAX_READ_EVENTS: usize = 4096;
 
 /// An input the thread reads.
 #[derive(Debug)]
 pub(crate) struct ThreadInput {
-    seq: Arc<Mutex<Seq>>,
+    seq: Arc<Mutex<SeqClient>>,
     /// The client's input descriptors, duplicated: the thread waits on these without the lock.
     pub(super) descriptors: Vec<OwnedFd>,
     pub(super) state: Arc<InputState>,
@@ -42,7 +42,7 @@ pub(crate) struct ThreadInput {
 
 impl ThreadInput {
     pub(super) fn new(
-        seq: Arc<Mutex<Seq>>,
+        seq: Arc<Mutex<SeqClient>>,
         descriptors: Vec<OwnedFd>,
         state: Arc<InputState>,
     ) -> Self {
@@ -58,33 +58,29 @@ impl ThreadInput {
         }
     }
 
-    /// Reads what the client holds, at most [`MAX_READ_EVENTS`] events, and queues the arrivals.
-    /// Returns whether anything was queued or the input ended, which the hook is called for.
-    /// When the read stops at its cap, [`buffered`](Self::buffered) says the rest is to be read
-    /// without waiting for a descriptor.
+    /// Reads what the client holds, at most `cap` events, and queues the arrivals. Returns whether
+    /// anything was queued or the input ended, which the hook is called for. When the read stops
+    /// at its cap, [`buffered`](Self::buffered) says the rest is to be read at the next turn,
+    /// without waiting for a descriptor: alsa-lib holds events no descriptor shows.
     ///
     /// An overrun of the sequencer's input FIFO counts one loss and goes on (alsa-lib clears it).
     /// An event that is no packet is not music and is skipped. A client whose reads keep
     /// failing, [`MAX_READ_FAILURES`](super::read_failures::MAX_READ_FAILURES) in a row, ends the
     /// input.
-    pub(super) fn read(&mut self, core: &Core) -> bool {
+    pub(super) fn read(&mut self, core: &Core, cap: usize) -> bool {
         let mut delivered = false;
         self.buffered = false;
-        for read in 0..=MAX_READ_EVENTS {
-            if read == MAX_READ_EVENTS {
-                self.buffered = true;
-                break;
-            }
+        for _ in 0..cap {
             let mut seq = self.seq.lock();
             let result = seq.client.read_event();
             match result {
-                Ok(None) => break,
+                Ok(None) => return delivered,
                 Ok(Some(Event::Ump { ump, timestamp, .. })) => {
                     self.failures.read();
                     let now = core.clock.now();
                     let at = match timestamp {
                         Some(stamp) => {
-                            let Seq { client, queue, .. } = &mut *seq;
+                            let SeqClient { client, queue, .. } = &mut *seq;
                             self.arrivals
                                 .at(stamp, now, || pair(core.clock, queue, client).ok())
                         }
@@ -116,6 +112,7 @@ impl ThreadInput {
                 }
             }
         }
+        self.buffered = true;
         delivered
     }
 }
@@ -126,15 +123,15 @@ impl ThreadInput {
 pub(crate) struct Input {
     core: Arc<Core>,
     status: Arc<Status>,
-    released: Arc<Released>,
+    latch: Arc<Latch>,
 }
 
 impl Input {
-    pub(super) fn new(core: Arc<Core>, status: Arc<Status>, released: Arc<Released>) -> Self {
+    pub(super) fn new(core: Arc<Core>, status: Arc<Status>, latch: Arc<Latch>) -> Self {
         Self {
             core,
             status,
-            released,
+            latch,
         }
     }
 
@@ -147,7 +144,7 @@ impl Input {
             // No thread is left to take an input that was handed to it too late.
             drop(self.core.platform.take_pending());
         }
-        if self.released.wait(self.core.settings.close_timeout) {
+        if self.latch.wait(self.core.settings.close_timeout) {
             Ok(())
         } else {
             Err(Error::TimedOut("the sequencer client to be released"))
@@ -206,18 +203,21 @@ pub(crate) fn open_input(
         return Err(Error::NotFound(port.handle));
     }
     let descriptors = descriptors_of(&client)?;
-    let released = Arc::new(Released::default());
-    let seq = Arc::new(Mutex::new(Seq::new(
+    let latch = Arc::new(Latch::default());
+    let seq = Arc::new(Mutex::new(SeqClient::new(
         client,
         queue,
         own,
-        Arc::clone(&released),
+        Arc::clone(&latch),
     )));
     core.platform
         .register(ThreadInput::new(seq, descriptors, Arc::clone(state)));
     Ok(Input::new(
         Arc::clone(core),
         Arc::clone(&state.status),
-        released,
+        latch,
     ))
 }
+
+#[cfg(all(test, feature = "sequencer-tests"))]
+mod tests;

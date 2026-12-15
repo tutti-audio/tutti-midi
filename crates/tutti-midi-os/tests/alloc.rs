@@ -7,6 +7,10 @@
 //! must each allocate nothing. The application's, around the `next_event` calls, must be nothing
 //! too.
 //!
+//! What this shows is that delivery allocated nothing across the bursts it measured, not a proof
+//! that it never does: the allocations of a wake that listed ports are left out, by taking the
+//! least of several runs.
+//!
 //! The binary holds one test, so the counts are of that test's threads alone. It needs `snd-seq`:
 //! run it with `--features sequencer-tests`.
 #![cfg(all(target_os = "linux", feature = "sequencer-tests"))]

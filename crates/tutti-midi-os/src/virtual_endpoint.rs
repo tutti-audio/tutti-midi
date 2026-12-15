@@ -177,7 +177,7 @@ impl VirtualEndpoint {
     /// # Errors
     ///
     /// [`Error::TimedOut`] if packets are still scheduled, or the Endpoint is still there, at the
-    /// bound.
+    /// bound. The two waits each have the bound, so `close` can take twice it.
     pub fn close(self) -> Result<(), Error> {
         let sent = self.output.close();
         let released = self.release.close();

@@ -31,7 +31,7 @@ mod own;
 mod poll;
 mod ports;
 mod read_failures;
-mod seq;
+mod seq_client;
 mod thread;
 mod virtual_endpoint;
 mod watch;
