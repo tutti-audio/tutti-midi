@@ -630,7 +630,6 @@ dependencies = [
  "futures-lite",
  "getrandom",
  "mdns-sd",
- "thiserror",
  "tutti-network-midi",
  "tutti-rt-lock",
  "tutti-ump",

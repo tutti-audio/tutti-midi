@@ -81,7 +81,7 @@ struct Locked<E> {
     /// holds no Session.
     closed: bool,
     /// The error that ended the thread.
-    failed: Option<io::Error>,
+    failed: Option<Error>,
     /// Set by `Drop`: the thread ends without waiting for Bye Replies.
     abandoned: bool,
 }
@@ -288,10 +288,13 @@ impl NetworkLink<Client> {
     ///
     /// # Errors
     ///
-    /// [`InvalidInput`](io::ErrorKind::InvalidInput) if `host_addr` yields no address; otherwise
-    /// the error from resolving it, binding the socket, sending the Invitation or starting the
-    /// thread.
-    pub fn connect(host_addr: impl ToSocketAddrs, identity: EndpointIdentity) -> io::Result<Self> {
+    /// [`Error::InvalidInput`] if `host_addr` yields no address; otherwise [`Error::Socket`] for
+    /// resolving it, binding the socket or sending the Invitation, and [`Error::Thread`] if the
+    /// thread cannot start.
+    pub fn connect(
+        host_addr: impl ToSocketAddrs,
+        identity: EndpointIdentity,
+    ) -> Result<Self, Error> {
         Builder::new().connect(host_addr, identity)
     }
 
@@ -302,8 +305,7 @@ impl NetworkLink<Client> {
     /// [`Error::Endpoint`] if no Session is Established, and [`Error::Socket`] if the socket
     /// failed to send. When both happen the socket's error is returned.
     pub fn send(&self, packets: &[Ump]) -> Result<(), Error> {
-        self.with(|client, now| client.send(now, packets))
-            .map_err(Error::Socket)?
+        self.with(|client, now| client.send(now, packets))?
             .map_err(Error::Endpoint)
     }
 
@@ -346,9 +348,9 @@ impl NetworkLink<Host> {
     ///
     /// # Errors
     ///
-    /// [`InvalidInput`](io::ErrorKind::InvalidInput) if `bind_addr` yields no address; otherwise
-    /// the error from binding the socket or starting the thread.
-    pub fn host(bind_addr: impl ToSocketAddrs, identity: EndpointIdentity) -> io::Result<Self> {
+    /// [`Error::InvalidInput`] if `bind_addr` yields no address; otherwise [`Error::Socket`]
+    /// if the socket cannot be bound and [`Error::Thread`] if the thread cannot start.
+    pub fn host(bind_addr: impl ToSocketAddrs, identity: EndpointIdentity) -> Result<Self, Error> {
         Builder::new().host(bind_addr, identity)
     }
 
@@ -359,8 +361,7 @@ impl NetworkLink<Host> {
     /// [`Error::Endpoint`] if no Session is Established with `peer`, and [`Error::Socket`] if
     /// the socket failed to send. When both happen the socket's error is returned.
     pub fn send(&self, peer: SocketAddr, packets: &[Ump]) -> Result<(), Error> {
-        self.with(|host, now| host.send(now, peer, packets))
-            .map_err(Error::Socket)?
+        self.with(|host, now| host.send(now, peer, packets))?
             .map_err(Error::Endpoint)
     }
 
@@ -386,8 +387,8 @@ impl NetworkLink<Host> {
     ///
     /// # Errors
     ///
-    /// The error from the socket.
-    pub fn accept(&self, peer: SocketAddr) -> io::Result<()> {
+    /// [`Error::Socket`] if the socket failed to send.
+    pub fn accept(&self, peer: SocketAddr) -> Result<(), Error> {
         self.with(|host, now| host.accept(now, peer))
     }
 
@@ -396,8 +397,8 @@ impl NetworkLink<Host> {
     ///
     /// # Errors
     ///
-    /// The error from the socket.
-    pub fn reject(&self, peer: SocketAddr) -> io::Result<()> {
+    /// [`Error::Socket`] if the socket failed to send.
+    pub fn reject(&self, peer: SocketAddr) -> Result<(), Error> {
         self.with(|host, now| host.reject(now, peer))
     }
 
@@ -409,8 +410,8 @@ impl NetworkLink<Host> {
     ///
     /// # Errors
     ///
-    /// The error from the socket.
-    pub fn close_session(&self, peer: SocketAddr) -> io::Result<()> {
+    /// [`Error::Socket`] if the socket failed to send.
+    pub fn close_session(&self, peer: SocketAddr) -> Result<(), Error> {
         self.with(|host, now| host.close(now, peer, bye::Reason::UserTerminatedSession))
     }
 }
@@ -434,7 +435,7 @@ impl<E: Role + Send + 'static> NetworkLink<E> {
     }
 
     /// Starts the link's thread.
-    fn start(self) -> io::Result<Self> {
+    fn start(self) -> Result<Self, Error> {
         let shared = Arc::clone(&self.shared);
         let handle = std::thread::Builder::new()
             .name(THREAD_NAME.to_owned())
@@ -442,12 +443,13 @@ impl<E: Role + Send + 'static> NetworkLink<E> {
                 if let Err(error) = serve(&shared) {
                     {
                         let mut locked = shared.lock();
-                        locked.failed = Some(error);
+                        locked.failed = Some(Error::socket(error));
                         locked.closed = true;
                     }
                     shared.notify();
                 }
-            })?;
+            })
+            .map_err(Error::thread)?;
         *self.thread.lock() = Some(handle);
         Ok(self)
     }
@@ -481,9 +483,9 @@ impl<E: Role + Send + 'static> NetworkLink<E> {
     ///
     /// # Errors
     ///
-    /// The error from the socket.
-    pub fn local_addr(&self) -> io::Result<SocketAddr> {
-        self.shared.socket.local_addr()
+    /// [`Error::Socket`] if the socket cannot tell.
+    pub fn local_addr(&self) -> Result<SocketAddr, Error> {
+        self.shared.socket.local_addr().map_err(Error::socket)
     }
 
     /// Calls `f` with the [`Client`] or [`Host`] and the current time, then sends the UDP packets
@@ -499,14 +501,14 @@ impl<E: Role + Send + 'static> NetworkLink<E> {
     ///
     /// # Errors
     ///
-    /// Any other error of the socket. `f` has run, and the UDP packets after the one that failed
-    /// are discarded.
+    /// [`Error::Socket`] for any other error of the socket. `f` has run, and the UDP packets
+    /// after the one that failed are discarded.
     ///
     /// # Deadlocks
     ///
     /// `f` runs while the link's lock is held; calling another method of this link from inside
     /// `f` deadlocks.
-    pub fn with<R>(&self, f: impl FnOnce(&mut E, Instant) -> R) -> io::Result<R> {
+    pub fn with<R>(&self, f: impl FnOnce(&mut E, Instant) -> R) -> Result<R, Error> {
         let mut locked = self.shared.lock();
         let before = locked.due();
         let result = f(&mut locked.endpoint, self.shared.clock.now());
@@ -516,7 +518,7 @@ impl<E: Role + Send + 'static> NetworkLink<E> {
         if earlier {
             self.shared.wake_thread();
         }
-        sent.map(|()| result)
+        sent.map(|()| result).map_err(Error::socket)
     }
 
     /// Removes and returns the next [`Event`] that has arrived, oldest first, or `None` if there
@@ -570,15 +572,11 @@ impl<E: Role + Send + 'static> NetworkLink<E> {
 
     /// Returns the error that ended the link's thread, if one did: an error of the socket (its
     /// address, its read timeout, a read, or a send of what the endpoint queued). The
-    /// [`Builder::notify`] hook is called when it happens. The error is rebuilt each time from
-    /// its kind and message.
+    /// [`Builder::notify`] hook is called when it happens. The error is a clone: it keeps its
+    /// source.
     #[must_use]
-    pub fn error(&self) -> Option<io::Error> {
-        self.shared
-            .lock()
-            .failed
-            .as_ref()
-            .map(|e| io::Error::new(e.kind(), e.to_string()))
+    pub fn error(&self) -> Option<Error> {
+        self.shared.lock().failed.clone()
     }
 
     /// Ends every Session gracefully: sends a Bye with the reason Power Down (M2-124 section

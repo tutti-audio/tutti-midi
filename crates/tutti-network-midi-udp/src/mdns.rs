@@ -18,7 +18,7 @@
 //!         println!("{:?} at {:?}", host.identity, host.addresses);
 //!     }
 //! }
-//! # Ok::<(), tutti_network_midi_udp::mdns::MdnsError>(())
+//! # Ok::<(), tutti_network_midi_udp::Error>(())
 //! ```
 
 use std::net::{IpAddr, SocketAddr};
@@ -28,34 +28,12 @@ use std::task::{Context, Poll};
 use futures_core::Stream;
 
 use mdns_sd::{ResolvedService, ServiceDaemon, ServiceEvent, ServiceInfo};
+use tutti_network_midi::EndpointIdentity;
 use tutti_network_midi::discovery::{
-    HostnameError, SERVICE_TYPE, TTL, local_hostname, read_txt, service_instance_name,
-    txt_properties,
+    SERVICE_TYPE, TTL, local_hostname, read_txt, service_instance_name, txt_properties,
 };
-use tutti_network_midi::{EndpointIdentity, discovery};
-use tutti_ump::unicode::BoundedTextError;
 
-/// Why finding or publishing a Host over mDNS failed.
-#[derive(Debug, thiserror::Error)]
-#[non_exhaustive]
-pub enum MdnsError {
-    /// The mDNS library reported an error, for example it could not open a network socket. The
-    /// source says why.
-    #[error("the mDNS daemon failed")]
-    Mdns(#[from] mdns_sd::Error),
-    /// The host name cannot be used in a DNS record, for example it is not ASCII.
-    #[error("the mDNS hostname is not publishable")]
-    Hostname(#[from] HostnameError),
-    /// The TXT record is missing a key or has an invalid value, so it does not describe a Host.
-    #[error("the TXT record is not a Host's identity")]
-    Discovery(#[from] discovery::Error),
-    /// The Host's service instance name is longer than a DNS label allows (63 bytes).
-    #[error("the service instance name is not a DNS label")]
-    ServiceInstanceName(#[from] BoundedTextError),
-    /// The service was found but lists no IP address to connect to.
-    #[error("the service has no address")]
-    NoAddress,
-}
+use crate::Error;
 
 /// The service record of the Host `identity`: the PTR, SRV and TXT records,
 /// and the A and AAAA records of `addresses`, or of every address of the
@@ -65,7 +43,7 @@ fn service_info(
     hostname: &str,
     addresses: &[IpAddr],
     port: u16,
-) -> Result<ServiceInfo, MdnsError> {
+) -> Result<ServiceInfo, Error> {
     let host = local_hostname(hostname)?;
     let ttl = u32::try_from(TTL.as_secs()).expect("the service TTL is one minute");
     let instance = service_instance_name(identity)?;
@@ -106,16 +84,16 @@ impl Advertisement {
     ///
     /// # Errors
     ///
-    /// [`MdnsError::Hostname`] for a hostname that is not ASCII (a DNS name of the SRV record),
-    /// [`MdnsError::ServiceInstanceName`] when the identity's service instance
+    /// [`Error::Hostname`] for a hostname that is not ASCII (a DNS name of the SRV record),
+    /// [`Error::ServiceInstanceName`] when the identity's service instance
     /// name is longer than a DNS label, and
-    /// [`MdnsError::Mdns`] when the daemon cannot start or publish.
+    /// [`Error::Mdns`] when the daemon cannot start or publish.
     pub fn new(
         identity: &EndpointIdentity,
         hostname: &str,
         addresses: &[IpAddr],
         port: u16,
-    ) -> Result<Self, MdnsError> {
+    ) -> Result<Self, Error> {
         let info = service_info(identity, hostname, addresses, port)?;
         let daemon = ServiceDaemon::new()?;
         let fullname = info.get_fullname().to_owned();
@@ -158,9 +136,9 @@ impl FoundHost {
     ///
     /// # Errors
     ///
-    /// Returns [`MdnsError::Discovery`] if a TXT key is missing or invalid and
-    /// [`MdnsError::NoAddress`] if the service lists no address.
-    pub fn from_service(service: &ResolvedService) -> Result<Self, MdnsError> {
+    /// Returns [`Error::Discovery`] if a TXT key is missing or invalid and
+    /// [`Error::NoAddress`] if the service lists no address.
+    pub fn from_service(service: &ResolvedService) -> Result<Self, Error> {
         let identity = read_txt(|key| service.get_property_val(key).flatten())?;
         let mut addresses: Vec<SocketAddr> = service
             .get_addresses()
@@ -168,7 +146,7 @@ impl FoundHost {
             .map(|ip| SocketAddr::new(ip.to_ip_addr(), service.get_port()))
             .collect();
         if addresses.is_empty() {
-            return Err(MdnsError::NoAddress);
+            return Err(Error::NoAddress);
         }
         addresses.sort();
         Ok(Self {
@@ -194,7 +172,7 @@ pub enum HostEvent {
         /// The service instance's full name.
         fullname: String,
         /// What is wrong.
-        error: MdnsError,
+        error: Error,
     },
 }
 
@@ -216,8 +194,8 @@ impl Browser {
     ///
     /// # Errors
     ///
-    /// [`MdnsError::Mdns`] when the daemon cannot start.
-    pub fn new() -> Result<Self, MdnsError> {
+    /// [`Error::Mdns`] when the daemon cannot start.
+    pub fn new() -> Result<Self, Error> {
         let daemon = ServiceDaemon::new()?;
         let events = daemon.browse(SERVICE_TYPE)?;
         let stream = Box::pin(events.clone().into_stream());

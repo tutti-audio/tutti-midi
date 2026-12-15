@@ -16,7 +16,6 @@ workspace = true
 
 [dependencies]
 web-time = { workspace = true }
-thiserror = { workspace = true, features = ["std"] }
 getrandom = { workspace = true }
 mdns-sd = { workspace = true }
 # `Stream`: `Browser` is one.

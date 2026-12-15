@@ -1,7 +1,6 @@
 //! [`Builder`]: the figures a link needs before it exists.
 
-use std::error::Error;
-use std::io;
+use std::error::Error as StdError;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::num::TryFromIntError;
 use std::sync::Arc;
@@ -17,45 +16,25 @@ use tutti_ump::unicode::BoundedTextError;
 use tutti_units::{OutOfRange, RangeChecked};
 
 use super::{Clock, Figures, NetworkLink, Notify, Waits};
-use crate::OsNonceSource;
+use crate::{Error, OsNonceSource};
 
 const fn ms(millis: u64) -> Duration {
     Duration::from_millis(millis)
 }
 
-/// A figure the builder refused: its setting and the rule it broke, with the error of the
-/// range-checked type underneath.
-#[derive(Debug, thiserror::Error)]
-#[error("{setting}: {rule}")]
-struct Refused {
-    setting: &'static str,
-    rule: String,
-    #[source]
-    source: Box<dyn Error + Send + Sync>,
-}
-
-/// `raw` as the range-checked `T` of `setting`, or an [`InvalidInput`](io::ErrorKind::InvalidInput)
-/// error that names the setting and `T`'s range and keeps the type's own error as its source.
-fn checked<T>(setting: &'static str, raw: T::Raw) -> io::Result<T>
+/// `raw` as the range-checked `T` of `setting`, or an [`Error::InvalidInput`] that names the
+/// setting and `T`'s range and keeps the type's own error as its source.
+fn checked<T>(setting: &'static str, raw: T::Raw) -> Result<T, Error>
 where
     T: RangeChecked + TryFrom<T::Raw, Error = OutOfRange<T>> + 'static,
-    OutOfRange<T>: Error + Send + Sync,
+    OutOfRange<T>: StdError + Send + Sync,
 {
-    T::try_from(raw).map_err(|source| {
-        io::Error::new(
-            io::ErrorKind::InvalidInput,
-            Refused {
-                setting,
-                rule: T::RANGE.to_owned(),
-                source: Box::new(source),
-            },
-        )
-    })
+    T::try_from(raw).map_err(|source| Error::refused(setting, T::RANGE, source))
 }
 
-/// `text` as the [`Username`] of `setting`, or an [`InvalidInput`](io::ErrorKind::InvalidInput)
-/// error that names the setting and keeps the text type's error as its source.
-fn username(setting: &'static str, text: &str) -> io::Result<Username> {
+/// `text` as the [`Username`] of `setting`, or an [`Error::InvalidInput`] that names the setting
+/// and keeps the text type's error as its source.
+fn username(setting: &'static str, text: &str) -> Result<Username, Error> {
     text.parse().map_err(|source: BoundedTextError| {
         let rule = match source {
             BoundedTextError::TooLong { max } => format!("username longer than {max} bytes"),
@@ -64,14 +43,7 @@ fn username(setting: &'static str, text: &str) -> io::Result<Username> {
             BoundedTextError::Bom => "username starts with a byte order mark".to_owned(),
             _ => "username is not valid".to_owned(),
         };
-        io::Error::new(
-            io::ErrorKind::InvalidInput,
-            Refused {
-                setting,
-                rule,
-                source: Box::new(source),
-            },
-        )
+        Error::refused(setting, rule, source)
     })
 }
 
@@ -84,23 +56,13 @@ enum Admit {
     Users(Vec<(String, String)>),
 }
 
-/// `raw` as the `NonZero` type `N` of `setting`, or an
-/// [`InvalidInput`](io::ErrorKind::InvalidInput) error that names the setting and keeps the
-/// conversion's error as its source.
-fn non_zero<N, R>(setting: &'static str, raw: R) -> io::Result<N>
+/// `raw` as the `NonZero` type `N` of `setting`, or an [`Error::InvalidInput`] that names the
+/// setting and keeps the conversion's error as its source.
+fn non_zero<N, R>(setting: &'static str, raw: R) -> Result<N, Error>
 where
     N: TryFrom<R, Error = TryFromIntError>,
 {
-    N::try_from(raw).map_err(|source| {
-        io::Error::new(
-            io::ErrorKind::InvalidInput,
-            Refused {
-                setting,
-                rule: "at least 1".to_owned(),
-                source: Box::new(source),
-            },
-        )
-    })
+    N::try_from(raw).map_err(|source| Error::refused(setting, "at least 1", source))
 }
 
 /// Chooses the figures of a [`NetworkLink`] before it exists, then makes it with
@@ -120,8 +82,8 @@ where
 /// A timer takes a [`Duration`] and a count takes its plain integer. Nothing is checked until
 /// [`connect`](Self::connect) or [`host`](Self::host): a timer outside the range of its type
 /// (1 ms to 1 h, or the limit its method names) or a count of zero fails there with an
-/// [`InvalidInput`](io::ErrorKind::InvalidInput) error whose message names the setting and its
-/// range, and whose [`source`](Error::source) is the type's own error. A secret, a username and a
+/// [`Error::InvalidInput`] whose message names the setting and its range, and whose
+/// [`source`](std::error::Error::source) is the type's own error. A secret, a username and a
 /// password are given as `&str`; a username that is empty, holds a NUL or a leading Byte Order Mark,
 /// or is longer than 988 bytes fails the same way.
 ///
@@ -490,7 +452,7 @@ impl Builder {
     /// Sets the shortest the link's thread waits for a UDP packet in one read, so a timer that is
     /// due again at once does not make it spin. It must not be zero: the socket refuses a
     /// zero read timeout, and [`connect`](Self::connect) and [`host`](Self::host) return
-    /// [`InvalidInput`](io::ErrorKind::InvalidInput).
+    /// [`Error::InvalidInput`].
     ///
     /// The default is 1 ms: this crate's choice; M2-124 gives no figure.
     #[must_use]
@@ -547,24 +509,30 @@ impl Builder {
     ///
     /// # Errors
     ///
-    /// [`InvalidInput`](io::ErrorKind::InvalidInput) if a figure is out of its range (the
-    /// message names the setting and the range, and the source is the type's own error), if the
-    /// shortest wait is zero, or if `host_addr` yields no address; otherwise the error from
-    /// resolving the name, binding the socket, sending the Invitation or starting the thread.
+    /// [`Error::InvalidInput`] if a figure is out of its range (the message names the setting
+    /// and the range, and the source is the type's own error), if the shortest wait is zero, or
+    /// if `host_addr` yields no address; otherwise [`Error::Socket`] for resolving the name,
+    /// binding the socket or sending the Invitation, and [`Error::Thread`] if the thread cannot
+    /// start.
     pub fn connect(
         self,
         host_addr: impl ToSocketAddrs,
         identity: EndpointIdentity,
-    ) -> io::Result<NetworkLink<Client>> {
+    ) -> Result<NetworkLink<Client>, Error> {
         let session = self.session()?;
         let events = self.events()?;
         let credentials = self.credentials()?;
         self.check()?;
         let figures = self.figures();
-        let host_addr = host_addr.to_socket_addrs()?.next().ok_or_else(no_address)?;
+        let host_addr = host_addr
+            .to_socket_addrs()
+            .map_err(Error::socket)?
+            .next()
+            .ok_or_else(|| no_address("host_addr"))?;
         let socket = match self.socket {
             Some(socket) => socket,
-            None => UdpSocket::bind(SocketAddr::new(unspecified_of(host_addr), 0))?,
+            None => UdpSocket::bind(SocketAddr::new(unspecified_of(host_addr), 0))
+                .map_err(Error::socket)?,
         };
         let clock = Clock::new();
         let client = Client::new(
@@ -591,15 +559,15 @@ impl Builder {
     ///
     /// # Errors
     ///
-    /// [`InvalidInput`](io::ErrorKind::InvalidInput) if a figure is out of its range (the
-    /// message names the setting and the range, and the source is the type's own error), if the
-    /// shortest wait is zero, or if `bind_addr` yields no address; otherwise the error from
-    /// binding the socket or starting the thread.
+    /// [`Error::InvalidInput`] if a figure is out of its range (the message names the setting
+    /// and the range, and the source is the type's own error), if the shortest wait is zero, or
+    /// if `bind_addr` yields no address; otherwise [`Error::Socket`] for resolving or binding,
+    /// and [`Error::Thread`] if the thread cannot start.
     pub fn host(
         self,
         bind_addr: impl ToSocketAddrs,
         identity: EndpointIdentity,
-    ) -> io::Result<NetworkLink<Host>> {
+    ) -> Result<NetworkLink<Host>, Error> {
         let session = self.session()?;
         let events = self.events()?;
         let max_sessions = non_zero("max_sessions", self.max_sessions)?;
@@ -612,7 +580,16 @@ impl Builder {
         let figures = self.figures();
         let socket = match self.socket {
             Some(socket) => socket,
-            None => UdpSocket::bind(bind_addr)?,
+            None => {
+                let addrs: Vec<SocketAddr> = bind_addr
+                    .to_socket_addrs()
+                    .map_err(Error::socket)?
+                    .collect();
+                if addrs.is_empty() {
+                    return Err(no_address("bind_addr"));
+                }
+                UdpSocket::bind(&addrs[..]).map_err(Error::socket)?
+            }
         };
         let config = HostConfig::new(
             identity,
@@ -627,7 +604,7 @@ impl Builder {
     }
 
     /// The session figures, each checked against its type's range.
-    pub(super) fn session(&self) -> io::Result<SessionConfig> {
+    pub(super) fn session(&self) -> Result<SessionConfig, Error> {
         Ok(SessionConfig::new(
             checked::<PingInterval>("ping_interval", self.ping_interval)?,
             checked::<PingTimeout>("ping_timeout", self.ping_timeout)?,
@@ -665,12 +642,12 @@ impl Builder {
         .repeat_delay(checked::<RepeatDelay>("repeat_delay", self.repeat_delay)?))
     }
 
-    fn events(&self) -> io::Result<EventCapacity> {
+    fn events(&self) -> Result<EventCapacity, Error> {
         checked("event_capacity", self.event_capacity)
     }
 
     /// The Client's secrets, the username checked.
-    fn credentials(&self) -> io::Result<Credentials> {
+    fn credentials(&self) -> Result<Credentials, Error> {
         let mut credentials = Credentials::default();
         if let Some(secret) = &self.secret {
             credentials = credentials.secret(secret.as_str());
@@ -682,7 +659,7 @@ impl Builder {
     }
 
     /// The Host's admission, each username checked.
-    fn admission(&self) -> io::Result<Admission> {
+    fn admission(&self) -> Result<Admission, Error> {
         Ok(match &self.admit {
             Admit::Invitation => Admission::Invitation,
             Admit::All => Admission::Open,
@@ -691,7 +668,7 @@ impl Builder {
                 users
                     .iter()
                     .map(|(name, password)| Ok((username("users", name)?, password.clone())))
-                    .collect::<io::Result<Vec<_>>>()?
+                    .collect::<Result<Vec<_>, Error>>()?
                     .into(),
             ),
         })
@@ -707,11 +684,11 @@ impl Builder {
     }
 
     /// Refuses figures the thread cannot run with.
-    fn check(&self) -> io::Result<()> {
+    fn check(&self) -> Result<(), Error> {
         if self.waits.shortest.is_zero() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "shortest_wait: the socket refuses a zero read timeout, so it must not be zero",
+            return Err(Error::invalid(
+                "shortest_wait",
+                "the socket refuses a zero read timeout, so it must not be zero",
             ));
         }
         Ok(())
@@ -719,11 +696,8 @@ impl Builder {
 }
 
 /// What std answers when a name resolves to no address.
-fn no_address() -> io::Error {
-    io::Error::new(
-        io::ErrorKind::InvalidInput,
-        "could not resolve to any addresses",
-    )
+fn no_address(setting: &'static str) -> Error {
+    Error::invalid(setting, "could not resolve to any addresses")
 }
 
 /// The unspecified address of `addr`'s family, which a socket binds to take whichever local

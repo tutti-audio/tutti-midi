@@ -1,5 +1,4 @@
 use super::*;
-use std::error::Error;
 use std::num::{NonZeroU16, NonZeroUsize};
 use tutti_units::OutOfRange;
 
@@ -182,11 +181,11 @@ fn a_bad_username_fails_where_the_link_is_made_naming_its_setting() {
         } else {
             builder.host("127.0.0.1:0", identity).unwrap_err()
         };
-        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        assert!(matches!(error, Error::InvalidInput { .. }));
         let message = error.to_string();
         assert!(message.starts_with(&format!("{setting}: ")), "{message}");
         assert!(message.contains(why), "{message}");
-        assert!(error.get_ref().unwrap().source().is_some(), "{message}");
+        assert!(error.source().is_some(), "{message}");
     }
     // The longest username is accepted.
     let longest = "u".repeat(988);
@@ -231,12 +230,12 @@ fn a_zero_shortest_wait_is_refused_where_the_link_is_made() {
         .shortest_wait(Duration::ZERO)
         .host("127.0.0.1:0", identity)
         .unwrap_err();
-    assert_eq!(host.kind(), io::ErrorKind::InvalidInput);
+    assert!(matches!(host, Error::InvalidInput { .. }));
     let client = Builder::new()
         .shortest_wait(Duration::ZERO)
         .connect("127.0.0.1:9", identity)
         .unwrap_err();
-    assert_eq!(client.kind(), io::ErrorKind::InvalidInput);
+    assert!(matches!(client, Error::InvalidInput { .. }));
 }
 
 /// Every figure a link needs that a setter takes unchecked: the setting and a builder that
@@ -290,7 +289,7 @@ fn a_figure_out_of_range_fails_where_the_link_is_made_naming_its_setting() {
         let error = builder
             .connect("127.0.0.1:9", identity("Laptop", "CLIENT-1"))
             .unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::InvalidInput, "{setting}");
+        assert!(matches!(error, Error::InvalidInput { .. }), "{setting}");
         assert!(
             error.to_string().starts_with(&format!("{setting}: ")),
             "{setting}: {error}"
@@ -301,7 +300,7 @@ fn a_figure_out_of_range_fails_where_the_link_is_made_naming_its_setting() {
         let error = builder
             .host("127.0.0.1:0", identity("Studio", "HOST-1"))
             .unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::InvalidInput, "{setting}");
+        assert!(matches!(error, Error::InvalidInput { .. }), "{setting}");
         assert!(error.to_string().starts_with(&format!("{setting}: ")));
     }
 }
@@ -321,7 +320,7 @@ fn a_hosts_figure_out_of_range_fails_where_the_host_is_made_naming_its_setting()
         let error = builder
             .host("127.0.0.1:0", identity("Studio", "HOST-1"))
             .unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::InvalidInput, "{setting}");
+        assert!(matches!(error, Error::InvalidInput { .. }), "{setting}");
         assert!(
             error.to_string().starts_with(&format!("{setting}: ")),
             "{setting}: {error}"
@@ -416,11 +415,11 @@ fn no_resolved_address_is_invalid_input() {
     let client = Builder::new()
         .connect(none, identity("Laptop", "CLIENT-1"))
         .unwrap_err();
-    assert_eq!(client.kind(), io::ErrorKind::InvalidInput);
+    assert!(matches!(client, Error::InvalidInput { .. }));
     let host = Builder::new()
         .host(none, identity("Studio", "HOST-1"))
         .unwrap_err();
-    assert_eq!(host.kind(), io::ErrorKind::InvalidInput);
+    assert!(matches!(host, Error::InvalidInput { .. }));
 }
 
 /// A link binds a socket of the family of the Host it invites, on an ephemeral port.

@@ -8,8 +8,8 @@ use tutti_ump::Ump;
 use tutti_units::Losses;
 
 use super::{Probe, RING, SCHEDULED};
-use crate::NetworkLink;
 use crate::udp::{Clock, Figures, Notify, Waits};
+use crate::{Error, NetworkLink};
 
 /// The longest the test threads block in one read.
 const LONGEST_WAIT: Duration = Duration::from_millis(100);
@@ -306,7 +306,7 @@ fn a_thread_that_fails_reports_its_error_and_calls_the_hook() {
     woken.recv_timeout(HANG_GUARD).expect("the hook is called");
     assert!(link.is_closed());
     let error = link.error().expect("the thread's error is reported");
-    assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+    assert!(matches!(error, Error::Socket(e) if e.kind() == std::io::ErrorKind::InvalidInput));
     // Closing a link whose thread has failed returns at once.
     link.close();
 }

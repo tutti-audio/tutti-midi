@@ -92,7 +92,7 @@ fn a_published_hostname_is_in_the_local_domain_and_ascii() {
     assert_eq!(info.get_hostname(), "synth.local.");
     assert!(matches!(
         service_info(&identity("Keys", "DEV-1"), "syn\u{e9}th", &[], 5004),
-        Err(MdnsError::Hostname(_))
+        Err(Error::Hostname(_))
     ));
 }
 
