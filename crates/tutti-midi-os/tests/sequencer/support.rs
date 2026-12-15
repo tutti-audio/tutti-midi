@@ -1,7 +1,20 @@
-//! What the suites share: a client with a hook that wakes the test, and peers.
+//! What the suites share: a client with a hook that wakes the test, peers, and the limit on how
+//! many tests run at once.
+//!
+//! # The limit
+//!
+//! The sequencer has 64 dynamic client slots (numbers 128 to 191), shared by every program on the
+//! machine, and a client that finds none fails to open with `-ENOMEM`. A test opens at most 8:
+//! its own client (the watch), a peer or two, a device, the client's input or output, an
+//! Endpoint, and a looker or announcements client. [`slot`] lets [`SLOTS`] tests run at once
+//! whatever runs them, `cargo test` (a thread per test, all at once) or `cargo nextest` (a process
+//! per test, which `.config/nextest.toml`'s test group limits the same way, since a count in one
+//! process cannot see another's). `4 tests * 8 clients = 32`, which leaves half the 64 slots to
+//! the programs of the machine and to the other test binaries.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
+use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
@@ -16,6 +29,34 @@ use tutti_midi_os::tutti_ump::stream::{self, Protocol};
 use tutti_midi_os::tutti_ump::sysex8::MaxStreams;
 use tutti_midi_os::tutti_ump::{Group, Ump};
 use tutti_midi_os::{Builder, Client, Event, Port};
+
+/// How many tests may hold a [`slot`] at once: four, which is 32 of the 64 slots at 8 clients each.
+const SLOTS: usize = 4;
+
+/// The tests that hold a slot now, and the tests that wait for one.
+static HELD: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
+
+/// The place of a test among the [`SLOTS`]: held until it drops.
+pub(crate) struct Slot;
+
+/// Waits until fewer than [`SLOTS`] tests hold a slot, and takes one. Every test takes one first.
+pub(crate) fn slot() -> Slot {
+    let (held, changed) = &HELD;
+    let mut held = held.lock().unwrap_or_else(PoisonError::into_inner);
+    while *held >= SLOTS {
+        held = changed.wait(held).unwrap_or_else(PoisonError::into_inner);
+    }
+    *held += 1;
+    Slot
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        let (held, changed) = &HELD;
+        *held.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
+        changed.notify_one();
+    }
+}
 
 /// A bound that only guards a hang: an event the test waits for comes at once.
 pub(crate) const HANG_GUARD: Duration = Duration::from_secs(30);

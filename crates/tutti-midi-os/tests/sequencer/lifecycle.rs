@@ -11,6 +11,7 @@ use crate::support::{Device, Rig, clients_named, sink, source, unique};
 /// error.
 #[test]
 fn close_is_idempotent_and_closes_every_handle() {
+    let _slot = crate::support::slot();
     let rig = Rig::open("close");
     let device = Device::legacy("device", source());
     let input = rig
@@ -31,6 +32,7 @@ fn close_is_idempotent_and_closes_every_handle() {
 /// it is open, and it is released when it closes.
 #[test]
 fn a_client_holds_a_sequencer_client_only_while_it_has_something_open() {
+    let _slot = crate::support::slot();
     let rig = Rig::open("holds");
     let device = Device::legacy("device", source());
     let looker = Peer::open(&unique("looker"), UmpVersion::Midi2).expect("a peer");
@@ -56,6 +58,7 @@ fn a_client_holds_a_sequencer_client_only_while_it_has_something_open() {
 /// The hook runs with no lock of the crate held: it may read the client's events itself.
 #[test]
 fn the_hook_may_read_the_events() {
+    let _slot = crate::support::slot();
     let (tx, rx) = std::sync::mpsc::channel();
     let slot: Arc<OnceLock<Weak<Client>>> = Arc::new(OnceLock::new());
     let seen = Arc::new(Mutex::new(Vec::new()));
@@ -95,6 +98,7 @@ fn the_hook_may_read_the_events() {
 /// A name the sequencer refuses is refused by `open` before it is opened.
 #[test]
 fn a_name_past_the_limit_is_refused() {
+    let _slot = crate::support::slot();
     assert!(matches!(
         Builder::new().name(&"n".repeat(64)).open(),
         Err(Error::InvalidInput {
@@ -108,6 +112,7 @@ fn a_name_past_the_limit_is_refused() {
 /// sequencer when `close` returns, with no wait.
 #[test]
 fn close_joins_the_thread() {
+    let _slot = crate::support::slot();
     let rig = Rig::open("join");
     let looker = Peer::open(&unique("looker"), UmpVersion::Midi2).expect("a peer");
     assert_eq!(clients_named(&looker, &rig.name).len(), 1);
@@ -120,6 +125,7 @@ fn close_joins_the_thread() {
 /// joins it.
 #[test]
 fn the_last_handle_dropped_joins_the_thread() {
+    let _slot = crate::support::slot();
     let rig = Rig::open("last");
     let device = Device::legacy("device", sink());
     let looker = Peer::open(&unique("looker"), UmpVersion::Midi2).expect("a peer");
@@ -144,6 +150,7 @@ fn the_last_handle_dropped_joins_the_thread() {
 /// thread is contained, and `close` joins it.
 #[test]
 fn a_panicking_hook_ends_the_client_with_panicked() {
+    let _slot = crate::support::slot();
     let (called, hooked) = std::sync::mpsc::sync_channel(1);
     let client = Builder::new()
         .name(&unique("panic"))

@@ -24,6 +24,7 @@ fn arrivals(rig: &Rig, input: &Input, count: usize) -> Vec<Arrival> {
 /// (`0x2090_3C64`), not converted to MIDI 2.0, and its time is never after the read.
 #[test]
 fn a_legacy_peers_note_arrives_as_midi1_ump() {
+    let _slot = crate::support::slot();
     let rig = Rig::open("receive");
     let device = Device::legacy("device", source());
     let port = rig.listed(&device.listed_as());
@@ -48,6 +49,7 @@ fn a_legacy_peers_note_arrives_as_midi1_ump() {
 /// Arrivals keep the order they came in, and their times never run backward.
 #[test]
 fn arrivals_are_in_order_and_their_times_do_not_run_backward() {
+    let _slot = crate::support::slot();
     let rig = Rig::open("order");
     let device = Device::legacy("device", source());
     let input = rig
@@ -71,6 +73,7 @@ fn arrivals_are_in_order_and_their_times_do_not_run_backward() {
 /// packet arrives whole and unconverted.
 #[test]
 fn a_ump_peers_four_word_packet_arrives_whole() {
+    let _slot = crate::support::slot();
     let rig = Rig::open("four");
     let peer = endpoint_peer("four", Protocol::Midi2);
     let source = rig.listed_where(|port| port.name == format!("{}: out", peer.name));
@@ -92,6 +95,7 @@ fn a_ump_peers_four_word_packet_arrives_whole() {
 /// An input whose queue is full counts what it cannot keep, and keeps what it has.
 #[test]
 fn a_full_queue_counts_what_it_loses() {
+    let _slot = crate::support::slot();
     let rig = Rig::with("lose", |builder| builder.event_capacity(4));
     let device = Device::legacy("device", source());
     let input = rig
@@ -120,6 +124,7 @@ fn a_full_queue_counts_what_it_loses() {
 /// again; the handle is not reused.
 #[test]
 fn closing_an_input_releases_its_client_and_the_port_opens_again() {
+    let _slot = crate::support::slot();
     let rig = Rig::open("close");
     let device = Device::legacy("device", source());
     let looker =
@@ -143,6 +148,7 @@ fn closing_an_input_releases_its_client_and_the_port_opens_again() {
 /// A port that goes away ends the input that reads it, naming the port.
 #[test]
 fn an_input_whose_port_vanishes_ends() {
+    let _slot = crate::support::slot();
     let rig = Rig::open("vanish");
     let device = Device::legacy("device", source());
     let port = rig.listed(&device.listed_as());
@@ -158,6 +164,7 @@ fn an_input_whose_port_vanishes_ends() {
 /// A direction the port does not allow, and a handle that is not listed, are named.
 #[test]
 fn an_open_names_what_is_wrong() {
+    let _slot = crate::support::slot();
     let rig = Rig::open("wrong");
     let reading = Device::legacy("reads", source());
     let writing = Device::legacy("writes", sink());

@@ -13,6 +13,7 @@ use crate::support::{Device, Rig, duplex, endpoint_record, sink, source, unique}
 /// protocol of a client with no UMP Endpoint record, which is MIDI 1.0.
 #[test]
 fn a_peers_port_is_listed_with_its_name_identity_and_protocol() {
+    let _slot = crate::support::slot();
     let rig = Rig::open("list");
     let device = Device::ump("device", UmpVersion::Midi2, duplex());
     let port = rig.listed(&device.listed_as());
@@ -35,6 +36,7 @@ fn a_peers_port_is_listed_with_its_name_identity_and_protocol() {
 /// A port whose name starts with its client's is not prefixed again.
 #[test]
 fn a_port_named_for_its_client_is_listed_under_its_own_name() {
+    let _slot = crate::support::slot();
     let rig = Rig::open("list");
     let name = unique("named");
     let client = Peer::open_legacy(&name).expect("a client");
@@ -53,6 +55,7 @@ fn a_port_named_for_its_client_is_listed_under_its_own_name() {
 /// written to is an output, one that can only be read from an input.
 #[test]
 fn a_port_is_listed_in_the_direction_it_can_be_subscribed_to() {
+    let _slot = crate::support::slot();
     let rig = Rig::open("direction");
     let reading = Device::legacy("reads", source());
     let writing = Device::legacy("writes", sink());
@@ -79,6 +82,7 @@ fn a_port_is_listed_in_the_direction_it_can_be_subscribed_to() {
 /// A client that exits is reported `Gone`, and is no longer listed.
 #[test]
 fn a_removed_port_is_reported_gone() {
+    let _slot = crate::support::slot();
     let rig = Rig::open("gone");
     let device = Device::legacy("device", duplex());
     let port = rig.listed(&device.listed_as());
@@ -101,6 +105,7 @@ fn a_removed_port_is_reported_gone() {
 /// names another device. The kernel gives a number it has just freed to the next client.
 #[test]
 fn a_replug_is_gone_then_present() {
+    let _slot = crate::support::slot();
     let rig = Rig::open("replug");
     let name = unique("replug");
     let first = Peer::open_legacy(&name).expect("a client");
@@ -145,6 +150,7 @@ fn a_replug_is_gone_then_present() {
 /// the record says of its blocks.
 #[test]
 fn an_endpoint_record_gives_the_protocol_and_the_blocks() {
+    let _slot = crate::support::slot();
     let rig = Rig::open("record");
     let name = unique("record");
     let peer = Peer::open(&name, UmpVersion::Midi2).expect("a UMP client");
@@ -177,6 +183,7 @@ fn an_endpoint_record_gives_the_protocol_and_the_blocks() {
 /// This client's own clients are not listed: the engine's ports are never offered back.
 #[test]
 fn the_clients_own_ports_are_not_listed() {
+    let _slot = crate::support::slot();
     let rig = Rig::open("own");
     let device = Device::ump("device", UmpVersion::Midi2, duplex());
     let port = rig.listed(&device.listed_as());

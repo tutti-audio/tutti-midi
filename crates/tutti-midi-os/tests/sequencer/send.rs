@@ -26,6 +26,7 @@ fn rig_with_output(tag: &str) -> (Rig, Device, Output) {
 /// A packet sent arrives at the peer as sent.
 #[test]
 fn send_reaches_the_peer() {
+    let _slot = crate::support::slot();
     let (_rig, device, output) = rig_with_output("send");
     assert_eq!(output.protocol(), Protocol::Midi1);
     output
@@ -43,6 +44,7 @@ fn send_reaches_the_peer() {
 /// An empty send does nothing.
 #[test]
 fn sending_nothing_sends_nothing() {
+    let _slot = crate::support::slot();
     let (_rig, device, output) = rig_with_output("empty");
     output.send(&[]).expect("an empty send");
     output.send(&[midi1_note_on()]).expect("a send");
@@ -53,6 +55,7 @@ fn sending_nothing_sends_nothing() {
 /// order the calls came in, and a time already past sends now. No time is asserted.
 #[test]
 fn send_at_delivers_in_the_order_of_the_times() {
+    let _slot = crate::support::slot();
     let (rig, device, output) = rig_with_output("sendat");
     let now = rig.client.now();
     output
@@ -75,6 +78,7 @@ fn send_at_delivers_in_the_order_of_the_times() {
 /// sent, not even the packets before it.
 #[test]
 fn a_midi2_packet_to_a_midi1_port_has_no_midi1_form() {
+    let _slot = crate::support::slot();
     let (_rig, device, output) = rig_with_output("form");
     let refused = output.send(&[midi1_note_on(), midi2_note_on()]);
     assert!(matches!(refused, Err(Error::NoMidi1Form { index: 1 })));
@@ -90,6 +94,7 @@ fn a_midi2_packet_to_a_midi1_port_has_no_midi1_form() {
 /// scheduled.
 #[test]
 fn send_at_counts_a_packet_with_no_midi1_form_refused() {
+    let _slot = crate::support::slot();
     let (rig, device, output) = rig_with_output("formtimed");
     output
         .send_at(rig.client.now(), &[midi2_note_on(), midi1_note_on()])
@@ -124,6 +129,7 @@ fn room(rig: &Rig, tag: &str) -> usize {
 /// room for `n` packets takes `n`, as one packet at a time does.
 #[test]
 fn a_full_destination_returns_would_block_with_the_packets_taken() {
+    let _slot = crate::support::slot();
     let rig = Rig::open("full");
     let n = room(&rig, "measure");
     assert!(n > 0, "a destination has some room");
@@ -150,6 +156,7 @@ fn a_full_destination_returns_would_block_with_the_packets_taken() {
 /// head is sent, and its tail is counted lost, so the caller never resends half of it.
 #[test]
 fn a_message_the_destination_fills_inside_is_cut_and_its_tail_counted() {
+    let _slot = crate::support::slot();
     let rig = Rig::open("cut");
     let n = room(&rig, "measure");
     let device = Device::ump("cut", UmpVersion::Midi1, sink());
@@ -178,6 +185,7 @@ fn a_message_the_destination_fills_inside_is_cut_and_its_tail_counted() {
 /// them is scheduled.
 #[test]
 fn send_at_over_the_pool_is_full_with_the_packets_returned() {
+    let _slot = crate::support::slot();
     let (rig, device, output) = rig_with_output("pool");
     let packets = vec![midi1_note_on(); 100_000];
     let Err(TrySendError::Full(returned)) = output.send_at(rig.client.now(), &packets) else {
@@ -196,6 +204,7 @@ fn send_at_over_the_pool_is_full_with_the_packets_returned() {
 /// the packets returned.
 #[test]
 fn a_closed_output_refuses_by_name() {
+    let _slot = crate::support::slot();
     let (rig, _device, output) = rig_with_output("closed");
     rig.client.close();
     assert!(output.is_closed());
@@ -213,6 +222,7 @@ fn a_closed_output_refuses_by_name() {
 /// An output whose port vanishes ends, naming the port.
 #[test]
 fn an_output_whose_port_vanishes_ends() {
+    let _slot = crate::support::slot();
     let (rig, device, output) = rig_with_output("vanish");
     let handle = output.port();
     drop(device);
@@ -224,6 +234,7 @@ fn an_output_whose_port_vanishes_ends() {
 /// has it when `close` returns. Nothing is asserted of how long that took.
 #[test]
 fn close_delivers_what_was_scheduled() {
+    let _slot = crate::support::slot();
     let (rig, device, output) = rig_with_output("closing");
     let at = rig.client.now() + Duration::from_millis(150);
     output
@@ -240,6 +251,7 @@ fn close_delivers_what_was_scheduled() {
 /// hour away and the bound is short.
 #[test]
 fn close_names_the_wait_it_gave_up() {
+    let _slot = crate::support::slot();
     let rig = Rig::with("giveup", |builder| {
         builder.close_timeout(Duration::from_millis(50))
     });

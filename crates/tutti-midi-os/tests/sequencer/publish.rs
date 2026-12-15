@@ -50,6 +50,7 @@ fn endpoint_client(looker: &Peer, name: &str) -> (tutti_alsa::ClientId, tutti_al
 /// own client is not offered back in the list.
 #[test]
 fn a_published_endpoint_shows_its_blocks_to_a_peer() {
+    let _slot = crate::support::slot();
     let rig = Rig::open("publish");
     let name = unique("published");
     let published = rig
@@ -89,6 +90,7 @@ fn a_published_endpoint_shows_its_blocks_to_a_peer() {
 /// in the client's list.
 #[test]
 fn the_endpoints_port_is_its_own_address_and_is_not_listed() {
+    let _slot = crate::support::slot();
     let rig = Rig::open("publish");
     let name = unique("published");
     let published = rig
@@ -111,6 +113,7 @@ fn the_endpoints_port_is_its_own_address_and_is_not_listed() {
 /// What a peer writes to the Endpoint arrives, as the peer sent it.
 #[test]
 fn what_a_peer_writes_to_the_endpoint_arrives() {
+    let _slot = crate::support::slot();
     let rig = Rig::open("publish");
     let name = unique("published");
     let published = rig
@@ -145,6 +148,7 @@ fn what_a_peer_writes_to_the_endpoint_arrives() {
 /// What the Endpoint sends reaches a peer subscribed to it.
 #[test]
 fn what_the_endpoint_sends_reaches_a_subscriber() {
+    let _slot = crate::support::slot();
     let rig = Rig::open("publish");
     let name = unique("published");
     let published = rig
@@ -167,6 +171,7 @@ fn what_the_endpoint_sends_reaches_a_subscriber() {
 /// Dropping the Endpoint removes it from the system: its client exits.
 #[test]
 fn dropping_the_endpoint_removes_it() {
+    let _slot = crate::support::slot();
     let rig = Rig::open("publish");
     let name = unique("published");
     let published = rig
@@ -184,6 +189,7 @@ fn dropping_the_endpoint_removes_it() {
 /// Closing the Endpoint is the same removal, and the client's other handles go on.
 #[test]
 fn closing_the_endpoint_removes_it() {
+    let _slot = crate::support::slot();
     let rig = Rig::open("publish");
     let name = unique("published");
     let published = rig
