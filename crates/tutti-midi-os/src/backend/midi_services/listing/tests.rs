@@ -1,11 +1,10 @@
-use std::sync::Weak;
-
 use super::*;
-use crate::Event;
 use crate::port_table::PortTable;
+use crate::test_support::Fixture;
+use crate::{Builder, Event};
 
 fn listing() -> Listing {
-    Listing::new(Weak::new())
+    Listing::new(Fixture::new(&Builder::new()).context)
 }
 
 fn endpoint(id: &str, name: &str) -> Endpoint {
@@ -23,7 +22,7 @@ fn list(applied: Applied) -> Vec<Port> {
     }
 }
 
-/// The events a client's table reports for a list: what `Core::list` queues.
+/// The events a client's table reports for a list: what `Context::list` queues.
 fn events(table: &mut PortTable, ports: Vec<Port>) -> Vec<Event> {
     let mut events = table.update(ports, |_| false);
     events.extend(table.finish_listing());
@@ -72,7 +71,7 @@ fn a_change_after_the_first_pass_gives_the_list_and_a_removal_is_gone() {
     let renamed = list(listing.apply(Ok(Notification::Updated(endpoint("a", "A2")))));
     let reported = events(&mut table, renamed);
     assert!(matches!(&reported[..], [Event::Present(port)] if port.name == "A2"));
-    let handle = table.ports()[0].handle;
+    let handle = table.ports()[0].id;
     let removed = list(listing.apply(Ok(Notification::Removed("a".to_owned()))));
     assert!(removed.is_empty());
     assert!(matches!(&events(&mut table, removed)[..], [Event::Gone(gone)] if *gone == handle));
@@ -98,7 +97,7 @@ fn an_endpoint_that_comes_back_has_its_handle() {
     let gone = list(listing.apply(Ok(Notification::Removed("a".to_owned()))));
     assert!(gone.is_empty());
     let again = list(listing.apply(Ok(Notification::Added(endpoint("a", "A")))));
-    assert_eq!(back[0].handle, again[0].handle);
+    assert_eq!(back[0].id, again[0].id);
 }
 
 /// The watcher stopping ends the client, and so does a change that could not be read.
@@ -122,27 +121,24 @@ fn a_listing_delivered_after_the_client_ended_queues_nothing() {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use crate::backend;
-    use crate::core::Core;
-    use crate::time::Clock;
+    use crate::notify::Notify;
 
     let calls = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&calls);
-    let settings = crate::Builder::new()
-        .backend(crate::Backend::MidiServices)
-        .notify(move || {
+    let fixture = Fixture::with_hook(
+        &Builder::new(),
+        Some(Notify::new(move || {
             counted.fetch_add(1, Ordering::SeqCst);
-        })
-        .settings()
-        .expect("settings");
-    let (platform, _parts) = backend::open(&settings).expect("a platform");
-    let core = Arc::new(Core::new(Clock::new(), settings, platform));
-    let mut listing = Listing::new(Arc::downgrade(&core));
-    core.fail(Error::timed_out("the Windows MIDI service to start"));
+        })),
+    );
+    let mut listing = Listing::new(fixture.context.clone());
+    fixture
+        .context
+        .fail(Error::timed_out("the Windows MIDI service to start"));
     let after_failing = calls.load(Ordering::SeqCst);
     listing.deliver(Ok(Notification::Added(endpoint("a", "A"))));
     listing.deliver(Ok(Notification::EnumerationCompleted));
-    assert!(core.next_event().is_none());
-    assert!(core.ports().is_empty());
+    assert!(fixture.core.next_event().is_none());
+    assert!(fixture.core.ports().is_empty());
     assert_eq!(calls.load(Ordering::SeqCst), after_failing);
 }

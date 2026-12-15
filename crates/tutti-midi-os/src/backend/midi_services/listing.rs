@@ -1,15 +1,13 @@
 //! The client's list, kept from what the watcher reports.
 
 use std::collections::BTreeMap;
-use std::sync::Weak;
-
 use tutti_midi_services::{Endpoint, Error as Binding, Notification, Operation};
 
-use super::endpoint_info::{from_declared, protocol_of};
+use super::endpoint_info::{endpoint_info_of, protocol_of, protocols_of};
 use super::error::map;
-use crate::core::Core;
-use crate::port_table::Handles;
-use crate::{Error, OsPortIdentity, Port, PortDirection, PortHandle, Unavailable};
+use crate::custom::Context;
+use crate::port_table::PortIds;
+use crate::{Error, OsPortIdentity, Port, PortDirection, PortId, Unavailable};
 
 /// What a change of the watcher's comes to.
 #[derive(Debug)]
@@ -22,7 +20,7 @@ pub(super) enum Applied {
     Ended(Error),
 }
 
-/// The ports of the endpoints the watcher has reported, and the handles they were given. The
+/// The ports of the endpoints the watcher has reported, and the ids they were given. The
 /// watcher's handler owns it and calls it one change at a time.
 ///
 /// The service reports every endpoint present as added, then that the first pass is done. The
@@ -30,19 +28,18 @@ pub(super) enum Applied {
 /// at every change after it.
 #[derive(Debug)]
 pub(super) struct Listing {
-    /// The client, which the handler does not keep alive: a handler that ran after the client was
-    /// dropped finds none.
-    core: Weak<Core>,
-    handles: Handles<String>,
-    kept: BTreeMap<PortHandle, Port>,
+    /// The client's context: a handler that runs after the client closed finds it closed.
+    context: Context,
+    ids: PortIds<String>,
+    kept: BTreeMap<PortId, Port>,
     enumerated: bool,
 }
 
 impl Listing {
-    pub(super) fn new(core: Weak<Core>) -> Self {
+    pub(super) fn new(context: Context) -> Self {
         Self {
-            core,
-            handles: Handles::new(),
+            context,
+            ids: PortIds::new(),
             kept: BTreeMap::new(),
             enumerated: false,
         }
@@ -51,21 +48,10 @@ impl Listing {
     /// One change the watcher reports. A change that could not be read, and the watcher stopping,
     /// end the client, since its list is then out of date.
     pub(super) fn deliver(&mut self, change: Result<Notification, Binding>) {
-        let Some(core) = self.core.upgrade() else {
-            return;
-        };
-        // A client that failed, timed out or closed takes nothing more: no event, no hook.
-        if core.is_closed() {
-            return;
-        }
         match self.apply(change) {
             Applied::Unchanged => {}
-            Applied::Ended(error) => core.fail(error),
-            Applied::List(ports) => {
-                if core.list(ports, |_| false) {
-                    core.notify_contained();
-                }
-            }
+            Applied::Ended(error) => self.context.fail(error),
+            Applied::List(ports) => self.context.list(crate::custom::Listing::new(ports)),
         }
     }
 
@@ -82,12 +68,12 @@ impl Listing {
             Err(error) => return Applied::Ended(map(Operation::EventArguments, error)),
             Ok(Notification::Added(endpoint) | Notification::Updated(endpoint)) => {
                 let port = self.port(endpoint);
-                self.kept.insert(port.handle, port);
+                self.kept.insert(port.id, port);
                 self.enumerated
             }
             Ok(Notification::Removed(id)) => {
                 let removed = self
-                    .handles
+                    .ids
                     .get(&id)
                     .is_some_and(|handle| self.kept.remove(&handle).is_some());
                 removed && self.enumerated
@@ -108,18 +94,16 @@ impl Listing {
 
     /// The port of `endpoint`: one port that reads and writes it, under the handle its id has.
     fn port(&mut self, endpoint: Endpoint) -> Port {
-        let protocol = protocol_of(&endpoint);
-        let handle = self.handles.handle(endpoint.id.clone());
+        let (protocols, protocol) = (protocols_of(&endpoint), protocol_of(&endpoint));
+        let id = self.ids.id(endpoint.id.clone());
         let name = endpoint.name;
         Port {
-            handle,
+            id,
             identity: OsPortIdentity::MidiServices(endpoint.id),
             direction: PortDirection::Bidirectional,
+            protocols,
             protocol,
-            endpoint: endpoint
-                .info
-                .ok()
-                .map(|declared| from_declared(&name, declared)),
+            endpoint: endpoint.info.ok().map(|info| endpoint_info_of(&name, info)),
             name,
         }
     }

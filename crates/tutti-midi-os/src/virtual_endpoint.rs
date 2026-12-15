@@ -6,15 +6,17 @@ use std::sync::mpsc::TrySendError;
 use tutti_rt_main_thread::MainThreadMarker;
 use tutti_ump::discovery::Endpoint;
 use tutti_ump::function_block::Number;
+use tutti_ump::reserved::MaybeReserved;
 use tutti_ump::stream::Protocol;
 use tutti_ump::tutti_units::Losses;
 use tutti_ump::{Instant, Ump};
 
 use crate::core::Owner;
+use crate::custom::{CommonTraits, InputInterface, InputSink, OutputSink, Publish};
 use crate::input_state::InputState;
 use crate::output_state::OutputState;
 use crate::status::Status;
-use crate::{Arrival, Error, Output, PortHandle, backend};
+use crate::{Arrival, Error, Output, PortId};
 
 /// A virtual UMP Endpoint this process publishes: other applications see it as a port, read what
 /// [`send`](Self::send) writes to it, and write to it what arrives at
@@ -27,7 +29,8 @@ use crate::{Arrival, Error, Output, PortHandle, backend};
 ///
 /// # Thread safety
 ///
-/// `VirtualEndpoint` is `Send` and `Sync`.
+/// `VirtualEndpoint` is `Send` and `Sync`, except on `wasm32-unknown-unknown`, where a browser's MIDI objects
+/// cannot cross threads and it is neither.
 ///
 /// # Examples
 ///
@@ -56,8 +59,25 @@ use crate::{Arrival, Error, Output, PortHandle, backend};
 pub struct VirtualEndpoint {
     input: Arc<InputState>,
     output: Output,
+    port: PortId,
+    protocol: Option<Protocol>,
     blocks: Vec<Number>,
-    release: backend::Input,
+    release: ReceivingHalf,
+}
+
+/// The backend's half that receives, and the owner it lets go through when it drops.
+#[derive(Debug)]
+struct ReceivingHalf {
+    backend: Arc<dyn InputInterface>,
+    owner: Arc<Owner>,
+}
+
+impl Drop for ReceivingHalf {
+    /// Has the backend let go of the Endpoint (`release`, which does nothing the second time); the
+    /// half that sends is let go by its own drop.
+    fn drop(&mut self) {
+        self.owner.core.guarded(|| self.backend.release());
+    }
 }
 
 impl VirtualEndpoint {
@@ -67,26 +87,57 @@ impl VirtualEndpoint {
         endpoint: &Endpoint,
     ) -> Result<Self, Error> {
         let core = &owner.core;
-        let endpoint_client = backend::publish(core, main, endpoint)?;
+        let protocol = endpoint_protocol(endpoint);
         let status = Arc::new(Status::default());
         let input = Arc::new(InputState::new(
-            endpoint_client.handle(),
-            endpoint_client.protocol(),
             core.settings.event_capacity,
             Arc::clone(&status),
+            protocol == Some(Protocol::Midi1),
         ));
-        let output = Arc::new(OutputState::new(
-            endpoint_client.handle(),
-            endpoint_client.protocol(),
-            status,
-        ));
-        let (sender, release) = endpoint_client.start(core, &input, &output);
+        let output = Arc::new(OutputState::new(status));
+        let published = owner
+            .interface
+            .publish(Publish::new(
+                main,
+                endpoint,
+                protocol,
+                InputSink::new(Arc::clone(core), Arc::clone(&input)),
+                OutputSink::new(Arc::clone(core), Arc::clone(&output)),
+            ))
+            .map_err(Error::into_backend_error)?;
+        owner.release_input(&published.input.0);
+        owner.release_output(&published.output.0);
+        if core.is_closed() {
+            return Err(Error::Closed);
+        }
         Ok(Self {
             input,
-            output: Output::new(Arc::clone(owner), output, sender),
+            output: Output::new(
+                Arc::clone(owner),
+                output,
+                published.output.0,
+                published.port,
+                protocol,
+            ),
+            port: published.port,
+            protocol,
             blocks: endpoint.number_of_function_blocks().ids().collect(),
-            release,
+            release: ReceivingHalf {
+                backend: published.input.0,
+                owner: Arc::clone(owner),
+            },
         })
+    }
+
+    /// The backend's half of the Endpoint, as the type `T` a [`custom`](crate::custom) backend made
+    /// it as: the half that receives, else the half that sends. `None` for a built-in backend or
+    /// another type.
+    #[must_use]
+    pub fn as_custom<T: CommonTraits>(&self) -> Option<&T> {
+        (*self.release.backend)
+            .as_any()
+            .downcast_ref()
+            .or_else(|| self.output.backend_as_any().downcast_ref())
     }
 
     /// Removes and returns the oldest [`Arrival`] written to the Endpoint by another
@@ -122,18 +173,18 @@ impl VirtualEndpoint {
         &self.blocks
     }
 
-    /// The Endpoint's own port, as the handle other applications subscribe to. The client's own
-    /// ports are never listed, so this handle is not in [`Client::ports`](crate::Client::ports)
+    /// The Endpoint's own port, as the id other applications subscribe to. The client's own
+    /// ports are never listed, so this id is not in [`Client::ports`](crate::Client::ports)
     /// and cannot be given to [`Client::open_input`](crate::Client::open_input).
     #[must_use]
-    pub fn port(&self) -> PortHandle {
-        self.input.port
+    pub fn port(&self) -> PortId {
+        self.port
     }
 
     /// The protocol the Endpoint is in.
     #[must_use]
-    pub fn protocol(&self) -> Protocol {
-        self.input.protocol
+    pub fn protocol(&self) -> Option<Protocol> {
+        self.protocol
     }
 
     /// The arrivals lost: the queue was full, or the system's data was unreadable or invalid.
@@ -180,7 +231,19 @@ impl VirtualEndpoint {
     /// bound. The two waits each have the bound, so `close` can take twice it.
     pub fn close(self) -> Result<(), Error> {
         let sent = self.output.close();
-        let released = self.release.close();
+        let released = self
+            .release
+            .owner
+            .core
+            .guarded_close(|| self.release.backend.close());
         sent.and(released)
+    }
+}
+
+/// The protocol a virtual Endpoint is in, as its configuration says; `None` for a reserved value.
+fn endpoint_protocol(endpoint: &Endpoint) -> Option<Protocol> {
+    match endpoint.configuration().protocol {
+        MaybeReserved::Value(protocol) => Some(protocol),
+        MaybeReserved::Reserved(_) => None,
     }
 }

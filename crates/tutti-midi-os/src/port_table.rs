@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::{Error, Event, Port, PortDirection, PortHandle};
+use crate::{Error, Event, Port, PortDirection, PortId};
 
 /// The list of ports as the events have reported it so far.
 ///
@@ -12,7 +12,7 @@ use crate::{Error, Event, Port, PortDirection, PortHandle};
 /// reading.
 #[derive(Debug, Default)]
 pub(crate) struct PortTable {
-    kept: BTreeMap<PortHandle, Port>,
+    kept: BTreeMap<PortId, Port>,
     ready: bool,
 }
 
@@ -24,9 +24,9 @@ impl PortTable {
     /// Makes `present`, the whole list of one look, the kept list, and returns the events:
     ///
     /// - `Gone` for each kept port that is not in `present`, whose identity is another in
-    ///   `present` (the operating system gave its handle to another device), or that `replaced`
+    ///   `present` (the operating system gave its id to another device), or that `replaced`
     ///   names (a new owner the operating system's announcements told of, though the look
-    ///   shows an identical one). A handle is never reported under another identity without this
+    ///   shows an identical one). An id is never reported under another identity without this
     ///   pair.
     /// - Then `Present` for each port of `present` that is new, was reported `Gone` above, or
     ///   differs from the kept one in its name, direction, protocol or endpoint. A port that is
@@ -34,13 +34,10 @@ impl PortTable {
     pub(crate) fn update(
         &mut self,
         present: Vec<Port>,
-        replaced: impl Fn(PortHandle) -> bool,
+        replaced: impl Fn(PortId) -> bool,
     ) -> Vec<Event> {
-        let now: BTreeMap<PortHandle, Port> = present
-            .into_iter()
-            .map(|port| (port.handle, port))
-            .collect();
-        let is_replaced = |handle: &PortHandle, kept: &Port| {
+        let now: BTreeMap<PortId, Port> = present.into_iter().map(|port| (port.id, port)).collect();
+        let is_replaced = |handle: &PortId, kept: &Port| {
             now.get(handle)
                 .is_none_or(|port| port.identity != kept.identity)
                 || replaced(*handle)
@@ -64,14 +61,14 @@ impl PortTable {
         events
     }
 
-    /// The listed port `handle` that allows `direction`, for a call that opens it.
+    /// The listed port `id` that allows `direction`, for a call that opens it.
     ///
     /// # Errors
     ///
-    /// [`Error::NotReady`] before the first listing is complete, [`Error::NotFound`] for a handle
+    /// [`Error::NotReady`] before the first listing is complete, [`Error::NotFound`] for an id
     /// that is not listed, and [`Error::WrongDirection`] for a port that does not allow
     /// `direction` (`Input` or `Output`).
-    pub(crate) fn port(&self, handle: PortHandle, direction: PortDirection) -> Result<Port, Error> {
+    pub(crate) fn port(&self, handle: PortId, direction: PortDirection) -> Result<Port, Error> {
         if !self.ready {
             return Err(Error::NotReady);
         }
@@ -84,14 +81,14 @@ impl PortTable {
             Ok(port.clone())
         } else {
             Err(Error::WrongDirection {
-                handle,
+                id: handle,
                 needed: direction,
             })
         }
     }
 
-    /// Whether `handle` is listed.
-    pub(crate) fn has(&self, handle: PortHandle) -> bool {
+    /// Whether `id` is listed.
+    pub(crate) fn has(&self, handle: PortId) -> bool {
         self.kept.contains_key(&handle)
     }
 
@@ -100,23 +97,23 @@ impl PortTable {
         (!std::mem::replace(&mut self.ready, true)).then_some(Event::Ready)
     }
 
-    /// The kept list, by handle.
+    /// The kept list, by id.
     pub(crate) fn ports(&self) -> Vec<Port> {
         self.kept.values().cloned().collect()
     }
 }
 
-/// Handles for the ports of a backend whose operating system gives none: a counter, never reused
+/// Ids for the ports of a backend whose operating system gives none: a counter, never reused
 /// in the process.
 #[cfg(any(services_backend, winmm_backend, test))]
 #[derive(Debug)]
-pub(crate) struct Handles<K: Ord> {
+pub(crate) struct PortIds<K: Ord> {
     next: u64,
-    handles: BTreeMap<K, PortHandle>,
+    handles: BTreeMap<K, PortId>,
 }
 
 #[cfg(any(services_backend, winmm_backend, test))]
-impl<K: Ord> Handles<K> {
+impl<K: Ord> PortIds<K> {
     pub(crate) fn new() -> Self {
         Self {
             next: 0,
@@ -124,18 +121,18 @@ impl<K: Ord> Handles<K> {
         }
     }
 
-    /// The handle `key` has, if it ever had one.
+    /// The id `key` has, if it ever had one.
     #[cfg(any(services_backend, test))]
-    pub(crate) fn get(&self, key: &K) -> Option<PortHandle> {
+    pub(crate) fn get(&self, key: &K) -> Option<PortId> {
         self.handles.get(key).copied()
     }
 
-    /// The handle of the port `key` names: the one it had, or a new one. A key that disappears and
-    /// comes back keeps its handle, and no handle is given to two keys.
-    pub(crate) fn handle(&mut self, key: K) -> PortHandle {
+    /// The id of the port `key` names: the one it had, or a new one. A key that disappears and
+    /// comes back keeps its id, and no id is given to two keys.
+    pub(crate) fn id(&mut self, key: K) -> PortId {
         let next = &mut self.next;
         *self.handles.entry(key).or_insert_with(|| {
-            let handle = PortHandle::from(*next);
+            let handle = PortId::from(*next);
             *next += 1;
             handle
         })

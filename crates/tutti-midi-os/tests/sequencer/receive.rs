@@ -29,8 +29,8 @@ fn a_legacy_peers_note_arrives_as_midi1_ump() {
     let device = Device::legacy("device", source());
     let port = rig.listed(&device.listed_as());
     let input = rig.client.open_input(&port).expect("an input");
-    assert_eq!(input.protocol(), Protocol::Midi1);
-    assert_eq!(input.port(), port.handle);
+    assert_eq!(input.protocol(), Some(Protocol::Midi1));
+    assert_eq!(input.port(), port.id);
     assert!(input.next_event().is_none(), "next_event never waits");
 
     let note_on = Voice::note_on(NoteNumber::new(60).unwrap(), U7::new(100).unwrap());
@@ -77,9 +77,9 @@ fn a_ump_peers_four_word_packet_arrives_whole() {
     let rig = Rig::open("four");
     let peer = endpoint_peer("four", Protocol::Midi2);
     let source = rig.listed_where(|port| port.name == format!("{}: out", peer.name));
-    assert_eq!(source.protocol, Protocol::Midi2);
+    assert_eq!(source.protocol, Some(Protocol::Midi2));
     let input = rig.client.open_input(&source).expect("an input");
-    assert_eq!(input.protocol(), Protocol::Midi2);
+    assert_eq!(input.protocol(), Some(Protocol::Midi2));
     // SysEx8 (M2-104 section 7.8): a message of the 128-bit Data type.
     let sysex8 = Ump::from_words(&[0x5008_0102, 0x0304_0506, 0x0708_090A, 0x0B0C_0D0E])
         .expect("a four-word packet");
@@ -90,6 +90,43 @@ fn a_ump_peers_four_word_packet_arrives_whole() {
         unreachable!()
     };
     assert_eq!(arrival.ump, sysex8);
+}
+
+/// A port the sequencer reports in MIDI 1.0 (a client with no Endpoint record) delivers packets with
+/// a MIDI 1.0 form only: one without (SysEx8, M2-104 section 7.8) is counted lost and not queued,
+/// and the packet that follows it arrives.
+#[test]
+fn a_midi1_port_counts_a_packet_with_no_midi1_form_lost() {
+    use tutti_midi_os::tutti_ump::discovery::Protocols;
+
+    let _slot = crate::support::slot();
+    let rig = Rig::open("drop");
+    let device = Device::ump("drop-device", tutti_alsa::UmpVersion::Midi2, source());
+    let port = rig.listed(&device.listed_as());
+    assert_eq!(port.protocols, Some(Protocols::Midi1));
+    assert_eq!(port.protocol, Some(Protocol::Midi1));
+    let input = rig.client.open_input(&port).expect("an input");
+    let sysex8 = Ump::from_words(&[0x5008_0102, 0x0304_0506, 0x0708_090A, 0x0B0C_0D0E])
+        .expect("a four-word packet");
+    let note = Ump::masked([0x2090_3C64, 0, 0, 0]);
+    device
+        .client
+        .send_to_subscribers(device.port, &sysex8)
+        .expect("a send");
+    device
+        .client
+        .send_to_subscribers(device.port, &note)
+        .expect("a send");
+    let [arrival] = arrivals(&rig, &input, 1)[..] else {
+        unreachable!()
+    };
+    assert_eq!(arrival.ump, note, "what follows the dropped packet arrives");
+    assert_eq!(
+        input.losses().lost,
+        1,
+        "the packet with no MIDI 1.0 form is counted lost"
+    );
+    assert!(input.next_event().is_none());
 }
 
 /// An input whose queue is full counts what it cannot keep, and keeps what it has.
@@ -130,18 +167,18 @@ fn closing_an_input_releases_its_client_and_the_port_opens_again() {
     let looker =
         tutti_alsa::Client::open(&unique("looker"), tutti_alsa::UmpVersion::Midi2).expect("a peer");
     let port = rig.listed(&device.listed_as());
-    let held = clients_named(&looker, &rig.name);
+    let before = clients_named(&looker, &rig.name);
     let input = rig.client.open_input(&port).expect("an input");
-    assert_eq!(clients_named(&looker, &rig.name).len(), held.len() + 1);
+    assert_eq!(clients_named(&looker, &rig.name).len(), before.len() + 1);
     assert!(!input.is_closed());
     assert!(input.error().is_none());
     input.close().expect("a close that waited for the release");
     assert_eq!(
         clients_named(&looker, &rig.name),
-        held,
+        before,
         "no wait is left to do"
     );
-    let again = rig.client.open_input(port.handle).expect("an input again");
+    let again = rig.client.open_input(port.id).expect("an input again");
     assert!(!again.is_closed());
 }
 
@@ -157,7 +194,7 @@ fn an_input_whose_port_vanishes_ends() {
     rig.until_true(|| input.is_closed());
     assert!(matches!(
         input.error(),
-        Some(tutti_midi_os::Error::NotFound(handle)) if handle == port.handle
+        Some(tutti_midi_os::Error::NotFound(handle)) if handle == port.id
     ));
 }
 
@@ -172,11 +209,11 @@ fn an_open_names_what_is_wrong() {
     let writes = rig.listed(&writing.listed_as());
     assert!(matches!(
         rig.client.open_input(&writes),
-        Err(tutti_midi_os::Error::WrongDirection { handle, .. }) if handle == writes.handle
+        Err(tutti_midi_os::Error::WrongDirection { id: handle, .. }) if handle == writes.id
     ));
     assert!(matches!(
         rig.client.open_output(&reads),
-        Err(tutti_midi_os::Error::WrongDirection { handle, .. }) if handle == reads.handle
+        Err(tutti_midi_os::Error::WrongDirection { id: handle, .. }) if handle == reads.id
     ));
     // Nothing is listed under this number.
     assert!(matches!(

@@ -1,19 +1,20 @@
 //! Walking the sequencer's clients and ports into the list of [`Port`]s.
 
 use tutti_alsa::{Address, Client, ClientId, PortCaps};
+use tutti_ump::discovery::Protocols;
 use tutti_ump::reserved::MaybeReserved;
 use tutti_ump::stream::Protocol;
 
 use super::endpoint_info::from_record;
-use crate::{EndpointInfo, OsPortIdentity, Port, PortDirection, PortHandle};
+use crate::{EndpointInfo, OsPortIdentity, Port, PortDirection, PortId};
 
 /// The handle a port is listed under: its sequencer address.
-pub(super) fn handle_of(address: Address) -> PortHandle {
-    PortHandle::from(u64::from(address))
+pub(super) fn id_of(address: Address) -> PortId {
+    PortId::from(u64::from(address))
 }
 
 /// The address a handle names; `None` for a handle no port here made.
-pub(super) fn address_of(handle: PortHandle) -> Option<Address> {
+pub(super) fn address_of(handle: PortId) -> Option<Address> {
     Address::try_from(u64::from(handle)).ok()
 }
 
@@ -39,13 +40,25 @@ pub(super) fn display_name(client: &str, port: &str) -> String {
     }
 }
 
-/// The protocol a client is in: the one its UMP Endpoint record has in use, and MIDI 1.0 for a
-/// client with no record (a legacy client, reached through the kernel's converter) or one whose
-/// record says nothing of MIDI 2.0. Never MIDI 2.0 on no evidence.
-pub(super) fn protocol_of(endpoint: Option<&EndpointInfo>) -> Protocol {
-    match endpoint.and_then(|endpoint| endpoint.protocol) {
-        Some(MaybeReserved::Value(Protocol::Midi2)) => Protocol::Midi2,
-        _ => Protocol::Midi1,
+/// The protocol a client is in, as the sequencer reports it: the one its UMP Endpoint record has in
+/// use, MIDI 1.0 for a client with no record (a legacy client, reached through the kernel's
+/// converter), and `None` for a record that names none (or a reserved one).
+pub(super) fn protocol_of(endpoint: Option<&EndpointInfo>) -> Option<Protocol> {
+    match endpoint {
+        None => Some(Protocol::Midi1),
+        Some(endpoint) => match endpoint.protocol {
+            Some(MaybeReserved::Value(protocol)) => Some(protocol),
+            _ => None,
+        },
+    }
+}
+
+/// The protocols a client supports: its UMP Endpoint record's, and MIDI 1.0 only for a legacy
+/// client.
+pub(super) fn protocols_of(endpoint: Option<&EndpointInfo>) -> Option<Protocols> {
+    match endpoint {
+        None => Some(Protocols::Midi1),
+        Some(endpoint) => endpoint.info.protocols,
     }
 }
 
@@ -93,13 +106,17 @@ pub(super) fn look(seq: &Client, is_own: impl Fn(ClientId) -> bool) -> Option<Ve
             continue;
         }
         let endpoint = seq.endpoint_info(client.id).ok()?.map(from_record);
-        let protocol = protocol_of(endpoint.as_ref());
+        let (protocols, protocol) = (
+            protocols_of(endpoint.as_ref()),
+            protocol_of(endpoint.as_ref()),
+        );
         for (port, direction) in listed {
             ports.push(Port {
-                handle: handle_of(port.address),
+                id: id_of(port.address),
                 identity: OsPortIdentity::alsa(client.name.as_str(), port.name.as_str()),
                 name: display_name(&client.name, &port.name),
                 direction,
+                protocols,
                 protocol,
                 endpoint: endpoint.clone(),
             });

@@ -1,48 +1,49 @@
-//! The ports the operating system lists: [`Port`], its [`PortHandle`] and [`PortDirection`].
+//! The ports the operating system lists: [`Port`], its [`PortId`] and [`PortDirection`].
 
+use tutti_ump::discovery::Protocols;
 use tutti_ump::stream::Protocol;
 
 use crate::{EndpointInfo, OsPortIdentity};
 
-/// The operating system's handle to one MIDI port while it is connected.
+/// The operating system's id of one MIDI port while it is connected.
 ///
-/// A handle is opaque and good for one run: do not interpret it or keep it between runs. It
+/// An id is opaque and good for one run: do not interpret it or keep it between runs. It
 /// names the same port from the [`Event::Present`](crate::Event::Present) that reported it until
 /// the [`Event::Gone`](crate::Event::Gone) that does. A port the system gives to another device
-/// afterwards (ALSA reuses client numbers) is reported `Gone` and then `Present`, so a handle
+/// afterwards (ALSA reuses client numbers) is reported `Gone` and then `Present`, so an id
 /// never silently names another device. [`Port::identity`] is what survives a restart.
 ///
-/// `PortHandle` is `Send` and `Sync`.
+/// `PortId` is `Send` and `Sync`.
 ///
 /// # Examples
 ///
 /// ```
-/// use tutti_midi_os::PortHandle;
+/// use tutti_midi_os::PortId;
 ///
-/// let handle = PortHandle::from(7);
-/// assert_eq!(u64::from(handle), 7);
+/// let id = PortId::from(7);
+/// assert_eq!(u64::from(id), 7);
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct PortHandle(u64);
+pub struct PortId(u64);
 
-impl From<u64> for PortHandle {
-    /// A handle from a backend's own identifier: ALSA's `Address`, Core MIDI's
+impl From<u64> for PortId {
+    /// An id from a backend's own identifier: ALSA's `Address`, Core MIDI's
     /// `MIDIUniqueID`, or a number this crate minted.
     fn from(raw: u64) -> Self {
         Self(raw)
     }
 }
 
-impl From<PortHandle> for u64 {
+impl From<PortId> for u64 {
     /// The backend's identifier. Meaningful only to the backend that made it.
-    fn from(handle: PortHandle) -> Self {
-        handle.0
+    fn from(id: PortId) -> Self {
+        id.0
     }
 }
 
-impl From<&Port> for PortHandle {
+impl From<&Port> for PortId {
     fn from(port: &Port) -> Self {
-        port.handle
+        port.id
     }
 }
 
@@ -99,7 +100,7 @@ impl PortDirection {
 /// # fn main() -> Result<(), tutti_midi_os::Error> {
 /// let client = tutti_midi_os::Client::open()?;
 /// for port in client.ports() {
-///     println!("{} ({:?}, {})", port.name, port.direction, port.protocol);
+///     println!("{} ({:?}, {:?})", port.name, port.direction, port.protocol);
 /// }
 /// # Ok(())
 /// # }
@@ -109,19 +110,74 @@ impl PortDirection {
 pub struct Port {
     /// What to give [`Client::open_input`](crate::Client::open_input) and
     /// [`Client::open_output`](crate::Client::open_output).
-    pub handle: PortHandle,
+    pub id: PortId,
     /// What survives a restart.
     pub identity: OsPortIdentity,
     /// The name to show, as the operating system reports it.
     pub name: String,
     /// Which way MIDI flows.
     pub direction: PortDirection,
-    /// The protocol the port is in. `Midi2` only if the operating system says MIDI 2.0 is in use
-    /// on it; otherwise `Midi1`, never a claim of MIDI 2.0 on no evidence.
-    pub protocol: Protocol,
+    /// The protocols the port's UMP Endpoint supports, as the operating system reports them
+    /// (Endpoint Info Notification, M2-104 section 7.1.2). `None` where it reports none.
+    pub protocols: Option<Protocols>,
+    /// The protocol in use, as the operating system reports it (Stream Configuration Notification,
+    /// M2-104 section 7.1.6). `None` is a protocol not agreed yet, as on Windows MIDI Services
+    /// before negotiation: the specification gives no default, and no backend makes one up.
+    ///
+    /// A MIDI 1.0 port (`Some(Protocol::Midi1)`) takes and delivers packets with a MIDI 1.0 form
+    /// only: [`Output::send`](crate::Output::send) refuses others, and an input counts one it
+    /// receives lost. With `None` nothing is refused or dropped.
+    pub protocol: Option<Protocol>,
     /// What the operating system reports of the port's UMP Endpoint, unchecked. `None` for a
     /// MIDI 1.0 port that has no Endpoint record.
     pub endpoint: Option<EndpointInfo>,
+}
+
+impl Port {
+    /// A port with no [`endpoint`](Self::endpoint) record.
+    ///
+    /// Only a backend makes a `Port`. `identity` is what survives a restart (for a backend
+    /// outside this crate, [`OsPortIdentity::Other`]); `protocols` and `protocol` are what the system
+    /// reports, and `None` where it reports nothing (never a guess). Set `endpoint` on the result
+    /// where the system reports one.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_midi_os::tutti_ump::discovery::Protocols;
+    /// use tutti_midi_os::tutti_ump::stream::Protocol;
+    /// use tutti_midi_os::{OsPortIdentity, Port, PortDirection, PortId};
+    ///
+    /// let port = Port::new(
+    ///     PortId::from(1),
+    ///     OsPortIdentity::Other("my-synth".into()),
+    ///     "My Synth",
+    ///     PortDirection::Output,
+    ///     Some(Protocols::Midi1),
+    ///     Some(Protocol::Midi1),
+    /// );
+    /// assert_eq!(port.name, "My Synth");
+    /// assert!(port.endpoint.is_none());
+    /// ```
+    #[must_use]
+    pub fn new(
+        id: PortId,
+        identity: OsPortIdentity,
+        name: &str,
+        direction: PortDirection,
+        protocols: Option<Protocols>,
+        protocol: Option<Protocol>,
+    ) -> Self {
+        Self {
+            id,
+            identity,
+            name: name.to_owned(),
+            direction,
+            protocols,
+            protocol,
+            endpoint: None,
+        }
+    }
 }
 
 #[cfg(test)]

@@ -131,13 +131,17 @@ fn handles_end_when_their_port_goes() {
     let output = rig.client.open_output(&a).expect("an output");
     drop(pair);
     rig.until_true(|| input.is_closed() && output.is_closed());
-    assert!(matches!(input.error(), Some(Error::NotFound(handle)) if handle == b.handle));
-    assert!(matches!(output.error(), Some(Error::NotFound(handle)) if handle == a.handle));
+    assert!(matches!(input.error(), Some(Error::NotFound(handle)) if handle == b.id));
+    assert!(matches!(output.error(), Some(Error::NotFound(handle)) if handle == a.id));
     assert!(matches!(output.send(&[note_on()]), Err(Error::Closed)));
 }
 
 /// A thread that panics in the hook releases the ports it owned: an output's `close` is answered
 /// at once, not at its bound.
+///
+/// The hook is called by a listing only when the listing queued an event, so once a listing has
+/// reported every port of the pair no later one calls it. The test therefore lists a second pair
+/// after it arms the hook, which queues events whatever the first listing held.
 #[test]
 fn a_thread_that_panics_releases_its_outputs() {
     let _slot = slot();
@@ -147,7 +151,7 @@ fn a_thread_that_panics_releases_its_outputs() {
         let armed = Arc::clone(&armed);
         Builder::new()
             .backend(Backend::WinMm)
-            .watch_interval(crate::support::WATCH_INTERVAL)
+            .list_interval(crate::support::LIST_INTERVAL)
             .close_timeout(HANG_GUARD)
             .notify(move || {
                 let _ = wake.try_send(());
@@ -170,7 +174,9 @@ fn a_thread_that_panics_releases_its_outputs() {
     };
     let output = client.open_output(&port).expect("an output");
     armed.store(true, Ordering::SeqCst);
-    // The pair's other end is listed: the hook is called, and panics.
+    // A second pair is listed, whatever the first pair's other end did before: the hook is called,
+    // and panics.
+    let _second = Pair::create("panic2");
     let start = std::time::Instant::now();
     while client.error().is_none() {
         assert!(start.elapsed() < HANG_GUARD, "the thread panics");

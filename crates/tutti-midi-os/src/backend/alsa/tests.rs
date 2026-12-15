@@ -13,7 +13,7 @@ fn failed(errno: i32) -> AlsaError {
 /// `NotFound`, naming the handle; anything else is the call that failed, with its code.
 #[test]
 fn a_refused_subscription_is_named_for_its_cause() {
-    let handle = PortHandle::from(77);
+    let handle = PortId::from(77);
     assert!(matches!(
         subscription_error(failed(16), handle),
         Error::ResourceBusy

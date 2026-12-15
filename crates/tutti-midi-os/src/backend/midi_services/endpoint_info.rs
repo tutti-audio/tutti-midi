@@ -1,22 +1,23 @@
-//! What the service declares of an endpoint, as this crate's [`EndpointInfo`].
+//! What the service reports of an endpoint, as this crate's [`EndpointInfo`].
 
-use tutti_midi_services::{Endpoint, EndpointInfo as Declared};
+use tutti_midi_services::{self as binding, Endpoint};
+use tutti_ump::discovery::Protocols;
 use tutti_ump::reserved::MaybeReserved;
 use tutti_ump::stream::Protocol;
 
 use crate::{EndpointInfo, FunctionBlockInfo};
 
-/// The endpoint's declared info, and its name where the service has one. The Group Terminal Blocks
-/// and whether discovery completed are not carried: an endpoint whose discovery has not completed
+/// The info the binding read of an endpoint, and its name where the service has one. The Group
+/// Terminal Blocks and whether discovery completed are not carried: an endpoint whose discovery has not completed
 /// is reported again when it does.
-pub(super) fn from_declared(name: &str, declared: Declared) -> EndpointInfo {
+pub(super) fn endpoint_info_of(name: &str, binding_info: binding::EndpointInfo) -> EndpointInfo {
     EndpointInfo {
         name: Some(name.to_owned()).filter(|name| !name.is_empty()),
-        info: declared.info,
-        protocol: declared.protocol.map(MaybeReserved::Value),
-        identity: declared.identity,
-        product_instance_id: declared.product_instance_id,
-        blocks: declared
+        info: binding_info.info,
+        protocol: binding_info.protocol.map(MaybeReserved::Value),
+        identity: binding_info.identity,
+        product_instance_id: binding_info.product_instance_id,
+        blocks: binding_info
             .blocks
             .into_iter()
             .map(|block| FunctionBlockInfo {
@@ -27,13 +28,21 @@ pub(super) fn from_declared(name: &str, declared: Declared) -> EndpointInfo {
     }
 }
 
-/// The protocol a port of `endpoint` speaks: MIDI 2.0 only where the service says that is the one
-/// in use, never on no evidence.
-pub(super) fn protocol_of(endpoint: &Endpoint) -> Protocol {
-    match &endpoint.info {
-        Ok(declared) if declared.protocol == Some(Protocol::Midi2) => Protocol::Midi2,
-        _ => Protocol::Midi1,
-    }
+/// The protocols a port of `endpoint` supports, as the service reports them; `None` where its info
+/// could not be read or names none.
+pub(super) fn protocols_of(endpoint: &Endpoint) -> Option<Protocols> {
+    endpoint
+        .info
+        .as_ref()
+        .ok()
+        .and_then(|info| info.info.protocols)
+}
+
+/// The protocol a port of `endpoint` is in, as the service reports it: the one agreed by MIDI 2.0
+/// protocol negotiation, `None` until then (and where the info could not be read). The specification
+/// gives no default, so none is made up.
+pub(super) fn protocol_of(endpoint: &Endpoint) -> Option<Protocol> {
+    endpoint.info.as_ref().ok().and_then(|info| info.protocol)
 }
 
 #[cfg(test)]

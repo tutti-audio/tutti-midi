@@ -2,7 +2,7 @@
 //! delivery never allocates once the queue is made; and the same of the packing of MIDI 1.0 bytes
 //! into UMP and back that a byte-stream backend does on its way to the queue.
 //!
-//! The queue and the packing are private to the crate; this binary compiles their source files, so
+//! The queue, the hook and the packing are private to the crate; this binary compiles their source files, so
 //! what it tests is the code the crate ships. Its own binary, because the counting allocator is
 //! global.
 
@@ -10,6 +10,9 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
 use tutti_ump::tutti_units::Losses;
+
+#[path = "../../src/notify.rs"]
+mod notify;
 
 #[path = "../../src/queue.rs"]
 mod queue;
@@ -22,7 +25,8 @@ mod queue;
 mod bytes;
 
 use bytes::{Reader, Wire, Writer};
-use queue::{Notify, Queue};
+use notify::Notify;
+use queue::Queue;
 
 thread_local! {
     static ALLOCATIONS: Cell<usize> = const { Cell::new(0) };
@@ -115,8 +119,16 @@ fn a_loss_is_counted_once_and_kept() {
     assert_eq!(queue.losses(), Losses::lost(2));
     assert_eq!(queue.pop(), Some('a'));
     assert_eq!(queue.losses(), Losses::lost(2));
-    queue.lose(3);
+    queue.lose(Losses::lost(3));
     assert_eq!(queue.losses(), Losses::lost(5));
+}
+
+/// A hook that panics is contained, and the caller is told it did not return; one that returns is
+/// not reported.
+#[test]
+fn a_hook_that_panics_is_contained_and_reported() {
+    assert!(Notify::new(|| {}).call_contained());
+    assert!(!Notify::new(|| panic!("the hook panics")).call_contained());
 }
 
 /// An empty queue answers at once.
@@ -209,7 +221,7 @@ fn a_push_and_a_pop_allocate_nothing() {
                 assert_eq!(queue.pop(), Some(round * 16 + n));
             }
         }
-        queue.lose(3);
+        queue.lose(Losses::lost(3));
     });
     assert_eq!(allocations, 0);
 }

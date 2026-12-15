@@ -12,7 +12,8 @@ On Windows both backends are cargo features: `midi-services` (on by default) and
 
 - `Client::open` (or `Builder` for the settings) returns the handle. It lists the ports the system offers (`Client::ports`), reports ports that appear or vanish (`Client::next_event`: `Event::Present`, `Event::Gone`, and `Event::Ready` when the first listing is complete), and opens them: `Client::open_input` gives an `Input` whose `next_event` returns each `Arrival` (the packet and the time it arrived), `Client::open_output` an `Output` that sends now (`send`) or at a time of the client's clock (`send_at`), and `Client::publish` a `VirtualEndpoint`, a virtual Endpoint other applications see.
 - It owns the thread each system needs and starts none for the application: ALSA's poll loop, Core MIDI's run loop, WinMM's list and timed sends. The thread is named `tutti-midi-os`, asks for high priority where it reads input, and is joined by `Client::close` and when the last of the client and its handles drops. Nothing about it is in the API. `next_event` never waits, and `Builder::notify` sets a hook that says something may be waiting.
-- It speaks UMP. ALSA, Core MIDI and Windows MIDI Services are UMP native; WinMM and Web MIDI speak MIDI 1.0 bytes, which the crate packs into UMP Message Types 0x1, 0x2 and 0x3 and back. It never translates MIDI 2.0 to or from MIDI 1.0 (M2-104 Appendix D): a packet with no MIDI 1.0 form sent to a MIDI 1.0 port is refused by name.
+- It takes backends of your own. The operating system's backends and an outside one are the same kind of thing, an implementation of the traits of the `custom` module (`ClientInterface`, `InputInterface`, `OutputInterface`), and `Builder::custom` plugs one in: the crate keeps the list of ports and its events, the queues and what they lose, the hook, and closing for it. `Client::as_custom` gives the backend back as its own type, `Client::backend` is `None` for it, and `Client::capabilities` tells what a backend can do. The module's documentation has a complete example.
+- It speaks UMP. ALSA, Core MIDI and Windows MIDI Services are UMP native; WinMM and Web MIDI speak MIDI 1.0 bytes, which the crate packs into UMP Message Types 0x1, 0x2 and 0x3 and back. It never translates MIDI 2.0 to or from MIDI 1.0 (M2-104 Appendix D). A `Port` says what the system reports of its UMP Endpoint, as the specification has it: `Port::protocols` is the protocols the Endpoint supports (Endpoint Info, section 7.1.2) and `Port::protocol` the one in use (Stream Configuration, section 7.1.6), `None` while none is agreed (Windows MIDI Services before negotiation); no backend reports what the system did not. The rule is the same everywhere: on a port in MIDI 1.0 (`Some(Protocol::Midi1)`) a packet with no MIDI 1.0 form sent is refused by name, and one received is counted lost (`Input::losses`); on a port whose protocol is `None` nothing is refused or dropped.
 - It does not decide what a port is for. Which device is which across restarts (`Port::identity`), recovery of held notes, MIDI-CI and negotiation are the application's, or the specification crates'.
 
 | Target | Backend | Publish | Release |
@@ -23,6 +24,111 @@ On Windows both backends are cargo features: `midi-services` (on by default) and
 | `wasm32-unknown-unknown` | Web MIDI | no | to follow |
 
 It builds on the specification crates of [tutti-midi-spec](https://github.com/tutti-audio/tutti-midi-spec) (`tutti-ump`), on [tutti-rt](https://github.com/tutti-audio/tutti-rt) and on the bindings of [tutti-midi-platform](https://github.com/tutti-audio/tutti-midi-platform), and re-exports `tutti_ump` and `tutti_rt_main_thread`, whose types its API exposes.
+
+## Examples
+
+The crate starts the thread the system needs and owns it; `next_event` never waits, and `Builder::notify` sets a hook the thread calls when something may be waiting. The hook must not block: it only signals. So a program waits in the way it already waits.
+
+A blocking start-up and receive loop: the hook, which may run on any thread, signals an `mpsc` channel, the program waits for `Event::Ready` (or for the client to end), opens the first input and reads it until it ends.
+
+```rust,no_run
+use std::sync::mpsc;
+use tutti_midi_os::{Builder, Event};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // One place for a wake-up: a signal sent while the program is busy waits for it.
+    let (wake, woken) = mpsc::sync_channel(1);
+    let client = Builder::new()
+        // Called on whichever thread delivered, so it only signals.
+        .notify(move || {
+            let _ = wake.try_send(());
+        })
+        .open()?;
+
+    // The first listing is complete at `Ready`; the client may end before it.
+    'start: loop {
+        while let Some(event) = client.next_event() {
+            if matches!(event, Event::Ready) {
+                break 'start;
+            }
+        }
+        if let Some(error) = client.error() {
+            return Err(error.into());
+        }
+        woken.recv()?;
+    }
+
+    let port = client
+        .ports()
+        .into_iter()
+        .find(|port| port.direction.is_input())
+        .ok_or("no input port")?;
+    let input = client.open_input(&port)?;
+    loop {
+        while let Some(arrival) = input.next_event() {
+            println!("{:08x?} at {} us", arrival.ump.words(), arrival.at.as_micros());
+        }
+        if let Some(error) = input.error() {
+            return Err(error.into());
+        }
+        if input.is_closed() {
+            return Ok(());
+        }
+        woken.recv()?;
+    }
+}
+```
+
+An async start-up and receive loop is the same, with the hook waking a task: the hook calls `tokio::sync::Notify::notify_one`, which keeps a wake-up for a task that is not waiting yet, and the task reads `next_event` until it is `None`, then `.notified().await`. The crate has no async API and no dependency on an executor, and this snippet is not compiled with the crate: `tokio` is not a dependency of it, not even a dev-dependency, so no executor is built when the crate is.
+
+```rust,ignore
+use std::sync::Arc;
+use tutti_midi_os::{Builder, Event};
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let wake = Arc::new(tokio::sync::Notify::new());
+    let client = Builder::new()
+        // Called on whichever thread delivered (the crate's, the system's or a caller's):
+        // `notify_one` never blocks.
+        .notify({
+            let wake = Arc::clone(&wake);
+            move || wake.notify_one()
+        })
+        .open()?;
+
+    'start: loop {
+        while let Some(event) = client.next_event() {
+            if matches!(event, Event::Ready) {
+                break 'start;
+            }
+        }
+        if let Some(error) = client.error() {
+            return Err(error.into());
+        }
+        wake.notified().await;
+    }
+
+    let port = client
+        .ports()
+        .into_iter()
+        .find(|port| port.direction.is_input())
+        .ok_or("no input port")?;
+    let input = client.open_input(&port)?;
+    loop {
+        while let Some(arrival) = input.next_event() {
+            println!("{:08x?} at {} us", arrival.ump.words(), arrival.at.as_micros());
+        }
+        if let Some(error) = input.error() {
+            return Err(error.into());
+        }
+        if input.is_closed() {
+            return Ok(());
+        }
+        wake.notified().await;
+    }
+}
+```
 
 Part of [tutti-midi](https://github.com/tutti-audio/tutti-midi): MIDI 2.0 crates for Rust.
 

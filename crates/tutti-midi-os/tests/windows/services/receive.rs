@@ -47,7 +47,7 @@ fn packets_arrive_whole_in_order_with_times_that_do_not_run_backward() {
     assert!(arrivals.windows(2).all(|pair| pair[0].at <= pair[1].at));
     assert!(input.next_event().is_none(), "`next_event` never waits");
     assert_eq!(input.protocol(), b.protocol);
-    assert_eq!(input.port(), b.handle);
+    assert_eq!(input.port(), b.id);
 }
 
 /// The room of the queues: the client's events (the machine has its own ports) fit in it, and an

@@ -8,7 +8,7 @@ fn os_code(operation: Operation, code: i32) -> Binding {
 /// is `NotFound` of the handle; anything else is the call that failed, with its code.
 #[test]
 fn an_open_that_fails_is_busy_gone_or_the_call() {
-    let handle = PortHandle::from(9);
+    let handle = PortId::from(9);
     assert!(matches!(
         open(os_code(Operation::MidiInOpen, 4), handle),
         Error::ResourceBusy

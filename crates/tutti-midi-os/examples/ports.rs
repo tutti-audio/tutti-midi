@@ -22,7 +22,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 Event::Ready => {
                     println!("ports:");
                     for port in client.ports() {
-                        println!("  {} ({:?}, {})", port.name, port.direction, port.protocol);
+                        println!(
+                            "  {} ({:?}, {:?})",
+                            port.name, port.direction, port.protocol
+                        );
                     }
                 }
                 Event::Present(port) => println!("present: {} ({:?})", port.name, port.direction),

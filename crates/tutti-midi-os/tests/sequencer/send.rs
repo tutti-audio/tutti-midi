@@ -9,7 +9,7 @@ use tutti_midi_os::tutti_ump::{Instant, Ump};
 use tutti_midi_os::{Error, Output};
 
 use crate::support::{
-    Device, Rig, held_umps, midi1_note_off, midi1_note_on, midi2_note_on, next_ump, sink,
+    Device, Rig, midi1_note_off, midi1_note_on, midi2_note_on, next_ump, sink, umps_in_the_queue,
 };
 
 /// A peer that can be written to, and an output to it.
@@ -28,7 +28,7 @@ fn rig_with_output(tag: &str) -> (Rig, Device, Output) {
 fn send_reaches_the_peer() {
     let _slot = crate::support::slot();
     let (_rig, device, output) = rig_with_output("send");
-    assert_eq!(output.protocol(), Protocol::Midi1);
+    assert_eq!(output.protocol(), Some(Protocol::Midi1));
     output
         .send(&[midi1_note_on(), midi1_note_off()])
         .expect("a send");
@@ -48,7 +48,10 @@ fn sending_nothing_sends_nothing() {
     let (_rig, device, output) = rig_with_output("empty");
     output.send(&[]).expect("an empty send");
     output.send(&[midi1_note_on()]).expect("a send");
-    assert_eq!(held_umps(&device.client), [midi1_note_on()].as_slice());
+    assert_eq!(
+        umps_in_the_queue(&device.client),
+        [midi1_note_on()].as_slice()
+    );
 }
 
 /// `send_at` delivers by the kernel's queue: the packet for the earlier time arrives first, whatever
@@ -242,7 +245,7 @@ fn close_delivers_what_was_scheduled() {
         .expect("a scheduled send");
     output.close().expect("a close that waited");
     assert_eq!(
-        held_umps(&device.client),
+        umps_in_the_queue(&device.client),
         [midi1_note_on(), midi1_note_off()].as_slice()
     );
 }

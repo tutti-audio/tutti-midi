@@ -5,7 +5,7 @@
 //!
 //! The sequencer has 64 dynamic client slots (numbers 128 to 191), shared by every program on the
 //! machine, and a client that finds none fails to open with `-ENOMEM`. A test opens at most 8:
-//! its own client (the watch), a peer or two, a device, the client's input or output, an
+//! its own client (the announce client), a peer or two, a device, the client's input or output, an
 //! Endpoint, and a looker or announcements client. [`slot`] lets [`SLOTS`] tests run at once
 //! whatever runs them, `cargo test` (a thread per test, all at once) or `cargo nextest` (a process
 //! per test, which `.config/nextest.toml`'s test group limits the same way, since a count in one
@@ -34,26 +34,26 @@ use tutti_midi_os::{Builder, Client, Event, Port};
 const SLOTS: usize = 4;
 
 /// The tests that hold a slot now, and the tests that wait for one.
-static HELD: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
+static TAKEN: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
 
-/// The place of a test among the [`SLOTS`]: held until it drops.
+/// The place of a test among the [`SLOTS`]: kept until it drops.
 pub(crate) struct Slot;
 
 /// Waits until fewer than [`SLOTS`] tests hold a slot, and takes one. Every test takes one first.
 pub(crate) fn slot() -> Slot {
-    let (held, changed) = &HELD;
-    let mut held = held.lock().unwrap_or_else(PoisonError::into_inner);
-    while *held >= SLOTS {
-        held = changed.wait(held).unwrap_or_else(PoisonError::into_inner);
+    let (taken, changed) = &TAKEN;
+    let mut taken = taken.lock().unwrap_or_else(PoisonError::into_inner);
+    while *taken >= SLOTS {
+        taken = changed.wait(taken).unwrap_or_else(PoisonError::into_inner);
     }
-    *held += 1;
+    *taken += 1;
     Slot
 }
 
 impl Drop for Slot {
     fn drop(&mut self) {
-        let (held, changed) = &HELD;
-        *held.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
+        let (taken, changed) = &TAKEN;
+        *taken.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
         changed.notify_one();
     }
 }
@@ -239,7 +239,7 @@ pub(crate) fn next_ump(client: &Peer) -> Ump {
 }
 
 /// Every UMP packet the peer's client holds now.
-pub(crate) fn held_umps(client: &Peer) -> Vec<Ump> {
+pub(crate) fn umps_in_the_queue(client: &Peer) -> Vec<Ump> {
     let mut umps = Vec::new();
     while let Some(event) = client.read_event().expect("a read") {
         if let PeerEvent::Ump { ump, .. } = event {

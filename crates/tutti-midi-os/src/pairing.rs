@@ -81,7 +81,7 @@ pub(crate) struct Arrivals {
 }
 
 impl Arrivals {
-    /// Whether the held pairing must be read again at `now` for an event stamped `stamp`: there
+    /// Whether the kept pairing must be read again at `now` for an event stamped `stamp`: there
     /// is none, the event came after it, or it is older than [`PAIRING_AGE`].
     fn is_stale(self, stamp: Duration, now: Instant) -> bool {
         self.pairing.is_none_or(|(pairing, read)| {
@@ -90,7 +90,7 @@ impl Arrivals {
     }
 
     /// The instant, at the reading `now`, of an event stamped `stamp` on the operating system's
-    /// clock. A fresh pairing comes from `pair` when the held one is stale: one reading of the
+    /// clock. A fresh pairing comes from `pair` when the kept one is stale: one reading of the
     /// operating system's clock, not one per event. With no pairing to be had the event is at
     /// `now`.
     ///

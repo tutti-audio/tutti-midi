@@ -1,0 +1,226 @@
+//! Plugging a backend of your own into a [`Client`](crate::Client).
+//!
+//! A backend is the connection to a MIDI system: a device library, a network transport, a virtual
+//! patch bay, an in-memory loopback for tests. [`Builder::custom`](crate::Builder::custom) takes a
+//! function that makes one, and the rest of the crate (the list of ports and its events, the
+//! queues, the counts of what was lost, the application's hook, closing and dropping) works on it
+//! as it does on the operating system's own backends, which are written against these same
+//! traits.
+//!
+//! A backend is three kinds of object, each a trait:
+//!
+//! - [`ClientInterface`], the connection. It opens ports, may publish a virtual Endpoint, and
+//!   reports its [`Capabilities`](crate::Capabilities).
+//! - [`InputInterface`], a port opened for input, and [`OutputInterface`], a port opened for
+//!   output. The client returns them wrapped in [`Input`](crate::Input) and
+//!   [`Output`](crate::Output), and [`Client::as_custom`](crate::Client::as_custom),
+//!   [`Input::as_custom`](crate::Input::as_custom) and
+//!   [`Output::as_custom`](crate::Output::as_custom) give them back as the types the backend made.
+//!
+//! The backend reaches the client's shared state through [`Context`], and each handle through its
+//! sink, [`InputSink`] or [`OutputSink`].
+//!
+//! # Threads and the web
+//!
+//! On every target but `wasm32-unknown-unknown` a backend, a [`Context`] and the sinks are `Send` and
+//! `Sync` ([`CommonTraits`] asks for it through [`WasmNotSendSync`]), and so are [`Client`](crate::Client),
+//! [`Input`](crate::Input), [`Output`](crate::Output) and [`VirtualEndpoint`](crate::VirtualEndpoint).
+//! On the web a browser's MIDI objects cannot cross threads, so a backend need be neither, those four
+//! types are neither, and [`Context::spawn`] is [`Error::Unsupported`](crate::Error::Unsupported).
+//!
+//! # What the crate does for a backend
+//!
+//! - It keeps the list of ports. A backend looks at its system and gives the whole list to
+//!   [`Context::list`] (or, from several threads, [`Context::list_with`]); the crate compares it
+//!   with the last, queues [`Event::Present`](crate::Event::Present) and
+//!   [`Event::Gone`](crate::Event::Gone), queues [`Event::Ready`](crate::Event::Ready) after the
+//!   first, and calls the application's hook. A port that goes away ends the handles open on it
+//!   with [`Error::NotFound`](crate::Error::NotFound).
+//! - It checks a call before the backend sees it: that the client is open, that the first listing
+//!   is complete (a backend that never lists leaves every open at
+//!   [`Error::NotReady`](crate::Error::NotReady)), that the port is listed and allows the
+//!   direction. It refuses a packet with no MIDI 1.0 form on a MIDI 1.0 port (`Some(Midi1)`), and an empty send,
+//!   so `send` and `send_at` see only what the port can take.
+//! - It notes a handle as open on its port before the backend is asked to open it, so a port that
+//!   disappears while the backend connects ends the handle. If the client closes while the backend
+//!   opens, the open is refused as closed and the handle the backend made is released.
+//! - It owns the queues, bounded by [`Settings::event_capacity`], and counts what they refuse. It
+//!   keeps what [`Input`](crate::Input) promises: the instants of an input never run backward and
+//!   are never ahead of the clock (the sink clamps them), and an input whose port is in MIDI 1.0 (`Port::protocol` is `Some(Midi1)`) is given no packet
+//!   without a MIDI 1.0 form (the sink counts it lost); a port whose protocol is `None` takes all.
+//! - It takes nothing after a close: the sinks of a closed input, or of a closed client, discard
+//!   what is pushed, [`Context::list`], [`Context::notify`] and [`Context::fail`] do nothing, and
+//!   the application's hook is dropped.
+//! - It owns the clock. Every instant is [`Context::now`] or an instant of that clock.
+//! - It calls [`release`](InputInterface::release) of every handle still open and then
+//!   [`ClientInterface::close`], once, when the client closes, so the system's objects are let go
+//!   and nothing is delivered to a client that is closed. Both run under a guard: a panic of
+//!   either ends the client with [`Error::Panicked`](crate::Error::Panicked). Dropping an
+//!   [`Input`](crate::Input), [`Output`](crate::Output) or
+//!   [`VirtualEndpoint`](crate::VirtualEndpoint) calls `release` too, so a backend sees one after
+//!   a `close`, or two.
+//! - It checks what a backend returns: an error only the crate gives is the backend's mistake, an
+//!   [`Error::Os`](crate::Error::Os) naming it, and so is a `WouldBlock` that says all or more of
+//!   the packets were taken. When `send` answers [`Error::Closed`](crate::Error::Closed) or
+//!   `send_at` answers `Disconnected`, the output reads closed, with `Closed` as its error unless
+//!   it has another.
+//!
+//! # What a backend must do
+//!
+//! - List the ports with [`Context::list`] until the first complete listing has been given: the
+//!   client opens no port before it, and [`Event::Ready`](crate::Event::Ready) follows it.
+//! - Deliver what an input receives with [`InputSink::push`], then [`InputSink::notify`] once for
+//!   the batch. Count what it could not deliver ([`InputSink::lose`], [`OutputSink::lose`]): a loss
+//!   is counted where it happens and is never silent.
+//! - Report a failure of a handle with the handle's sink `fail`, and of the whole system with
+//!   [`Context::fail`], and then go on reading closed. A failure is an error, never a panic.
+//! - Let go of every operating system object when a handle is closed, released or dropped, and
+//!   end every thread it started when [`ClientInterface::close`] is called.
+//! - Stay within the bounds the settings give: a wait ends within
+//!   [`Settings::close_timeout`] (or [`start_timeout`](Settings::start_timeout),
+//!   [`publish_timeout`](Settings::publish_timeout)) with [`Error::timed_out`](crate::Error::timed_out),
+//!   and `send` and `send_at` never wait.
+//!
+//! # Errors
+//!
+//! A call that names a port that does not exist fails at the call with a named error. A backend
+//! returns the variant of [`Error`](crate::Error) that says what happened, and builds
+//! [`Error::Os`](crate::Error::Os) for a failed call of its system with
+//! [`Error::os`](crate::Error::os), keeping the system's own error as the source. It never returns
+//! [`Error::NotReady`](crate::Error::NotReady), [`Error::WrongDirection`](crate::Error::WrongDirection),
+//! [`Error::NoMidi1Form`](crate::Error::NoMidi1Form) or
+//! [`Error::InvalidInput`](crate::Error::InvalidInput): the crate gives those, and reports one a
+//! backend returns as the backend's mistake. A port that goes missing after a successful call
+//! reads silence.
+//!
+//! # A hook that panics
+//!
+//! The application's hook is called under a guard, and a panic of it ends what the call was for,
+//! with [`Error::Panicked`](crate::Error::Panicked), unless that has ended on another error, which
+//! stays.
+//!
+//! | Called by | Ends |
+//! |---|---|
+//! | [`Context::list`], [`list_with`](Context::list_with), [`notify`](Context::notify) | the client |
+//! | [`Context::fail`] | nothing more: the client ended on its error |
+//! | [`InputSink::notify`] | that input |
+//! | [`InputSink::fail`], [`OutputSink::fail`] | nothing more: the handle ended on its error |
+//!
+//! # What a backend must not do
+//!
+//! - Hold a lock of its own across a call of [`Context::list`], [`Context::notify`],
+//!   [`Context::fail`] or a sink's `notify` or `fail`: they call the application's hook, which
+//!   must be free to call the client. [`Context::list_with`] is the way to order the look and the
+//!   update without holding one; its `look` must not call the client.
+//! - Call the application's hook any other way, block in `send` or `send_at`, or block a
+//!   thread of the system's that delivers.
+//! - Keep an owning handle to the client's state past its own close: a [`Context`] or a sink
+//!   keeps the shared state alive, though not the hook, and the backend lets go of them when it
+//!   ends.
+//! - Start a thread except with [`Context::spawn`], which contains a panic, ends the client with
+//!   [`Error::Panicked`](crate::Error::Panicked) and gives the body a [`Stop`]. A panic in a method
+//!   of the traits is not contained: it unwinds into the caller, except in `close` and `release`.
+//!
+//! # Wrapping a backend
+//!
+//! A backend that wraps another (one that records, filters or forwards) is given a [`Context`]
+//! and passes the same `Context` through to the one it wraps, and the request it is given to the
+//! wrapped open calls: both then deliver into the one client, and the wrapper adds its behaviour
+//! around the calls. The wrapped backend is made inside the function given to
+//! [`Builder::custom`](crate::Builder::custom), from the `Context` that function receives.
+//!
+//! # Examples
+//!
+//! A backend with one output port that keeps what is sent to it:
+//!
+//! ```
+//! use std::sync::{Arc, Mutex};
+//!
+//! use tutti_midi_os::custom::{
+//!     ClientInterface, InputHandle, Listing, OpenInput, OpenOutput, OutputHandle,
+//!     OutputInterface,
+//! };
+//! use tutti_midi_os::tutti_ump::Ump;
+//! use tutti_midi_os::tutti_ump::discovery::Protocols;
+//! use tutti_midi_os::tutti_ump::stream::Protocol;
+//! use tutti_midi_os::{Builder, Error, Event, OsPortIdentity, Port, PortDirection, PortId};
+//!
+//! /// The connection: one output port, which keeps what it is sent.
+//! #[derive(Debug)]
+//! struct Store {
+//!     sent: Arc<Mutex<Vec<Ump>>>,
+//! }
+//!
+//! /// The port, opened.
+//! #[derive(Debug)]
+//! struct Opened {
+//!     sent: Arc<Mutex<Vec<Ump>>>,
+//! }
+//!
+//! impl ClientInterface for Store {
+//!     fn open_input(&self, _request: OpenInput<'_>) -> Result<InputHandle, Error> {
+//!         Err(Error::Unsupported("the store has no input"))
+//!     }
+//!
+//!     fn open_output(&self, _request: OpenOutput<'_>) -> Result<OutputHandle, Error> {
+//!         Ok(Opened { sent: Arc::clone(&self.sent) }.into())
+//!     }
+//! }
+//!
+//! impl OutputInterface for Opened {
+//!     fn send(&self, packets: &[Ump]) -> Result<(), Error> {
+//!         self.sent.lock().unwrap().extend_from_slice(packets);
+//!         Ok(())
+//!     }
+//!
+//!     fn close(&self) -> Result<(), Error> {
+//!         Ok(())
+//!     }
+//! }
+//!
+//! # fn main() -> Result<(), Error> {
+//! let sent = Arc::new(Mutex::new(Vec::new()));
+//! let client = Builder::new()
+//!     .custom({
+//!         let sent = Arc::clone(&sent);
+//!         move |context| {
+//!             // The first listing: its port, then `Ready`.
+//!             let port = Port::new(
+//!                 PortId::from(1),
+//!                 OsPortIdentity::Other("store".into()),
+//!                 "Store",
+//!                 PortDirection::Output,
+//!                 Some(Protocols::Midi1),
+//!                 Some(Protocol::Midi1),
+//!             );
+//!             context.list(Listing::new(vec![port]));
+//!             Ok(Store { sent })
+//!         }
+//!     })
+//!     .open()?;
+//!
+//! assert!(matches!(client.next_event(), Some(Event::Present(_))));
+//! assert!(matches!(client.next_event(), Some(Event::Ready)));
+//!
+//! let output = client.open_output(PortId::from(1))?;
+//! output.send(&[Ump::masked([0x2090_3C64, 0, 0, 0])])?;
+//! assert_eq!(sent.lock().unwrap().len(), 1);
+//! assert!(output.as_custom::<Opened>().is_some());
+//! # Ok(())
+//! # }
+//! ```
+
+mod context;
+mod interface;
+mod publish;
+mod settings;
+mod sinks;
+
+pub use context::{Context, Listing, SpawnedThread, Stop};
+pub use interface::{
+    AsAny, ClientInterface, CommonTraits, InputHandle, InputInterface, OutputHandle,
+    OutputInterface, WasmNotSendSync,
+};
+pub use publish::{OpenInput, OpenOutput, Publish, VirtualEndpointHandle};
+pub use settings::Settings;
+pub use sinks::{InputSink, OutputSink};

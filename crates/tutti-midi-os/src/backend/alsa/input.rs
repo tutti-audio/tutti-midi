@@ -5,7 +5,10 @@ use std::sync::Arc;
 
 use tutti_alsa::{Client, Event, PortCaps, PortType};
 use tutti_rt_lock::Mutex;
+use tutti_ump::tutti_units::Losses;
 
+use super::announce::descriptors_of;
+use super::client::Shared;
 use super::clock::pair;
 use super::os_error;
 use super::own::client_name;
@@ -13,12 +16,9 @@ use super::poll::Readiness;
 use super::ports::{address_of, live_identity};
 use super::read_failures::ReadFailures;
 use super::seq_client::{SeqClient, version_for};
-use super::watch::descriptors_of;
-use crate::core::Core;
-use crate::input_state::InputState;
-use crate::latch::Latch;
+use crate::custom::{Context, InputInterface, InputSink};
+use crate::one_shot::OneShot;
 use crate::pairing::Arrivals;
-use crate::status::Status;
 use crate::{Arrival, Error, Port};
 
 /// The most events one turn of the thread reads from one input.
@@ -30,7 +30,7 @@ pub(crate) struct ThreadInput {
     seq: Arc<Mutex<SeqClient>>,
     /// The client's input descriptors, duplicated: the thread waits on these without the lock.
     pub(super) descriptors: Vec<OwnedFd>,
-    pub(super) state: Arc<InputState>,
+    pub(super) sink: InputSink,
     /// The token its descriptors are waited on under.
     pub(super) token: u64,
     /// What the last wait found on its descriptors.
@@ -45,12 +45,12 @@ impl ThreadInput {
     pub(super) fn new(
         seq: Arc<Mutex<SeqClient>>,
         descriptors: Vec<OwnedFd>,
-        state: Arc<InputState>,
+        sink: InputSink,
     ) -> Self {
         Self {
             seq,
             descriptors,
-            state,
+            sink,
             token: 0,
             readiness: Readiness::Idle,
             buffered: false,
@@ -68,7 +68,7 @@ impl ThreadInput {
     /// An event that is no packet is not music and is skipped. A client whose reads keep
     /// failing, [`MAX_READ_FAILURES`](super::read_failures::MAX_READ_FAILURES) in a row, ends the
     /// input.
-    pub(super) fn read(&mut self, core: &Core, cap: usize) -> bool {
+    pub(super) fn read(&mut self, cap: usize) -> bool {
         let mut delivered = false;
         self.buffered = false;
         for _ in 0..cap {
@@ -78,37 +78,39 @@ impl ThreadInput {
                 Ok(None) => return delivered,
                 Ok(Some(Event::Ump { ump, timestamp, .. })) => {
                     self.failures.read();
-                    let now = core.clock.now();
+                    let now = self.sink.now();
                     let at = match timestamp {
                         Some(stamp) => {
                             let SeqClient { client, queue, .. } = &mut *seq;
+                            let sink = &self.sink;
                             self.arrivals
-                                .at(stamp, now, || pair(core.clock, queue, client).ok())
+                                .at(stamp, now, || pair(|| sink.now(), queue, client).ok())
                         }
                         // A port that is not timestamping: the read is the best there is.
                         None => self.arrivals.unstamped(now),
                     };
                     drop(seq);
-                    self.state.arrivals.push(Arrival { ump, at });
+                    self.sink.push(Arrival::new(ump, at));
                     delivered = true;
                 }
                 // A subscription, an announcement or another sequencer event is not music.
                 Ok(Some(_)) => self.failures.read(),
                 Err(error) if error.overrun() => {
-                    self.state.arrivals.lose(1);
+                    self.sink.lose(Losses::lost(1));
                     delivered = true;
                 }
                 Err(error) if error.raw_os_error().is_none() => {
                     // An event whose address is no address: unreadable, not a failure of the
                     // client.
-                    self.state.arrivals.lose(1);
+                    self.sink.lose(Losses::lost(1));
                     delivered = true;
                 }
                 Err(error) => {
                     if self.failures.failed() {
                         drop(seq);
-                        self.state.status.fail(os_error(error));
-                        return true;
+                        // The sink calls the hook for the end.
+                        self.sink.fail(os_error(error));
+                        return delivered;
                     }
                 }
             }
@@ -118,34 +120,39 @@ impl ThreadInput {
     }
 }
 
-/// The backend half of an input: releasing it. Dropping it closes the input's state and wakes the
-/// thread, which lets go of the client; [`close`](Self::close) waits for that.
+/// The backend half of an input: releasing it. Dropping it wakes the thread, which lets go of the
+/// client once the input's state is closed; [`close`](InputInterface::close) waits for that.
 #[derive(Debug)]
 pub(crate) struct Input {
-    core: Arc<Core>,
-    status: Arc<Status>,
-    latch: Arc<Latch<()>>,
+    shared: Shared,
+    context: Context,
+    one_shot: Arc<OneShot<()>>,
 }
 
 impl Input {
-    pub(super) fn new(core: Arc<Core>, status: Arc<Status>, latch: Arc<Latch<()>>) -> Self {
+    pub(super) fn new(shared: Shared, context: Context, one_shot: Arc<OneShot<()>>) -> Self {
         Self {
-            core,
-            status,
-            latch,
+            shared,
+            context,
+            one_shot,
         }
     }
+}
 
+impl InputInterface for Input {
     /// Releases the input and waits, for at most the client's close timeout, until the thread has
     /// let go of the sequencer client. Closing a sequencer client has no result of its own.
-    pub(crate) fn close(self) -> Result<(), Error> {
-        self.status.close();
-        self.core.platform.wake();
-        if self.core.is_closed() {
+    fn close(&self) -> Result<(), Error> {
+        self.shared.wake();
+        if self.context.is_closed() {
             // No thread is left to take an input that was handed to it too late.
-            drop(self.core.platform.take_pending());
+            drop(self.shared.take_pending());
         }
-        if self.latch.wait(self.core.settings.close_timeout).is_some() {
+        if self
+            .one_shot
+            .wait(self.context.settings().close_timeout)
+            .is_some()
+        {
             Ok(())
         } else {
             Err(Error::timed_out("the sequencer client to be released"))
@@ -155,38 +162,35 @@ impl Input {
 
 impl Drop for Input {
     fn drop(&mut self) {
-        self.status.close();
-        self.core.platform.wake();
+        self.shared.wake();
     }
 }
 
 /// Opens a client, subscribes it to `port`, and hands it to the thread.
 ///
-/// The handle is noted as open on the port before it connects, so a port that goes away while it
-/// does ends it with [`Error::NotFound`].
-///
 /// # Errors
 ///
 /// [`Error::NotFound`] if the port is gone or is another's now, [`Error::ResourceBusy`] if another
 /// client holds it, and [`Error::Os`] for the call of alsa-lib that failed.
-pub(crate) fn open_input(
-    core: &Arc<Core>,
+pub(super) fn open_input(
+    shared: &Shared,
+    context: &Context,
     port: &Port,
-    state: &Arc<InputState>,
+    sink: InputSink,
 ) -> Result<Input, Error> {
-    let source = address_of(port.handle).ok_or(Error::NotFound(port.handle))?;
+    let source = address_of(port.id).ok_or(Error::NotFound(port.id))?;
     let client = Client::open(
-        &client_name(&core.settings.name, " in"),
+        &client_name(&context.settings().name, " in"),
         version_for(port.protocol),
     )
     .map_err(os_error)?;
     // Ours before it has a port another client could list.
-    let own = core.platform.own(client.id());
+    let own = shared.own(client.id());
     // Not subscribable by others: this input is no port to connect to, and is never listed as
     // one. This client makes its own subscription, which needs no such capability.
     let local = client
         .open_port(
-            &core.settings.name,
+            &context.settings().name,
             PortCaps::WRITE,
             PortType::MIDI_GENERIC | PortType::APPLICATION,
         )
@@ -194,30 +198,24 @@ pub(crate) fn open_input(
     // The kernel stamps each event as it delivers it, so the time an event is given is when it
     // arrived, not when the thread got round to reading it.
     let queue = client.set_port_timestamping(local).map_err(os_error)?;
-    core.opened_on(port.handle, &state.status)?;
     client
         .connect_from(local, source)
-        .map_err(|error| super::subscription_error(error, port.handle))?;
+        .map_err(|error| super::subscription_error(error, port.id))?;
     // The number may have been given to another client between the listing and the subscription.
     if live_identity(&client, source).as_ref() != Some(&port.identity) {
         let _ = client.disconnect_from(local, source);
-        return Err(Error::NotFound(port.handle));
+        return Err(Error::NotFound(port.id));
     }
     let descriptors = descriptors_of(&client)?;
-    let latch = Arc::new(Latch::<()>::default());
+    let one_shot = Arc::new(OneShot::<()>::default());
     let seq = Arc::new(Mutex::new(SeqClient::new(
         client,
         queue,
         own,
-        Arc::clone(&latch),
+        Arc::clone(&one_shot),
     )));
-    core.platform
-        .register(ThreadInput::new(seq, descriptors, Arc::clone(state)));
-    Ok(Input::new(
-        Arc::clone(core),
-        Arc::clone(&state.status),
-        latch,
-    ))
+    shared.register(ThreadInput::new(seq, descriptors, sink));
+    Ok(Input::new(shared.clone(), context.clone(), one_shot))
 }
 
 #[cfg(all(test, feature = "sequencer-tests"))]

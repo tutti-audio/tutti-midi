@@ -17,6 +17,7 @@ fn only_a_bare_name_is_shared_by_units() {
     assert!(OsPortIdentity::CoreMidi(7).names_a_unit());
     assert!(OsPortIdentity::MidiServices("id".into()).names_a_unit());
     assert!(OsPortIdentity::WebMidi("id".into()).names_a_unit());
+    assert!(OsPortIdentity::Other("id".into()).names_a_unit());
 }
 
 /// A WinMM input and an output of one device are two identities.
@@ -49,4 +50,5 @@ fn identities_display_by_their_kind() {
         OsPortIdentity::WebMidi("x".into()).to_string(),
         "web-midi:x"
     );
+    assert_eq!(OsPortIdentity::Other("x".into()).to_string(), "other:x");
 }

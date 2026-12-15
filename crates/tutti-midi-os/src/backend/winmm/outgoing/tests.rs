@@ -61,7 +61,7 @@ fn an_ending_output_takes_no_packet() {
     let outgoing = Outgoing::new(4);
     outgoing.push(at(10), &[note(1)]).unwrap();
     outgoing.request(Closing::AfterSending);
-    assert_eq!(outgoing.closing(), Closing::AfterSending);
+    assert_eq!(outgoing.closing(), Some(Closing::AfterSending));
     assert_eq!(outgoing.push(at(10), &[note(2)]), Err(Refusal::Ended));
     assert_eq!(
         outgoing.push_prefix(at(10), &[note(2)]),
@@ -82,11 +82,11 @@ fn a_discard_overrides_a_drain_and_counts_what_waited() {
     outgoing.push(at(10), &[note(1), note(2)]).unwrap();
     outgoing.request(Closing::AfterSending);
     outgoing.request(Closing::Now);
-    assert_eq!(outgoing.closing(), Closing::Now);
+    assert_eq!(outgoing.closing(), Some(Closing::Now));
     outgoing.request(Closing::AfterSending);
     assert_eq!(
         outgoing.closing(),
-        Closing::Now,
+        Some(Closing::Now),
         "a drain does not undo a discard"
     );
     assert_eq!(outgoing.discard(), 2);
@@ -105,4 +105,15 @@ fn the_release_is_given_once_to_the_one_that_waits() {
         outgoing.wait_released(Duration::ZERO),
         Some(Err(Error::Closed))
     ));
+}
+
+/// The packets counted lost are the sum of the counts, never reset by a read.
+#[test]
+fn the_packets_lost_add_up() {
+    let outgoing = Outgoing::new(1);
+    assert_eq!(outgoing.lost(), 0);
+    outgoing.count_lost(2);
+    outgoing.count_lost(3);
+    assert_eq!(outgoing.lost(), 5);
+    assert_eq!(outgoing.lost(), 5);
 }

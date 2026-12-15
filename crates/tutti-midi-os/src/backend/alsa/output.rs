@@ -14,19 +14,27 @@ use tutti_ump::assembler::message_len;
 use tutti_ump::tutti_units::Losses;
 use tutti_ump::{Instant, Ump};
 
+use super::client::Shared;
 use super::clock::pair;
 use super::os_error;
 use super::own::client_name;
 use super::ports::{address_of, live_identity};
 use super::seq_client::{SeqClient, version_for};
-use crate::core::Core;
-use crate::latch::Latch;
-use crate::output_state::OutputState;
+use crate::custom::{Context, OutputInterface, OutputSink};
+use crate::one_shot::OneShot;
 use crate::{Error, Port};
 
 /// How long [`Output::close`] sleeps between looks at the queue once the time of the last packet
 /// it holds has passed.
 const POLL_INTERVAL: Duration = Duration::from_millis(1);
+
+/// Why a call to schedule took no packet.
+enum ScheduleError {
+    /// The queue has no room for the call.
+    Full,
+    /// The sequencer failed: the output ends with this.
+    Failed(Error),
+}
 
 /// The backend half of an output: the client, its port and its queue.
 ///
@@ -37,8 +45,8 @@ const POLL_INTERVAL: Duration = Duration::from_millis(1);
 pub(crate) struct Output {
     seq: Arc<Mutex<SeqClient>>,
     port: PortId,
-    core: Arc<Core>,
-    state: Arc<OutputState>,
+    context: Context,
+    sink: OutputSink,
     /// The latest time any packet was scheduled for.
     latest: Mutex<Option<Instant>>,
 }
@@ -47,14 +55,14 @@ impl Output {
     pub(super) fn new(
         seq: Arc<Mutex<SeqClient>>,
         port: PortId,
-        core: Arc<Core>,
-        state: Arc<OutputState>,
+        context: Context,
+        sink: OutputSink,
     ) -> Self {
         Self {
             seq,
             port,
-            core,
-            state,
+            context,
+            sink,
             latest: Mutex::new(None),
         }
     }
@@ -66,12 +74,49 @@ impl Output {
         queue.events(client).map_err(os_error)
     }
 
+    /// The work of [`send_at`](OutputInterface::send_at), under the client's lock.
+    fn schedule(&self, at: Instant, packets: &[Ump]) -> Result<(), ScheduleError> {
+        let mut guard = self.seq.lock();
+        let SeqClient { client, queue, .. } = &mut *guard;
+        match client.output_free() {
+            Ok(free) if free >= packets.len() => {}
+            Ok(_) => return Err(ScheduleError::Full),
+            Err(error) => return Err(ScheduleError::Failed(os_error(error))),
+        }
+        // Read afresh for each call: the two clocks do not keep step.
+        let departure = match pair(|| self.sink.now(), queue, client) {
+            Ok(pairing) => pairing.departure(at),
+            Err(error) => return Err(ScheduleError::Failed(os_error(error))),
+        };
+        for (sent, packet) in packets.iter().enumerate() {
+            let Err(error) = client.send_to_subscribers_at(self.port, packet, queue, departure)
+            else {
+                continue;
+            };
+            if sent == 0 {
+                return Err(if error.would_block() {
+                    ScheduleError::Full
+                } else {
+                    ScheduleError::Failed(os_error(error))
+                });
+            }
+            // Part of the call is scheduled and cannot be taken back: the rest is lost, counted.
+            self.sink.lose(Losses::lost((packets.len() - sent) as u64));
+            break;
+        }
+        let mut latest = self.latest.lock();
+        *latest = Some(latest.map_or(at, |latest| latest.max(at)));
+        Ok(())
+    }
+}
+
+impl OutputInterface for Output {
     /// Sends `packets` now, a message at a time, until the destination has no room.
     ///
     /// A message the destination refuses whole is not taken, nor anything after it. One it took
     /// part of is taken (its head is out, and sending it again would double it) and the packets
     /// it did not take are counted lost.
-    pub(crate) fn send(&self, state: &OutputState, packets: &[Ump]) -> Result<(), Error> {
+    fn send(&self, packets: &[Ump]) -> Result<(), Error> {
         let seq = self.seq.lock();
         let mut taken = 0;
         while taken < packets.len() {
@@ -81,7 +126,7 @@ impl Output {
                     continue;
                 };
                 if sent > 0 {
-                    state.lose(Losses::lost((len - sent) as u64));
+                    self.sink.lose(Losses::lost((len - sent) as u64));
                 }
                 return Err(if error.would_block() {
                     Error::WouldBlock {
@@ -100,55 +145,21 @@ impl Output {
     ///
     /// The whole call is refused when the client's output pool has no room for every packet,
     /// since each scheduled packet holds a cell of it until its time; nothing is scheduled then.
-    pub(crate) fn send_at(
-        &self,
-        core: &Core,
-        state: &OutputState,
-        at: Instant,
-        packets: &[Ump],
-    ) -> Result<(), TrySendError<()>> {
-        let mut guard = self.seq.lock();
-        let SeqClient { client, queue, .. } = &mut *guard;
-        match client.output_free() {
-            Ok(free) if free >= packets.len() => {}
-            Ok(_) => return Err(TrySendError::Full(())),
-            Err(error) => {
-                state.status.fail(os_error(error));
-                return Err(TrySendError::Disconnected(()));
+    /// A failure of the sequencer ends the output after the lock of the client is let go: the hook
+    /// the end calls is the application's.
+    fn send_at(&self, at: Instant, packets: &[Ump]) -> Result<(), TrySendError<()>> {
+        match self.schedule(at, packets) {
+            Ok(()) => Ok(()),
+            Err(ScheduleError::Full) => Err(TrySendError::Full(())),
+            Err(ScheduleError::Failed(error)) => {
+                self.sink.fail(error);
+                Err(TrySendError::Disconnected(()))
             }
         }
-        // Read afresh for each call: the two clocks do not keep step.
-        let departure = match pair(core.clock, queue, client) {
-            Ok(pairing) => pairing.departure(at),
-            Err(error) => {
-                state.status.fail(os_error(error));
-                return Err(TrySendError::Disconnected(()));
-            }
-        };
-        for (sent, packet) in packets.iter().enumerate() {
-            let Err(error) = client.send_to_subscribers_at(self.port, packet, queue, departure)
-            else {
-                continue;
-            };
-            if sent == 0 {
-                return Err(if error.would_block() {
-                    TrySendError::Full(())
-                } else {
-                    state.status.fail(os_error(error));
-                    TrySendError::Disconnected(())
-                });
-            }
-            // Part of the call is scheduled and cannot be taken back: the rest is lost, counted.
-            state.lose(Losses::lost((packets.len() - sent) as u64));
-            break;
-        }
-        let mut latest = self.latest.lock();
-        *latest = Some(latest.map_or(at, |latest| latest.max(at)));
-        Ok(())
     }
 
     /// The kernel's queue holds scheduled packets, not this crate.
-    pub(crate) fn scheduled(&self) -> usize {
+    fn scheduled(&self) -> usize {
         0
     }
 
@@ -160,12 +171,12 @@ impl Output {
     ///
     /// [`Error::TimedOut`] if packets are still queued at the bound, which it counts; they are
     /// counted in `unsent` when the output drops, which follows. [`Error::Os`] if the queue cannot be read.
-    pub(crate) fn close(self) -> Result<(), Error> {
-        let timeout = self.core.settings.close_timeout;
+    fn close(&self) -> Result<(), Error> {
+        let timeout = self.context.settings().close_timeout;
         let started = web_time::Instant::now();
         let latest = *self.latest.lock();
         if let Some(latest) = latest {
-            let due = latest.saturating_duration_since(self.core.clock.now());
+            let due = latest.saturating_duration_since(self.context.now());
             std::thread::sleep(due.min(timeout));
         }
         loop {
@@ -175,10 +186,8 @@ impl Output {
             }
             let waited = web_time::Instant::now().saturating_duration_since(started);
             if waited >= timeout {
-                return Err(Error::timed_out_unsent(
-                    "the scheduled packets to be delivered",
-                    Losses::lost(queued as u64),
-                ));
+                return Err(Error::timed_out("the scheduled packets to be delivered")
+                    .with_unsent(Losses::lost(queued as u64)));
             }
             std::thread::sleep(POLL_INTERVAL.min(timeout - waited));
         }
@@ -190,7 +199,7 @@ impl Drop for Output {
     /// its queue goes with it.
     fn drop(&mut self) {
         if let Ok(queued @ 1..) = self.queued() {
-            self.state.lose(Losses::lost(queued as u64));
+            self.sink.lose(Losses::lost(queued as u64));
         }
     }
 }
@@ -201,38 +210,36 @@ impl Drop for Output {
 ///
 /// [`Error::NotFound`] if the port is gone, [`Error::ResourceBusy`] if another client holds it,
 /// and [`Error::Os`] for the call of alsa-lib that failed.
-pub(crate) fn open_output(
-    core: &Arc<Core>,
+pub(super) fn open_output(
+    shared: &Shared,
+    context: &Context,
     port: &Port,
-    state: &Arc<OutputState>,
+    sink: OutputSink,
 ) -> Result<Output, Error> {
-    let dest = address_of(port.handle).ok_or(Error::NotFound(port.handle))?;
+    let dest = address_of(port.id).ok_or(Error::NotFound(port.id))?;
+    let name = &context.settings().name;
     // The client speaks the destination's protocol, so the kernel converts nothing the port
     // speaks natively. Whether the kernel converts for a legacy destination is the receiver's
     // flag, so this crate refuses a packet a MIDI 1.0 port cannot take itself.
-    let client = Client::open(
-        &client_name(&core.settings.name, " out"),
-        version_for(port.protocol),
-    )
-    .map_err(os_error)?;
-    let own = core.platform.own(client.id());
+    let client =
+        Client::open(&client_name(name, " out"), version_for(port.protocol)).map_err(os_error)?;
+    let own = shared.own(client.id());
     // Not subscribable by others, so never listed as a port; this client subscribes its own
     // port to the destination.
     let local = client
         .open_port(
-            &core.settings.name,
+            name,
             PortCaps::READ,
             PortType::MIDI_GENERIC | PortType::APPLICATION,
         )
         .map_err(os_error)?;
-    core.opened_on(port.handle, &state.status)?;
     client
         .connect_to(local, dest)
-        .map_err(|error| super::subscription_error(error, port.handle))?;
+        .map_err(|error| super::subscription_error(error, port.id))?;
     // The number may have been given to another client between the listing and the subscription.
     if live_identity(&client, dest).as_ref() != Some(&port.identity) {
         let _ = client.disconnect_to(local, dest);
-        return Err(Error::NotFound(port.handle));
+        return Err(Error::NotFound(port.id));
     }
     // The queue that holds scheduled packets: a queue the client never created is refused a
     // scheduled send.
@@ -241,9 +248,9 @@ pub(crate) fn open_output(
         client,
         queue,
         own,
-        Arc::new(Latch::<()>::default()),
+        Arc::new(OneShot::<()>::default()),
     )));
-    Ok(Output::new(seq, local, Arc::clone(core), Arc::clone(state)))
+    Ok(Output::new(seq, local, context.clone(), sink))
 }
 
 #[cfg(all(test, feature = "sequencer-tests"))]

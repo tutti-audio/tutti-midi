@@ -32,7 +32,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .filter(|port| port.direction.is_input())
         .find(|port| wanted.as_ref().is_none_or(|name| &port.name == name))
         .ok_or("no such input port")?;
-    println!("reading {} ({})", port.name, port.protocol);
+    println!("reading {} ({:?})", port.name, port.protocol);
     let input = client.open_input(&port)?;
 
     loop {

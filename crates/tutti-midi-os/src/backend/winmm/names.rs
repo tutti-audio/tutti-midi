@@ -6,14 +6,14 @@
 
 /// One port as the display rule sees it.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct ListedPort<'a> {
+pub(super) struct PortNames<'a> {
     /// The name to show before ports are told apart: the friendly name, else the driver's.
     pub(super) name: &'a str,
     /// The driver's name for the port; empty or blank when it gives none.
     pub(super) driver_name: &'a str,
 }
 
-impl<'a> ListedPort<'a> {
+impl<'a> PortNames<'a> {
     /// The driver's name, trimmed; `None` when it gives none.
     fn driver(&self) -> Option<&'a str> {
         let name = self.driver_name.trim();
@@ -29,7 +29,7 @@ impl<'a> ListedPort<'a> {
 ///    other port (of any group) has the same one, and it is not another port's shown name.
 /// 3. The remaining ports of a group take the shown name, then " 2", " 3", ... (the first not yet
 ///    taken), in list order.
-pub(super) fn distinct(listed: &[ListedPort<'_>]) -> Vec<String> {
+pub(super) fn distinct(listed: &[PortNames<'_>]) -> Vec<String> {
     let count = |name: &str| listed.iter().filter(|port| port.name == name).count();
     let mut names: Vec<Option<String>> = listed
         .iter()

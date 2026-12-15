@@ -8,7 +8,7 @@ use std::sync::Arc;
 use tutti_ump::tutti_units::Losses;
 
 use crate::PortDirection;
-use crate::PortHandle;
+use crate::PortId;
 
 /// Why a call of this crate failed.
 ///
@@ -53,12 +53,12 @@ pub enum Error {
     Unavailable(Unavailable),
     /// The browser refused access to MIDI (`NotAllowedError`, `SecurityError`).
     Denied,
-    /// The handle names no port of the client's list. A stale handle never opens another device.
-    NotFound(PortHandle),
+    /// The id names no port of the client's list. A stale id never opens another device.
+    NotFound(PortId),
     /// The port does not allow the direction asked for.
     WrongDirection {
         /// The port.
-        handle: PortHandle,
+        id: PortId,
         /// The direction the call needed.
         needed: PortDirection,
     },
@@ -112,9 +112,9 @@ impl fmt::Display for Error {
             Self::Unsupported(what) => write!(f, "not supported here: {what}"),
             Self::Unavailable(why) => write!(f, "the MIDI service is unavailable: {why}"),
             Self::Denied => f.write_str("access to MIDI was denied"),
-            Self::NotFound(handle) => write!(f, "no port has handle {}", u64::from(*handle)),
-            Self::WrongDirection { handle, needed } => {
-                write!(f, "port {} does not allow {needed:?}", u64::from(*handle))
+            Self::NotFound(id) => write!(f, "no port has id {}", u64::from(*id)),
+            Self::WrongDirection { id, needed } => {
+                write!(f, "port {} does not allow {needed:?}", u64::from(*id))
             }
             Self::ResourceBusy => f.write_str("the port or client is held by another user"),
             Self::NotReady => f.write_str("the first listing of ports is not complete"),
@@ -183,20 +183,68 @@ impl Error {
         }
     }
 
-    /// A wait that reached its bound with no packets given up on.
-    pub(crate) fn timed_out(waiting_for: &'static str) -> Self {
+    /// A wait that reached its bound with no packets given up on: [`Error::TimedOut`] naming what
+    /// the call waited for.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_midi_os::Error;
+    ///
+    /// let error = Error::timed_out("the device to confirm the close");
+    /// assert_eq!(error.to_string(), "timed out waiting for the device to confirm the close");
+    /// ```
+    #[must_use]
+    pub fn timed_out(waiting_for: &'static str) -> Self {
         Self::TimedOut {
             waiting_for,
             unsent: Losses::ZERO,
         }
     }
 
-    /// A wait of an output that reached its bound, and the packets it gave up on.
-    pub(crate) fn timed_out_unsent(waiting_for: &'static str, unsent: Losses) -> Self {
-        Self::TimedOut {
-            waiting_for,
-            unsent,
+    /// This error with `unsent` as the packets an [`Output`](crate::Output)'s wait gave up on, which
+    /// `close` reports because the output is consumed. Any error but [`Error::TimedOut`] is
+    /// returned as it is.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_midi_os::Error;
+    /// use tutti_midi_os::tutti_ump::tutti_units::Losses;
+    ///
+    /// let error = Error::timed_out("the scheduled packets to be delivered").with_unsent(Losses::lost(2));
+    /// assert!(matches!(error, Error::TimedOut { unsent, .. } if unsent == Losses::lost(2)));
+    /// ```
+    #[must_use]
+    pub fn with_unsent(self, unsent: Losses) -> Self {
+        match self {
+            Self::TimedOut { waiting_for, .. } => Self::TimedOut {
+                waiting_for,
+                unsent,
+            },
+            other => other,
         }
+    }
+
+    /// The error a backend returned, as the crate reports it: an error only this crate gives
+    /// ([`NotReady`](Self::NotReady), [`WrongDirection`](Self::WrongDirection),
+    /// [`NoMidi1Form`](Self::NoMidi1Form), [`InvalidInput`](Self::InvalidInput)) is a backend's
+    /// mistake and is named as one, a call of the system that failed.
+    pub(crate) fn into_backend_error(self) -> Self {
+        match self {
+            Self::NotReady
+            | Self::WrongDirection { .. }
+            | Self::NoMidi1Form { .. }
+            | Self::InvalidInput { .. } => Self::backend_mistake(format!(
+                "the backend returned `{self}`, which only the crate gives"
+            )),
+            other => other,
+        }
+    }
+
+    /// An error of a backend that broke the contract of its traits.
+    pub(crate) fn backend_mistake(what: String) -> Self {
+        Self::os("backend", None, io::Error::other(what))
     }
 
     /// A refused setting.
@@ -207,8 +255,22 @@ impl Error {
         }
     }
 
-    /// A failed call of the operating system, with the binding's error as the source.
-    pub(crate) fn os(
+    /// A failed call of the operating system: [`Error::Os`] naming the `call`, with its `code`
+    /// where the system gives one and the binding's error as the source.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::error::Error as _;
+    /// use tutti_midi_os::Error;
+    ///
+    /// let cause = std::io::Error::other("no such device");
+    /// let error = Error::os("open_device", Some(19), cause);
+    /// assert_eq!(error.raw_os_error(), Some(19));
+    /// assert!(error.source().is_some());
+    /// ```
+    #[must_use]
+    pub fn os(
         call: &'static str,
         code: Option<i32>,
         source: impl StdError + Send + Sync + 'static,

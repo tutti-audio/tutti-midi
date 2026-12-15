@@ -1,4 +1,4 @@
-//! Listing and watching: what the kernel's clients and ports come to as `Port`s and `Event`s.
+//! Listing and announcements: what the kernel's clients and ports come to as `Port`s and `Event`s.
 
 use tutti_alsa::{Address, Client as Peer, PortCaps, UmpVersion};
 use tutti_midi_os::tutti_ump::discovery::Protocols;
@@ -22,13 +22,13 @@ fn a_peers_port_is_listed_with_its_name_identity_and_protocol() {
         OsPortIdentity::alsa(device.name.as_str(), "port")
     );
     assert_eq!(port.direction, PortDirection::Bidirectional);
-    assert_eq!(port.protocol, Protocol::Midi1);
+    assert_eq!(port.protocol, Some(Protocol::Midi1));
     assert_eq!(port.endpoint, None);
-    assert_eq!(u64::from(port.handle), u64::from(device.address()));
+    assert_eq!(u64::from(port.id), u64::from(device.address()));
     // The list and the events are one reading: the port the list has, the events reported.
     assert!(rig.client.ports().contains(&port));
     rig.until(|event| match event {
-        Event::Present(listed) if listed.handle == port.handle => Some(()),
+        Event::Present(listed) if listed.id == port.id => Some(()),
         _ => None,
     });
 }
@@ -89,7 +89,7 @@ fn a_removed_port_is_reported_gone() {
     let listed_as = device.listed_as();
     drop(device);
     rig.until(|event| match event {
-        Event::Gone(handle) if handle == port.handle => Some(()),
+        Event::Gone(handle) if handle == port.id => Some(()),
         _ => None,
     });
     // By name: the sequencer gives the number to the next client, which another test may be.
@@ -129,15 +129,15 @@ fn a_replug_is_gone_then_present() {
         )
         .expect("a port");
     let after = Address::new(second.id(), tutti_alsa::PortId::new(0).unwrap());
-    let after = tutti_midi_os::PortHandle::from(u64::from(after));
+    let after = tutti_midi_os::PortId::from(u64::from(after));
     // The old one goes before the new one appears, by whatever number it has.
     let mut gone = false;
     let ordered = rig.until(|event| match event {
-        Event::Gone(handle) if handle == before.handle => {
+        Event::Gone(handle) if handle == before.id => {
             gone = true;
             None
         }
-        Event::Present(port) if port.handle == after => Some(gone),
+        Event::Present(port) if port.id == after => Some(gone),
         _ => None,
     });
     assert!(
@@ -164,7 +164,7 @@ fn an_endpoint_record_gives_the_protocol_and_the_blocks() {
             endpoint.name.as_deref() == Some(name.as_str()) && endpoint.blocks.len() == 1
         })
     });
-    assert_eq!(port.protocol, Protocol::Midi2);
+    assert_eq!(port.protocol, Some(Protocol::Midi2));
     let endpoint = port.endpoint.expect("the record");
     assert_eq!(
         endpoint.protocol,

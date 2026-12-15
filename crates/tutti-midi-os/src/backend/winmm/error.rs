@@ -2,7 +2,7 @@
 
 use tutti_winmm::{Error as Binding, Operation};
 
-use crate::{Error, PortHandle};
+use crate::{Error, PortId};
 
 /// `MMSYSERR_BADDEVICEID` (`mmsystem.h`): the device id names no device.
 const BAD_DEVICE_ID: i32 = 2;
@@ -51,7 +51,7 @@ pub(super) fn os(error: Binding) -> Error {
 
 /// The error of an open: another application holds the port, or the port went away between the
 /// listing and the call.
-pub(super) fn open(error: Binding, handle: PortHandle) -> Error {
+pub(super) fn open(error: Binding, handle: PortId) -> Error {
     match error {
         Binding::PortMoved { .. } => Error::NotFound(handle),
         Binding::Os {

@@ -57,7 +57,7 @@ fn note_got(key: u8) -> Got {
 fn send_reaches_the_peer() {
     let _slot = slot();
     let w = wired("send", |builder| builder);
-    assert_eq!(w.output.protocol(), Protocol::Midi1);
+    assert_eq!(w.output.protocol(), Some(Protocol::Midi1));
     w.output.send(&[]).expect("nothing is sent");
     w.output
         .send(&[

@@ -22,8 +22,8 @@ use web_time::Instant;
 
 /// The token of the wake socket.
 pub(super) const WAKE: u64 = 0;
-/// The token of the watch client's descriptors.
-pub(super) const WATCH: u64 = 1;
+/// The token of the announce client's descriptors.
+pub(super) const ANNOUNCE: u64 = 1;
 /// The first token of an input; each takes the next.
 pub(super) const FIRST_INPUT: u64 = 2;
 

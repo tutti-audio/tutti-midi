@@ -6,19 +6,18 @@ use tutti_midi_services::{Session, TimestampFrequency};
 use tutti_ump::Instant;
 
 use crate::pairing::Pairing;
-use crate::time::Clock;
 
 /// The service's clock read between two readings of the client's.
 ///
 /// `None` where the service will not give its time, or gives one a `Duration` cannot hold.
 pub(super) fn pair(
-    clock: Clock,
+    now: impl Fn() -> Instant,
     session: &Session,
     frequency: TimestampFrequency,
 ) -> Option<Pairing> {
-    let before = clock.now();
+    let before = now();
     let ticks = session.now().ok()?;
-    let after = clock.now();
+    let after = now();
     Some(Pairing::midpoint(
         before,
         after,

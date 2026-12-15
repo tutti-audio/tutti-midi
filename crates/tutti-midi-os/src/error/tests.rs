@@ -11,9 +11,9 @@ fn every_variant() -> Vec<Error> {
         Error::Unsupported("no backend for this target"),
         Error::Unavailable(Unavailable::ServiceNotRunning),
         Error::Denied,
-        Error::NotFound(PortHandle::from(3)),
+        Error::NotFound(PortId::from(3)),
         Error::WrongDirection {
-            handle: PortHandle::from(3),
+            id: PortId::from(3),
             needed: PortDirection::Output,
         },
         Error::ResourceBusy,
@@ -38,16 +38,16 @@ fn the_error_and_its_kinds_are_send_and_sync() {
 #[test]
 fn a_message_names_the_setting_the_port_the_call_and_the_count() {
     assert_eq!(
-        Error::invalid("watch_interval", "non-zero").to_string(),
-        "watch_interval: non-zero"
+        Error::invalid("list_interval", "non-zero").to_string(),
+        "list_interval: non-zero"
     );
     assert_eq!(
-        Error::NotFound(PortHandle::from(9)).to_string(),
-        "no port has handle 9"
+        Error::NotFound(PortId::from(9)).to_string(),
+        "no port has id 9"
     );
     assert_eq!(
         Error::WrongDirection {
-            handle: PortHandle::from(9),
+            id: PortId::from(9),
             needed: PortDirection::Input
         }
         .to_string(),
@@ -144,10 +144,10 @@ fn an_error_converts_into_the_io_error_kind_of_its_cause() {
         Kind::Other
     );
     assert_eq!(kind(Error::Denied), Kind::PermissionDenied);
-    assert_eq!(kind(Error::NotFound(PortHandle::from(1))), Kind::NotFound);
+    assert_eq!(kind(Error::NotFound(PortId::from(1))), Kind::NotFound);
     assert_eq!(
         kind(Error::WrongDirection {
-            handle: PortHandle::from(1),
+            id: PortId::from(1),
             needed: PortDirection::Input
         }),
         Kind::InvalidInput
@@ -168,4 +168,46 @@ fn an_error_converts_into_the_io_error_kind_of_its_cause() {
     let converted = io::Error::from(Error::WouldBlock { taken: 3 });
     let inner = converted.get_ref().and_then(|e| e.downcast_ref::<Error>());
     assert!(matches!(inner, Some(Error::WouldBlock { taken: 3 })));
+}
+
+/// `with_unsent` sets the packets of a timed out wait and leaves every other error as it is.
+#[test]
+fn with_unsent_sets_only_the_unsent_of_a_timed_out_wait() {
+    let waited = Error::timed_out("the queue").with_unsent(Losses::lost(4));
+    assert!(matches!(waited, Error::TimedOut { unsent, .. } if unsent == Losses::lost(4)));
+    assert!(matches!(
+        Error::Closed.with_unsent(Losses::lost(4)),
+        Error::Closed
+    ));
+}
+
+/// An error only the crate gives, returned by a backend, is named as the backend's mistake; any
+/// other error is the backend's own and stays.
+#[test]
+fn an_error_only_the_crate_gives_is_a_backends_mistake() {
+    for crate_only in [
+        Error::NotReady,
+        Error::NoMidi1Form { index: 1 },
+        Error::WrongDirection {
+            id: PortId::from(1),
+            needed: PortDirection::Input,
+        },
+        Error::invalid("name", "no NUL"),
+    ] {
+        assert!(matches!(
+            crate_only.into_backend_error(),
+            Error::Os {
+                call: "backend",
+                ..
+            }
+        ));
+    }
+    assert!(matches!(
+        Error::ResourceBusy.into_backend_error(),
+        Error::ResourceBusy
+    ));
+    assert!(matches!(
+        Error::WouldBlock { taken: 1 }.into_backend_error(),
+        Error::WouldBlock { taken: 1 }
+    ));
 }

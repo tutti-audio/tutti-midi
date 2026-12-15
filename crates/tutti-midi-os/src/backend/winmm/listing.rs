@@ -4,9 +4,10 @@
 //! handle is minted for what names its device and which of the ports with that name it is, and
 //! never read from the position.
 
-use super::names::{ListedPort, distinct};
-use crate::port_table::{Handles, with_occurrences};
+use super::names::{PortNames, distinct};
+use crate::port_table::{PortIds, with_occurrences};
 use crate::{OsPortIdentity, Port, PortDirection, WinMmPort};
+use tutti_ump::discovery::Protocols;
 use tutti_ump::stream::Protocol;
 
 /// What winmm reports of one listed port.
@@ -20,8 +21,8 @@ pub(super) struct Reported {
     pub(super) driver_name: String,
 }
 
-/// The handles minted for WinMM's ports: one per identity and occurrence, never reused.
-pub(super) type PortHandles = Handles<(OsPortIdentity, usize)>;
+/// The ids minted for WinMM's ports: one per identity and occurrence, never reused.
+pub(super) type WinMmIds = PortIds<(OsPortIdentity, usize)>;
 
 /// The ports of one `direction` (`Input` or `Output`), in list order, as the client lists them.
 ///
@@ -30,7 +31,7 @@ pub(super) type PortHandles = Handles<(OsPortIdentity, usize)>;
 /// device's handle. Every port is MIDI 1.0 with no Endpoint of its own.
 pub(super) fn ports(
     direction: PortDirection,
-    handles: &mut PortHandles,
+    ids: &mut WinMmIds,
     listed: &[Reported],
 ) -> Vec<Port> {
     let identities: Vec<OsPortIdentity> = listed
@@ -40,9 +41,9 @@ pub(super) fn ports(
             _ => OsPortIdentity::winmm_output(port.device.clone()),
         })
         .collect();
-    let shown: Vec<ListedPort<'_>> = listed
+    let shown: Vec<PortNames<'_>> = listed
         .iter()
-        .map(|port| ListedPort {
+        .map(|port| PortNames {
             name: &port.name,
             driver_name: &port.driver_name,
         })
@@ -52,11 +53,12 @@ pub(super) fn ports(
         .into_iter()
         .zip(names)
         .map(|((identity, occurrence), name)| Port {
-            handle: handles.handle((identity.clone(), occurrence)),
+            id: ids.id((identity.clone(), occurrence)),
             identity,
             name,
             direction,
-            protocol: Protocol::Midi1,
+            protocols: Some(Protocols::Midi1),
+            protocol: Some(Protocol::Midi1),
             endpoint: None,
         })
         .collect()

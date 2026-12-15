@@ -2,35 +2,31 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use tutti_ump::Ump;
-use tutti_ump::stream::Protocol;
 
 use super::*;
-use crate::PortHandle;
-use crate::status::Status;
+use crate::Builder;
+use crate::input_state::InputState;
+use crate::notify::Notify;
+use crate::test_support::Fixture;
 
 type Delivered = Delivery<Box<dyn FnMut() -> Option<Pairing>>>;
 
-/// A delivery to a fresh input, whose pairing of the service's clock is `pairing`.
+/// A delivery to a fresh input, whose pairing of the service's clock is `pairing`; the fixture is
+/// what keeps the client's state alive.
 fn delivery(
     capacity: usize,
     hook: Option<Notify>,
     pairing: impl FnMut() -> Option<Pairing> + 'static,
-) -> (Delivered, Arc<InputState>) {
-    let state = Arc::new(InputState::new(
-        PortHandle::from(1),
-        Protocol::Midi1,
-        capacity,
-        Arc::new(Status::default()),
-    ));
+) -> (Delivered, Arc<InputState>, Fixture) {
+    let fixture = Fixture::with_hook(&Builder::new().event_capacity(capacity), hook);
+    let (sink, state) = fixture.input();
     let delivery = Delivery {
-        state: Arc::clone(&state),
-        notify: hook,
-        clock: Clock::new(),
+        sink,
         frequency: TimestampFrequency::new(10_000_000).unwrap(),
         arrivals: Arrivals::default(),
         pair: Box::new(pairing) as Box<dyn FnMut() -> Option<Pairing>>,
     };
-    (delivery, state)
+    (delivery, state, fixture)
 }
 
 fn counting() -> (Notify, Arc<AtomicUsize>) {
@@ -64,13 +60,13 @@ fn words(state: &InputState) -> Vec<u32> {
 fn messages_are_queued_in_order_with_times_that_do_not_run_backward() {
     for paired in [true, false] {
         let (hook, calls) = counting();
-        let clock = Clock::new();
-        let pairing = move || paired.then(|| Pairing::new(clock.now(), Duration::from_secs(5)));
-        let (mut delivery, state) = delivery(16, Some(hook), pairing);
+        let (sink, _) = Fixture::new(&Builder::new()).input();
+        let pairing = move || paired.then(|| Pairing::new(sink.now(), Duration::from_secs(5)));
+        let (mut delivery, state, _fixture) = delivery(16, Some(hook), pairing);
         delivery.deliver(message(50_000_000, 1));
         delivery.deliver(message(50_010_000, 2));
         delivery.deliver(message(40_000_000, 3));
-        let read_by = delivery.clock.now();
+        let read_by = delivery.sink.now();
         let arrivals: Vec<_> = std::iter::from_fn(|| state.arrivals.pop()).collect();
         assert_eq!(arrivals.len(), 3);
         assert!(arrivals.windows(2).all(|pair| pair[0].at <= pair[1].at));
@@ -83,7 +79,7 @@ fn messages_are_queued_in_order_with_times_that_do_not_run_backward() {
 #[test]
 fn an_unreadable_message_is_one_loss() {
     let (hook, calls) = counting();
-    let (mut delivery, state) = delivery(16, Some(hook), || None);
+    let (mut delivery, state, _fixture) = delivery(16, Some(hook), || None);
     delivery.deliver(Err(Binding::NotAMessage { words: 3 }));
     assert_eq!(state.arrivals.losses().lost, 1);
     assert!(words(&state).is_empty());
@@ -93,7 +89,7 @@ fn an_unreadable_message_is_one_loss() {
 /// A queue that is full counts each message it could not take.
 #[test]
 fn a_full_queue_counts_each_message_it_refused() {
-    let (mut delivery, state) = delivery(2, None, || None);
+    let (mut delivery, state, _fixture) = delivery(2, None, || None);
     for key in 0..5 {
         delivery.deliver(message(0, key));
     }
@@ -106,7 +102,7 @@ fn a_full_queue_counts_each_message_it_refused() {
 #[test]
 fn a_closed_input_takes_nothing_and_does_not_call_the_hook() {
     let (hook, calls) = counting();
-    let (mut delivery, state) = delivery(16, Some(hook), || None);
+    let (mut delivery, state, _fixture) = delivery(16, Some(hook), || None);
     state.status.close();
     delivery.deliver(message(0, 1));
     delivery.deliver(Err(Binding::NotAMessage { words: 3 }));
@@ -118,7 +114,7 @@ fn a_closed_input_takes_nothing_and_does_not_call_the_hook() {
 /// A hook that panics is contained and ends the input with `Panicked`.
 #[test]
 fn a_hook_that_panics_ends_the_input() {
-    let (mut delivery, state) =
+    let (mut delivery, state, _fixture) =
         delivery(16, Some(Notify::new(|| panic!("the hook panics"))), || None);
     delivery.deliver(message(0, 1));
     assert!(matches!(state.status.error(), Some(Error::Panicked)));

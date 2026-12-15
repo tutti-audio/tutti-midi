@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use tutti_midi_os::Backend;
+use tutti_midi_os::tutti_ump::discovery::Protocols;
 use tutti_midi_os::tutti_ump::stream::Protocol;
 use tutti_midi_os::{Event, OsPortIdentity, PortDirection};
 
@@ -20,11 +21,12 @@ fn a_pairs_ports_are_listed_as_midi1_and_gone_with_it() {
     wait_listed(&rig, &pair.a);
     let input = rig.port(&pair.a, |port| port.direction == PortDirection::Input);
     let output = rig.port(&pair.a, |port| port.direction == PortDirection::Output);
-    assert_ne!(input.handle, output.handle);
+    assert_ne!(input.id, output.id);
     assert!(matches!(input.identity, OsPortIdentity::WinMmInput(_)));
     assert!(matches!(output.identity, OsPortIdentity::WinMmOutput(_)));
     for port in [&input, &output] {
-        assert_eq!(port.protocol, Protocol::Midi1);
+        assert_eq!(port.protocol, Some(Protocol::Midi1));
+        assert_eq!(port.protocols, Some(Protocols::Midi1));
         assert!(port.endpoint.is_none());
     }
 
@@ -33,17 +35,12 @@ fn a_pairs_ports_are_listed_as_midi1_and_gone_with_it() {
     rig.until(|event| match event {
         Event::Gone(handle) => {
             gone.push(handle);
-            (gone.contains(&input.handle) && gone.contains(&output.handle)).then_some(())
+            (gone.contains(&input.id) && gone.contains(&output.id)).then_some(())
         }
         Event::Ready => panic!("`Ready` comes once"),
         _ => None,
     });
-    assert!(
-        rig.client
-            .ports()
-            .iter()
-            .all(|port| port.handle != input.handle)
-    );
+    assert!(rig.client.ports().iter().all(|port| port.id != input.id));
 }
 
 /// A device that goes shifts winmm's list, and the ports behind it keep their handles.
@@ -61,7 +58,7 @@ fn a_shifted_list_keeps_each_ports_handle() {
             .iter()
             .flat_map(|name| {
                 [PortDirection::Input, PortDirection::Output]
-                    .map(|direction| rig.port(name, |port| port.direction == direction).handle)
+                    .map(|direction| rig.port(name, |port| port.direction == direction).id)
             })
             .collect()
     };
@@ -90,7 +87,7 @@ fn an_open_after_a_shift_looks_again_and_opens_what_was_meant() {
     wait_listed(&lister, &first.b);
     wait_listed(&lister, &second.b);
     let rig = Rig::with(Backend::WinMm, "moved", |builder| {
-        builder.watch_interval(Duration::from_secs(600))
+        builder.list_interval(Duration::from_secs(600))
     });
     rig.ready();
     let (a, b) = (
@@ -108,5 +105,5 @@ fn an_open_after_a_shift_looks_again_and_opens_what_was_meant() {
         .client
         .open_output(&a)
         .expect("an output on the port that was meant");
-    assert_eq!((input.port(), output.port()), (b.handle, a.handle));
+    assert_eq!((input.port(), output.port()), (b.id, a.id));
 }

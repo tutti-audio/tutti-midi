@@ -132,8 +132,8 @@ fn handles_end_when_their_endpoint_goes() {
     let output = rig.client.open_output(&a).expect("an output");
     drop(pair);
     rig.until_true(|| input.is_closed() && output.is_closed());
-    assert!(matches!(input.error(), Some(Error::NotFound(handle)) if handle == b.handle));
-    assert!(matches!(output.error(), Some(Error::NotFound(handle)) if handle == a.handle));
+    assert!(matches!(input.error(), Some(Error::NotFound(handle)) if handle == b.id));
+    assert!(matches!(output.error(), Some(Error::NotFound(handle)) if handle == a.id));
     assert!(matches!(output.send(&[note_on()]), Err(Error::Closed)));
     assert!(matches!(
         output.send_at(Instant::from_micros(0), &[note_on()]),

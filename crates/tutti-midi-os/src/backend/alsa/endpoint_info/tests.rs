@@ -23,7 +23,7 @@ fn endpoint() -> Endpoint {
         .unwrap()
 }
 
-/// What the Endpoint declares is what the record carries: the protocol in use, the Endpoint Info
+/// What the Endpoint reports is what the record carries: the protocol in use, the Endpoint Info
 /// (M2-104 section 7.1.2), the name, and each block's Function Block Info numbered by position.
 #[test]
 fn an_endpoint_becomes_the_record_the_sequencer_takes() {
@@ -87,7 +87,7 @@ fn an_endpoint_with_no_name_has_none_in_the_record() {
 }
 
 /// What the sequencer records comes out as the crate's own type, the same fields: the record of an
-/// Endpoint read back is the Endpoint as it declared itself.
+/// Endpoint read back is the Endpoint as it was made.
 #[test]
 fn a_record_read_back_is_the_endpoint_it_was_made_from() {
     let (record, _) = to_record(&endpoint());

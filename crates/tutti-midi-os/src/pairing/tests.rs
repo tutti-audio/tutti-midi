@@ -75,20 +75,20 @@ fn readings_out_of_order_pair_at_the_first() {
     assert_eq!(pairing.arrival(Duration::from_secs(1)), at(5));
 }
 
-/// A held pairing is read again when none is held, when the event came after it, and once it is
+/// A kept pairing is read again when none is kept, when the event came after it, and once it is
 /// older than its age; an event at or before its clock reading, inside the age, reuses it.
 #[test]
 fn a_pairing_is_read_again_when_missing_late_or_older_than_its_age() {
     let s = Duration::from_secs;
-    let held = Arrivals {
+    let kept = Arrivals {
         pairing: Some((Pairing::new(at(0), s(10)), at(0))),
         latest: None,
     };
     assert!(Arrivals::default().is_stale(s(9), at(0)));
-    assert!(!held.is_stale(s(9), at(0)));
-    assert!(!held.is_stale(s(10), at(1_000)));
-    assert!(held.is_stale(s(10), at(1_001)));
-    assert!(held.is_stale(s(11), at(0)), "an event after the pairing");
+    assert!(!kept.is_stale(s(9), at(0)));
+    assert!(!kept.is_stale(s(10), at(1_000)));
+    assert!(kept.is_stale(s(10), at(1_001)));
+    assert!(kept.is_stale(s(11), at(0)), "an event after the pairing");
 }
 
 /// An event's instant is as long before `now` as the pairing says, however late it is read: events

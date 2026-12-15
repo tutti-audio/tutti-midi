@@ -3,6 +3,7 @@
 //! Every send, now or later, is scheduled; the thread writes it to the driver when it is due, so a
 //! call never waits on the driver, which may block in `midiOutShortMsg`.
 
+use std::ops::ControlFlow;
 use std::sync::Arc;
 use std::sync::mpsc::TrySendError;
 use std::time::Duration;
@@ -11,38 +12,31 @@ use tutti_ump::midi1::U7;
 use tutti_ump::tutti_units::Losses;
 use tutti_ump::{Instant, Ump};
 
-use super::client::Platform;
+use super::client::Shared;
 use super::error::{self, os};
 use super::outgoing::{Closing, Outgoing, Refusal};
-use super::pacing::Pacing;
+use super::sending::Sending;
 use super::sysex::sysex_bound;
-use crate::core::Core;
+use crate::custom::{Context, OutputInterface, OutputSink};
 use crate::midi1::{Wire, Writer};
-use crate::output_state::OutputState;
 use crate::{Error, Port};
 use tutti_ump::Message;
 
 /// How often the thread looks at a System Exclusive message the driver has not returned.
 const LONG_POLL: Duration = Duration::from_millis(1);
 
-/// What one turn of [`ThreadOutput::serve`] came to.
-#[derive(Debug)]
-pub(super) enum Turn {
-    /// The output goes on: it waits at most this long for what is due next, or for nothing.
-    Wait(Option<Duration>),
-    /// The port is released and the output is gone. `failed` says it ended on an error, which the
-    /// hook is called for.
-    Done { failed: bool },
-}
+/// What a poll of an output tells the thread: `Continue` with how long it may wait for what is due
+/// next (`None`: for nothing), or `Break` when the port is released and the output is gone.
+pub(super) type Poll = ControlFlow<(), Option<Duration>>;
 
 /// An output as the thread owns it: the port, the joiner of SysEx7 packets, and what is under way.
 #[derive(Debug)]
 pub(super) struct ThreadOutput {
     port: Option<tutti_winmm::Output>,
     outgoing: Arc<Outgoing>,
-    state: Arc<OutputState>,
+    sink: OutputSink,
     writer: Writer,
-    pacing: Pacing,
+    sending: Sending,
     /// The packets of the System Exclusive message being joined.
     joined: u64,
     /// Messages the joiner dropped for their length, counted lost so far.
@@ -53,11 +47,11 @@ pub(super) struct ThreadOutput {
 impl ThreadOutput {
     /// Writes to the driver what is due at `now`, `moment` being the same time on the thread's own
     /// clock, and says how long the thread may wait.
-    pub(super) fn serve(&mut self, now: Instant, moment: web_time::Instant) -> Turn {
-        if self.outgoing.closing() == Closing::Now {
+    pub(super) fn poll(&mut self, now: Instant, moment: web_time::Instant) -> Poll {
+        if self.outgoing.closing() == Some(Closing::Now) {
             return self.finish();
         }
-        if let Some(deadline) = self.pacing.held_until() {
+        if let Some(deadline) = self.sending.return_deadline() {
             let returned = match self.port.as_mut().map(tutti_winmm::Output::free_long) {
                 Some(Ok(returned)) => returned,
                 Some(Err(error)) => {
@@ -67,14 +61,14 @@ impl ThreadOutput {
                 None => true,
             };
             if returned {
-                self.pacing.release();
+                self.sending.returned();
             } else if moment >= deadline {
                 self.fail(Error::timed_out(
                     "the driver to return a System Exclusive message",
                 ));
                 return self.finish();
             } else {
-                return Turn::Wait(Some(
+                return ControlFlow::Continue(Some(
                     LONG_POLL.min(deadline.saturating_duration_since(moment)),
                 ));
             }
@@ -82,11 +76,11 @@ impl ThreadOutput {
         if let Some(waiting) = self.send_due(now, moment) {
             return waiting;
         }
-        let nothing_left = self.pacing.is_idle();
-        if self.outgoing.closing() == Closing::AfterSending && nothing_left {
+        let nothing_left = self.sending.is_idle();
+        if self.outgoing.closing() == Some(Closing::AfterSending) && nothing_left {
             return self.finish();
         }
-        Turn::Wait(
+        ControlFlow::Continue(
             self.outgoing
                 .next_due()
                 .map(|due| due.saturating_duration_since(now)),
@@ -95,12 +89,12 @@ impl ThreadOutput {
 
     /// Sends every packet that is due, and stops at a System Exclusive message the driver holds.
     /// Returns what to wait for if it stopped there.
-    fn send_due(&mut self, now: Instant, moment: web_time::Instant) -> Option<Turn> {
-        while let Some(ump) = self.pacing.next(now) {
+    fn send_due(&mut self, now: Instant, moment: web_time::Instant) -> Option<Poll> {
+        while let Some(ump) = self.sending.next(now) {
             if let Some(bound) = self.send(ump) {
-                self.pacing
-                    .hold(moment.checked_add(bound).unwrap_or(moment));
-                return Some(Turn::Wait(Some(LONG_POLL)));
+                self.sending
+                    .await_return(moment.checked_add(bound).unwrap_or(moment));
+                return Some(ControlFlow::Continue(Some(LONG_POLL)));
             }
         }
         None
@@ -112,8 +106,7 @@ impl ThreadOutput {
     fn send(&mut self, ump: Ump) -> Option<Duration> {
         let port = self.port.as_mut()?;
         let is_sysex = matches!(ump.decode(), Ok(Message::SysEx7(..)));
-        let refused = |state: &OutputState, packets: u64| state.lose(Losses::lost(packets));
-        let outcome = match self.writer.push(ump) {
+        let written = match self.writer.push(ump) {
             Wire::Voice(channel, message) => port.send_channel_voice(channel, &message),
             Wire::System(message) => port.send_system(&message),
             Wire::SysEx(payload) => {
@@ -125,7 +118,7 @@ impl ThreadOutput {
                 return match bytes.map(|bytes| port.send_sysex(&bytes)) {
                     Some(Ok(())) => Some(sysex_bound(framed)),
                     Some(Err(_)) | None => {
-                        refused(&self.state, packets);
+                        self.lose(packets);
                         None
                     }
                 };
@@ -137,47 +130,51 @@ impl ThreadOutput {
                 let dropped = self.writer.dropped().lost;
                 if dropped > self.dropped_counted {
                     // A message past `sysex_capacity` was taken and is not sent.
-                    self.state
-                        .lose(Losses::lost(dropped - self.dropped_counted));
+                    self.lose(dropped - self.dropped_counted);
                     self.dropped_counted = dropped;
                     self.joined = 0;
                 }
                 Ok(())
             }
         };
-        if outcome.is_err() {
-            refused(&self.state, 1);
+        if written.is_err() {
+            self.lose(1);
         }
         None
     }
 
+    /// Counts `packets` taken and not sent, here and in what `close` reports.
+    fn lose(&self, packets: u64) {
+        self.outgoing.count_lost(packets);
+        self.sink.lose(Losses::lost(packets));
+    }
+
     /// Ends the output on `error`, the first it has.
     fn fail(&mut self, error: Error) {
-        self.state.status.fail(error.clone());
+        self.sink.fail(error.clone());
         self.failure.get_or_insert(error);
     }
 
     /// Discards what is waiting, counts it lost, and closes the port. The release is given to the
     /// handle that waits for it.
-    fn finish(&mut self) -> Turn {
+    fn finish(&mut self) -> Poll {
         let waiting = self.outgoing.discard();
-        let current = self.pacing.abandon();
+        let current = self.sending.abandon();
         // The packets of a System Exclusive message that was being joined are taken and not sent.
         let joined = usize::try_from(std::mem::take(&mut self.joined)).unwrap_or(usize::MAX);
         let lost = waiting + current + joined;
         if lost > 0 {
-            self.state.lose(Losses::lost(lost as u64));
+            self.lose(lost as u64);
         }
         let closed = match self.port.take() {
             Some(port) => port.close().map_err(os),
             None => Ok(()),
         };
-        let failed = self.failure.is_some();
         self.outgoing.release(match self.failure.take() {
             Some(error) => Err(error),
             None => closed,
         });
-        Turn::Done { failed }
+        ControlFlow::Break(())
     }
 }
 
@@ -197,19 +194,18 @@ impl Drop for ThreadOutput {
 #[derive(Debug)]
 pub(crate) struct Output {
     outgoing: Arc<Outgoing>,
-    platform: Platform,
-    core: Arc<Core>,
-    state: Arc<OutputState>,
+    shared: Shared,
+    context: Context,
 }
 
-impl Output {
+impl OutputInterface for Output {
     /// Schedules `packets` for now: the whole messages the schedule has room for. A message the
     /// schedule has no room for, and what follows it, is not taken.
-    pub(crate) fn send(&self, _state: &OutputState, packets: &[Ump]) -> Result<(), Error> {
-        let now = self.core.clock.now();
+    fn send(&self, packets: &[Ump]) -> Result<(), Error> {
+        let now = self.context.now();
         match self.outgoing.push_prefix(now, packets) {
             Ok(taken) => {
-                self.platform.wake_or_fail(&self.core);
+                self.shared.wake_or_fail(&self.context);
                 if taken < packets.len() {
                     return Err(Error::WouldBlock { taken });
                 }
@@ -220,16 +216,10 @@ impl Output {
     }
 
     /// Schedules `packets` for `at`, all of them or none.
-    pub(crate) fn send_at(
-        &self,
-        _core: &Core,
-        _state: &OutputState,
-        at: Instant,
-        packets: &[Ump],
-    ) -> Result<(), TrySendError<()>> {
+    fn send_at(&self, at: Instant, packets: &[Ump]) -> Result<(), TrySendError<()>> {
         match self.outgoing.push(at, packets) {
             Ok(()) => {
-                self.platform.wake_or_fail(&self.core);
+                self.shared.wake_or_fail(&self.context);
                 Ok(())
             }
             Err(Refusal::Full) => Err(TrySendError::Full(())),
@@ -238,7 +228,7 @@ impl Output {
     }
 
     /// The packets this crate holds for their time.
-    pub(crate) fn scheduled(&self) -> usize {
+    fn scheduled(&self) -> usize {
         self.outgoing.len()
     }
 
@@ -249,27 +239,21 @@ impl Output {
     ///
     /// [`Error::TimedOut`] if packets are still scheduled at the bound: they are discarded, and
     /// counted in `unsent` and in the error. The error that ended the output, or the port's own refusal to close.
-    pub(crate) fn close(self) -> Result<(), Error> {
-        let lost_before = self.state.unsent().lost;
+    fn close(&self) -> Result<(), Error> {
+        let timeout = self.context.settings().close_timeout;
+        let lost_before = self.outgoing.lost();
         self.outgoing.request(Closing::AfterSending);
-        self.platform.wake_or_fail(&self.core);
-        match self
-            .outgoing
-            .wait_released(self.core.settings.close_timeout)
-        {
+        self.shared.wake_or_fail(&self.context);
+        match self.outgoing.wait_released(timeout) {
             Some(result) => result,
             None => {
                 // The thread discards what is left and counts it; the count is read once it has.
                 self.outgoing.request(Closing::Now);
-                self.platform.wake_or_fail(&self.core);
-                let _ = self
-                    .outgoing
-                    .wait_released(self.core.settings.close_timeout);
-                let lost = self.state.unsent().lost.saturating_sub(lost_before);
-                Err(Error::timed_out_unsent(
-                    "the scheduled packets to be sent",
-                    Losses::lost(lost),
-                ))
+                self.shared.wake_or_fail(&self.context);
+                let _ = self.outgoing.wait_released(timeout);
+                let lost = self.outgoing.lost().saturating_sub(lost_before);
+                Err(Error::timed_out("the scheduled packets to be sent")
+                    .with_unsent(Losses::lost(lost)))
             }
         }
     }
@@ -280,45 +264,37 @@ impl Drop for Output {
     /// thread counts what it discarded, which is not readable after a drop; `close` reports it.
     fn drop(&mut self) {
         self.outgoing.request(Closing::Now);
-        self.platform.wake_or_fail(&self.core);
+        self.shared.wake_or_fail(&self.context);
     }
 }
 
 /// Opens `port`, and hands it to the thread.
 ///
-/// The handle is noted as open on the port before it connects, so a port that goes away while it
-/// does ends it with [`Error::NotFound`].
-///
 /// # Errors
 ///
 /// [`Error::NotFound`] if the port is gone or has moved, [`Error::ResourceBusy`] if another
 /// application holds it, and [`Error::Os`] for the call of winmm that failed.
-pub(crate) fn open_output(
-    core: &Arc<Core>,
-    platform: &Platform,
+pub(super) fn open_output(
+    shared: &Shared,
+    context: &Context,
     listed: &Port,
-    state: &Arc<OutputState>,
+    sink: OutputSink,
 ) -> Result<Output, Error> {
-    let handle = listed.handle;
-    let port = platform
-        .output_port(handle)
-        .ok_or(Error::NotFound(handle))?;
-    core.opened_on(handle, &state.status)?;
+    let handle = listed.id;
+    let port = shared.output_port(handle).ok_or(Error::NotFound(handle))?;
     let opened = match tutti_winmm::Output::open(&port) {
         // The list moved between the look and the open: look again, once, and open what the port
         // is now.
         Err(tutti_winmm::Error::PortMoved { .. }) => {
-            platform.look(core);
-            let port = platform
-                .output_port(handle)
-                .ok_or(Error::NotFound(handle))?;
+            shared.look(context);
+            let port = shared.output_port(handle).ok_or(Error::NotFound(handle))?;
             tutti_winmm::Output::open(&port)
         }
         opened => opened,
     }
     .map_err(|error| error::open(error, handle))?;
-    let outgoing = Arc::new(Outgoing::new(core.settings.scheduled_capacity));
-    let writer = Writer::new(core.settings.sysex_capacity).map_err(|_| {
+    let outgoing = Arc::new(Outgoing::new(context.settings().scheduled_capacity));
+    let writer = Writer::new(context.settings().sysex_capacity).map_err(|_| {
         Error::invalid(
             "sysex_capacity",
             "a capacity the joiner of SysEx7 packets can hold",
@@ -326,23 +302,22 @@ pub(crate) fn open_output(
     })?;
     let output = ThreadOutput {
         port: Some(opened),
-        pacing: Pacing::new(Arc::clone(&outgoing)),
+        sending: Sending::new(Arc::clone(&outgoing)),
         outgoing: Arc::clone(&outgoing),
-        state: Arc::clone(state),
+        sink,
         writer,
         joined: 0,
         dropped_counted: 0,
         failure: None,
     };
     // A thread that has ended gives the output back, which is let go here: nothing would send for it.
-    if platform.give_output(output).is_err() {
+    if shared.add_output(output).is_err() {
         return Err(Error::Closed);
     }
-    platform.wake_or_fail(core);
+    shared.wake_or_fail(context);
     Ok(Output {
         outgoing,
-        platform: platform.clone(),
-        core: Arc::clone(core),
-        state: Arc::clone(state),
+        shared: shared.clone(),
+        context: context.clone(),
     })
 }

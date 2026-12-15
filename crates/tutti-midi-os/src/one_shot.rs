@@ -1,4 +1,4 @@
-//! [`Latch`]: a value given once, for the one that waits for it.
+//! [`OneShot`]: a value given once, for the one that waits for it.
 
 use std::time::Duration;
 
@@ -7,12 +7,12 @@ use tutti_rt_lock::{Condvar, Mutex};
 /// A value that is set once and read by a waiter: the answer of a thread that finishes a release
 /// the caller waits for. Setting it again changes nothing, so the first answer stays.
 #[derive(Debug)]
-pub(crate) struct Latch<T> {
+pub(crate) struct OneShot<T> {
     value: Mutex<Option<T>>,
     changed: Condvar,
 }
 
-impl<T> Default for Latch<T> {
+impl<T> Default for OneShot<T> {
     fn default() -> Self {
         Self {
             value: Mutex::new(None),
@@ -21,13 +21,13 @@ impl<T> Default for Latch<T> {
     }
 }
 
-impl<T: Clone> Latch<T> {
+impl<T: Clone> OneShot<T> {
     /// Gives the value, and wakes every waiter. Does nothing if a value was given.
     pub(crate) fn set(&self, value: T) {
         {
-            let mut held = self.value.lock();
-            if held.is_none() {
-                *held = Some(value);
+            let mut slot = self.value.lock();
+            if slot.is_none() {
+                *slot = Some(value);
             }
         }
         self.changed.notify_all();

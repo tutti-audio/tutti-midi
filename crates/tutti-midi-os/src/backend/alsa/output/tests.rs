@@ -5,28 +5,25 @@ use std::time::Duration;
 
 use tutti_alsa::{Client, PortCaps, PortType, UmpVersion};
 use tutti_ump::Ump;
+use tutti_ump::discovery::Protocols;
 use tutti_ump::stream::Protocol;
 use tutti_ump::tutti_units::Losses;
 
 use super::*;
-use crate::status::Status;
-use crate::time::Clock;
-use crate::{Builder, OsPortIdentity, PortDirection, PortHandle};
+use crate::custom::OutputInterface;
+use crate::output_state::OutputState;
+use crate::test_support::Fixture;
+use crate::{Builder, OsPortIdentity, PortDirection, PortId};
 
 /// A client of this crate over a peer's port, and an output to it, opened as `Client::open_output`
 /// does.
 fn output_to_a_peer(
     tag: &str,
     close_timeout: Duration,
-) -> (Arc<Core>, Client, Arc<OutputState>, Output) {
+) -> (Fixture, Client, Arc<OutputState>, Output) {
     let name = format!("tmo-{}-{tag}", std::process::id());
-    let settings = Builder::new()
-        .name(&name)
-        .close_timeout(close_timeout)
-        .settings()
-        .expect("settings");
-    let (platform, _thread) = crate::backend::open(&settings).expect("a platform");
-    let core = Arc::new(Core::new(Clock::new(), settings, platform));
+    let fixture = Fixture::new(&Builder::new().name(&name).close_timeout(close_timeout));
+    let (shared, _thread) = super::super::client::parts(&fixture.context).expect("a shared");
     let device = Client::open(&format!("{name}-device"), UmpVersion::Midi1).expect("a peer");
     device
         .open_port(
@@ -37,21 +34,20 @@ fn output_to_a_peer(
         .expect("a port");
     let address = tutti_alsa::Address::new(device.id(), tutti_alsa::PortId::new(0).unwrap());
     let port = Port {
-        handle: PortHandle::from(u64::from(address)),
+        id: PortId::from(u64::from(address)),
         identity: OsPortIdentity::alsa(format!("{name}-device"), "port"),
         name: "port".to_owned(),
         direction: PortDirection::Output,
-        protocol: Protocol::Midi1,
+        protocols: Some(Protocols::Midi1),
+        protocol: Some(Protocol::Midi1),
         endpoint: None,
     };
-    core.list(vec![port.clone()], |_| false);
-    let state = Arc::new(OutputState::new(
-        port.handle,
-        port.protocol,
-        Arc::new(Status::default()),
-    ));
-    let output = open_output(&core, &port, &state).expect("an output");
-    (core, device, state, output)
+    fixture
+        .context
+        .list(crate::custom::Listing::new(vec![port.clone()]));
+    let (sink, state) = fixture.output();
+    let output = open_output(&shared, &fixture.context, &port, sink).expect("an output");
+    (fixture, device, state, output)
 }
 
 const NOTE: Ump = Ump::masked([0x2090_3C64, 0, 0, 0]);
@@ -60,10 +56,10 @@ const NOTE: Ump = Ump::masked([0x2090_3C64, 0, 0, 0]);
 /// queue goes with the client.
 #[test]
 fn a_dropped_output_counts_what_it_still_holds() {
-    let (core, _device, state, output) = output_to_a_peer("drop", Duration::from_secs(5));
-    let an_hour = core.clock.now() + Duration::from_secs(3600);
+    let (fixture, _device, state, output) = output_to_a_peer("drop", Duration::from_secs(5));
+    let an_hour = fixture.core.clock.now() + Duration::from_secs(3600);
     output
-        .send_at(&core, &state, an_hour, &[NOTE, NOTE, NOTE])
+        .send_at(an_hour, &[NOTE, NOTE, NOTE])
         .expect("scheduled");
     assert_eq!(state.unsent(), Losses::ZERO);
     drop(output);
@@ -73,22 +69,23 @@ fn a_dropped_output_counts_what_it_still_holds() {
 /// A close that reaches its bound names the wait, and the packets it gave up on are counted.
 #[test]
 fn a_close_that_gives_up_counts_what_it_still_holds() {
-    let (core, _device, state, output) = output_to_a_peer("giveup", Duration::from_millis(30));
-    let an_hour = core.clock.now() + Duration::from_secs(3600);
-    output
-        .send_at(&core, &state, an_hour, &[NOTE, NOTE])
-        .expect("scheduled");
+    let (fixture, _device, state, output) = output_to_a_peer("giveup", Duration::from_millis(30));
+    let an_hour = fixture.core.clock.now() + Duration::from_secs(3600);
+    output.send_at(an_hour, &[NOTE, NOTE]).expect("scheduled");
     assert!(matches!(
         output.close(),
         Err(Error::TimedOut { unsent, .. }) if unsent == Losses::lost(2)
     ));
+    // The framework's close lets go of the backend's half, which counts what the queue still held.
+    drop(output);
     assert_eq!(state.unsent(), Losses::lost(2));
 }
 
 /// A close with nothing scheduled does not wait for anything.
 #[test]
 fn a_close_with_nothing_scheduled_is_at_once() {
-    let (_core, _device, state, output) = output_to_a_peer("empty", Duration::from_millis(1));
+    let (_fixture, _device, state, output) = output_to_a_peer("empty", Duration::from_millis(1));
     assert!(output.close().is_ok());
+    drop(output);
     assert_eq!(state.unsent(), Losses::ZERO);
 }

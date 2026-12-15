@@ -13,15 +13,15 @@ const MAX_LATENESS: Duration = Duration::from_secs(1);
 /// starts, so no event is stamped before it.
 ///
 /// An event seen before its stamp (the start was read late) or more than [`MAX_LATENESS`] after
-/// it (the clocks have run apart) re-anchors the start so that it arrives when it was seen, and the
+/// it (the clocks have run apart) moves the start so that it arrives when it was seen, and the
 /// events after it are placed against that.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Anchor {
+pub(super) struct PortStart {
     start: Instant,
 }
 
-impl Anchor {
-    /// An anchor whose port starts at `start`.
+impl PortStart {
+    /// A port that starts at `start`.
     pub(super) const fn new(start: Instant) -> Self {
         Self { start }
     }

@@ -1,6 +1,5 @@
 //! An output: a connection that sends, with the service holding what `send_at` schedules.
 
-use std::sync::Arc;
 use std::sync::mpsc::TrySendError;
 
 use tutti_midi_services::{Connection, Error as Binding, Operation};
@@ -8,54 +7,29 @@ use tutti_rt_lock::{Mutex, RwLock};
 use tutti_ump::tutti_units::Losses;
 use tutti_ump::{Instant, Ump};
 
-use super::client::Platform;
+use super::client::Shared;
 use super::clock::{pair, ticks_at};
 use super::error::map;
 use super::scheduled::Scheduled;
 use crate::batch::whole_messages;
-use crate::core::{Core, Release};
-use crate::output_state::OutputState;
+use crate::custom::{Context, OutputInterface, OutputSink};
 use crate::{Error, OsPortIdentity, Port};
 
 /// The backend half of an output: the connection, and what has been scheduled on it.
 ///
-/// The service holds the packets of [`send_at`](Self::send_at) until their time, and this crate
-/// cannot ask it what it holds, so the output keeps the times it scheduled. [`close`](Self::close)
-/// waits for the latest of them; dropping the output discards what is still ahead, and counts it
-/// in `unsent`, which a dropped output no longer lets anyone read.
+/// The service holds the packets of [`send_at`](OutputInterface::send_at) until their time, and
+/// this crate cannot ask it what it holds, so the output keeps the times it scheduled.
+/// [`close`](OutputInterface::close) waits for the latest of them; dropping the output discards
+/// what is still ahead, and counts it in `unsent`, which a dropped output no longer lets anyone
+/// read.
 #[derive(Debug)]
 pub(crate) struct Output {
-    link: Arc<Link>,
-    platform: Platform,
-    core: Arc<Core>,
-    state: Arc<OutputState>,
-}
-
-/// What the output and its client share: the connection, which the client's close lets go of, and
-/// the times scheduled on it.
-#[derive(Debug)]
-struct Link {
     /// Read for each send, taken when the output ends.
     connection: RwLock<Option<Connection>>,
     scheduled: Mutex<Scheduled>,
-    core: Arc<Core>,
-    state: Arc<OutputState>,
-}
-
-impl Release for Link {
-    /// Closes the connection and counts as lost the packets still scheduled on it: the service
-    /// discards them with the connection. It does nothing the second time.
-    fn release(&self) {
-        self.state.status.close();
-        let connection = self.connection.write().take();
-        if connection.is_some() {
-            let ahead = self.scheduled.lock().ahead(self.core.clock.now());
-            if ahead > 0 {
-                self.state.lose(Losses::lost(ahead as u64));
-            }
-        }
-        drop(connection);
-    }
+    shared: Shared,
+    context: Context,
+    sink: OutputSink,
 }
 
 /// The most a call to the service carries, in words: what the service says now, or the error that
@@ -72,13 +46,69 @@ fn words(ump: &Ump) -> usize {
 }
 
 impl Output {
+    /// The work of [`send_at`](OutputInterface::send_at), under the lock of the connection.
+    fn schedule(&self, at: Instant, packets: &[Ump]) -> Result<(), ScheduleError> {
+        let guard = self.connection.read();
+        let Some(connection) = guard.as_ref() else {
+            return Err(ScheduleError::Closed);
+        };
+        let limit = limit(connection).map_err(ScheduleError::Failed)?;
+        if packets.iter().map(words).sum::<usize>() > limit {
+            return Err(ScheduleError::Full);
+        }
+        let now = self.context.now();
+        let sent = if at <= now {
+            connection.send_all(packets)
+        } else {
+            // Read afresh for each call: the two clocks do not keep step.
+            let Ok(started) = self.shared.started() else {
+                return Err(ScheduleError::Closed);
+            };
+            let (session, frequency) = (&started.session, started.frequency);
+            let ticks = pair(|| self.context.now(), session, frequency)
+                .and_then(|pairing| ticks_at(frequency, pairing, at));
+            match ticks {
+                Some(ticks) => connection.send_all_at(ticks, packets),
+                None => return Err(ScheduleError::Full),
+            }
+        };
+        match sent {
+            Ok(()) => {
+                self.scheduled.lock().add(at, packets.len(), now);
+                Ok(())
+            }
+            Err(
+                Binding::BufferFull
+                | Binding::TimestampOutOfRange
+                | Binding::TransmissionWordCountExceeded,
+            ) => Err(ScheduleError::Full),
+            Err(Binding::Closed) => Err(ScheduleError::Closed),
+            Err(error) => Err(ScheduleError::Failed(map(
+                Operation::SendMultipleMessagesWordArray,
+                error,
+            ))),
+        }
+    }
+}
+
+/// Why a call to schedule took no packet.
+enum ScheduleError {
+    /// The service has no room, or the call is more than it takes.
+    Full,
+    /// The connection is closed.
+    Closed,
+    /// A call of the service failed: the output ends with this.
+    Failed(Error),
+}
+
+impl OutputInterface for Output {
     /// Sends `packets` now, as many whole messages to a call as the service takes, until it has no
     /// room.
     ///
     /// A call the service refuses for room is not taken, nor anything after it, so `taken` counts
     /// whole messages.
-    pub(crate) fn send(&self, state: &OutputState, packets: &[Ump]) -> Result<(), Error> {
-        let guard = self.link.connection.read();
+    fn send(&self, packets: &[Ump]) -> Result<(), Error> {
+        let guard = self.connection.read();
         let connection = guard.as_ref().ok_or(Error::Closed)?;
         let limit = limit(connection)?;
         let mut taken = 0;
@@ -95,10 +125,7 @@ impl Output {
             match connection.send_all(&packets[taken..taken + call]) {
                 Ok(()) => taken += call,
                 Err(Binding::BufferFull) => return Err(Error::WouldBlock { taken }),
-                Err(Binding::Closed) => {
-                    state.status.close();
-                    return Err(Error::Closed);
-                }
+                Err(Binding::Closed) => return Err(Error::Closed),
                 Err(error) => {
                     return Err(map(Operation::SendMultipleMessagesWordArray, error));
                 }
@@ -112,61 +139,22 @@ impl Output {
     ///
     /// The whole call is refused, with nothing sent, when it is more than one transmission, when
     /// the service has no room, or when `at` is further ahead than the service schedules.
-    pub(crate) fn send_at(
-        &self,
-        core: &Core,
-        state: &OutputState,
-        at: Instant,
-        packets: &[Ump],
-    ) -> Result<(), TrySendError<()>> {
-        let guard = self.link.connection.read();
-        let Some(connection) = guard.as_ref() else {
-            return Err(TrySendError::Disconnected(()));
-        };
-        let end = |error: Error| {
-            state.status.fail(error);
-            TrySendError::Disconnected(())
-        };
-        let limit = limit(connection).map_err(end)?;
-        if packets.iter().map(words).sum::<usize>() > limit {
-            return Err(TrySendError::Full(()));
-        }
-        let now = core.clock.now();
-        let sent = if at <= now {
-            connection.send_all(packets)
-        } else {
-            // Read afresh for each call: the two clocks do not keep step.
-            let Ok(started) = self.platform.started() else {
-                return Err(TrySendError::Disconnected(()));
-            };
-            let (session, frequency) = (&started.session, started.frequency);
-            let ticks = pair(core.clock, session, frequency)
-                .and_then(|pairing| ticks_at(frequency, pairing, at));
-            match ticks {
-                Some(ticks) => connection.send_all_at(ticks, packets),
-                None => return Err(TrySendError::Full(())),
-            }
-        };
-        match sent {
-            Ok(()) => {
-                self.link.scheduled.lock().add(at, packets.len(), now);
-                Ok(())
-            }
-            Err(
-                Binding::BufferFull
-                | Binding::TimestampOutOfRange
-                | Binding::TransmissionWordCountExceeded,
-            ) => Err(TrySendError::Full(())),
-            Err(Binding::Closed) => {
-                state.status.close();
+    fn send_at(&self, at: Instant, packets: &[Ump]) -> Result<(), TrySendError<()>> {
+        match self.schedule(at, packets) {
+            Ok(()) => Ok(()),
+            Err(ScheduleError::Full) => Err(TrySendError::Full(())),
+            Err(ScheduleError::Closed) => Err(TrySendError::Disconnected(())),
+            // After the lock of the connection is let go: the hook the end calls is the
+            // application's.
+            Err(ScheduleError::Failed(error)) => {
+                self.sink.fail(error);
                 Err(TrySendError::Disconnected(()))
             }
-            Err(error) => Err(end(map(Operation::SendMultipleMessagesWordArray, error))),
         }
     }
 
     /// The service holds the scheduled packets, not this crate.
-    pub(crate) fn scheduled(&self) -> usize {
+    fn scheduled(&self) -> usize {
         0
     }
 
@@ -181,10 +169,10 @@ impl Output {
     /// [`Error::TimedOut`] if packets are still scheduled at the bound, which it counts: the
     /// connection is closed anyway, and they are counted in `unsent` when the output drops, which
     /// follows. [`Error::Os`] if the connection will not close.
-    pub(crate) fn close(self) -> Result<(), Error> {
-        let timeout = self.core.settings.close_timeout;
-        let now = self.core.clock.now();
-        let latest = self.link.scheduled.lock().latest(now);
+    fn close(&self) -> Result<(), Error> {
+        let timeout = self.context.settings().close_timeout;
+        let now = self.context.now();
+        let latest = self.scheduled.lock().latest(now);
         let mut gave_up = None;
         if let Some(latest) = latest {
             let due = latest.saturating_duration_since(now);
@@ -192,14 +180,13 @@ impl Output {
             if due > timeout {
                 // What is still ahead of the clock when the wait ends is given up on, and is lost
                 // with the connection.
-                let ahead = self.link.scheduled.lock().ahead(self.core.clock.now());
+                let ahead = self.scheduled.lock().ahead(self.context.now());
                 let lost = Losses::lost(ahead as u64);
-                self.state.lose(lost);
+                self.sink.lose(lost);
                 gave_up = Some(lost);
             }
         }
-        self.state.status.close();
-        let connection = self.link.connection.write().take();
+        let connection = self.connection.write().take();
         let closed = match connection {
             Some(connection) => connection
                 .close()
@@ -207,12 +194,24 @@ impl Output {
             None => Ok(()),
         };
         if let Some(unsent) = gave_up {
-            return Err(Error::timed_out_unsent(
-                "the scheduled packets to be delivered",
-                unsent,
-            ));
+            return Err(
+                Error::timed_out("the scheduled packets to be delivered").with_unsent(unsent)
+            );
         }
         closed
+    }
+
+    /// Closes the connection and counts as lost the packets still scheduled on it: the service
+    /// discards them with the connection. It does nothing the second time.
+    fn release(&self) {
+        let connection = self.connection.write().take();
+        if connection.is_some() {
+            let ahead = self.scheduled.lock().ahead(self.context.now());
+            if ahead > 0 {
+                self.sink.lose(Losses::lost(ahead as u64));
+            }
+        }
+        drop(connection);
     }
 }
 
@@ -221,7 +220,7 @@ impl Drop for Output {
     /// the service does not deliver what it holds for a connection that is closed. They are
     /// counted, though the count is not readable after a drop; `close` reports it.
     fn drop(&mut self) {
-        self.link.release();
+        self.release();
     }
 }
 
@@ -230,38 +229,30 @@ impl Drop for Output {
 /// # Errors
 ///
 /// [`Error::NotFound`] if the port is gone, and [`Error::Os`] for the call of the API that failed.
-pub(crate) fn open_output(
-    core: &Arc<Core>,
-    platform: &Platform,
+pub(super) fn open_output(
+    shared: &Shared,
+    context: &Context,
     port: &Port,
-    state: &Arc<OutputState>,
+    sink: OutputSink,
 ) -> Result<Output, Error> {
     let OsPortIdentity::MidiServices(id) = &port.identity else {
-        return Err(Error::NotFound(port.handle));
+        return Err(Error::NotFound(port.id));
     };
-    core.opened_on(port.handle, &state.status)?;
     let connection =
-        platform
+        shared
             .started()?
             .session
             .connect_send_only(id)
             .map_err(|error| match error {
                 // The service made no connection: there is no such endpoint any more.
-                Binding::Refused { .. } => Error::NotFound(port.handle),
+                Binding::Refused { .. } => Error::NotFound(port.id),
                 other => map(Operation::CreateEndpointConnection, other),
             })?;
-    let link = Arc::new(Link {
+    Ok(Output {
         connection: RwLock::new(Some(connection)),
         scheduled: Mutex::new(Scheduled::default()),
-        core: Arc::clone(core),
-        state: Arc::clone(state),
-    });
-    let release: Arc<dyn Release> = Arc::clone(&link) as Arc<dyn Release>;
-    core.release_on_close(&release);
-    Ok(Output {
-        link,
-        platform: platform.clone(),
-        core: Arc::clone(core),
-        state: Arc::clone(state),
+        shared: shared.clone(),
+        context: context.clone(),
+        sink,
     })
 }

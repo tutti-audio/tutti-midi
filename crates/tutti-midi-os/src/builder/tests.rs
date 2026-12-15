@@ -10,16 +10,17 @@ fn refused(builder: Builder) -> (&'static str, String) {
 /// The documented defaults.
 #[test]
 fn the_defaults_are_as_documented() {
-    let settings = Builder::new().settings().unwrap();
+    let builder = Builder::new();
+    let settings = builder.settings().unwrap();
+    assert!(builder.notify.is_none());
     assert_eq!(settings.event_capacity, 4096);
     assert_eq!(settings.scheduled_capacity, 1024);
     assert_eq!(settings.sysex_capacity, 65_536);
-    assert_eq!(settings.watch_interval, Duration::from_secs(1));
+    assert_eq!(settings.list_interval, Duration::from_secs(1));
     assert_eq!(settings.start_timeout, Duration::from_secs(30));
     assert_eq!(settings.publish_timeout, Duration::from_secs(2));
     assert_eq!(settings.close_timeout, Duration::from_secs(5));
     assert!(settings.sysex);
-    assert!(settings.notify.is_none());
     assert!(!settings.name.is_empty());
     assert!(MAX_NAME_BYTES.is_none_or(|max| settings.name.len() <= max));
 }
@@ -53,8 +54,8 @@ fn a_zero_capacity_is_refused_by_name() {
 #[test]
 fn a_zero_duration_is_refused_by_name() {
     assert_eq!(
-        refused(Builder::new().watch_interval(Duration::ZERO)),
-        ("watch_interval", "non-zero".to_owned())
+        refused(Builder::new().list_interval(Duration::ZERO)),
+        ("list_interval", "non-zero".to_owned())
     );
     assert_eq!(
         refused(Builder::new().start_timeout(Duration::ZERO)).0,
@@ -66,7 +67,7 @@ fn a_zero_duration_is_refused_by_name() {
     );
     assert!(
         Builder::new()
-            .watch_interval(Duration::from_nanos(1))
+            .list_interval(Duration::from_nanos(1))
             .settings()
             .is_ok()
     );
@@ -110,18 +111,17 @@ fn a_name_is_kept() {
 /// Every setting given is the setting kept.
 #[test]
 fn the_settings_given_are_the_settings_kept() {
-    let settings = Builder::new()
+    let builder = Builder::new()
         .event_capacity(7)
         .scheduled_capacity(8)
         .sysex_capacity(9)
-        .watch_interval(Duration::from_millis(10))
+        .list_interval(Duration::from_millis(10))
         .start_timeout(Duration::from_millis(11))
         .publish_timeout(Duration::from_millis(12))
         .close_timeout(Duration::from_millis(13))
         .sysex(false)
-        .notify(|| {})
-        .settings()
-        .unwrap();
+        .notify(|| {});
+    let settings = builder.settings().unwrap();
     assert_eq!(
         (
             settings.event_capacity,
@@ -130,12 +130,12 @@ fn the_settings_given_are_the_settings_kept() {
         ),
         (7, 8, 9)
     );
-    assert_eq!(settings.watch_interval, Duration::from_millis(10));
+    assert_eq!(settings.list_interval, Duration::from_millis(10));
     assert_eq!(settings.start_timeout, Duration::from_millis(11));
     assert_eq!(settings.publish_timeout, Duration::from_millis(12));
     assert_eq!(settings.close_timeout, Duration::from_millis(13));
     assert!(!settings.sysex);
-    assert!(settings.notify.is_some());
+    assert!(builder.notify.is_some());
 }
 
 /// `open` refuses a bad setting before it touches the operating system, on every target.

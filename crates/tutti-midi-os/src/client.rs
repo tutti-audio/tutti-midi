@@ -2,21 +2,24 @@
 
 use std::sync::Arc;
 
-use tutti_rt_lock::Mutex;
 use tutti_rt_main_thread::MainThreadMarker;
 use tutti_ump::Instant;
 use tutti_ump::discovery::Endpoint;
+use tutti_ump::stream::Protocol;
 use tutti_ump::tutti_units::Losses;
 
-use crate::builder::Settings;
 use crate::core::{Core, Owner};
+use crate::custom::{
+    ClientInterface, Context, InputSink, OpenInput, OpenOutput, OutputSink, Settings,
+};
 use crate::input_state::InputState;
+use crate::notify::Notify;
 use crate::output_state::OutputState;
 use crate::status::Status;
 use crate::time::Clock;
 use crate::{
-    Backend, Builder, Error, Event, Input, Output, Port, PortDirection, PortHandle,
-    VirtualEndpoint, backend,
+    Backend, Builder, Capabilities, Error, Event, Input, Output, Port, PortDirection, PortId,
+    VirtualEndpoint, backends,
 };
 
 /// The process's connection to the operating system's MIDI service: it lists the ports the
@@ -28,8 +31,9 @@ use crate::{
 /// Core MIDI's run loop, WinMM's list and timed sends), the client starts one, named
 /// `tutti-midi-os`, and owns it: [`close`](Self::close), and dropping the last of the client and
 /// its [`Input`], [`Output`] and [`VirtualEndpoint`] handles, stop it and join it. Nothing about the
-/// thread is in the API. Windows MIDI Services and Web MIDI need none: the system's threads
-/// deliver. Read what happens with [`next_event`](Self::next_event), which never
+/// thread is in the API. Windows MIDI Services starts two for the start of its service (one that
+/// starts it, one that waits for it for [`Builder::start_timeout`]) and none after, since the
+/// system's threads deliver; Web MIDI needs none. Read what happens with [`next_event`](Self::next_event), which never
 /// waits; [`Builder::notify`] sets a hook that says an event may be waiting.
 ///
 /// Every handle keeps the client's shared state, so it outlives the `Client` value.
@@ -41,7 +45,8 @@ use crate::{
 ///
 /// # Thread safety
 ///
-/// `Client` is `Send` and `Sync`.
+/// `Client` is `Send` and `Sync`, except on `wasm32-unknown-unknown`, where a browser's MIDI objects
+/// cannot cross threads and it is neither.
 ///
 /// # Time
 ///
@@ -70,7 +75,7 @@ use crate::{
 ///         match event {
 ///             Event::Ready => println!("{} ports", client.ports().len()),
 ///             Event::Present(port) => println!("present: {} ({:?})", port.name, port.direction),
-///             Event::Gone(handle) => println!("gone: {}", u64::from(handle)),
+///             Event::Gone(id) => println!("gone: {}", u64::from(id)),
 ///             _ => {}
 ///         }
 ///     }
@@ -106,17 +111,25 @@ impl Client {
         Builder::new().open()
     }
 
-    /// Opens the client the settings describe, and starts its thread where the system needs one.
-    pub(crate) fn start(settings: Settings) -> Result<Self, Error> {
-        let clock = Clock::new();
-        let (platform, parts) = backend::open(&settings)?;
-        let core = Arc::new(Core::new(clock, settings, platform));
-        let thread = backend::spawn(Arc::clone(&core), parts)?;
+    /// Opens the client the settings describe: the custom backend `custom` makes, else the built-in
+    /// one `backend` chooses, else the first of [`Backend::available`].
+    pub(crate) fn start(
+        settings: Settings,
+        notify: Option<Notify>,
+        backend: Option<Backend>,
+        custom: Option<Box<crate::builder::CustomOpenFn>>,
+    ) -> Result<Self, Error> {
+        let core = Arc::new(Core::new(Clock::new(), settings, notify));
+        let context = Context::new(Arc::clone(&core));
+        let (interface, backend): (Arc<dyn ClientInterface>, _) = match custom {
+            Some(open) => (open(context)?, None),
+            None => {
+                let backend = backends::chosen(backend, Backend::available())?;
+                (backends::open(backend, context)?, Some(backend))
+            }
+        };
         Ok(Self {
-            owner: Arc::new(Owner {
-                core,
-                thread: Mutex::new(thread),
-            }),
+            owner: Arc::new(Owner::new(core, interface, backend)),
         })
     }
 
@@ -167,7 +180,7 @@ impl Client {
         self.owner.core.next_event()
     }
 
-    /// Opens `port` for input. `port` is a [`PortHandle`], a `&Port`, or the handle's number.
+    /// Opens `port` for input. `port` is a [`PortId`], a `&Port`, or the id's number.
     ///
     /// The input is opened in the protocol the port is in ([`Port::protocol`]), so the system
     /// converts nothing and an application that negotiates another protocol opens again.
@@ -176,7 +189,7 @@ impl Client {
     ///
     /// - [`Error::Closed`] if the client is closed, and [`Error::NotReady`] before
     ///   [`Event::Ready`].
-    /// - [`Error::NotFound`] for a handle that is not listed: a stale handle never opens another
+    /// - [`Error::NotFound`] for an id that is not listed: a stale id never opens another
     ///   device.
     /// - [`Error::WrongDirection`] if the port does not allow input.
     /// - [`Error::ResourceBusy`] if another application holds the port, and [`Error::Os`] for a
@@ -198,20 +211,39 @@ impl Client {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn open_input(&self, port: impl Into<PortHandle>) -> Result<Input, Error> {
+    pub fn open_input(&self, port: impl Into<PortId>) -> Result<Input, Error> {
         let core = &self.owner.core;
         let port = core.port(port.into(), PortDirection::Input)?;
         let state = Arc::new(InputState::new(
-            port.handle,
-            port.protocol,
             core.settings.event_capacity,
             Arc::new(Status::default()),
+            port.protocol == Some(Protocol::Midi1),
         ));
-        let backend = backend::open_input(core, &port, &state)?;
-        Ok(Input::new(Arc::clone(&self.owner), state, backend))
+        // Before the backend connects: a report that removes the port while it does ends the
+        // input.
+        core.opened_on(port.id, &state.status)?;
+        let sink = InputSink::new(Arc::clone(core), Arc::clone(&state));
+        let handle = self
+            .owner
+            .interface
+            .open_input(OpenInput::new(&port, sink))
+            .map_err(Error::into_backend_error)?;
+        self.owner.release_input(&handle.0);
+        // A close that came while the backend opened has let go of nothing it did not know of: the
+        // handle is registered above, so it is released now, and the open is refused.
+        if core.is_closed() {
+            return Err(Error::Closed);
+        }
+        Ok(Input::new(
+            Arc::clone(&self.owner),
+            state,
+            handle.0,
+            port.id,
+            port.protocol,
+        ))
     }
 
-    /// Opens `port` for output. `port` is a [`PortHandle`], a `&Port`, or the handle's number.
+    /// Opens `port` for output. `port` is a [`PortId`], a `&Port`, or the id's number.
     ///
     /// The output is opened for the protocol the port is in ([`Port::protocol`]): a packet with
     /// no MIDI 1.0 form is refused by a MIDI 1.0 output (see [`Output::send`]).
@@ -238,16 +270,28 @@ impl Client {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn open_output(&self, port: impl Into<PortHandle>) -> Result<Output, Error> {
+    pub fn open_output(&self, port: impl Into<PortId>) -> Result<Output, Error> {
         let core = &self.owner.core;
         let port = core.port(port.into(), PortDirection::Output)?;
-        let state = Arc::new(OutputState::new(
-            port.handle,
+        let state = Arc::new(OutputState::new(Arc::new(Status::default())));
+        core.opened_on(port.id, &state.status)?;
+        let sink = OutputSink::new(Arc::clone(core), Arc::clone(&state));
+        let handle = self
+            .owner
+            .interface
+            .open_output(OpenOutput::new(&port, sink))
+            .map_err(Error::into_backend_error)?;
+        self.owner.release_output(&handle.0);
+        if core.is_closed() {
+            return Err(Error::Closed);
+        }
+        Ok(Output::new(
+            Arc::clone(&self.owner),
+            state,
+            handle.0,
+            port.id,
             port.protocol,
-            Arc::new(Status::default()),
-        ));
-        let backend = backend::open_output(core, &port, &state)?;
-        Ok(Output::new(Arc::clone(&self.owner), state, backend))
+        ))
     }
 
     /// Publishes a virtual UMP Endpoint other applications see as a port: they read what
@@ -335,11 +379,54 @@ impl Client {
         self.owner.core.status.error()
     }
 
-    /// The backend this client uses: the one [`Builder::backend`] chose, or the first of
-    /// [`Backend::available`].
+    /// The built-in backend this client uses: the one [`Builder::backend`] chose, or the first of
+    /// [`Backend::available`]. `None` for a backend [`Builder::custom`] made.
     #[must_use]
-    pub fn backend(&self) -> Backend {
-        self.owner.core.platform.backend()
+    pub fn backend(&self) -> Option<Backend> {
+        self.owner.backend
+    }
+
+    /// What this client's backend can do. It is the backend's own report, which a backend that
+    /// learns of its system after it starts (Windows MIDI Services) may refine, so read it after
+    /// [`Event::Ready`].
+    #[must_use]
+    pub fn capabilities(&self) -> Capabilities {
+        self.owner.interface.capabilities()
+    }
+
+    /// The backend [`Builder::custom`] made, as the type `T` it was made as, or `None` for a
+    /// built-in backend or another type.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_midi_os::custom::{ClientInterface, InputHandle, OpenInput, OpenOutput, OutputHandle};
+    /// use tutti_midi_os::{Builder, Error};
+    ///
+    /// /// A backend with no port to open.
+    /// #[derive(Debug)]
+    /// struct Quiet;
+    ///
+    /// impl ClientInterface for Quiet {
+    ///     fn open_input(&self, _: OpenInput<'_>) -> Result<InputHandle, Error> {
+    ///         Err(Error::Unsupported("no input"))
+    ///     }
+    ///
+    ///     fn open_output(&self, _: OpenOutput<'_>) -> Result<OutputHandle, Error> {
+    ///         Err(Error::Unsupported("no output"))
+    ///     }
+    /// }
+    ///
+    /// # fn main() -> Result<(), Error> {
+    /// let client = Builder::new().custom(|_| Ok(Quiet)).open()?;
+    /// assert!(client.as_custom::<Quiet>().is_some());
+    /// assert!(client.backend().is_none());
+    /// # Ok(())
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn as_custom<T: ClientInterface>(&self) -> Option<&T> {
+        (*self.owner.interface).as_any().downcast_ref()
     }
 
     /// Closes the client: its handles then report [`is_closed`](Input::is_closed) and refuse sends

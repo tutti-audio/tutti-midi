@@ -6,7 +6,7 @@
 //! One thread, named `tutti-midi-os` and at the highest priority the system gives, started when
 //! the client opens:
 //!
-//! - it lists the input and output ports every [`watch_interval`](crate::Builder::watch_interval)
+//! - it lists the input and output ports every [`list_interval`](crate::Builder::list_interval)
 //!   (winmm tells of no change) and queues what changed;
 //! - it owns every output's port, and writes what an output holds to the driver when it is due,
 //!   waiting on a high-resolution timer between times. A send never waits on the driver, which may
@@ -20,14 +20,14 @@
 //! # Time
 //!
 //! The driver stamps an input's events with the time since the port started. The stamp is placed
-//! on the client's clock by an `Anchor`, which trusts it unless it was seen before it was due or
-//! more than a second after. A send carries no stamp: a send at a time is held by the thread.
+//! on the client's clock by a `PortStart`, which trusts it unless it was seen before it was due or
+//! more than a second after. A send carries no stamp: a send at a time is kept by the thread.
 
-mod anchor;
 mod listing;
 mod names;
 mod outgoing;
-mod pacing;
+mod port_start;
+mod sending;
 mod sysex;
 
 #[cfg(winmm_backend)]
@@ -44,8 +44,4 @@ mod ports;
 mod thread;
 
 #[cfg(winmm_backend)]
-pub(crate) use client::{Platform, ThreadState, open, spawn};
-#[cfg(winmm_backend)]
-pub(crate) use input::{Input, open_input};
-#[cfg(winmm_backend)]
-pub(crate) use output::{Output, open_output};
+pub(crate) use client::open;

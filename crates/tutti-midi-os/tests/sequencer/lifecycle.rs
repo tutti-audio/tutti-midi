@@ -28,8 +28,8 @@ fn close_is_idempotent_and_closes_every_handle() {
     assert!(matches!(rig.client.open_output(1_u64), Err(Error::Closed)));
 }
 
-/// A client with no inputs holds one sequencer client (the watch), an input holds one more while
-/// it is open, and it is released when it closes.
+/// A client with no inputs holds one sequencer client (the announce client), an input holds one
+/// more while it is open, and it is released when it closes.
 #[test]
 fn a_client_holds_a_sequencer_client_only_while_it_has_something_open() {
     let _slot = crate::support::slot();
@@ -38,21 +38,21 @@ fn a_client_holds_a_sequencer_client_only_while_it_has_something_open() {
     let looker = Peer::open(&unique("looker"), UmpVersion::Midi2).expect("a peer");
     let port = rig.listed(&device.listed_as());
 
-    let held = clients_named(&looker, &rig.name);
-    assert_eq!(held.len(), 1, "the watch client");
+    let before = clients_named(&looker, &rig.name);
+    assert_eq!(before.len(), 1, "the announce client");
     let input = rig.client.open_input(&port).expect("an input");
     let now = clients_named(&looker, &rig.name);
     let [released] = now
         .iter()
         .copied()
-        .filter(|id| !held.contains(id))
+        .filter(|id| !before.contains(id))
         .collect::<Vec<_>>()[..]
     else {
         panic!("an input holds one client: {now:?}");
     };
     input.close().expect("a close");
     assert!(!clients_named(&looker, &rig.name).contains(&released));
-    assert_eq!(clients_named(&looker, &rig.name), held);
+    assert_eq!(clients_named(&looker, &rig.name), before);
 }
 
 /// The hook runs with no lock of the crate held: it may read the client's events itself.
@@ -108,7 +108,7 @@ fn a_name_past_the_limit_is_refused() {
     ));
 }
 
-/// `close` joins the thread: the thread owns the watch client, so the client is gone from the
+/// `close` joins the thread: the thread owns the announce client, so the client is gone from the
 /// sequencer when `close` returns, with no wait.
 #[test]
 fn close_joins_the_thread() {
@@ -119,6 +119,22 @@ fn close_joins_the_thread() {
     rig.client.close();
     assert!(clients_named(&looker, &rig.name).is_empty());
     rig.client.close();
+}
+
+/// The ALSA backend reports what it can do: it speaks MIDI 2.0, reports its ports' Endpoint info
+/// and carries System Exclusive messages, and publishes.
+#[test]
+fn the_backend_reports_its_capabilities() {
+    let _slot = crate::support::slot();
+    let rig = Rig::open("caps");
+    let capabilities = rig.client.capabilities();
+    assert!(
+        capabilities.virtual_endpoint()
+            && capabilities.midi2()
+            && capabilities.endpoint_info()
+            && capabilities.sysex()
+    );
+    assert_eq!(rig.client.backend(), Some(tutti_midi_os::Backend::Alsa));
 }
 
 /// A handle keeps the client's thread past the `Client` value, and the drop of the last handle

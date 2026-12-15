@@ -1,48 +1,11 @@
 #![doc = include_str!("../README.md")]
 //!
-//! # Examples
+//! # Backends
 //!
-//! List the ports the system offers, open the first input and read what arrives. The crate starts
-//! one thread of its own where the system needs one to wait, and owns it: the application starts
-//! nothing, and [`Client::next_event`] and [`Input::next_event`] never wait. [`Builder::notify`]
-//! sets a hook the thread calls when something may be waiting, here to wake the thread that reads:
-//!
-//! ```no_run
-//! use std::sync::mpsc;
-//! use tutti_midi_os::{Builder, Event};
-//!
-//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
-//! let (wake, woken) = mpsc::sync_channel(1);
-//! let client = Builder::new()
-//!     // Called on the crate's thread: it must not block, so it only signals.
-//!     .notify(move || {
-//!         let _ = wake.try_send(());
-//!     })
-//!     .open()?;
-//!
-//! // The first listing is complete at `Ready`.
-//! 'listed: loop {
-//!     woken.recv()?;
-//!     while let Some(event) = client.next_event() {
-//!         if matches!(event, Event::Ready) {
-//!             break 'listed;
-//!         }
-//!     }
-//! }
-//! for port in client.ports() {
-//!     println!("{} ({:?}, {})", port.name, port.direction, port.protocol);
-//! }
-//!
-//! let port = client.ports().into_iter().find(|port| port.direction.is_input());
-//! if let Some(port) = port {
-//!     let input = client.open_input(&port)?;
-//!     while let Some(arrival) = input.next_event() {
-//!         println!("{:08x?} at {} us", arrival.ump.words(), arrival.at.as_micros());
-//!     }
-//! }
-//! # Ok(())
-//! # }
-//! ```
+//! The operating system's own backends ([`Backend`]) and a backend of your own
+//! ([`Builder::custom`]) are the same kind of thing: an implementation of the traits of the
+//! [`custom`] module. A [`Client`] made on either behaves the same, and
+//! [`Client::capabilities`] tells what its backend can do.
 //!
 //! # Types of the API
 //!
@@ -83,14 +46,10 @@
 //! backends. Core MIDI and Web MIDI follow.
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![cfg_attr(
-    not(any(
-        all(target_os = "linux", alsa_backend),
-        services_backend,
-        winmm_backend
-    )),
+    all(target_arch = "wasm32", target_os = "unknown"),
     allow(
-        dead_code,
-        reason = "no backend opens a client on this target, so what a client does is not reached; this allow goes as the backends arrive"
+        clippy::arc_with_non_send_sync,
+        reason = "a web backend's handles are not Send or Sync, and nothing on the web shares them across threads"
     )
 )]
 #![forbid(unsafe_code)]
@@ -100,17 +59,19 @@ mod backends;
 #[cfg(any(services_backend, winmm_backend, test))]
 mod batch;
 mod builder;
+mod capabilities;
 mod client;
 mod core;
+pub mod custom;
 mod endpoint_info;
 mod error;
 mod event;
 mod identity;
 mod input;
 mod input_state;
-#[cfg(any(all(target_os = "linux", alsa_backend), winmm_backend, test))]
-mod latch;
 mod midi1;
+mod notify;
+mod one_shot;
 mod output;
 mod output_state;
 #[cfg(any(all(target_os = "linux", alsa_backend), services_backend, test))]
@@ -123,10 +84,13 @@ mod virtual_endpoint;
 #[cfg(any(winmm_backend, test))]
 mod schedule;
 mod status;
+#[cfg(test)]
+mod test_support;
 mod time;
 
 pub use backends::Backend;
 pub use builder::Builder;
+pub use capabilities::Capabilities;
 pub use client::Client;
 pub use endpoint_info::{EndpointInfo, FunctionBlockInfo};
 pub use error::{Error, Unavailable};
@@ -134,7 +98,7 @@ pub use event::{Arrival, Event};
 pub use identity::{OsPortIdentity, WinMmPort};
 pub use input::Input;
 pub use output::Output;
-pub use port::{Port, PortDirection, PortHandle};
+pub use port::{Port, PortDirection, PortId};
 pub use tutti_rt_main_thread;
 pub use tutti_ump;
 pub use virtual_endpoint::VirtualEndpoint;

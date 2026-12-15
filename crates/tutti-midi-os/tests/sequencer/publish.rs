@@ -57,7 +57,7 @@ fn a_published_endpoint_shows_its_blocks_to_a_peer() {
         .client
         .publish(main_thread(), &endpoint(&name, Protocol::Midi2))
         .expect("an Endpoint");
-    assert_eq!(published.protocol(), Protocol::Midi2);
+    assert_eq!(published.protocol(), Some(Protocol::Midi2));
     assert_eq!(published.blocks(), [Number::new(0).unwrap()]);
 
     let peer = Peer::open(&unique("peer"), UmpVersion::Midi2).expect("a peer");
@@ -106,7 +106,7 @@ fn the_endpoints_port_is_its_own_address_and_is_not_listed() {
         rig.client
             .ports()
             .iter()
-            .all(|port| port.handle != published.port())
+            .all(|port| port.id != published.port())
     );
 }
 
@@ -178,7 +178,7 @@ fn dropping_the_endpoint_removes_it() {
         .client
         .publish(main_thread(), &endpoint(&name, Protocol::Midi1))
         .expect("an Endpoint");
-    assert_eq!(published.protocol(), Protocol::Midi1);
+    assert_eq!(published.protocol(), Some(Protocol::Midi1));
     let peer = Peer::open(&unique("peer"), UmpVersion::Midi2).expect("a peer");
     endpoint_client(&peer, &name);
     let announcements = Announcements::open();

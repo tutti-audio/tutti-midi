@@ -7,11 +7,11 @@ use tutti_alsa::{Client, Queue, UmpVersion};
 use tutti_ump::stream::Protocol;
 
 use super::own::OwnClient;
-use crate::latch::Latch;
+use crate::one_shot::OneShot;
 
-/// Signals [`Latch`] when it drops.
+/// Signals [`OneShot`] when it drops.
 #[derive(Debug)]
-struct SignalOnDrop(Arc<Latch<()>>);
+struct SignalOnDrop(Arc<OneShot<()>>);
 
 impl Drop for SignalOnDrop {
     fn drop(&mut self) {
@@ -29,28 +29,34 @@ impl Drop for SignalOnDrop {
 pub(super) struct SeqClient {
     pub(super) client: Client,
     pub(super) queue: Queue,
-    #[allow(dead_code, reason = "held until the client is closed, for its drop")]
+    #[allow(dead_code, reason = "kept until the client is closed, for its drop")]
     own: OwnClient,
-    #[allow(dead_code, reason = "held until the client is closed, for its drop")]
+    #[allow(dead_code, reason = "kept until the client is closed, for its drop")]
     closed: SignalOnDrop,
 }
 
 impl SeqClient {
-    pub(super) fn new(client: Client, queue: Queue, own: OwnClient, latch: Arc<Latch<()>>) -> Self {
+    pub(super) fn new(
+        client: Client,
+        queue: Queue,
+        own: OwnClient,
+        one_shot: Arc<OneShot<()>>,
+    ) -> Self {
         Self {
             client,
             queue,
             own,
-            closed: SignalOnDrop(latch),
+            closed: SignalOnDrop(one_shot),
         }
     }
 }
 
-/// The version a client is opened in for a port in `protocol`: the protocol in use, so the kernel
-/// converts nothing the port speaks natively, and a legacy source arrives as MIDI 1.0 UMP.
-pub(super) fn version_for(protocol: Protocol) -> UmpVersion {
+/// The version a client is opened in for a port in `protocol`: MIDI 2.0 where it is in use, so the
+/// kernel converts nothing the port speaks natively, and MIDI 1.0 otherwise (a legacy source arrives
+/// as MIDI 1.0 UMP).
+pub(super) fn version_for(protocol: Option<Protocol>) -> UmpVersion {
     match protocol {
-        Protocol::Midi2 => UmpVersion::Midi2,
+        Some(Protocol::Midi2) => UmpVersion::Midi2,
         _ => UmpVersion::Midi1,
     }
 }

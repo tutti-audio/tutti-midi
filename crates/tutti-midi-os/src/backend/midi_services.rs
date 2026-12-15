@@ -3,7 +3,8 @@
 //!
 //! # Threads
 //!
-//! This backend starts no thread. The API calls back on threads of its own: the endpoint watcher's
+//! This backend starts two threads for the start of the service (see `client`), and none after it.
+//! The API calls back on threads of its own: the endpoint watcher's
 //! change handler fills the client's list and events, and each connection's message handler fills
 //! its input's queue. Each handler runs one call at a time, and calls the
 //! [`notify`](crate::Builder::notify) hook after it queued something, with no lock of this crate
@@ -40,8 +41,4 @@ mod scheduled;
 mod start;
 
 #[cfg(services_backend)]
-pub(crate) use client::{Platform, ThreadState, open, spawn};
-#[cfg(services_backend)]
-pub(crate) use input::{Input, open_input};
-#[cfg(services_backend)]
-pub(crate) use output::{Output, open_output};
+pub(crate) use client::open;

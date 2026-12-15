@@ -7,96 +7,42 @@
 //! instead of taking it for a legacy port. That needs alsa-lib 1.2.13 or newer, which the backend
 //! needs as a whole.
 
-use std::os::fd::OwnedFd;
 use std::sync::Arc;
 
+use tutti_alsa::{Address, Client, PortId};
 use tutti_rt_lock::Mutex;
-use tutti_rt_main_thread::MainThreadMarker;
-use tutti_ump::discovery::Endpoint;
 
+use super::client::Shared;
+use super::endpoint_info::to_record;
 use super::input::{Input, ThreadInput};
+use super::os_error;
 use super::output::Output;
-use super::seq_client::SeqClient;
-use crate::core::Core;
-use crate::input_state::InputState;
-use crate::latch::Latch;
-use crate::output_state::OutputState;
-use crate::{Error, PortHandle};
-use tutti_alsa::PortId;
-use tutti_ump::stream::Protocol;
+use super::own::client_name;
+use super::ports::id_of;
+use super::seq_client::{SeqClient, version_for};
+use crate::Error;
+use crate::custom::{Context, Publish, VirtualEndpointHandle};
+use crate::one_shot::OneShot;
 
-/// A client that has made its Endpoint, before the thread reads it.
-#[derive(Debug)]
-pub(crate) struct EndpointClient {
-    seq: Arc<Mutex<SeqClient>>,
-    latch: Arc<Latch<()>>,
-    descriptors: Vec<OwnedFd>,
-    port: PortId,
-    handle: PortHandle,
-    protocol: Protocol,
-}
-
-impl EndpointClient {
-    /// The Endpoint's port, which other applications list and subscribe to.
-    pub(crate) fn handle(&self) -> PortHandle {
-        self.handle
-    }
-
-    /// The protocol the Endpoint is in.
-    pub(crate) fn protocol(&self) -> Protocol {
-        self.protocol
-    }
-
-    /// Hands the client to the thread, which reads what other applications write to it, and
-    /// returns the sending half and the releasing half.
-    pub(crate) fn start(
-        self,
-        core: &Arc<Core>,
-        input: &Arc<InputState>,
-        output: &Arc<OutputState>,
-    ) -> (Output, Input) {
-        core.platform.register(ThreadInput::new(
-            Arc::clone(&self.seq),
-            self.descriptors,
-            Arc::clone(input),
-        ));
-        (
-            Output::new(self.seq, self.port, Arc::clone(core), Arc::clone(output)),
-            Input::new(Arc::clone(core), Arc::clone(&input.status), self.latch),
-        )
-    }
-}
-
-/// Publishes `endpoint` on a new client.
+/// Publishes `request.endpoint` on a new client, which the thread reads for what other clients
+/// write to it and the sender writes to.
 ///
 /// # Errors
 ///
 /// [`Error::Os`] for the call of alsa-lib that failed.
-pub(crate) fn publish(
-    core: &Arc<Core>,
-    _main: MainThreadMarker,
-    endpoint: &Endpoint,
-) -> Result<EndpointClient, Error> {
-    use tutti_alsa::{Address, Client};
-    use tutti_ump::reserved::MaybeReserved;
-
-    use super::endpoint_info::to_record;
-    use super::os_error;
-    use super::own::client_name;
-    use super::ports::handle_of;
-    use super::seq_client::version_for;
-
-    let protocol = match endpoint.configuration().protocol {
-        MaybeReserved::Value(Protocol::Midi2) => Protocol::Midi2,
-        _ => Protocol::Midi1,
-    };
-    let client = Client::open(
-        &client_name(&core.settings.name, " endpoint"),
-        version_for(protocol),
-    )
-    .map_err(os_error)?;
+pub(super) fn publish(
+    shared: &Shared,
+    context: &Context,
+    request: Publish<'_>,
+) -> Result<VirtualEndpointHandle, Error> {
+    let endpoint = request.endpoint();
+    let protocol = request.protocol();
+    let (input, output) = request.into_sinks();
+    let name = &context.settings().name;
+    let client =
+        Client::open(&client_name(name, " endpoint"), version_for(protocol)).map_err(os_error)?;
     // Ours before the Endpoint's ports exist, so a listing never offers them back.
-    let own = core.platform.own(client.id());
+    let own = shared.own(client.id());
     // Right after the client opens, before any other port: alsa-lib sets the client's protocol
     // from the Endpoint's, renames the client for it, and makes the Endpoint port (port 0) and a
     // port per Group.
@@ -105,24 +51,23 @@ pub(crate) fn publish(
         .create_ump_endpoint(&record, groups)
         .map_err(os_error)?;
     if endpoint.name().is_none() {
-        client.rename(&core.settings.name).map_err(os_error)?;
+        client.rename(name).map_err(os_error)?;
     }
     let port = PortId::new(0).ok_or(Error::Unsupported("the Endpoint port"))?;
     let queue = client.set_port_timestamping(port).map_err(os_error)?;
-    let handle = handle_of(Address::new(client.id(), port));
-    let descriptors = super::watch::descriptors_of(&client)?;
-    let latch = Arc::new(Latch::<()>::default());
-    Ok(EndpointClient {
-        seq: Arc::new(Mutex::new(SeqClient::new(
-            client,
-            queue,
-            own,
-            Arc::clone(&latch),
-        ))),
-        latch,
-        descriptors,
-        port,
+    let handle = id_of(Address::new(client.id(), port));
+    let descriptors = super::announce::descriptors_of(&client)?;
+    let released = Arc::new(OneShot::<()>::default());
+    let seq = Arc::new(Mutex::new(SeqClient::new(
+        client,
+        queue,
+        own,
+        Arc::clone(&released),
+    )));
+    shared.register(ThreadInput::new(Arc::clone(&seq), descriptors, input));
+    Ok(VirtualEndpointHandle::new(
         handle,
-        protocol,
-    })
+        Input::new(shared.clone(), context.clone(), released),
+        Output::new(seq, port, context.clone(), output),
+    ))
 }

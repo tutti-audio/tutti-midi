@@ -77,7 +77,7 @@ fn bytes_arrive_as_packets_in_order_with_times_that_do_not_run_backward() {
     assert!(arrivals.iter().all(|arrival| arrival.at <= read_by));
     assert!(arrivals.windows(2).all(|pair| pair[0].at <= pair[1].at));
     assert!(input.next_event().is_none(), "`next_event` never waits");
-    assert_eq!(input.protocol(), Protocol::Midi1);
+    assert_eq!(input.protocol(), Some(Protocol::Midi1));
 }
 
 /// The room of the queues: the client's events (the machine has its own ports) fit in it, and an

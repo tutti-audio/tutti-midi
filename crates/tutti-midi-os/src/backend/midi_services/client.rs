@@ -1,7 +1,6 @@
 //! The session and the endpoint watcher.
 
 use std::sync::{Arc, OnceLock};
-use std::thread::JoinHandle;
 
 use tutti_midi_services::{
     EndpointDeviceWatcher, MidiEndpointDeviceInformationFilters, Operation, Session,
@@ -11,26 +10,78 @@ use tutti_rt_lock::Mutex;
 use tutti_rt_panic::{Fuse, Fused};
 
 use super::error::map;
+use super::input::open_input;
 use super::listing::Listing;
+use super::output::open_output;
 use super::start::{Progress, Start};
-use crate::Error;
-use crate::builder::Settings;
-use crate::core::Core;
-use crate::latch::Latch;
+use crate::custom::{
+    ClientInterface, Context, InputHandle, OpenInput, OpenOutput, OutputHandle, SpawnedThread,
+};
+use crate::one_shot::OneShot;
+use crate::{Capabilities, Error};
+
+/// The name of the threads this crate starts.
+const THREAD_NAME: &str = "tutti-midi-os";
+
+/// The Windows MIDI MidiServices backend: the session, the endpoint watcher and the two threads of the
+/// start.
+#[derive(Debug)]
+pub(crate) struct MidiServices {
+    shared: Shared,
+    context: Context,
+    /// Starts the service, which waits for the Service Control Manager.
+    start: SpawnedThread,
+    /// Waits for the start, for the bound.
+    wait: SpawnedThread,
+}
+
+impl ClientInterface for MidiServices {
+    fn open_input(&self, request: OpenInput<'_>) -> Result<InputHandle, Error> {
+        let (port, sink) = request.into_parts();
+        open_input(&self.shared, port, sink).map(InputHandle::new)
+    }
+
+    fn open_output(&self, request: OpenOutput<'_>) -> Result<OutputHandle, Error> {
+        let (port, sink) = request.into_parts();
+        open_output(&self.shared, &self.context, port, sink).map(OutputHandle::new)
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        Capabilities::new()
+            .with_midi2(true)
+            .with_endpoint_info(true)
+            .with_sysex(true)
+    }
+
+    /// Stops the watcher and ends the wait of a start, then waits for the threads. A start that is
+    /// still inside the system's call is waited for: Windows ends it.
+    fn close(&self) -> Result<(), Error> {
+        self.shared.stop();
+        let waited = self.wait.join();
+        waited.and(self.start.join())
+    }
+}
+
+impl Drop for MidiServices {
+    /// Ends the wait of a start, so the field that joins the thread does not wait out the bound.
+    fn drop(&mut self) {
+        self.shared.stop();
+    }
+}
 
 /// What the client shares with its handles: the session once the service is started, and the
 /// watcher while the client is open.
 #[derive(Clone, Debug)]
-pub(crate) struct Platform(Arc<Shared>);
+pub(crate) struct Shared(Arc<Inner>);
 
 #[derive(Debug)]
-struct Shared {
+struct Inner {
     /// Set by the start thread, before the first listing is complete.
     started: OnceLock<Started>,
     watcher: Mutex<Option<EndpointDeviceWatcher>>,
     /// What the start thread reports to the client's thread: that the service is started, or why
     /// it is not. The close reports `Closed` to end the wait.
-    reported: Latch<Result<(), Error>>,
+    reported: OneShot<Result<(), Error>>,
 }
 
 /// The session, and the frequency of the service's clock.
@@ -40,12 +91,7 @@ pub(super) struct Started {
     pub(super) frequency: TimestampFrequency,
 }
 
-/// What [`spawn`] starts from: this backend's threads are those of its start, so it is the
-/// platform.
-#[derive(Debug)]
-pub(crate) struct ThreadState(Platform);
-
-impl Platform {
+impl Shared {
     /// The session the connections are made from and the clock's frequency, once the service is
     /// started: before that no port is listed, so none is opened.
     pub(super) fn started(&self) -> Result<&Started, Error> {
@@ -54,30 +100,15 @@ impl Platform {
 
     /// Called when the client closes: stops the watcher, so no change is delivered after it (a
     /// change being handled finishes), and ends the wait of a start that has not reported.
-    pub(crate) fn close(&self) -> Result<(), Error> {
+    pub(super) fn stop(&self) {
         self.0.reported.set(Err(Error::Closed));
         let watcher = self.0.watcher.lock().take();
         drop(watcher);
-        Ok(())
     }
 }
 
-/// Makes the platform. Nothing is asked of the service here, so this returns at once: the start,
-/// which can wait for the service, is [`spawn`]'s thread.
-///
-/// # Errors
-///
-/// None.
-pub(crate) fn open(_settings: &Settings) -> Result<(Platform, ThreadState), Error> {
-    let platform = Platform(Arc::new(Shared {
-        started: OnceLock::new(),
-        watcher: Mutex::new(None),
-        reported: Latch::default(),
-    }));
-    Ok((platform.clone(), ThreadState(platform)))
-}
-
-/// Starts the service on a thread of its own, and one that watches it for its bound.
+/// Opens the backend. Nothing is asked of the service here, so this returns at once: the start,
+/// which can wait for the service, is on the threads it starts.
 ///
 /// - The start thread (`tutti-midi-os start`) starts the service if it is stopped, which waits for
 ///   the Service Control Manager and cannot be cancelled, makes the session, and starts the endpoint
@@ -85,51 +116,61 @@ pub(crate) fn open(_settings: &Settings) -> Result<(Platform, ThreadState), Erro
 ///   [`Event::Ready`](crate::Event::Ready).
 /// - The thread the client owns (`tutti-midi-os`) waits for the start for
 ///   [`Builder::start_timeout`](crate::Builder::start_timeout). A start that fails, or is not done
-///   by then, ends the client (`error()` and the hook). It joins the start thread before it ends, so
-///   the client's close and drop wait for a start that is still in its call, which Windows ends.
+///   by then, ends the client (`error()` and the hook). The client's close joins both threads, so
+///   it waits for a start that is still in its call, which Windows ends.
 ///
 /// # Errors
 ///
 /// [`Error::Thread`] if the operating system refuses a thread.
-pub(crate) fn spawn(core: Arc<Core>, parts: ThreadState) -> Result<Option<JoinHandle<()>>, Error> {
-    let platform = parts.0;
-    let start = Start::new(web_time::Instant::now(), core.settings.start_timeout);
+pub(crate) fn open(context: Context) -> Result<Arc<dyn ClientInterface>, Error> {
+    let shared = Shared(Arc::new(Inner {
+        started: OnceLock::new(),
+        watcher: Mutex::new(None),
+        reported: OneShot::default(),
+    }));
+    let start = Start::new(web_time::Instant::now(), context.settings().start_timeout);
     let worker = {
-        let (core, platform) = (Arc::clone(&core), platform.clone());
-        std::thread::Builder::new()
-            .name(format!("{THREAD_NAME} start"))
-            .spawn(move || {
-                let result = contained(|| start_service(&core, &platform));
-                platform.0.reported.set(result);
-            })
-            .map_err(|error| Error::Thread(Arc::new(error)))?
+        let (thread_context, shared) = (context.clone(), shared.clone());
+        let body = move |_stop| {
+            let result = contained(|| start_service(&thread_context, &shared));
+            shared.0.reported.set(result);
+            Ok(())
+        };
+        context.spawn(&format!("{THREAD_NAME} start"), body)
+    }?;
+    let wait = {
+        let (thread_context, shared) = (context.clone(), shared.clone());
+        let body = move |_stop| {
+            wait_for(&thread_context, &shared, start);
+            Ok(())
+        };
+        context.spawn(THREAD_NAME, body)
     };
-    std::thread::Builder::new()
-        .name(THREAD_NAME.to_owned())
-        .spawn(move || {
-            core.run_thread(|| {
-                wait_for(&core, &platform, start);
-                // The start thread is joined however the wait ended: the close that follows waits
-                // for a start that is still in its call.
-                let _ = worker.join();
-                Ok(())
-            });
-        })
-        .map(Some)
-        .map_err(|error| Error::Thread(Arc::new(error)))
+    // A thread that cannot be made ends the one that was: the wait is released first, since
+    // dropping a `Thread` joins it.
+    let wait = match wait {
+        Ok(wait) => wait,
+        Err(error) => {
+            shared.stop();
+            return Err(error);
+        }
+    };
+    Ok(Arc::new(MidiServices {
+        shared,
+        context,
+        start: worker,
+        wait,
+    }))
 }
 
-/// The name of the thread this crate starts.
-const THREAD_NAME: &str = "tutti-midi-os";
-
 /// Waits for the start, and ends the client if it fails or is late.
-fn wait_for(core: &Core, platform: &Platform, start: Start) {
+fn wait_for(context: &Context, shared: &Shared, start: Start) {
     let mut waited = start.progress(web_time::Instant::now(), None);
     loop {
         let Progress::Waiting(left) = waited else {
             break;
         };
-        let reported = platform.0.reported.wait(left);
+        let reported = shared.0.reported.wait(left);
         waited = start.progress(web_time::Instant::now(), reported.as_ref());
         if reported.is_some() {
             break;
@@ -138,8 +179,8 @@ fn wait_for(core: &Core, platform: &Platform, start: Start) {
     match waited {
         // The client was closed while it waited: that is no failure of the start.
         Progress::Failed(Error::Closed) | Progress::Ready | Progress::Waiting(_) => {}
-        Progress::Failed(error) => core.fail(error),
-        Progress::TimedOut => core.fail(Error::timed_out("the Windows MIDI service to start")),
+        Progress::Failed(error) => context.fail(error),
+        Progress::TimedOut => context.fail(Error::timed_out("the Windows MIDI service to start")),
     }
 }
 
@@ -153,26 +194,26 @@ fn contained(start: impl FnOnce() -> Result<(), Error>) -> Result<(), Error> {
 }
 
 /// The start itself: the service, the session and the watcher.
-fn start_service(core: &Arc<Core>, platform: &Platform) -> Result<(), Error> {
+fn start_service(context: &Context, shared: &Shared) -> Result<(), Error> {
     ensure_service_available().map_err(|error| map(Operation::EnsureServiceAvailable, error))?;
-    let session = Session::create(&core.settings.name)
+    let session = Session::create(&context.settings().name)
         .map_err(|error| map(Operation::MidiSessionCreate, error))?;
     let frequency = session.timestamp_frequency();
-    let _ = platform.0.started.set(Started {
+    let _ = shared.0.started.set(Started {
         session: Arc::new(session),
         frequency,
     });
-    let mut listing = Listing::new(Arc::downgrade(core));
+    let mut listing = Listing::new(context.clone());
     let watcher = EndpointDeviceWatcher::start(
         MidiEndpointDeviceInformationFilters::AllStandardEndpoints,
         move |change| listing.deliver(change),
     )
     .map_err(|error| map(Operation::Start, error))?;
-    *platform.0.watcher.lock() = Some(watcher);
+    *shared.0.watcher.lock() = Some(watcher);
     // A client that closed while the call was in progress let go of nothing: the watcher is let go
     // of here.
-    if core.is_closed() {
-        let watcher = platform.0.watcher.lock().take();
+    if context.is_closed() {
+        let watcher = shared.0.watcher.lock().take();
         drop(watcher);
     }
     Ok(())

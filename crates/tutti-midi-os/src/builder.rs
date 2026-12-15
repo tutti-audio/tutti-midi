@@ -1,9 +1,14 @@
 //! [`Builder`]: the settings of a [`Client`], with documented defaults, checked when it opens.
 
+use std::fmt;
+use std::sync::Arc;
 use std::time::Duration;
 
-use crate::queue::Notify;
-use crate::{Client, Error};
+use tutti_rt_lock::Mutex;
+
+use crate::custom::{ClientInterface, Context, Settings};
+use crate::notify::Notify;
+use crate::{Backend, Client, Error};
 
 /// The longest client name in bytes where the operating system limits it: alsa-lib keeps 63
 /// (`snd_seq_set_client_name`).
@@ -23,7 +28,8 @@ const FALLBACK_NAME: &str = "midi";
 /// [`Client::open`] is the shortcut for `Builder::new().open()`. Every setting has a default,
 /// which is this crate's choice where the operating system gives no figure.
 ///
-/// `Builder` is `Send` and `Sync`.
+/// `Builder` is `Send` and `Sync`, and not `Clone`: it may hold the function
+/// [`custom`](Self::custom) was given, which runs once.
 ///
 /// # Examples
 ///
@@ -37,7 +43,7 @@ const FALLBACK_NAME: &str = "midi";
 /// let client = Builder::new()
 ///     .name("my synth")
 ///     .event_capacity(1024)
-///     .watch_interval(Duration::from_millis(500))
+///     .list_interval(Duration::from_millis(500))
 ///     // Called on the thread that delivered: it must not block, so it only signals.
 ///     .notify(move || {
 ///         let _ = wake.try_send(());
@@ -50,46 +56,40 @@ const FALLBACK_NAME: &str = "midi";
 /// # Ok(())
 /// # }
 /// ```
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 #[must_use = "a Builder does nothing until `open`"]
 pub struct Builder {
     name: Option<String>,
     event_capacity: usize,
     scheduled_capacity: usize,
     sysex_capacity: usize,
-    watch_interval: Duration,
+    list_interval: Duration,
     start_timeout: Duration,
     publish_timeout: Duration,
     close_timeout: Duration,
     sysex: bool,
     notify: Option<Notify>,
-    pub(crate) backend: Option<crate::Backend>,
+    pub(crate) backend: Option<Backend>,
+    custom: Mutex<Option<CustomOpen>>,
+}
+
+/// The function [`Builder::custom`] was given, with the backend it makes behind a trait object.
+pub(crate) type CustomOpenFn =
+    dyn FnOnce(Context) -> Result<Arc<dyn ClientInterface>, Error> + Send;
+
+/// The function [`Builder::custom`] was given.
+struct CustomOpen(Box<CustomOpenFn>);
+
+impl fmt::Debug for CustomOpen {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("CustomOpen(..)")
+    }
 }
 
 impl Default for Builder {
     fn default() -> Self {
         Self::new()
     }
-}
-
-/// The settings of a client after [`Builder::open`] has checked them.
-#[derive(Clone, Debug)]
-#[allow(
-    dead_code,
-    reason = "each backend reads the settings it has; a setting no backend reads yet is for the backends to come, and this allow goes as they arrive"
-)]
-pub(crate) struct Settings {
-    pub(crate) name: String,
-    pub(crate) event_capacity: usize,
-    pub(crate) scheduled_capacity: usize,
-    pub(crate) sysex_capacity: usize,
-    pub(crate) watch_interval: Duration,
-    pub(crate) start_timeout: Duration,
-    pub(crate) publish_timeout: Duration,
-    pub(crate) close_timeout: Duration,
-    pub(crate) sysex: bool,
-    pub(crate) notify: Option<Notify>,
-    pub(crate) backend: Option<crate::Backend>,
 }
 
 impl Builder {
@@ -100,13 +100,14 @@ impl Builder {
             event_capacity: 4096,
             scheduled_capacity: 1024,
             sysex_capacity: 65_536,
-            watch_interval: Duration::from_secs(1),
+            list_interval: Duration::from_secs(1),
             start_timeout: Duration::from_secs(30),
             publish_timeout: Duration::from_secs(2),
             close_timeout: Duration::from_secs(5),
             sysex: true,
             notify: None,
             backend: None,
+            custom: Mutex::new(None),
         }
     }
 
@@ -151,8 +152,8 @@ impl Builder {
     /// How often a backend whose operating system gives no notice of a change lists the ports
     /// again (WinMM, and Core MIDI when its run loop has no source). Non-zero. Default one second.
     /// Ignored by the other backends, which announce every change.
-    pub fn watch_interval(mut self, interval: Duration) -> Self {
-        self.watch_interval = interval;
+    pub fn list_interval(mut self, interval: Duration) -> Self {
+        self.list_interval = interval;
         self
     }
 
@@ -208,14 +209,33 @@ impl Builder {
     /// and when the client or a handle ends on an error: the way to wake the thread that reads,
     /// instead of polling.
     ///
-    /// It is called on whichever thread delivered, with no lock of this crate held, at most once
-    /// per delivered batch (some calls find nothing). It must not block, and must not close or
-    /// drop a handle: it should signal a channel or wake a thread. A hook that panics is
-    /// contained and ends what called it with [`Error::Panicked`]: the client, where this crate's
-    /// thread or the system's watcher called it, or the input the system delivered to. It is not
-    /// called for what a call of this API does.
+    /// It is called on whichever thread delivered, with no lock of this crate or of a backend's
+    /// held, at most once per delivered batch (some calls find nothing), so it may call the
+    /// client. It must not block: it should signal a channel or wake a thread. A hook that panics is
+    /// contained and ends what called it with [`Error::Panicked`] (the client, or the input the
+    /// system delivered to; the table is in the [`custom`](crate::custom) module). It is not called
+    /// for the data a call of this API sends, but it is for what ends a handle, which can be found in
+    /// a call (a `send_at` the system refuses for good). Once the client has closed or ended, no hook
+    /// is called and the hook is dropped.
     pub fn notify(mut self, notify: impl Fn() + Send + Sync + 'static) -> Self {
         self.notify = Some(Notify::new(notify));
+        self
+    }
+
+    /// Opens the client on a backend outside this crate: `open` is called once, with the
+    /// [`Context`] the backend reaches the client's shared state through, and makes the backend.
+    /// See the [`custom`](crate::custom) module for what a backend is and for an example.
+    ///
+    /// `open` runs inside [`open`](Self::open), after the settings are checked, on the calling
+    /// thread. An error it returns is [`Builder::open`]'s. Choosing a backend with
+    /// [`backend`](Self::backend) as well is [`Error::InvalidInput`] at `open`.
+    pub fn custom<C: ClientInterface>(
+        self,
+        open: impl FnOnce(Context) -> Result<C, Error> + Send + 'static,
+    ) -> Self {
+        let open =
+            move |context| open(context).map(|client| Arc::new(client) as Arc<dyn ClientInterface>);
+        *self.custom.lock() = Some(CustomOpen(Box::new(open)));
         self
     }
 
@@ -228,21 +248,36 @@ impl Builder {
     ///
     /// # Errors
     ///
-    /// - [`Error::InvalidInput`] for a setting out of range, naming it.
+    /// - [`Error::InvalidInput`] for a setting out of range, naming it, and for a
+    ///   [`backend`](Self::backend) chosen together with a [`custom`](Self::custom) one.
     /// - [`Error::Unsupported`] for a target with no backend, a Linux build without alsa-lib 1.2.13
     ///   or newer, and on Windows a backend whose cargo feature is off, or neither on.
     /// - [`Error::Unavailable`], [`Error::Denied`] or [`Error::Os`] where the operating system
     ///   refuses the first call.
     /// - [`Error::ResourceBusy`] on macOS when the process already has a `Client`.
     /// - [`Error::Thread`] if the operating system refuses the thread.
+    /// - What the function given to [`custom`](Self::custom) returns.
     pub fn open(self) -> Result<Client, Error> {
-        Client::start(self.settings()?)
+        let custom = self.custom.lock().take();
+        if custom.is_some() && self.backend.is_some() {
+            return Err(Error::invalid(
+                "backend",
+                "not with `custom`: a client has one backend",
+            ));
+        }
+        let settings = self.settings()?;
+        Client::start(
+            settings,
+            self.notify,
+            self.backend,
+            custom.map(|open| open.0),
+        )
     }
 
     /// The checked settings.
-    pub(crate) fn settings(self) -> Result<Settings, Error> {
-        let name = match self.name {
-            Some(name) => check_name(name)?,
+    pub(crate) fn settings(&self) -> Result<Settings, Error> {
+        let name = match &self.name {
+            Some(name) => check_name(name.clone())?,
             None => default_name(),
         };
         for (setting, value) in [
@@ -255,7 +290,7 @@ impl Builder {
             }
         }
         for (setting, value) in [
-            ("watch_interval", self.watch_interval),
+            ("list_interval", self.list_interval),
             ("start_timeout", self.start_timeout),
             ("publish_timeout", self.publish_timeout),
             ("close_timeout", self.close_timeout),
@@ -269,13 +304,11 @@ impl Builder {
             event_capacity: self.event_capacity,
             scheduled_capacity: self.scheduled_capacity,
             sysex_capacity: self.sysex_capacity,
-            watch_interval: self.watch_interval,
+            list_interval: self.list_interval,
             start_timeout: self.start_timeout,
             publish_timeout: self.publish_timeout,
             close_timeout: self.close_timeout,
             sysex: self.sysex,
-            notify: self.notify,
-            backend: self.backend,
         })
     }
 }

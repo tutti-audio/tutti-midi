@@ -1,32 +1,27 @@
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use tutti_ump::midi1::channel_voice::{self, NoteNumber};
 use tutti_ump::midi1::system::{self, RealTime};
 use tutti_ump::midi1::{MidiChannel, U7};
-use tutti_ump::stream::Protocol;
 
 use super::*;
-use crate::PortHandle;
-use crate::status::Status;
+use crate::Builder;
+use crate::input_state::InputState;
+use crate::notify::Notify;
+use crate::test_support::Fixture;
 
-/// A delivery to a fresh input, and how many times its hook was called.
-fn delivery(capacity: usize, hook: Option<Notify>) -> (Delivery, Arc<InputState>) {
-    let state = Arc::new(InputState::new(
-        PortHandle::from(1),
-        Protocol::Midi1,
-        capacity,
-        Arc::new(Status::default()),
-    ));
-    let clock = Clock::new();
+/// A delivery to a fresh input; the fixture is what keeps the client's state alive.
+fn delivery(capacity: usize, hook: Option<Notify>) -> (Delivery, Arc<InputState>, Fixture) {
+    let fixture = Fixture::with_hook(&Builder::new().event_capacity(capacity), hook);
+    let (sink, state) = fixture.input();
     let delivery = Delivery {
-        state: Arc::clone(&state),
-        notify: hook,
-        clock,
-        anchor: Anchor::new(clock.now()),
+        port_start: PortStart::new(sink.now()),
+        sink,
         reader: Reader::new(),
     };
-    (delivery, state)
+    (delivery, state, fixture)
 }
 
 /// A hook that counts its calls.
@@ -64,7 +59,7 @@ fn words(state: &InputState) -> Vec<u32> {
 #[test]
 fn events_become_packets_and_each_that_queued_one_calls_the_hook() {
     let (hook, calls) = counting();
-    let (mut delivery, state) = delivery(16, Some(hook));
+    let (mut delivery, state, _fixture) = delivery(16, Some(hook));
     delivery.deliver(note_on());
     delivery.deliver(Event::System {
         message: system::Message::RealTime(RealTime::TimingClock),
@@ -100,7 +95,7 @@ fn events_become_packets_and_each_that_queued_one_calls_the_hook() {
     assert!(
         arrivals
             .iter()
-            .all(|arrival| arrival.at <= delivery.clock.now())
+            .all(|arrival| arrival.at <= delivery.sink.now())
     );
 }
 
@@ -110,7 +105,7 @@ fn events_become_packets_and_each_that_queued_one_calls_the_hook() {
 #[test]
 fn an_invalid_message_is_one_loss_and_a_broken_sysex_forgets_what_was_read() {
     let (hook, calls) = counting();
-    let (mut delivery, state) = delivery(16, Some(hook));
+    let (mut delivery, state, _fixture) = delivery(16, Some(hook));
     delivery.deliver(Event::Error {
         message: 0x40,
         at: Duration::ZERO,
@@ -143,7 +138,7 @@ fn an_invalid_message_is_one_loss_and_a_broken_sysex_forgets_what_was_read() {
 /// The queue that is full counts each packet it could not take.
 #[test]
 fn a_full_queue_counts_each_packet_it_refused() {
-    let (mut delivery, state) = delivery(2, None);
+    let (mut delivery, state, _fixture) = delivery(2, None);
     for _ in 0..5 {
         delivery.deliver(note_on());
     }
@@ -155,7 +150,7 @@ fn a_full_queue_counts_each_packet_it_refused() {
 #[test]
 fn the_driver_closing_the_port_ends_the_input_and_tells_the_hook() {
     let (hook, calls) = counting();
-    let (mut delivery, state) = delivery(16, Some(hook));
+    let (mut delivery, state, _fixture) = delivery(16, Some(hook));
     delivery.deliver(Event::Closed);
     assert!(state.status.is_closed());
     assert!(matches!(
@@ -173,7 +168,7 @@ fn the_driver_closing_the_port_ends_the_input_and_tells_the_hook() {
 #[test]
 fn a_closed_input_takes_nothing_and_does_not_call_the_hook() {
     let (hook, calls) = counting();
-    let (mut delivery, state) = delivery(16, Some(hook));
+    let (mut delivery, state, _fixture) = delivery(16, Some(hook));
     state.status.close();
     delivery.deliver(note_on());
     delivery.deliver(Event::Closed);
@@ -185,7 +180,8 @@ fn a_closed_input_takes_nothing_and_does_not_call_the_hook() {
 /// A hook that panics is contained and ends the input with `Panicked`.
 #[test]
 fn a_hook_that_panics_ends_the_input() {
-    let (mut delivery, state) = delivery(16, Some(Notify::new(|| panic!("the hook panics"))));
+    let (mut delivery, state, _fixture) =
+        delivery(16, Some(Notify::new(|| panic!("the hook panics"))));
     delivery.deliver(note_on());
     assert!(matches!(state.status.error(), Some(Error::Panicked)));
     assert_eq!(words(&state), [0x2090_3C64], "the packet was queued first");

@@ -1,59 +1,52 @@
-//! [`InputState`]: what an input and the thread that reads it share.
+//! [`InputState`]: what an input and the backend that delivers to it share.
 
 use std::sync::Arc;
 
-use tutti_ump::stream::Protocol;
+use tutti_rt_lock::Mutex;
+use tutti_ump::Instant;
+use tutti_ump::tutti_units::Losses;
 
-#[cfg(any(services_backend, winmm_backend))]
-use crate::Error;
-#[cfg(any(services_backend, winmm_backend))]
-use crate::queue::Notify;
+use crate::Arrival;
+use crate::midi1::has_midi1_form;
 use crate::queue::Queue;
 use crate::status::Status;
-use crate::{Arrival, PortHandle};
 
-/// What an input and its thread share: the arrivals, and whether it is closed.
+/// What an input and its backend share: the arrivals, and whether it is closed.
 #[derive(Debug)]
 pub(crate) struct InputState {
-    pub(crate) port: PortHandle,
-    pub(crate) protocol: Protocol,
     pub(crate) arrivals: Queue<Arrival>,
     pub(crate) status: Arc<Status>,
+    /// Whether the input takes packets with a MIDI 1.0 form only: it is a MIDI 1.0 port of a backend
+    /// that does not speak MIDI 2.0.
+    midi1_only: bool,
+    /// The instant of the last arrival queued: the next is never before it. Kept locked across the push, so
+    /// two threads that push keep the order of the queue.
+    last: Mutex<Instant>,
 }
 
 impl InputState {
-    /// The state of an input of `port`, in `protocol`; `status` is shared with the output half
-    /// of a [`VirtualEndpoint`](crate::VirtualEndpoint).
-    pub(crate) fn new(
-        port: PortHandle,
-        protocol: Protocol,
-        capacity: usize,
-        status: Arc<Status>,
-    ) -> Self {
+    /// The state of an input whose queue holds `capacity` arrivals, which takes packets with a MIDI 1.0
+    /// form only if `midi1_only`; `status` is shared with the output half of a
+    /// [`VirtualEndpoint`](crate::VirtualEndpoint).
+    pub(crate) fn new(capacity: usize, status: Arc<Status>, midi1_only: bool) -> Self {
         Self {
-            port,
-            protocol,
             arrivals: Queue::new(capacity),
             status,
+            midi1_only,
+            last: Mutex::new(Instant::from_micros(0)),
         }
     }
-}
 
-#[cfg(any(services_backend, winmm_backend))]
-impl InputState {
-    /// Calls the hook, from a thread of the operating system's that delivered to this input: a
-    /// panic of the hook is contained and ends the input with [`Error::Panicked`].
-    ///
-    /// An input its application closed has no use for the hook: it is not called unless the input
-    /// `ended` on this delivery, which the application is told of.
-    pub(crate) fn wake(&self, notify: Option<&Notify>, ended: bool) {
-        if !ended && self.status.is_closed() {
+    /// Queues `arrival` at an instant within `[the last queued, now]`; a packet with no MIDI 1.0 form
+    /// on an input that takes none other is counted lost instead.
+    pub(crate) fn push(&self, arrival: Arrival, now: Instant) {
+        if self.midi1_only && !has_midi1_form(arrival.ump) {
+            self.arrivals.lose(Losses::lost(1));
             return;
         }
-        if let Some(notify) = notify
-            && !notify.call_contained()
-        {
-            self.status.fail(Error::Panicked);
-        }
+        let mut last = self.last.lock();
+        let at = arrival.at.min(now).max(*last);
+        *last = at;
+        self.arrivals.push(Arrival::new(arrival.ump, at));
     }
 }

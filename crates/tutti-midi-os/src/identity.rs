@@ -8,8 +8,8 @@ use tutti_ump::stream::ProductInstanceId;
 ///
 /// Which variant a [`Port`](crate::Port) carries depends on the backend: ALSA client and port
 /// names, Core MIDI's unique id, a Windows MIDI Services endpoint id, a WinMM port with its
-/// direction or a Web MIDI port's id. [`Product`](Self::Product) is never made by this crate:
-/// it is what an application builds from
+/// direction, a Web MIDI port's id or, for a backend outside this crate, [`Other`](Self::Other).
+/// [`Product`](Self::Product) is never made by this crate: it is what an application builds from
 /// [`EndpointInfo::product_instance_id`](crate::EndpointInfo::product_instance_id) when the
 /// device reports one.
 ///
@@ -57,6 +57,10 @@ pub enum OsPortIdentity {
     /// across sessions where the browser can (W3C Web MIDI API, `MIDIPort`, `id`). An input and
     /// an output have different ids.
     WebMidi(String),
+    /// A port of a backend outside this crate , by an identifier
+    /// the backend gives: it must name one unit of the device and survive a restart, as the
+    /// identifiers of the variants above do.
+    Other(String),
 }
 
 impl OsPortIdentity {
@@ -91,6 +95,7 @@ impl OsPortIdentity {
             | Self::CoreMidi(_)
             | Self::MidiServices(_)
             | Self::WebMidi(_)
+            | Self::Other(_)
             | Self::WinMmInput(WinMmPort::Interface(_))
             | Self::WinMmOutput(WinMmPort::Interface(_)) => true,
             Self::Alsa { .. }
@@ -156,6 +161,7 @@ impl fmt::Display for OsPortIdentity {
             Self::WinMmOutput(port) => write!(f, "winmm-out:{port}"),
             Self::MidiServices(id) => write!(f, "midi-services:{id}"),
             Self::WebMidi(id) => write!(f, "web-midi:{id}"),
+            Self::Other(id) => write!(f, "other:{id}"),
         }
     }
 }

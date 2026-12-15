@@ -6,8 +6,9 @@ use tutti_ump::stream::Protocol;
 use tutti_ump::tutti_units::Losses;
 
 use crate::core::Owner;
+use crate::custom::InputInterface;
 use crate::input_state::InputState;
-use crate::{Arrival, Error, PortHandle, backend};
+use crate::{Arrival, Error, PortId};
 
 /// A port opened for input: the packets the port sends arrive here as [`Arrival`]s.
 ///
@@ -18,7 +19,10 @@ use crate::{Arrival, Error, PortHandle, backend};
 /// [`losses`](Self::losses).
 ///
 /// A MIDI 1.0 source arrives as MIDI 1.0 UMP (message types 0x1, 0x2 and 0x3; a byte stream is on
-/// Group 1). Nothing is converted to MIDI 2.0 here.
+/// Group 1). Nothing is converted to MIDI 2.0 here. On a MIDI 1.0 port
+/// ([`Port::protocol`](crate::Port::protocol) is `Some(Protocol::Midi1)`) a packet with no MIDI 1.0 form is not
+/// delivered but counted in [`losses`](Self::losses); on a port whose protocol is not agreed (`None`)
+/// everything the system sends is delivered.
 ///
 /// # Closing and dropping
 ///
@@ -29,7 +33,8 @@ use crate::{Arrival, Error, PortHandle, backend};
 ///
 /// # Thread safety
 ///
-/// `Input` is `Send` and `Sync`.
+/// `Input` is `Send` and `Sync`, except on `wasm32-unknown-unknown`, where a browser's MIDI objects
+/// cannot cross threads and it is neither.
 ///
 /// # Examples
 ///
@@ -52,16 +57,35 @@ use crate::{Arrival, Error, PortHandle, backend};
 pub struct Input {
     owner: Arc<Owner>,
     state: Arc<InputState>,
-    backend: backend::Input,
+    backend: Arc<dyn InputInterface>,
+    port: PortId,
+    protocol: Option<Protocol>,
 }
 
 impl Input {
-    pub(crate) fn new(owner: Arc<Owner>, state: Arc<InputState>, backend: backend::Input) -> Self {
+    pub(crate) fn new(
+        owner: Arc<Owner>,
+        state: Arc<InputState>,
+        backend: Arc<dyn InputInterface>,
+        port: PortId,
+        protocol: Option<Protocol>,
+    ) -> Self {
         Self {
             owner,
             state,
             backend,
+            port,
+            protocol,
         }
+    }
+
+    /// The backend [`Builder::custom`](crate::Builder::custom) made this input as, as the type `T`
+    /// the backend returned from
+    /// [`open_input`](crate::custom::ClientInterface::open_input), or `None` for a built-in
+    /// backend or another type.
+    #[must_use]
+    pub fn as_custom<T: InputInterface>(&self) -> Option<&T> {
+        (*self.backend).as_any().downcast_ref()
     }
 
     /// Removes and returns the oldest [`Arrival`], or `None` if there is none. It never waits.
@@ -81,14 +105,15 @@ impl Input {
 
     /// The port this input reads.
     #[must_use]
-    pub fn port(&self) -> PortHandle {
-        self.state.port
+    pub fn port(&self) -> PortId {
+        self.port
     }
 
-    /// The protocol the arrivals are in.
+    /// The protocol the port was in when the input was opened, as [`Port::protocol`](crate::Port::protocol)
+    /// reports it: `None` if none was agreed.
     #[must_use]
-    pub fn protocol(&self) -> Protocol {
-        self.state.protocol
+    pub fn protocol(&self) -> Option<Protocol> {
+        self.protocol
     }
 
     /// The arrivals lost: the queue was full, or the system's data was unreadable or invalid.
@@ -131,6 +156,16 @@ impl Input {
     /// [`Error::TimedOut`] if the port is not released at the bound, and [`Error::Os`] where the
     /// system refuses to close it.
     pub fn close(self) -> Result<(), Error> {
-        self.backend.close()
+        self.state.status.close();
+        self.owner.core.guarded_close(|| self.backend.close())
+    }
+}
+
+impl Drop for Input {
+    /// Closes the input's state, so the backend delivers nothing more, then has the backend let go
+    /// of the port without waiting (`release`, which does nothing the second time).
+    fn drop(&mut self) {
+        self.state.status.close();
+        self.owner.core.guarded(|| self.backend.release());
     }
 }

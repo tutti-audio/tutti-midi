@@ -4,13 +4,17 @@ use super::*;
 #[test]
 fn the_types_documented_send_and_sync_are() {
     fn send_sync<T: Send + Sync>() {}
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     send_sync::<Client>();
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     send_sync::<Input>();
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     send_sync::<Output>();
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     send_sync::<VirtualEndpoint>();
     send_sync::<Builder>();
     send_sync::<Port>();
-    send_sync::<PortHandle>();
+    send_sync::<PortId>();
     send_sync::<PortDirection>();
     send_sync::<Event>();
     send_sync::<crate::Arrival>();
@@ -20,4 +24,27 @@ fn the_types_documented_send_and_sync_are() {
     send_sync::<crate::WinMmPort>();
     send_sync::<Error>();
     send_sync::<crate::Unavailable>();
+}
+
+/// On the web a browser's MIDI objects cannot cross threads: the client and its handles are neither
+/// `Send` nor `Sync`, as their documentation says. The assertion does not compile if one is: a
+/// bound that two blanket impls satisfy at once is ambiguous.
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+#[test]
+fn the_client_and_its_handles_are_not_send_or_sync_on_the_web() {
+    trait AmbiguousIfSend<A> {
+        fn check() {}
+    }
+    impl<T: ?Sized> AmbiguousIfSend<()> for T {}
+    impl<T: ?Sized + Send> AmbiguousIfSend<u8> for T {}
+    trait AmbiguousIfSync<A> {
+        fn check() {}
+    }
+    impl<T: ?Sized> AmbiguousIfSync<()> for T {}
+    impl<T: ?Sized + Sync> AmbiguousIfSync<u8> for T {}
+    <Client as AmbiguousIfSend<_>>::check();
+    <Client as AmbiguousIfSync<_>>::check();
+    <Input as AmbiguousIfSend<_>>::check();
+    <Output as AmbiguousIfSend<_>>::check();
+    <VirtualEndpoint as AmbiguousIfSend<_>>::check();
 }

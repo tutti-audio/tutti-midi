@@ -25,6 +25,7 @@ fn an_identity_round_trips() {
         OsPortIdentity::winmm_output(WinMmPort::Interface("\\\\?\\usb#vid".to_owned())),
         OsPortIdentity::MidiServices("endpoint".to_owned()),
         OsPortIdentity::WebMidi("id".to_owned()),
+        OsPortIdentity::Other("outside".to_owned()),
     ] {
         assert_eq!(round_trip(&identity), identity);
     }

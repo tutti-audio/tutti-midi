@@ -2,7 +2,7 @@
 
 use tutti_ump::{Instant, Ump};
 
-use crate::{Port, PortHandle};
+use crate::{Port, PortId};
 
 /// A change of the list of ports, read with [`Client::next_event`](crate::Client::next_event).
 ///
@@ -24,7 +24,7 @@ use crate::{Port, PortHandle};
 ///     match event {
 ///         Event::Ready => println!("listed"),
 ///         Event::Present(port) => println!("present: {}", port.name),
-///         Event::Gone(handle) => println!("gone: {}", u64::from(handle)),
+///         Event::Gone(id) => println!("gone: {}", u64::from(id)),
 ///         _ => {}
 ///     }
 /// }
@@ -45,7 +45,7 @@ pub enum Event {
     /// unchanged one is harmless.
     Present(Port),
     /// The port was disconnected.
-    Gone(PortHandle),
+    Gone(PortId),
 }
 
 /// A UMP packet that arrived on an [`Input`](crate::Input) and the time it arrived.
@@ -68,9 +68,31 @@ pub enum Event {
 /// # }
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Arrival {
     /// The packet, in the protocol the input was opened in.
     pub ump: Ump,
     /// When it arrived.
     pub at: Instant,
+}
+
+impl Arrival {
+    /// The arrival of `ump` at `at`, an instant of the client's clock.
+    ///
+    /// Only a backend makes an `Arrival`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_midi_os::Arrival;
+    /// use tutti_midi_os::tutti_ump::{Instant, Ump};
+    ///
+    /// let note_on = Ump::masked([0x2090_3C64, 0, 0, 0]);
+    /// let arrival = Arrival::new(note_on, Instant::from_micros(1500));
+    /// assert_eq!(arrival.at.as_micros(), 1500);
+    /// ```
+    #[must_use]
+    pub const fn new(ump: Ump, at: Instant) -> Self {
+        Self { ump, at }
+    }
 }

@@ -3,7 +3,7 @@
 //! An output sends its packets in the order they are due, one at a time. A System Exclusive message
 //! the driver has been handed and has not given back holds back that output's later packets, which
 //! must wait until it is returned (`midiOutLongMsg` is asynchronous and a short message sent in the
-//! middle of it would be mixed into it); no other output is held. The state of one output is this,
+//! middle of it would be mixed into it); no other output waits. The state of one output is this,
 //! with no port in it, so what is sent when is decided without a driver.
 
 use std::sync::Arc;
@@ -21,20 +21,20 @@ struct Current {
 
 /// One output's place in what it has to send, and whether the driver holds a message of it.
 #[derive(Debug)]
-pub(super) struct Pacing {
+pub(super) struct Sending {
     outgoing: Arc<Outgoing>,
     current: Option<Current>,
     /// The time by which the driver must give back the System Exclusive message it was handed, on
     /// the thread's own clock.
-    held_until: Option<web_time::Instant>,
+    return_deadline: Option<web_time::Instant>,
 }
 
-impl Pacing {
+impl Sending {
     pub(super) fn new(outgoing: Arc<Outgoing>) -> Self {
         Self {
             outgoing,
             current: None,
-            held_until: None,
+            return_deadline: None,
         }
     }
 
@@ -42,7 +42,7 @@ impl Pacing {
     /// earliest entry that is due. `None` when nothing is due, and while the driver holds a message
     /// of this output, whatever is due.
     pub(super) fn next(&mut self, now: Instant) -> Option<Ump> {
-        if self.held_until.is_some() {
+        if self.return_deadline.is_some() {
             return None;
         }
         loop {
@@ -66,19 +66,19 @@ impl Pacing {
     }
 
     /// Notes that the driver has been handed a System Exclusive message it must give back by
-    /// `deadline`: this output sends nothing until [`release`](Self::release).
-    pub(super) fn hold(&mut self, deadline: web_time::Instant) {
-        self.held_until = Some(deadline);
+    /// `deadline`: this output sends nothing until [`returned`](Self::returned).
+    pub(super) fn await_return(&mut self, deadline: web_time::Instant) {
+        self.return_deadline = Some(deadline);
     }
 
     /// Notes that the driver has given the message back.
-    pub(super) fn release(&mut self) {
-        self.held_until = None;
+    pub(super) fn returned(&mut self) {
+        self.return_deadline = None;
     }
 
     /// The deadline of the message the driver holds, if it holds one.
-    pub(super) fn held_until(&self) -> Option<web_time::Instant> {
-        self.held_until
+    pub(super) fn return_deadline(&self) -> Option<web_time::Instant> {
+        self.return_deadline
     }
 
     /// Whether there is nothing under way and nothing scheduled.

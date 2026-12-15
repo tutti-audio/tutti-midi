@@ -9,9 +9,10 @@ use tutti_ump::tutti_units::Losses;
 use tutti_ump::{Instant, Ump};
 
 use crate::core::Owner;
+use crate::custom::OutputInterface;
 use crate::midi1::{first_without_midi1_form, has_midi1_form};
 use crate::output_state::OutputState;
-use crate::{Error, PortHandle, backend};
+use crate::{Error, PortId};
 
 /// A port opened for output: the packets sent here go to the port.
 ///
@@ -41,7 +42,8 @@ use crate::{Error, PortHandle, backend};
 ///
 /// # Thread safety
 ///
-/// `Output` is `Send` and `Sync`.
+/// `Output` is `Send` and `Sync`, except on `wasm32-unknown-unknown`, where a browser's MIDI objects
+/// cannot cross threads and it is neither.
 ///
 /// # Examples
 ///
@@ -70,20 +72,39 @@ use crate::{Error, PortHandle, backend};
 pub struct Output {
     owner: Arc<Owner>,
     state: Arc<OutputState>,
-    backend: backend::Output,
+    backend: Arc<dyn OutputInterface>,
+    port: PortId,
+    protocol: Option<Protocol>,
 }
 
 impl Output {
     pub(crate) fn new(
         owner: Arc<Owner>,
         state: Arc<OutputState>,
-        backend: backend::Output,
+        backend: Arc<dyn OutputInterface>,
+        port: PortId,
+        protocol: Option<Protocol>,
     ) -> Self {
         Self {
             owner,
             state,
             backend,
+            port,
+            protocol,
         }
+    }
+
+    pub(crate) fn backend_as_any(&self) -> &dyn std::any::Any {
+        (*self.backend).as_any()
+    }
+
+    /// The backend [`Builder::custom`](crate::Builder::custom) made this output as, as the type `T`
+    /// the backend returned from
+    /// [`open_output`](crate::custom::ClientInterface::open_output), or `None` for a built-in
+    /// backend or another type.
+    #[must_use]
+    pub fn as_custom<T: OutputInterface>(&self) -> Option<&T> {
+        (*self.backend).as_any().downcast_ref()
     }
 
     /// Sends `packets` now, in order. It never waits.
@@ -123,7 +144,7 @@ impl Output {
         if self.is_closed() {
             return Err(Error::Closed);
         }
-        if self.state.protocol == Protocol::Midi1
+        if self.protocol == Some(Protocol::Midi1)
             && let Some(index) = first_without_midi1_form(packets)
         {
             return Err(Error::NoMidi1Form { index });
@@ -131,7 +152,23 @@ impl Output {
         if packets.is_empty() {
             return Ok(());
         }
-        self.backend.send(&self.state, packets)
+        let sent = match self.backend.send(packets) {
+            // A prefix is taken, never the whole call and never more than it holds.
+            Err(Error::WouldBlock { taken }) if taken >= packets.len() => {
+                Err(Error::backend_mistake(format!(
+                    "`WouldBlock` with {taken} of {} packets taken",
+                    packets.len()
+                )))
+            }
+            Err(error) => Err(error.into_backend_error()),
+            Ok(()) => Ok(()),
+        };
+        if matches!(sent, Err(Error::Closed)) {
+            // The system closed the port: it reads closed, with `Closed` as its error unless it has
+            // another.
+            self.state.status.fail(Error::Closed);
+        }
+        sent
     }
 
     /// Sends `packets` at `at`, an instant of the client's clock ([`Client::now`](crate::Client::now));
@@ -176,7 +213,7 @@ impl Output {
         }
         // A packet with no MIDI 1.0 form on a MIDI 1.0 port is counted refused at the call, and
         // the call is otherwise accepted.
-        let refused = if self.state.protocol == Protocol::Midi1 {
+        let refused = if self.protocol == Some(Protocol::Midi1) {
             packets.iter().filter(|ump| !has_midi1_form(**ump)).count()
         } else {
             0
@@ -194,10 +231,15 @@ impl Output {
         };
         if !kept.is_empty() {
             self.backend
-                .send_at(&self.owner.core, &self.state, at, &kept)
+                .send_at(at, &kept)
                 .map_err(|error| match error {
                     TrySendError::Full(()) => TrySendError::Full(packets.to_vec()),
-                    TrySendError::Disconnected(()) => TrySendError::Disconnected(packets.to_vec()),
+                    TrySendError::Disconnected(()) => {
+                        // The output ended: it reads closed from now on, with `Closed` as its error
+                        // unless it has another.
+                        self.state.status.fail(Error::Closed);
+                        TrySendError::Disconnected(packets.to_vec())
+                    }
                 })?;
         }
         if refused > 0 {
@@ -208,14 +250,14 @@ impl Output {
 
     /// The port this output writes.
     #[must_use]
-    pub fn port(&self) -> PortHandle {
-        self.state.port
+    pub fn port(&self) -> PortId {
+        self.port
     }
 
     /// The protocol the destination takes.
     #[must_use]
-    pub fn protocol(&self) -> Protocol {
-        self.state.protocol
+    pub fn protocol(&self) -> Option<Protocol> {
+        self.protocol
     }
 
     /// How many packets this crate holds for [`send_at`](Self::send_at): 0 where the system
@@ -270,6 +312,16 @@ impl Output {
     /// the other end has read.
     pub fn close(self) -> Result<(), Error> {
         self.state.status.close();
-        self.backend.close()
+        self.owner.core.guarded_close(|| self.backend.close())
+    }
+}
+
+impl Drop for Output {
+    /// Closes the output's state, so later calls are refused, then has the backend let go of the
+    /// port (`release`, which discards what it holds without waiting and does nothing the second
+    /// time).
+    fn drop(&mut self) {
+        self.state.status.close();
+        self.owner.core.guarded(|| self.backend.release());
     }
 }

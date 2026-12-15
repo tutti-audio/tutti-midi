@@ -21,29 +21,29 @@ use tutti_midi_os::{Builder, Client, Event, Port};
 pub(crate) const HANG_GUARD: Duration = Duration::from_secs(30);
 
 /// How often the client lists winmm's ports: short, so a test does not wait a second for a pair.
-pub(crate) const WATCH_INTERVAL: Duration = Duration::from_millis(50);
+pub(crate) const LIST_INTERVAL: Duration = Duration::from_millis(50);
 
 /// Whether a test holds the one place.
 static IN_USE: (Mutex<bool>, Condvar) = (Mutex::new(false), Condvar::new());
 
-/// The place of a test among the tests of the binary: one at a time, held until it drops.
+/// The place of a test among the tests of the binary: one at a time, kept until it drops.
 pub(crate) struct Slot;
 
 /// Waits until no other test holds the place, and takes it. Every test takes it first.
 pub(crate) fn slot() -> Slot {
-    let (held, changed) = &IN_USE;
-    let mut held = held.lock().unwrap_or_else(PoisonError::into_inner);
-    while *held {
-        held = changed.wait(held).unwrap_or_else(PoisonError::into_inner);
+    let (taken, changed) = &IN_USE;
+    let mut taken = taken.lock().unwrap_or_else(PoisonError::into_inner);
+    while *taken {
+        taken = changed.wait(taken).unwrap_or_else(PoisonError::into_inner);
     }
-    *held = true;
+    *taken = true;
     Slot
 }
 
 impl Drop for Slot {
     fn drop(&mut self) {
-        let (held, changed) = &IN_USE;
-        *held.lock().unwrap_or_else(PoisonError::into_inner) = false;
+        let (taken, changed) = &IN_USE;
+        *taken.lock().unwrap_or_else(PoisonError::into_inner) = false;
         changed.notify_one();
     }
 }
@@ -193,7 +193,7 @@ impl Rig {
         let counted = Arc::clone(&calls);
         let builder = Builder::new()
             .name(&unique(tag))
-            .watch_interval(WATCH_INTERVAL)
+            .list_interval(LIST_INTERVAL)
             .backend(api)
             .notify(move || {
                 counted.fetch_add(1, Ordering::SeqCst);

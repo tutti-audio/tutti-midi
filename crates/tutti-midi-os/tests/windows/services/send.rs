@@ -91,34 +91,32 @@ fn send_reaches_the_peer_in_order_across_transmissions() {
     );
 }
 
-/// A packet with no MIDI 1.0 form on a MIDI 1.0 port is refused by name with its position, and
-/// nothing is sent, not even the packets before it.
+/// The service reports no protocol agreed for a loopback endpoint, so nothing is refused: a MIDI 2.0
+/// packet is sent with the MIDI 1.0 one before it, and arrives.
 #[test]
-fn a_midi2_packet_to_a_midi1_port_has_no_midi1_form() {
+fn a_midi2_packet_to_a_port_with_no_agreed_protocol_is_sent() {
     let _slot = slot();
     let r = rig("form", |builder| builder);
-    assert_eq!(
-        r.output.protocol(),
-        tutti_midi_os::tutti_ump::stream::Protocol::Midi1
-    );
-    assert!(matches!(
-        r.output.send(&[note_on(), NOTE_ON_2]),
-        Err(Error::NoMidi1Form { index: 1 })
-    ));
-    r.output.send(&[note(5)]).expect("a send");
-    assert_eq!(r.received.next(), note(5), "the refused call sent nothing");
+    assert_eq!(r.output.protocol(), None);
+    r.output
+        .send(&[note_on(), NOTE_ON_2])
+        .expect("nothing is refused where no protocol is agreed");
+    assert_eq!(r.received.next(), note_on());
+    assert_eq!(r.received.next(), NOTE_ON_2);
 }
 
-/// For `send_at` the packet with no form is counted refused at the call, and the rest is scheduled.
+/// For `send_at` too: the packet with no MIDI 1.0 form is scheduled and delivered, and none is
+/// counted refused.
 #[test]
-fn send_at_counts_a_packet_with_no_midi1_form_refused() {
+fn send_at_sends_a_midi2_packet_where_no_protocol_is_agreed() {
     let _slot = slot();
     let r = rig("refused", |builder| builder);
     let now = r.rig.client.now();
     r.output
         .send_at(now, &[NOTE_ON_2, note(7)])
         .expect("the call is taken");
-    assert_eq!(r.output.unsent().refused, 1);
+    assert_eq!(r.output.unsent().refused, 0);
+    assert_eq!(r.received.next(), NOTE_ON_2);
     assert_eq!(r.received.next(), note(7));
 }
 

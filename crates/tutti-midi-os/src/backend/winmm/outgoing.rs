@@ -1,7 +1,7 @@
 //! What an output's handle and the thread share: the packets it sends, waiting for their time, and
 //! where the output is in its end.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use tutti_rt_lock::Mutex;
@@ -9,14 +9,13 @@ use tutti_ump::{Instant, Ump};
 
 use crate::Error;
 use crate::batch::whole_messages;
-use crate::latch::Latch;
+use crate::one_shot::OneShot;
 use crate::schedule::{Entry, Schedule};
 
-/// How far the output has been asked to end.
+/// How the output has been asked to end; no request at all is `None` where it is kept, and packets
+/// are taken and sent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Closing {
-    /// Not closing: packets are taken and sent.
-    Not,
     /// Closing: no packet is taken, and the output ends when what it holds has been sent.
     AfterSending,
     /// Dropped, or closing past its bound: what it holds is discarded and counted.
@@ -36,7 +35,7 @@ pub(super) enum Refusal {
 struct Locked {
     schedule: Schedule,
     accepting: bool,
-    end: Closing,
+    end: Option<Closing>,
 }
 
 /// The packets of one output that wait for their time, shared by the handle that fills them and
@@ -46,8 +45,10 @@ pub(super) struct Outgoing {
     locked: Mutex<Locked>,
     /// The packets the thread has taken from the schedule and not yet sent.
     current: AtomicUsize,
+    /// The packets taken and not sent so far, counted as the thread counts them.
+    lost: AtomicU64,
     /// What closing the port came to, given once, when the thread has released it.
-    released: Latch<Result<(), Error>>,
+    released: OneShot<Result<(), Error>>,
 }
 
 impl Outgoing {
@@ -56,10 +57,11 @@ impl Outgoing {
             locked: Mutex::new(Locked {
                 schedule: Schedule::new(capacity),
                 accepting: true,
-                end: Closing::Not,
+                end: None,
             }),
             current: AtomicUsize::new(0),
-            released: Latch::default(),
+            lost: AtomicU64::new(0),
+            released: OneShot::default(),
         }
     }
 
@@ -111,7 +113,7 @@ impl Outgoing {
         self.locked.lock().schedule.len() + self.current.load(Ordering::Acquire)
     }
 
-    pub(super) fn closing(&self) -> Closing {
+    pub(super) fn closing(&self) -> Option<Closing> {
         self.locked.lock().end
     }
 
@@ -121,8 +123,8 @@ impl Outgoing {
         if end == Closing::AfterSending {
             locked.accepting = false;
         }
-        if end == Closing::Now || locked.end == Closing::Not {
-            locked.end = end;
+        if end == Closing::Now || locked.end.is_none() {
+            locked.end = Some(end);
         }
     }
 
@@ -131,6 +133,16 @@ impl Outgoing {
         let mut locked = self.locked.lock();
         locked.accepting = false;
         locked.schedule.discard()
+    }
+
+    /// Counts `packets` taken and not sent.
+    pub(super) fn count_lost(&self, packets: u64) {
+        self.lost.fetch_add(packets, Ordering::AcqRel);
+    }
+
+    /// The packets taken and not sent so far.
+    pub(super) fn lost(&self) -> u64 {
+        self.lost.load(Ordering::Acquire)
     }
 
     /// Gives what closing the port came to.

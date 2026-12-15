@@ -2,6 +2,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 
 use tutti_alsa::{Address, ClientId, PortId};
+use tutti_ump::discovery::Protocols;
 use tutti_ump::stream::Protocol;
 
 use super::*;
@@ -179,7 +180,7 @@ struct World {
     table: PortTable,
     /// What the table said, as `("added" | "removed", name)`.
     events: Vec<(&'static str, String)>,
-    names: BTreeMap<PortHandle, String>,
+    names: BTreeMap<crate::PortId, String>,
     reports: PortReports,
     model: Model,
 }
@@ -217,15 +218,15 @@ impl World {
     }
 
     /// The table takes a report, as the thread has it do.
-    fn apply(&mut self, report: Report) {
+    fn apply(&mut self, report: Listing) {
         let replaced = report.replaced;
         for event in self
             .table
-            .update(report.present, |handle| replaced.contains(&handle))
+            .update(report.ports, |handle| replaced.contains(&handle))
         {
             match event {
                 Event::Present(port) => {
-                    self.names.insert(port.handle, port.name.clone());
+                    self.names.insert(port.id, port.name.clone());
                     self.events.push(("added", port.name));
                 }
                 Event::Gone(handle) => self.events.push(("removed", self.names[&handle].clone())),
@@ -244,17 +245,18 @@ impl World {
     /// The port `name` on `client`.
     fn device_on(client: u8, name: &str) -> Vec<Port> {
         vec![Port {
-            handle: handle_of(addr(client, 0)),
+            id: id_of(addr(client, 0)),
             identity: OsPortIdentity::alsa(name, "port"),
             name: name.to_owned(),
             direction: PortDirection::Input,
-            protocol: Protocol::Midi1,
+            protocols: Some(Protocols::Midi1),
+            protocol: Some(Protocol::Midi1),
             endpoint: None,
         }]
     }
 
     /// One wake. `first` is what the wake read; `race` runs inside the first look, as clients
-    /// starting and exiting while the watch lists.
+    /// starting and exiting while the announce client lists.
     fn wake(&mut self, first: Announcements, race: impl FnOnce(&Model)) {
         let race = RefCell::new(Some(race));
         let model = &self.model;
@@ -301,7 +303,7 @@ fn twice(
 }
 
 /// Client 5 was device "One"; it exits and client 5 is taken by "Two" while the
-/// watch is looking, so the look shows "Two" and the announcements are still
+/// announce is looking, so the look shows "Two" and the announcements are still
 /// unread. The device is removed once and added once, and the announcements read
 /// in the next round do not take "Two" away again.
 #[test]
@@ -580,7 +582,7 @@ fn a_replug_listed_before_its_port_start_is_not_made_again() {
     assert_eq!(world.shape(), Vec::new());
 }
 
-/// The announcements of an unplug are read, then every look fails: the watch
+/// The announcements of an unplug are read, then every look fails: the announce client
 /// has nothing to wait on, so it asks to be woken again, and the removal is
 /// reported by that wake and not by some other announcement.
 #[test]

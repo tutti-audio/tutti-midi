@@ -1,9 +1,9 @@
 use super::*;
 
 fn names(pairs: &[(&str, &str)]) -> Vec<String> {
-    let listed: Vec<ListedPort<'_>> = pairs
+    let listed: Vec<PortNames<'_>> = pairs
         .iter()
-        .map(|&(name, driver_name)| ListedPort { name, driver_name })
+        .map(|&(name, driver_name)| PortNames { name, driver_name })
         .collect();
     distinct(&listed)
 }

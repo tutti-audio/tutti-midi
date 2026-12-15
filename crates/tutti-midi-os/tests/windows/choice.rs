@@ -1,10 +1,11 @@
 //! The choice between the two backends when both are compiled in.
 
 use tutti_midi_os::Backend;
+use tutti_midi_os::tutti_ump::discovery::Protocols;
 use tutti_midi_os::tutti_ump::stream::Protocol;
 use tutti_midi_os::{Builder, OsPortIdentity, PortDirection};
 
-use crate::support::{HANG_GUARD, Pair, Rig, WATCH_INTERVAL, slot, unique};
+use crate::support::{HANG_GUARD, LIST_INTERVAL, Pair, Rig, slot, unique};
 
 /// With no choice made a client uses Windows MIDI Services: one port, reading and writing, for each
 /// endpoint of a pair. With WinMM named it lists the MIDI 1.0 inputs and outputs of the same pair,
@@ -24,11 +25,11 @@ fn the_default_is_windows_midi_services_and_a_named_backend_is_used() {
         })
         .open()
         .expect("a client opens with the default backend");
-    assert_eq!(default.backend(), Backend::MidiServices);
+    assert_eq!(default.backend(), Some(Backend::MidiServices));
     let winmm = Rig::with(Backend::WinMm, "choicewm", |builder| {
-        builder.watch_interval(WATCH_INTERVAL)
+        builder.list_interval(LIST_INTERVAL)
     });
-    assert_eq!(winmm.client.backend(), Backend::WinMm);
+    assert_eq!(winmm.client.backend(), Some(Backend::WinMm));
     let services = Rig::open(Backend::MidiServices, "choicesvc");
     let pair = Pair::create("choice");
     winmm.until_true(|| {
@@ -71,7 +72,8 @@ fn the_default_is_windows_midi_services_and_a_named_backend_is_used() {
     assert!(
         winmm_ports
             .iter()
-            .all(|port| port.protocol == Protocol::Midi1
+            .all(|port| port.protocol == Some(Protocol::Midi1)
+                && port.protocols == Some(Protocols::Midi1)
                 && matches!(
                     port.identity,
                     OsPortIdentity::WinMmInput(_) | OsPortIdentity::WinMmOutput(_)
@@ -98,4 +100,21 @@ fn each_backend_opens_on_its_own() {
         client.close();
         assert!(client.error().is_none());
     }
+}
+
+/// Each backend reports what it can do: Windows MIDI Services speaks MIDI 2.0 and reports its
+/// endpoints' info, WinMM speaks MIDI 1.0 bytes with no Endpoint record, and neither publishes.
+#[test]
+fn each_backend_reports_its_capabilities() {
+    let _slot = slot();
+    let services = Rig::open(Backend::MidiServices, "capsvc");
+    let capabilities = services.client.capabilities();
+    assert!(capabilities.midi2() && capabilities.endpoint_info() && capabilities.sysex());
+    assert!(!capabilities.virtual_endpoint());
+    let winmm = Rig::open(Backend::WinMm, "capwm");
+    let capabilities = winmm.client.capabilities();
+    assert!(capabilities.sysex());
+    assert!(
+        !capabilities.midi2() && !capabilities.endpoint_info() && !capabilities.virtual_endpoint()
+    );
 }
