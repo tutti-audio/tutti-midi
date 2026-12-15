@@ -83,6 +83,13 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
+//! # Types of the API
+//!
+//! The API's types come from two crates this one re-exports under their own names, so an
+//! application names them through this crate and has the version the link was built with:
+//! [`tutti_network_midi`] (`Event`, `EndpointIdentity`, `Client`, `Host`) and [`tutti_ump`]
+//! (`Ump`, `Instant`, and `tutti_ump::tutti_units::Losses`, the type of the loss counts).
+//!
 //! # Time
 //!
 //! The machines take a [`tutti_ump::Instant`]: microseconds since an origin. This crate reads the
@@ -102,4 +109,6 @@ mod udp;
 pub use error::Error;
 pub use nonce::OsNonceSource;
 pub use role::Role;
+pub use tutti_network_midi;
+pub use tutti_ump;
 pub use udp::{Arrival, Builder, NetworkLink};

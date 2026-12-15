@@ -737,3 +737,32 @@ fn a_max_sessions_override_turns_the_second_client_away() {
     );
     assert_eq!(host.with(|h, _| h.session_count()).unwrap(), 1);
 }
+
+/// The types the API exposes are the dependencies' own, reached through the crate: an `Instant`,
+/// an `EndpointIdentity`, an `Event` and a `Losses` named through the re-exports are the types
+/// the link takes and returns.
+#[test]
+fn the_types_the_api_exposes_are_reached_through_the_crate() {
+    use std::any::TypeId;
+    use tutti_network_midi_udp::{tutti_network_midi, tutti_ump};
+    let same = |a: TypeId, b: TypeId| a == b;
+    assert!(same(
+        TypeId::of::<tutti_ump::Instant>(),
+        TypeId::of::<Instant>()
+    ));
+    assert!(same(
+        TypeId::of::<tutti_ump::tutti_units::Losses>(),
+        TypeId::of::<tutti_units::Losses>()
+    ));
+    assert!(same(
+        TypeId::of::<tutti_network_midi::EndpointIdentity>(),
+        TypeId::of::<EndpointIdentity>()
+    ));
+    assert!(same(
+        TypeId::of::<tutti_network_midi::Event>(),
+        TypeId::of::<Event>()
+    ));
+    let host = host(identity("Studio", "HOST-1"));
+    let _: tutti_ump::Instant = host.now();
+    let _: tutti_ump::tutti_units::Losses = host.losses();
+}
