@@ -6,3 +6,9 @@ sequencer = { max-threads = 4 }
 [[profile.default.overrides]]
 filter = 'binary(sequencer)'
 test-group = 'sequencer'
+
+# The allocation test counts what its threads allocate and holds the sequencer's thread of its
+# client in a hook: it runs alone, so no other test's clients make that thread work meanwhile.
+[[profile.default.overrides]]
+filter = 'binary(alloc)'
+threads-required = 'num-test-threads'

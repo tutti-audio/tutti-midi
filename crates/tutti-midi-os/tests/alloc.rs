@@ -1,10 +1,11 @@
 //! The delivery path allocates nothing once it is built.
 //!
-//! An input whose queue holds a burst: the crate's thread reads the burst from the sequencer and
+//! An input receives a burst: the crate's thread waits, reads the burst from the sequencer and
 //! queues each packet, and the application takes them with `next_event`. The thread's allocations
-//! are counted from inside the `notify` hook, which runs on that thread, between the end of one
-//! delivery and the end of the next; the application's, around the `next_event` calls. Neither may
-//! grow with the number of packets.
+//! are counted from inside the `notify` hook, which runs on that thread, from the moment it leaves
+//! the hook of one delivery to the hook of the next: a wait and a read of 8 packets and of 192
+//! must each allocate nothing. The application's, around the `next_event` calls, must be nothing
+//! too.
 //!
 //! The binary holds one test, so the counts are of that test's threads alone. It needs `snd-seq`:
 //! run it with `--features sequencer-tests`.
@@ -15,7 +16,7 @@ use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tutti_alsa::{Client as Peer, PortCaps, PortType};
 use tutti_midi_os::tutti_ump::midi1::channel_voice::{Message as Voice, NoteNumber};
@@ -27,7 +28,7 @@ const HANG_GUARD: Duration = Duration::from_secs(30);
 
 /// The packets of the burst: more than a wake may allocate, and fewer than the kernel's input pool
 /// of the sequencer client holds while the thread waits.
-const BURST: usize = 128;
+const BURST: usize = 192;
 
 /// The packets of the small burst.
 const SMALL: usize = 8;
@@ -128,10 +129,11 @@ fn delivering_a_burst_allocates_nothing_per_packet() {
                 .compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst)
                 .is_ok()
             {
-                gate.before.store(allocations(), Ordering::SeqCst);
                 let _ = gate.reached.try_send(());
                 // The thread waits here, while the burst is sent to the sequencer.
                 let _ = gate.release.lock().unwrap().recv_timeout(HANG_GUARD);
+                // The count starts as the thread leaves the hook.
+                gate.before.store(allocations(), Ordering::SeqCst);
             }
         }
     };
@@ -209,12 +211,13 @@ fn delivering_a_burst_allocates_nothing_per_packet() {
 
     // Other clients of the machine make the thread list the ports, which allocates and is no part
     // of the delivery: a wake that listed only adds to a count, so the least of several is the
-    // delivery's.
+    // delivery's, and it is nothing: waiting and reading allocate no memory.
     let least = |size: usize| (0..8).map(|_| measure(size)).min().unwrap();
     let (small, large) = (least(SMALL), least(BURST));
-    assert!(
-        large <= small + SMALL,
-        "the thread allocated {small} times for {SMALL} packets and {large} for {BURST}"
+    assert_eq!(
+        (small, large),
+        (0, 0),
+        "the thread allocated for {SMALL} packets and for {BURST}"
     );
     assert_eq!(input.losses().lost, 0);
 
@@ -223,11 +226,13 @@ fn delivering_a_burst_allocates_nothing_per_packet() {
         send();
     }
     let before = allocations();
+    let started = Instant::now();
     let mut taken = 0;
     while taken < BURST {
         if input.next_event().is_some() {
             taken += 1;
         } else {
+            assert!(started.elapsed() < HANG_GUARD, "the burst never arrived");
             std::hint::spin_loop();
         }
     }

@@ -6,7 +6,7 @@ use tutti_midi_os::tutti_ump::midi1::{MidiChannel, U7};
 use tutti_midi_os::tutti_ump::stream::Protocol;
 use tutti_midi_os::{Arrival, Input};
 
-use crate::support::{Device, Rig, endpoint_peer, sink, source};
+use crate::support::{Device, Rig, clients_named, endpoint_peer, sink, source, unique};
 
 /// Reads `count` arrivals, waiting for the hook between reads.
 fn arrivals(rig: &Rig, input: &Input, count: usize) -> Vec<Arrival> {
@@ -116,21 +116,27 @@ fn a_full_queue_counts_what_it_loses() {
     );
 }
 
-/// An input that is closed reads closed, and the port is released.
+/// Closing an input returns when the system has let go of its client, so the port can be opened
+/// again; the handle is not reused.
 #[test]
-fn a_closed_input_reads_closed() {
+fn closing_an_input_releases_its_client_and_the_port_opens_again() {
     let rig = Rig::open("close");
     let device = Device::legacy("device", source());
-    let input = rig
-        .client
-        .open_input(&rig.listed(&device.listed_as()))
-        .expect("an input");
+    let looker =
+        tutti_alsa::Client::open(&unique("looker"), tutti_alsa::UmpVersion::Midi2).expect("a peer");
+    let port = rig.listed(&device.listed_as());
+    let held = clients_named(&looker, &rig.name);
+    let input = rig.client.open_input(&port).expect("an input");
+    assert_eq!(clients_named(&looker, &rig.name).len(), held.len() + 1);
     assert!(!input.is_closed());
     assert!(input.error().is_none());
-    let port = input.port();
-    input.close().expect("a close");
-    // The handle is not reused: opening again works.
-    let again = rig.client.open_input(port).expect("an input again");
+    input.close().expect("a close that waited for the release");
+    assert_eq!(
+        clients_named(&looker, &rig.name),
+        held,
+        "no wait is left to do"
+    );
+    let again = rig.client.open_input(port.handle).expect("an input again");
     assert!(!again.is_closed());
 }
 

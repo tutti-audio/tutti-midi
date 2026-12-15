@@ -219,3 +219,40 @@ fn an_output_whose_port_vanishes_ends() {
     rig.until_true(|| output.is_closed());
     assert!(matches!(output.error(), Some(Error::NotFound(h)) if h == handle));
 }
+
+/// `close` is graceful: it waits for the queue to deliver what `send_at` scheduled, so the peer
+/// has it when `close` returns. Nothing is asserted of how long that took.
+#[test]
+fn close_delivers_what_was_scheduled() {
+    let (rig, device, output) = rig_with_output("closing");
+    let at = rig.client.now() + Duration::from_millis(150);
+    output
+        .send_at(at, &[midi1_note_on(), midi1_note_off()])
+        .expect("a scheduled send");
+    output.close().expect("a close that waited");
+    assert_eq!(
+        held_umps(&device.client),
+        [midi1_note_on(), midi1_note_off()].as_slice()
+    );
+}
+
+/// A close that cannot wait for what is scheduled says so, naming the wait: the packets are an
+/// hour away and the bound is short.
+#[test]
+fn close_names_the_wait_it_gave_up() {
+    let rig = Rig::with("giveup", |builder| {
+        builder.close_timeout(Duration::from_millis(50))
+    });
+    let device = Device::ump("giveup", UmpVersion::Midi1, sink());
+    let output = rig
+        .client
+        .open_output(&rig.listed(&device.listed_as()))
+        .expect("an output");
+    output
+        .send_at(
+            rig.client.now() + Duration::from_secs(3600),
+            &[midi1_note_on()],
+        )
+        .expect("a scheduled send");
+    assert!(matches!(output.close(), Err(Error::TimedOut(_))));
+}

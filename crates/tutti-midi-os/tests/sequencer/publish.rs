@@ -85,6 +85,29 @@ fn a_published_endpoint_shows_its_blocks_to_a_peer() {
     );
 }
 
+/// The Endpoint's port is its own address, which other applications subscribe to, and it is not
+/// in the client's list.
+#[test]
+fn the_endpoints_port_is_its_own_address_and_is_not_listed() {
+    let rig = Rig::open("publish");
+    let name = unique("published");
+    let published = rig
+        .client
+        .publish(main_thread(), &endpoint(&name, Protocol::Midi2))
+        .expect("an Endpoint");
+    let peer = Peer::open(&unique("peer"), UmpVersion::Midi2).expect("a peer");
+    let (_, address) = endpoint_client(&peer, &name);
+    assert_eq!(u64::from(published.port()), u64::from(address));
+    let marker = crate::support::Device::legacy("marker", sink());
+    rig.listed(&marker.listed_as());
+    assert!(
+        rig.client
+            .ports()
+            .iter()
+            .all(|port| port.handle != published.port())
+    );
+}
+
 /// What a peer writes to the Endpoint arrives, as the peer sent it.
 #[test]
 fn what_a_peer_writes_to_the_endpoint_arrives() {
@@ -169,8 +192,10 @@ fn closing_the_endpoint_removes_it() {
         .expect("an Endpoint");
     let peer = Peer::open(&unique("peer"), UmpVersion::Midi2).expect("a peer");
     endpoint_client(&peer, &name);
-    let announcements = Announcements::open();
-    published.close().expect("a close");
-    announcements.until(|| clients_named(&peer, &name).is_empty());
+    published
+        .close()
+        .expect("a close that waited for the release");
+    // Closed means gone: no announcement is waited for.
+    assert!(clients_named(&peer, &name).is_empty());
     assert!(!rig.client.is_closed());
 }

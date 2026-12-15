@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 use tutti_alsa::{Client as Peer, UmpVersion};
 use tutti_midi_os::{Builder, Client, Error, Event};
 
-use crate::support::{Announcements, Device, Rig, clients_named, sink, source, unique};
+use crate::support::{Device, Rig, clients_named, sink, source, unique};
 
 /// A closed client closes its handles; closing again does nothing; nothing of the client is an
 /// error.
@@ -34,7 +34,6 @@ fn a_client_holds_a_sequencer_client_only_while_it_has_something_open() {
     let rig = Rig::open("holds");
     let device = Device::legacy("device", source());
     let looker = Peer::open(&unique("looker"), UmpVersion::Midi2).expect("a peer");
-    let announcements = Announcements::open();
     let port = rig.listed(&device.listed_as());
 
     let held = clients_named(&looker, &rig.name);
@@ -50,8 +49,8 @@ fn a_client_holds_a_sequencer_client_only_while_it_has_something_open() {
         panic!("an input holds one client: {now:?}");
     };
     input.close().expect("a close");
-    announcements.until(|| clients_named(&looker, &rig.name) == held);
     assert!(!clients_named(&looker, &rig.name).contains(&released));
+    assert_eq!(clients_named(&looker, &rig.name), held);
 }
 
 /// The hook runs with no lock of the crate held: it may read the client's events itself.
@@ -139,4 +138,26 @@ fn the_last_handle_dropped_joins_the_thread() {
         clients_named(&looker, &name).is_empty(),
         "the last handle's drop joined the thread"
     );
+}
+
+/// A hook that panics ends the client with `Panicked`, which is no panic of the caller's: the
+/// thread is contained, and `close` joins it.
+#[test]
+fn a_panicking_hook_ends_the_client_with_panicked() {
+    let (called, hooked) = std::sync::mpsc::sync_channel(1);
+    let client = Builder::new()
+        .name(&unique("panic"))
+        .notify(move || {
+            let _ = called.try_send(());
+            panic!("a hook that panics");
+        })
+        .open()
+        .expect("a client");
+    hooked
+        .recv_timeout(crate::support::HANG_GUARD)
+        .expect("the hook is called");
+    // The thread has ended on the panic once it is joined.
+    client.close();
+    assert!(matches!(client.error(), Some(Error::Panicked)));
+    assert!(client.is_closed());
 }
