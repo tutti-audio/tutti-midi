@@ -6,7 +6,9 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs, UdpSocket}
 use std::sync::mpsc::TrySendError;
 use std::sync::{Arc, MutexGuard};
 use std::time::Duration;
+use thread_priority::{ThreadPriority, set_current_thread_priority};
 use tutti_rt_lock::Mutex;
+use tutti_rt_panic::{Fuse, Fused};
 use tutti_ump::Instant;
 use tutti_units::Losses;
 
@@ -247,8 +249,10 @@ impl<E> Shared<E> {
 /// If events arrive faster than you read them, the excess is discarded and counted in
 /// [`losses`](Self::losses).
 ///
-/// If the thread fails (its socket reports an error), the link is closed and
-/// [`error`](Self::error) returns the error.
+/// The thread asks the OS for the highest priority it will give (best effort: a refusal leaves it
+/// at normal priority). If it fails (its socket reports an error) or panics, the link is closed,
+/// the [`Builder::notify`] hook is called and [`error`](Self::error) returns [`Error::Socket`]
+/// or [`Error::Panicked`].
 ///
 /// # Closing and dropping
 ///
@@ -434,19 +438,29 @@ impl<E: Role + Send + 'static> NetworkLink<E> {
         }
     }
 
-    /// Starts the link's thread.
+    /// Starts the link's thread: it raises its own priority (best effort), then runs [`serve`]
+    /// under a [`Fuse`], so a panic ends the thread as [`Error::Panicked`] and no further.
     fn start(self) -> Result<Self, Error> {
         let shared = Arc::clone(&self.shared);
         let handle = std::thread::Builder::new()
             .name(THREAD_NAME.to_owned())
             .spawn(move || {
-                if let Err(error) = serve(&shared) {
+                // The socket thread is the input path: a refusal (no permission to raise) leaves
+                // it at normal priority.
+                let _ = set_current_thread_priority(ThreadPriority::Max);
+                let ended = match Fuse::new().run(|| serve(&shared)) {
+                    Fused::Ran(Ok(())) => None,
+                    Fused::Ran(Err(error)) => Some(Error::socket(error)),
+                    Fused::Panicked | Fused::Skipped => Some(Error::Panicked),
+                };
+                if let Some(error) = ended {
                     {
                         let mut locked = shared.lock();
-                        locked.failed = Some(Error::socket(error));
+                        locked.failed = Some(error);
                         locked.closed = true;
                     }
-                    shared.notify();
+                    // The hook is the application's: a panic in it ends nothing more.
+                    let _ = Fuse::new().run(|| shared.notify());
                 }
             })
             .map_err(Error::thread)?;

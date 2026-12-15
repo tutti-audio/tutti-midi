@@ -311,6 +311,50 @@ fn a_thread_that_fails_reports_its_error_and_calls_the_hook() {
     link.close();
 }
 
+/// A panic in the thread is contained: the link is closed, `error` returns `Panicked` (the same
+/// each time) and the hook is called, and `close` still returns.
+#[test]
+fn a_panic_of_the_thread_is_contained_and_reported_as_panicked() {
+    let rig = Rig::new(Probe::new(), LONGEST_WAIT);
+    rig.link
+        .with(|probe, now| {
+            probe.panics = true;
+            probe.due = Some(now);
+        })
+        .unwrap();
+    until(|| rig.link.error().is_some());
+    assert!(matches!(rig.link.error(), Some(Error::Panicked)));
+    assert!(matches!(rig.link.error(), Some(Error::Panicked)));
+    assert!(rig.link.is_closed());
+    // The hook ran after the error was recorded.
+    rig.woken();
+    rig.link.close();
+}
+
+/// A panic in the application's hook is contained too: the thread ends the link as `Panicked`.
+#[test]
+fn a_panic_of_the_hook_ends_the_link_as_panicked() {
+    let link = NetworkLink::over(
+        UdpSocket::bind("127.0.0.1:0").unwrap(),
+        Clock::new(),
+        Probe::new(),
+        Figures {
+            waits: Waits {
+                longest: LONGEST_WAIT,
+                shortest: SHORTEST_WAIT,
+            },
+            scheduled_capacity: SCHEDULED,
+            notify: Some(Notify(Arc::new(|| panic!("the hook panics")))),
+        },
+    )
+    .start()
+    .unwrap();
+    link.with(|probe, now| probe.due = Some(now)).unwrap();
+    until(|| link.error().is_some());
+    assert!(matches!(link.error(), Some(Error::Panicked)));
+    link.close();
+}
+
 /// A link whose thread did not fail reports no error.
 #[test]
 fn a_link_whose_thread_runs_reports_no_error() {

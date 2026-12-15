@@ -30,6 +30,8 @@ pub(super) struct Probe {
     pub(super) sent: Vec<(Instant, Option<SocketAddr>, Vec<Ump>)>,
     /// Whether `send_packets` refuses, as an endpoint with no Session does.
     pub(super) refuses: bool,
+    /// Whether `on_timeout` panics once `due` has passed.
+    pub(super) panics: bool,
 }
 
 /// The peer of the event a ringing [`Probe`] raises.
@@ -49,6 +51,7 @@ impl Probe {
             session: None,
             sent: Vec::new(),
             refuses: false,
+            panics: false,
         }
     }
 
@@ -81,6 +84,7 @@ impl Role for Probe {
     }
     fn on_timeout(&mut self, now: Instant) {
         if self.due.is_some_and(|due| due <= now) {
+            assert!(!self.panics, "the probe panics when it is due");
             self.due = None;
             if self.rings {
                 self.raise(1);
