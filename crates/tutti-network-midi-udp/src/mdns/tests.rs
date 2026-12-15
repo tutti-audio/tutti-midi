@@ -275,10 +275,20 @@ fn joining_skips_the_thread_it_runs_on_and_waits_for_any_other() {
         .expect("the thread did not join itself");
 }
 
-/// Dropping a browser that started its daemon stops the daemon and joins the thread.
+/// What `Drop` does once the daemon stops, on a constructed receiver: the thread blocked in its
+/// read ends when the sender goes, and the join returns after the end was recorded.
 #[test]
-fn dropping_a_browser_joins_its_thread() {
-    let browser = Browser::new().expect("the mDNS daemon starts");
-    assert!(browser.error().is_none());
-    drop(browser);
+fn the_join_waits_for_a_thread_blocked_in_its_read_until_the_daemon_stops() {
+    let (daemon, events) = std::sync::mpsc::channel::<ServiceEvent>();
+    let (shared, _) = shared(4);
+    let shared = Arc::new(shared);
+    let thread = spawn_pump(move || events.recv().ok(), Arc::clone(&shared)).unwrap();
+    daemon.send(removed("Keys")).unwrap();
+    drop(daemon);
+    join_unless_current(thread);
+    assert!(matches!(
+        shared.state.lock().failed,
+        Some(Error::Mdns(mdns_sd::Error::DaemonShutdown))
+    ));
+    assert_eq!(queued_names(&shared), ["Keys._midi2._udp.local."]);
 }
