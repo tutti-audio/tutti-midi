@@ -153,9 +153,10 @@ fn an_endpoint_record_gives_the_protocol_and_the_blocks() {
         .expect("an Endpoint");
     // The Endpoint port, and a port per Group, are listed, each with the Endpoint's record.
     let port = rig.listed_where(|port| {
-        port.endpoint
-            .as_ref()
-            .is_some_and(|endpoint| endpoint.name.as_deref() == Some(name.as_str()))
+        port.endpoint.as_ref().is_some_and(|endpoint| {
+            // The blocks follow the Endpoint: the listing that sees them is a later one.
+            endpoint.name.as_deref() == Some(name.as_str()) && endpoint.blocks.len() == 1
+        })
     });
     assert_eq!(port.protocol, Protocol::Midi2);
     let endpoint = port.endpoint.expect("the record");

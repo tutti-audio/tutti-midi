@@ -29,9 +29,8 @@ const HANG_GUARD: Duration = Duration::from_secs(30);
 /// of the sequencer client holds while the thread waits.
 const BURST: usize = 128;
 
-/// What the thread of a wake may allocate besides its packets: the buffers of a few waits. A
-/// delivery that allocated per packet would pass the burst's size.
-const WAKE_ALLOCATIONS: usize = 24;
+/// The packets of the small burst.
+const SMALL: usize = 8;
 
 thread_local! {
     static ALLOCATIONS: Cell<usize> = const { Cell::new(0) };
@@ -177,35 +176,61 @@ fn delivering_a_burst_allocates_nothing_per_packet() {
             .send_channel_voice(port, MidiChannel::MIN, &note)
             .expect("a send");
     };
-    // The first packet wakes the thread, whose hook then holds it.
-    gate.armed.store(true, Ordering::SeqCst);
-    send();
-    reached_rx
-        .recv_timeout(HANG_GUARD)
-        .expect("the first packet");
-    for _ in 1..BURST {
+    // The allocations of the thread from the hook of the first packet to the hook that follows the
+    // delivery of a burst of `size` packets.
+    let measure = |size: usize| {
+        for rx in [&reached_rx, &done_rx, &woken_rx] {
+            while rx.try_recv().is_ok() {}
+        }
+        gate.calls.store(0, Ordering::SeqCst);
+        gate.sent.store(false, Ordering::SeqCst);
+        // The first packet wakes the thread, whose hook then holds it.
+        gate.armed.store(true, Ordering::SeqCst);
+        send();
+        reached_rx
+            .recv_timeout(HANG_GUARD)
+            .expect("the first packet");
+        for _ in 1..size {
+            send();
+        }
+        gate.sent.store(true, Ordering::SeqCst);
+        release_tx.send(()).unwrap();
+        done_rx
+            .recv_timeout(HANG_GUARD)
+            .expect("the burst is delivered");
+        gate.armed.store(false, Ordering::SeqCst);
+        let mut taken = 0;
+        while input.next_event().is_some() {
+            taken += 1;
+        }
+        assert_eq!(taken, size);
+        gate.after.load(Ordering::SeqCst) - gate.before.load(Ordering::SeqCst)
+    };
+
+    // Other clients of the machine make the thread list the ports, which allocates and is no part
+    // of the delivery: a wake that listed only adds to a count, so the least of several is the
+    // delivery's.
+    let least = |size: usize| (0..8).map(|_| measure(size)).min().unwrap();
+    let (small, large) = (least(SMALL), least(BURST));
+    assert!(
+        large <= small + SMALL,
+        "the thread allocated {small} times for {SMALL} packets and {large} for {BURST}"
+    );
+    assert_eq!(input.losses().lost, 0);
+
+    // The application takes a burst as it arrives, allocating nothing: the loop only reads.
+    for _ in 0..BURST {
         send();
     }
-    gate.sent.store(true, Ordering::SeqCst);
-    release_tx.send(()).unwrap();
-    done_rx
-        .recv_timeout(HANG_GUARD)
-        .expect("the burst is delivered");
-
-    let thread = gate.after.load(Ordering::SeqCst) - gate.before.load(Ordering::SeqCst);
-    assert!(
-        thread <= WAKE_ALLOCATIONS,
-        "the thread allocated {thread} times to deliver {BURST} packets"
-    );
-
-    // The application takes them after construction, allocating nothing.
-    let mut taken = 0;
     let before = allocations();
-    while input.next_event().is_some() {
-        taken += 1;
+    let mut taken = 0;
+    while taken < BURST {
+        if input.next_event().is_some() {
+            taken += 1;
+        } else {
+            std::hint::spin_loop();
+        }
     }
-    let taken_allocations = allocations() - before;
-    assert_eq!(taken, BURST);
+    assert_eq!(allocations() - before, 0, "next_event allocated");
     assert_eq!(input.losses().lost, 0);
-    assert_eq!(taken_allocations, 0, "next_event allocated");
 }
