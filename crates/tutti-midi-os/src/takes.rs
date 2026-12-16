@@ -47,7 +47,7 @@ impl Takes {
     /// Why `ump` is not taken, or `None` if it is.
     pub(crate) fn refusal(self, ump: Ump) -> Option<Refusal> {
         if let Some(protocol) = self.protocol
-            && !protocol.uses(ump.message_type())
+            && !protocol.may_use(ump.message_type())
         {
             return Some(Refusal::NotInProtocol(protocol));
         }
