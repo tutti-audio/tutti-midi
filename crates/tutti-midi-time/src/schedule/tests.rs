@@ -79,23 +79,51 @@ fn a_zero_capacity_refuses_everything_and_an_empty_call_keeps_nothing() {
     assert_eq!(scheduled.next_due(), None);
 }
 
-/// A closing output discards what is not due and knows how many packets that was.
+/// A closing output clears what is not due and knows how many packets that was.
 #[test]
-fn discarding_returns_the_count_and_empties_the_schedule() {
+fn clearing_returns_the_count_and_empties_the_schedule() {
     let mut scheduled = Schedule::new(8);
     scheduled.push(at(10), (), &[note(1), note(2)]).unwrap();
     scheduled.push(at(20), (), &[note(3)]).unwrap();
-    assert_eq!(scheduled.discard(), 3);
+    assert_eq!(scheduled.clear(), 3);
     assert_eq!(scheduled.len(), 0);
     assert_eq!(scheduled.next_due(), None);
 }
 
 #[test]
-fn the_room_is_what_the_capacity_leaves() {
+fn the_remaining_capacity_is_what_the_capacity_leaves() {
     let mut scheduled = Schedule::new(3);
-    assert_eq!(scheduled.room(), 3);
+    assert_eq!(scheduled.remaining_capacity(), 3);
     scheduled.push(at(1), (), &[note(1), note(2)]).unwrap();
-    assert_eq!(scheduled.room(), 1);
+    assert_eq!(scheduled.remaining_capacity(), 1);
     scheduled.take_due(at(1)).unwrap();
-    assert_eq!(scheduled.room(), 3);
+    assert_eq!(scheduled.remaining_capacity(), 3);
+}
+
+/// An empty call schedules nothing and succeeds, with room left and with none.
+#[test]
+fn an_empty_push_schedules_nothing_and_succeeds_with_room_or_without() {
+    let mut scheduled = Schedule::new(1);
+    assert_eq!(scheduled.push(at(1), (), &[]), Ok(()));
+    assert_eq!((scheduled.len(), scheduled.next_due()), (0, None));
+    scheduled.push(at(2), (), &[note(1)]).unwrap();
+    assert_eq!(scheduled.remaining_capacity(), 0);
+    assert_eq!(scheduled.push(at(3), (), &[]), Ok(()));
+    assert_eq!(scheduled.len(), 1);
+}
+
+/// A clone holds the same entries and is taken from on its own.
+#[test]
+fn a_clone_holds_the_same_entries_and_is_independent() {
+    let mut scheduled = Schedule::new(4);
+    scheduled.push(at(10), "a", &[note(1), note(2)]).unwrap();
+    let mut copy = scheduled.clone();
+    assert_eq!(copy.len(), 2);
+    assert_eq!(copy.take_due(at(10)).unwrap().tag, "a");
+    assert_eq!(copy.len(), 0);
+    assert_eq!(scheduled.len(), 2);
+    assert_eq!(
+        scheduled.take_due(at(10)).unwrap().packets,
+        [note(1), note(2)]
+    );
 }

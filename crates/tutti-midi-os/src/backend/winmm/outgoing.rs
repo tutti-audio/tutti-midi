@@ -86,7 +86,7 @@ impl Outgoing {
         if !locked.accepting {
             return Err(Refusal::Ended);
         }
-        let taken = whole_messages(packets, locked.schedule.room(), |_| 1);
+        let taken = whole_messages(packets, locked.schedule.remaining_capacity(), |_| 1);
         // The room was measured for exactly these packets, so the push is not refused.
         locked
             .schedule
@@ -137,7 +137,7 @@ impl Outgoing {
     pub(super) fn discard(&self) -> usize {
         let mut locked = self.locked.lock();
         locked.accepting = false;
-        locked.schedule.discard()
+        locked.schedule.clear()
     }
 
     /// Counts `losses` taken and not sent.

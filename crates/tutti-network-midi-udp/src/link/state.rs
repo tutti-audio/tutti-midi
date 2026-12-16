@@ -61,7 +61,7 @@ impl<E: Role> Locked<E> {
     /// Drops the packets of `send_at` that are still scheduled, counting them in `unsent`: the
     /// thread has ended, so they are never sent.
     pub(super) fn discard_scheduled(&mut self) {
-        let left = self.scheduled.discard();
+        let left = self.scheduled.clear();
         self.unsent += Losses::lost(u64::try_from(left).unwrap_or(u64::MAX));
     }
 

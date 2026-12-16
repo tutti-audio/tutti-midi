@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use tutti_ump::{Instant, Ump};
 
 /// UMP packets that go out together at `at`, with the tag they were scheduled with.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Entry<P> {
     /// When they are sent.
@@ -36,7 +36,7 @@ pub struct Entry<P> {
 /// assert_eq!(schedule.take_due(Instant::from_micros(25)).unwrap().tag, "first");
 /// assert_eq!(schedule.take_due(Instant::from_micros(25)).unwrap().tag, "second");
 /// ```
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Schedule<P = ()> {
     entries: VecDeque<Entry<P>>,
     packets: usize,
@@ -56,6 +56,8 @@ impl<P> Schedule<P> {
 
     /// Schedules `packets` for `at` with `tag`, after every entry scheduled for the same time or an
     /// earlier one.
+    ///
+    /// An empty `packets` schedules nothing and returns `Ok(())`, whatever the capacity.
     ///
     /// # Errors
     ///
@@ -98,14 +100,14 @@ impl<P> Schedule<P> {
     }
 
     /// Removes every entry, and returns how many UMP packets they contained.
-    pub fn discard(&mut self) -> usize {
+    pub fn clear(&mut self) -> usize {
         self.entries.clear();
         std::mem::take(&mut self.packets)
     }
 
     /// How many more UMP packets the schedule takes.
     #[must_use]
-    pub const fn room(&self) -> usize {
+    pub const fn remaining_capacity(&self) -> usize {
         self.capacity - self.packets
     }
 
