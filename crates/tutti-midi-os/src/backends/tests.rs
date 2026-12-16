@@ -6,6 +6,7 @@ fn the_available_services_are_the_ones_this_build_compiled() {
     let built = [
         cfg!(all(target_os = "linux", alsa_backend)),
         cfg!(target_os = "macos"),
+        cfg!(web_backend),
         cfg!(services_backend),
         cfg!(winmm_backend),
     ];
@@ -40,7 +41,12 @@ fn macos_lists_core_midi() {
 
 /// On a target with no backend the list is empty, and a build of that target opens nothing, naming
 /// why.
-#[cfg(not(any(all(target_os = "linux", alsa_backend), target_os = "macos", windows)))]
+#[cfg(not(any(
+    all(target_os = "linux", alsa_backend),
+    target_os = "macos",
+    web_backend,
+    windows
+)))]
 #[test]
 fn a_target_with_no_service_lists_none() {
     assert!(Backend::available().is_empty());

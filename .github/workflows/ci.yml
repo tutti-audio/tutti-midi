@@ -74,6 +74,31 @@ jobs:
           cargo nextest run -p tutti-midi-os --locked
       - run: cargo test -p tutti-midi-os --doc --locked
 
+  # The browser backend under node: `wasm-bindgen-test-runner` has no Web MIDI, which is the case the
+  # suite takes (no `requestMIDIAccess`, and a stand-in that rejects with a named exception). A browser
+  # with a WebDriver would add a granted access, but a hosted runner has no MIDI device and its
+  # browser cannot be told to grant one, so no browser job is run.
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup show
+      - run: rustup target add wasm32-unknown-unknown
+      # Node 21 and later has a global `navigator`; the suite makes one where there is none, and the
+      # version is pinned so that the runner's own does not change what runs.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # The runner must be the version of the `wasm-bindgen` Cargo.lock has.
+      - name: wasm-bindgen-test-runner at the lockfile's version
+        run: |
+          version=$(awk '/^name = "wasm-bindgen"$/ {getline; gsub(/[^0-9.]/, "", $0); print; exit}' Cargo.lock)
+          cargo install wasm-bindgen-cli --version "$version" --locked
+      - run: cargo test -p tutti-midi-os --target wasm32-unknown-unknown --test web --locked
+        env:
+          CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
+
   # The one public surface compiles on every target: a target whose backend has not arrived gets the
   # one that refuses `Client::open` by name. `DOCS_RS` is what lets the bindings of a later round
   # build where their system library is not.
@@ -151,12 +176,13 @@ jobs:
   result:
     name: CI result
     if: always()
-    needs: [check, macos, targets, docsrs, min-versions, package, deny]
+    needs: [check, macos, web, targets, docsrs, min-versions, package, deny]
     runs-on: ubuntu-latest
     steps:
       - run: |
           test "${{ needs.check.result }}" = success
           test "${{ needs.macos.result }}" = success
+          test "${{ needs.web.result }}" = success
           test "${{ needs.targets.result }}" = success
           test "${{ needs.docsrs.result }}" = success
           test "${{ needs.min-versions.result }}" = success

@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use tutti_rt_lock::Mutex;
 
-use crate::custom::{ClientInterface, Context, Settings};
+use crate::custom::{ClientInterface, Context, Settings, WasmNotSendSync};
 use crate::notify::Notify;
 use crate::{Backend, Client, Error};
 
@@ -28,7 +28,8 @@ const FALLBACK_NAME: &str = "midi";
 /// [`Client::open`] is the shortcut for `Builder::new().open()`. Every setting has a default,
 /// which is this crate's choice where the operating system gives no figure.
 ///
-/// `Builder` is `Send` and `Sync`, and not `Clone`: it may hold the function
+/// `Builder` is `Send` and `Sync` (on `wasm32-unknown-unknown` it is neither, as its
+/// [`notify`](Self::notify) hook need not be), and not `Clone`: it may hold the function
 /// [`custom`](Self::custom) was given, which runs once.
 ///
 /// # Examples
@@ -169,7 +170,8 @@ impl Builder {
     /// Service Control Manager, which bounds a service start itself, and a client that is closed or
     /// dropped while it waits is joined after the call returns.
     ///
-    /// On Core MIDI it bounds the retries of the client's creation while the MIDI server starts.
+    /// On Core MIDI it bounds the retries of the client's creation while the MIDI server starts. Web
+    /// MIDI ignores it: the browser may be waiting for the user.
     pub fn start_timeout(mut self, timeout: Duration) -> Self {
         self.start_timeout = timeout;
         self
@@ -196,7 +198,10 @@ impl Builder {
     /// Whether System Exclusive messages are allowed, for Web MIDI, which asks the user for it
     /// (`MIDIOptions.sysex`). Default `true`. Ignored off the web.
     ///
-    /// No effect in this release: Web MIDI follows.
+    /// Without it the browser refuses a System Exclusive message on a send, and the output counts it
+    /// lost; with it the browser may ask the user for permission when [`open`](Self::open) starts the
+    /// request, and the user's answer takes as long as the user does: [`start_timeout`](Self::start_timeout)
+    /// does not bound it.
     pub fn sysex(mut self, enabled: bool) -> Self {
         self.sysex = enabled;
         self
@@ -215,7 +220,11 @@ impl Builder {
     /// for the data a call of this API sends, but it is for what ends a handle, which can be found in
     /// a call (a `send_at` the system refuses for good). Once the client has closed or ended, no hook
     /// is called and the hook is dropped.
-    pub fn notify(mut self, notify: impl Fn() + Send + Sync + 'static) -> Self {
+    ///
+    /// The hook is `Send` and `Sync` on every target but `wasm32-unknown-unknown`, where nothing
+    /// crosses threads and it needs only `'static`: it may hold the page's own objects. On the web
+    /// [`Builder`] is therefore neither `Send` nor `Sync`.
+    pub fn notify(mut self, notify: impl Fn() + WasmNotSendSync + 'static) -> Self {
         self.notify = Some(Notify::new(notify));
         self
     }

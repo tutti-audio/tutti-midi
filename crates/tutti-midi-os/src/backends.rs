@@ -60,6 +60,9 @@ pub enum Backend {
     /// Core MIDI, on macOS: UMP end to end, with the host clock's timestamps.
     #[cfg(target_os = "macos")]
     CoreMidi,
+    /// Web MIDI, on `wasm32-unknown-unknown`: MIDI 1.0 bytes, on the page thread.
+    #[cfg(web_backend)]
+    WebMidi,
     /// Windows MIDI Services: UMP end to end, with the service's timestamps. Needs the
     /// `midi-services` feature.
     #[cfg(windows)]
@@ -90,6 +93,8 @@ impl Backend {
             Backend::Alsa,
             #[cfg(target_os = "macos")]
             Backend::CoreMidi,
+            #[cfg(web_backend)]
+            Backend::WebMidi,
             #[cfg(services_backend)]
             Backend::MidiServices,
             #[cfg(winmm_backend)]
@@ -105,6 +110,8 @@ impl Backend {
             Self::Alsa => "ALSA: this build had no alsa-lib 1.2.13 or newer",
             #[cfg(target_os = "macos")]
             Self::CoreMidi => "Core MIDI: not built",
+            #[cfg(web_backend)]
+            Self::WebMidi => "Web MIDI: not built",
             #[cfg(windows)]
             Self::MidiServices => "Windows MIDI Services: the `midi-services` feature is off",
             #[cfg(windows)]
@@ -144,6 +151,8 @@ pub(crate) fn open(backend: Backend, context: Context) -> Result<Arc<dyn ClientI
         Backend::Alsa => crate::backend::alsa::open(context),
         #[cfg(target_os = "macos")]
         Backend::CoreMidi => crate::backend::core_midi::open(context),
+        #[cfg(web_backend)]
+        Backend::WebMidi => crate::backend::web_midi::open(context),
         #[cfg(services_backend)]
         Backend::MidiServices => crate::backend::midi_services::open(context),
         #[cfg(winmm_backend)]

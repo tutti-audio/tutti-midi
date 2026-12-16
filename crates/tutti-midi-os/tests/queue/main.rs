@@ -11,6 +11,18 @@ use std::cell::Cell;
 
 use tutti_ump::tutti_units::Losses;
 
+// What `notify` asks of a hook is the crate's own bound, whose file is its own.
+#[path = "../../src/custom/wasm_not_send_sync.rs"]
+#[expect(
+    unreachable_pub,
+    reason = "the file is the crate's own, where the trait is public"
+)]
+mod wasm_not_send_sync;
+
+mod custom {
+    pub(crate) use crate::wasm_not_send_sync::WasmNotSendSync;
+}
+
 #[path = "../../src/notify.rs"]
 mod notify;
 

@@ -226,12 +226,14 @@ mod interface;
 mod publish;
 mod settings;
 mod sinks;
+mod wasm_not_send_sync;
 
 pub use context::{Context, Listing, SpawnedThread, Stop};
 pub use interface::{
     AsAny, ClientInterface, CommonTraits, InputHandle, InputInterface, OutputHandle,
-    OutputInterface, VirtualEndpointInterface, WasmNotSendSync,
+    OutputInterface, VirtualEndpointInterface,
 };
 pub use publish::{OpenInput, OpenOutput, Publish, VirtualEndpointHandle};
 pub use settings::Settings;
 pub use sinks::{InputSink, OutputSink};
+pub use wasm_not_send_sync::WasmNotSendSync;

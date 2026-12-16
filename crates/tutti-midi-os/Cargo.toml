@@ -3,13 +3,13 @@ name = "tutti-midi-os"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "The operating system's MIDI service as one safe handle, speaking UMP, with the thread it needs owned and joined by the crate: ALSA, Windows MIDI Services and WinMM in this release; Core MIDI and Web MIDI follow"
+description = "The operating system's MIDI service as one safe handle, speaking UMP, with the thread it needs owned and joined by the crate: ALSA, Core MIDI, Windows MIDI Services, WinMM and Web MIDI"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
 keywords = ["midi", "midi2", "ump", "alsa", "windows"]
 categories = ["multimedia::audio", "hardware-support"]
-exclude = ["tests/"]
+exclude = ["tests/", "webdriver.json"]
 
 [lints]
 workspace = true
@@ -55,6 +55,32 @@ thread-priority = { workspace = true, optional = true }
 # The two-message scratch of the byte-stream reader, WinMM's. It is a dev-dependency too, because the
 # packing of `midi1` is tested on every target.
 arrayvec = { workspace = true, optional = true }
+
+# Web MIDI, through the browser's own objects: safe bindings, no `unsafe` in this crate. The
+# two-message scratch of the byte-stream reader is shared with WinMM.
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+js-sys = "0.3.107"
+wasm-bindgen = "0.2.130"
+wasm-bindgen-futures = "0.4.80"
+arrayvec = { workspace = true }
+web-sys = { version = "0.3.107", features = [
+    "Event",
+    "EventTarget",
+    "MidiAccess",
+    "MidiInput",
+    "MidiInputMap",
+    "MidiMessageEvent",
+    "MidiOptions",
+    "MidiOutput",
+    "MidiOutputMap",
+    "MidiPort",
+    "MidiPortDeviceState",
+    "Performance",
+] }
+
+# The browser tests run under node, or in a browser with a WebDriver, through wasm-bindgen-test-runner.
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dev-dependencies]
+wasm-bindgen-test = "0.3.80"
 
 # The peers of the Windows suites: another application, through the bindings' public API.
 [target.'cfg(windows)'.dev-dependencies]

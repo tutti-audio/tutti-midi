@@ -8,15 +8,16 @@
 use arrayvec::ArrayVec;
 use tutti_ump::assembler::{CapacityError, Step};
 use tutti_ump::midi1::{MidiChannel, channel_voice, system};
-use tutti_ump::{Address, Group, Message, Ump, byte_stream, sysex7};
+use tutti_ump::{Group, Message, Ump, byte_stream, sysex7};
 
 /// The Group of a byte stream: it has none, so its UMPs are on the first.
 const GROUP: Group = Group::MIN;
 
 /// The UMP of a MIDI 1.0 Channel Voice message (type 2), on Group 1.
+#[cfg(any(winmm_backend, test))]
 pub(crate) fn channel_voice_ump(channel: MidiChannel, message: channel_voice::Message) -> Ump {
     Ump::from(Message::Midi1ChannelVoice(
-        Address {
+        tutti_ump::Address {
             group: GROUP,
             channel,
         },
@@ -25,6 +26,7 @@ pub(crate) fn channel_voice_ump(channel: MidiChannel, message: channel_voice::Me
 }
 
 /// The UMP of a System message (type 1), on Group 1.
+#[cfg(any(winmm_backend, test))]
 pub(crate) fn system_ump(message: system::Message) -> Ump {
     Ump::from(Message::System(GROUP, message))
 }
@@ -59,11 +61,8 @@ impl Reader {
     /// Reads one whole message that arrives by itself (a Web MIDI event holds one message): the
     /// channel message in progress ends with it, and running status is forgotten.
     #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "Web MIDI's, which delivers one message at a time; that backend follows"
-        )
+        not(any(web_backend, test)),
+        expect(dead_code, reason = "Web MIDI's, which delivers one message at a time")
     )]
     pub(crate) fn end_of_message(&mut self) {
         self.reader.end_of_message();
@@ -72,6 +71,7 @@ impl Reader {
     /// Forgets what is being read: a message in progress, a System Exclusive message among
     /// them, and running status. The driver's notice of a broken System Exclusive message ends
     /// the one it had.
+    #[cfg(any(winmm_backend, test))]
     pub(crate) fn reset(&mut self) {
         self.reader.reset();
     }

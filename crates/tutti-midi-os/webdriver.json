@@ -1,0 +1,9 @@
+{
+  "goog:chromeOptions": {
+    "args": ["--headless=new", "--no-sandbox", "--disable-gpu"],
+    "prefs": {
+      "profile.default_content_setting_values.midi": 1,
+      "profile.default_content_setting_values.midi_sysex": 1
+    }
+  }
+}

@@ -42,8 +42,8 @@
 //!
 //! ALSA, Core MIDI and Web MIDI have no feature: the target selects them. This release has the ALSA
 //! backend, which needs alsa-lib 1.2.13 or newer when the crate is built (without it the crate
-//! builds and [`Builder::open`] is [`Error::Unsupported`], naming the reason), the Core MIDI backend
-//! and the two Windows backends. Web MIDI follows.
+//! builds and [`Builder::open`] is [`Error::Unsupported`], naming the reason), the Core MIDI backend,
+//! the two Windows backends and the Web MIDI backend (`wasm32-unknown-unknown`).
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![cfg_attr(
     all(target_arch = "wasm32", target_os = "unknown"),
@@ -78,6 +78,7 @@ mod output_state;
     all(target_os = "linux", alsa_backend),
     services_backend,
     target_os = "macos",
+    web_backend,
     test
 ))]
 mod pairing;

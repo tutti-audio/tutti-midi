@@ -5,12 +5,20 @@ use std::sync::Arc;
 
 use tutti_rt_panic::{Fuse, Fused};
 
+use crate::custom::WasmNotSendSync;
+
+/// A wake-up hook: `Send` and `Sync` everywhere but `wasm32-unknown-unknown`, where nothing crosses
+/// threads and a hook may hold the page's own objects.
+pub(crate) trait Hook: Fn() + WasmNotSendSync + 'static {}
+
+impl<T: Fn() + WasmNotSendSync + 'static> Hook for T {}
+
 /// The application's wake-up hook ([`Builder::notify`](crate::Builder::notify)).
 #[derive(Clone)]
-pub(crate) struct Notify(Arc<dyn Fn() + Send + Sync + 'static>);
+pub(crate) struct Notify(Arc<dyn Hook>);
 
 impl Notify {
-    pub(crate) fn new(hook: impl Fn() + Send + Sync + 'static) -> Self {
+    pub(crate) fn new(hook: impl Fn() + WasmNotSendSync + 'static) -> Self {
         Self(Arc::new(hook))
     }
 

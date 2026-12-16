@@ -27,11 +27,14 @@ pub(crate) fn first_without_midi1_form(packets: &[Ump]) -> Option<usize> {
     packets.iter().position(|ump| !has_midi1_form(*ump))
 }
 
+#[cfg(any(winmm_backend, web_backend, test))]
+pub(crate) use bytes::{Reader, Wire, Writer};
+// WinMM's driver hands over typed messages, which it packs into UMP; Web MIDI's are bytes.
 #[cfg(any(winmm_backend, test))]
-pub(crate) use bytes::{Reader, Wire, Writer, channel_voice_ump, system_ump};
+pub(crate) use bytes::{channel_voice_ump, system_ump};
 
-// The byte streams of the backends that speak MIDI 1.0 bytes: WinMM, and Web MIDI when it arrives.
-#[cfg(any(winmm_backend, test))]
+// The byte streams of the backends that speak MIDI 1.0 bytes: WinMM and Web MIDI.
+#[cfg(any(winmm_backend, web_backend, test))]
 mod bytes;
 
 #[cfg(test)]

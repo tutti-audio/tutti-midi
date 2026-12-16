@@ -14,6 +14,7 @@ fn the_types_documented_send_and_sync_are() {
     send_sync::<crate::virtual_endpoint::Sender>();
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     send_sync::<crate::virtual_endpoint::Receiver>();
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     send_sync::<Builder>();
     send_sync::<Port>();
     send_sync::<PortId>();
@@ -45,6 +46,7 @@ fn the_client_and_its_handles_are_not_send_or_sync_on_the_web() {
     impl<T: ?Sized> AmbiguousIfSync<()> for T {}
     impl<T: ?Sized + Sync> AmbiguousIfSync<u8> for T {}
     <Client as AmbiguousIfSend<_>>::check();
+    <Builder as AmbiguousIfSend<_>>::check();
     <Client as AmbiguousIfSync<_>>::check();
     <Input as AmbiguousIfSend<_>>::check();
     <Output as AmbiguousIfSend<_>>::check();
