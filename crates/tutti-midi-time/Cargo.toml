@@ -16,7 +16,3 @@ workspace = true
 [dependencies]
 web-time = { workspace = true }
 tutti-ump = { workspace = true, default-features = false }
-
-[package.metadata.docs.rs]
-all-features = true
-rustdoc-args = ["--cfg", "docsrs"]
