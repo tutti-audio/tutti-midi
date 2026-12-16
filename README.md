@@ -10,7 +10,7 @@ The I/O half of the MIDI 2.0 crates for Rust: the transports that carry the mess
 
 | Crate | What it is |
 |---|---|
-| [`tutti-midi-os`](crates/tutti-midi-os) | The operating system's MIDI service as one safe handle: list the ports, open one for input or output, publish a virtual Endpoint, with `Ump` on every platform. It owns the thread each system needs and joins it. ALSA on Linux today; Core MIDI, Windows MIDI Services, WinMM and Web MIDI follow, and every other target refuses `Client::open` by name. |
+| [`tutti-midi-os`](crates/tutti-midi-os) | The operating system's MIDI service as one safe handle: list the ports, open one for input or output, publish a virtual Endpoint, with `Ump` on every platform. It owns the thread each system needs and joins it. ALSA on Linux, Core MIDI on macOS, Windows MIDI Services and WinMM on Windows, and Web MIDI on the web; every other target refuses `Client::open` by name. |
 | [`tutti-midi-time`](crates/tutti-midi-time) | The time of a transport: a clock that counts the program clock as a `tutti_ump::Instant`, and the schedule of the UMP packets of `send_at`. Used by the two crates here; works on the web. |
 | [`tutti-network-midi-udp`](crates/tutti-network-midi-udp) | Network MIDI 2.0 over the operating system: a link over a UDP socket that runs its own thread, mDNS publishing and discovery of Hosts, and random nonces from the operating system. Needs `std` and a network; not for `wasm32-unknown-unknown`. |
 
