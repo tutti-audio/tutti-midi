@@ -13,7 +13,12 @@ use crate::{EndpointInfo, FunctionBlockInfo};
 pub(super) fn from_record(record: Record) -> EndpointInfo {
     EndpointInfo {
         name: record.name,
-        info: record.info,
+        version: Some(record.info.version),
+        static_function_blocks: record.info.static_function_blocks,
+        number_of_function_blocks: record.info.number_of_function_blocks,
+        protocols: record.info.protocols,
+        rx_jr: record.info.rx_jr,
+        tx_jr: record.info.tx_jr,
         protocol: Some(record.protocol),
         identity: record.device,
         product_instance_id: record.instance,
@@ -33,15 +38,12 @@ pub(super) fn from_record(record: Record) -> EndpointInfo {
 pub(super) fn to_record(endpoint: &Endpoint) -> (Record, GroupsSpanned) {
     let capabilities = endpoint.capabilities();
     let blocks: Vec<BlockRecord> = endpoint
-        .blocks()
-        .iter()
-        .zip(0..)
-        .filter_map(|(block, number)| {
-            let number = function_block::Number::new(number)?;
-            Some(BlockRecord {
-                info: function_block::Info::from((number, block)),
-                name: Some(block.name().as_str().to_owned()).filter(|name| !name.is_empty()),
-            })
+        .number_of_function_blocks()
+        .ids()
+        .zip(endpoint.blocks())
+        .map(|(number, block)| BlockRecord {
+            info: function_block::Info::from((number, block)),
+            name: Some(block.name().as_str().to_owned()).filter(|name| !name.is_empty()),
         })
         .collect();
     let groups = endpoint

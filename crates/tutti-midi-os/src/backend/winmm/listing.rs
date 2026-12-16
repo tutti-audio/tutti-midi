@@ -5,7 +5,7 @@
 //! never read from the position.
 
 use super::names::{PortNames, distinct};
-use crate::port_table::{PortIds, with_occurrences};
+use crate::port_ids::{PortIds, with_occurrences};
 use crate::{OsPortIdentity, Port, PortDirection, WinMmPort};
 use tutti_ump::discovery::Protocols;
 use tutti_ump::stream::Protocol;

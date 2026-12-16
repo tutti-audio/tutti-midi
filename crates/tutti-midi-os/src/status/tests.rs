@@ -16,7 +16,7 @@ fn a_status_closes_once() {
 fn a_status_keeps_the_first_error() {
     let status = Status::default();
     assert!(status.fail(Error::Panicked));
-    assert!(!status.fail(Error::Denied));
+    assert!(!status.fail(Error::PermissionDenied));
     assert!(status.is_closed());
     assert!(matches!(status.error(), Some(Error::Panicked)));
     // Closing after failing keeps the error.

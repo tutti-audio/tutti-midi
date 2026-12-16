@@ -29,6 +29,19 @@ pub(super) fn prefix(packets: &[Ump]) -> usize {
     whole_messages(packets, MAX_LIST_WORDS, list_words)
 }
 
+/// The position of the first message of `packets` that alone does not fit one event list, which no
+/// call can send.
+pub(super) fn first_too_long(packets: &[Ump]) -> Option<usize> {
+    let mut at = 0;
+    while at < packets.len() {
+        match prefix(&packets[at..]) {
+            0 => return Some(at),
+            call => at += call,
+        }
+    }
+    None
+}
+
 /// Whether all of `packets` go into one event list.
 pub(super) fn fits(packets: &[Ump]) -> bool {
     packets.iter().map(list_words).sum::<usize>() <= MAX_LIST_WORDS

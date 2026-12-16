@@ -10,7 +10,7 @@ fn every_variant() -> Vec<Error> {
         Error::invalid("event_capacity", "at least 1"),
         Error::Unsupported("no backend for this target"),
         Error::Unavailable(Unavailable::ServiceNotRunning),
-        Error::Denied,
+        Error::PermissionDenied,
         Error::NotFound(PortId::from(3)),
         Error::WrongDirection {
             id: PortId::from(3),
@@ -19,7 +19,12 @@ fn every_variant() -> Vec<Error> {
         Error::ResourceBusy,
         Error::NotReady,
         Error::WouldBlock { taken: 2 },
-        Error::NoMidi1Form { index: 1 },
+        Error::NotInProtocol {
+            index: 1,
+            protocol: Protocol::Midi1,
+        },
+        Error::NoByteStreamForm { index: 1 },
+        Error::TooLong { index: 2 },
         Error::Closed,
         Error::timed_out("the scheduled packets to be delivered"),
         Error::Panicked,
@@ -51,15 +56,27 @@ fn a_message_names_the_setting_the_port_the_call_and_the_count() {
             needed: PortDirection::Input
         }
         .to_string(),
-        "port 9 does not allow Input"
+        "port 9 does not allow input"
     );
     assert_eq!(
         Error::WouldBlock { taken: 2 }.to_string(),
         "the destination is full after 2 packets"
     );
     assert_eq!(
-        Error::NoMidi1Form { index: 4 }.to_string(),
-        "packet 4 has no MIDI 1.0 form"
+        Error::NotInProtocol {
+            index: 4,
+            protocol: Protocol::Midi2
+        }
+        .to_string(),
+        "packet 4 is of a message type MIDI 2.0 does not use"
+    );
+    assert_eq!(
+        Error::TooLong { index: 3 }.to_string(),
+        "the message at packet 3 is longer than one send takes"
+    );
+    assert_eq!(
+        Error::NoByteStreamForm { index: 4 }.to_string(),
+        "packet 4 has no bytes on a MIDI 1.0 byte stream"
     );
     assert_eq!(os_error(None).to_string(), "snd_seq_open failed");
     assert_eq!(Error::Closed.to_string(), "the client or handle is closed");
@@ -143,7 +160,7 @@ fn an_error_converts_into_the_io_error_kind_of_its_cause() {
         kind(Error::Unavailable(Unavailable::WebMidiMissing)),
         Kind::Other
     );
-    assert_eq!(kind(Error::Denied), Kind::PermissionDenied);
+    assert_eq!(kind(Error::PermissionDenied), Kind::PermissionDenied);
     assert_eq!(kind(Error::NotFound(PortId::from(1))), Kind::NotFound);
     assert_eq!(
         kind(Error::WrongDirection {
@@ -155,7 +172,18 @@ fn an_error_converts_into_the_io_error_kind_of_its_cause() {
     assert_eq!(kind(Error::ResourceBusy), Kind::ResourceBusy);
     assert_eq!(kind(Error::NotReady), Kind::NotConnected);
     assert_eq!(kind(Error::WouldBlock { taken: 0 }), Kind::WouldBlock);
-    assert_eq!(kind(Error::NoMidi1Form { index: 0 }), Kind::InvalidInput);
+    assert_eq!(
+        kind(Error::NotInProtocol {
+            index: 0,
+            protocol: Protocol::Midi1
+        }),
+        Kind::InvalidInput
+    );
+    assert_eq!(
+        kind(Error::NoByteStreamForm { index: 0 }),
+        Kind::InvalidInput
+    );
+    assert_eq!(kind(Error::TooLong { index: 0 }), Kind::InvalidInput);
     assert_eq!(kind(Error::Closed), Kind::BrokenPipe);
     assert_eq!(kind(Error::timed_out("x")), Kind::TimedOut);
     assert_eq!(kind(Error::Panicked), Kind::Other);
@@ -187,7 +215,11 @@ fn with_unsent_sets_only_the_unsent_of_a_timed_out_wait() {
 fn an_error_only_the_crate_gives_is_a_backends_mistake() {
     for crate_only in [
         Error::NotReady,
-        Error::NoMidi1Form { index: 1 },
+        Error::NotInProtocol {
+            index: 1,
+            protocol: Protocol::Midi1,
+        },
+        Error::NoByteStreamForm { index: 1 },
         Error::WrongDirection {
             id: PortId::from(1),
             needed: PortDirection::Input,
@@ -210,4 +242,17 @@ fn an_error_only_the_crate_gives_is_a_backends_mistake() {
         Error::WouldBlock { taken: 1 }.into_backend_error(),
         Error::WouldBlock { taken: 1 }
     ));
+}
+
+/// An `io::Error` of the system is an `Os` error with its code and itself as the source.
+#[test]
+fn an_io_error_is_an_os_error_with_its_code() {
+    let error = Error::from_io("dup", io::Error::from_raw_os_error(9));
+    assert_eq!(error.raw_os_error(), Some(9));
+    assert!(matches!(&error, Error::Os { call: "dup", .. }));
+    assert!(error.source().is_some());
+    assert_eq!(
+        Error::from_io("x", io::Error::other("no code")).raw_os_error(),
+        None
+    );
 }

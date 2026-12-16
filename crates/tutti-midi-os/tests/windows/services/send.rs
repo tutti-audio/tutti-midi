@@ -105,7 +105,7 @@ fn a_midi2_packet_to_a_port_with_no_agreed_protocol_is_sent() {
     assert_eq!(r.received.next(), NOTE_ON_2);
 }
 
-/// For `send_at` too: the packet with no MIDI 1.0 form is scheduled and delivered, and none is
+/// For `send_at` too: a Type 0x4 packet is scheduled and delivered, and none is
 /// counted refused.
 #[test]
 fn send_at_sends_a_midi2_packet_where_no_protocol_is_agreed() {

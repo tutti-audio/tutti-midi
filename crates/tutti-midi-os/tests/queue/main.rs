@@ -1,34 +1,12 @@
-//! The queue between the thread that delivers and the reader: order, capacity, the refusals it
-//! counts, and that a
-//! delivery never allocates once the queue is made; and the same of the packing of MIDI 1.0 bytes
-//! into UMP and back that a byte-stream backend does on its way to the queue.
+//! The delivery path allocates nothing once it is built: a full queue counts what it refuses and
+//! never waits or allocates, through the crate's public sink and handle; and the same of the packing
+//! of MIDI 1.0 bytes into UMP and back that a byte-stream backend does on its way to the queue.
 //!
-//! The queue, the hook and the packing are private to the crate; this binary compiles their source files, so
-//! what it tests is the code the crate ships. Its own binary, because the counting allocator is
-//! global.
+//! The packing is private to the crate; this binary compiles its source file, so what it tests is
+//! the code the crate ships. Its own binary, because the counting allocator is global.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
-
-use tutti_ump::tutti_units::Losses;
-
-// What `notify` asks of a hook is the crate's own bound, whose file is its own.
-#[path = "../../src/custom/wasm_not_send_sync.rs"]
-#[expect(
-    unreachable_pub,
-    reason = "the file is the crate's own, where the trait is public"
-)]
-mod wasm_not_send_sync;
-
-mod custom {
-    pub(crate) use crate::wasm_not_send_sync::WasmNotSendSync;
-}
-
-#[path = "../../src/notify.rs"]
-mod notify;
-
-#[path = "../../src/queue.rs"]
-mod queue;
 
 #[path = "../../src/midi1/bytes.rs"]
 #[expect(
@@ -38,10 +16,6 @@ mod queue;
 mod bytes;
 
 use bytes::{Reader, Wire, Writer};
-use crossbeam_queue::ArrayQueue;
-use notify::Notify;
-use queue::push_or_lose;
-use tutti_rt_gauge::Tally;
 
 thread_local! {
     static ALLOCATIONS: Cell<usize> = const { Cell::new(0) };
@@ -86,192 +60,92 @@ fn allocations<R>(body: impl FnOnce() -> R) -> (R, usize) {
     (result, ALLOCATIONS.with(Cell::get) - before)
 }
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+/// The input and its sink, through the crate's public handles. A browser's MIDI objects cannot
+/// cross threads, so a backend of the web is not `Send`: the case is for the other targets.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+mod through_the_sink {
+    use std::sync::{Arc, Mutex};
 
-/// The queue of an input and the count of what it refused.
-fn queue<T>(capacity: usize) -> (ArrayQueue<T>, Tally<Losses>) {
-    (ArrayQueue::new(capacity), Tally::new())
-}
-
-/// Items leave in the order they came.
-#[test]
-fn items_leave_oldest_first() {
-    let (queue, lost) = queue(8);
-    for n in 0..3 {
-        assert!(push_or_lose(&queue, &lost, n));
-    }
-    assert_eq!(queue.pop(), Some(0));
-    // A push between pops lands behind what is still in the queue.
-    assert!(push_or_lose(&queue, &lost, 3));
-    assert_eq!(
-        std::iter::from_fn(|| queue.pop()).collect::<Vec<_>>(),
-        [1, 2, 3]
-    );
-    assert_eq!(queue.pop(), None);
-}
-
-/// The capacity bounds the queue: a push past it is refused and counted, and a pop makes room.
-#[test]
-fn the_capacity_bounds_the_whole_queue() {
-    let (queue, lost) = queue(3);
-    assert!(push_or_lose(&queue, &lost, 1));
-    assert!(push_or_lose(&queue, &lost, 2));
-    assert_eq!(queue.pop(), Some(1));
-    assert!(push_or_lose(&queue, &lost, 3));
-    assert!(push_or_lose(&queue, &lost, 4));
-    assert!(!push_or_lose(&queue, &lost, 5), "three held");
-    assert_eq!(lost.get(), Losses::lost(1));
-    assert_eq!(
-        std::iter::from_fn(|| queue.pop()).collect::<Vec<_>>(),
-        [2, 3, 4]
-    );
-}
-
-/// A loss is counted once, where it happens, and is not reset by a read.
-#[test]
-fn a_loss_is_counted_once_and_kept() {
-    let (queue, lost) = queue(1);
-    assert!(push_or_lose(&queue, &lost, 'a'));
-    assert!(!push_or_lose(&queue, &lost, 'b'));
-    assert!(!push_or_lose(&queue, &lost, 'c'));
-    assert_eq!(lost.get(), Losses::lost(2));
-    assert_eq!(queue.pop(), Some('a'));
-    assert_eq!(lost.get(), Losses::lost(2));
-    lost.add(Losses::lost(3));
-    assert_eq!(lost.get(), Losses::lost(5));
-}
-
-/// A hook that panics is contained, and the caller is told it did not return; one that returns is
-/// not reported.
-#[test]
-fn a_hook_that_panics_is_contained_and_reported() {
-    assert!(Notify::new(|| {}).call_contained());
-    assert!(!Notify::new(|| panic!("the hook panics")).call_contained());
-}
-
-/// An empty queue answers at once.
-#[test]
-fn an_empty_queue_answers_none() {
-    let (queue, lost): (ArrayQueue<u8>, _) = queue(2);
-    assert_eq!(queue.pop(), None);
-    assert_eq!(lost.get(), Losses::ZERO);
-}
-
-/// The hook is called when asked, and may push to and pop from the queue.
-#[test]
-fn the_hook_may_use_the_queue() {
-    let (queue, lost) = queue(4);
-    let (queue, lost) = (Arc::new(queue), Arc::new(lost));
-    let seen = Arc::new(AtomicUsize::new(0));
-    let notify = {
-        let (queue, lost) = (Arc::clone(&queue), Arc::clone(&lost));
-        let seen = Arc::clone(&seen);
-        Notify::new(move || {
-            while queue.pop().is_some() {
-                seen.fetch_add(1, Ordering::SeqCst);
-            }
-            push_or_lose(&queue, &lost, 99);
-        })
+    use tutti_midi_os::custom::{
+        ClientInterface, Context, InputHandle, InputInterface, InputSink, Listing, OpenInput,
+        OpenOutput, OutputHandle,
     };
-    assert!(push_or_lose(&queue, &lost, 1));
-    assert!(push_or_lose(&queue, &lost, 2));
-    notify.call();
-    assert_eq!(seen.load(Ordering::SeqCst), 2);
-    assert_eq!(queue.pop(), Some(99));
-}
+    use tutti_midi_os::tutti_ump::tutti_units::Losses;
+    use tutti_midi_os::tutti_ump::{Instant, Ump};
+    use tutti_midi_os::{Arrival, Builder, Error, OsPortIdentity, Port, PortDirection, PortId};
 
-/// A producer and a reader on two threads: every item the queue kept arrives once, in order, and
-/// every item it refused is counted. The counts are fixed; nothing is timed.
-#[test]
-fn a_producer_and_a_reader_lose_nothing_they_were_not_told_of() {
-    const SENT: u32 = 20_000;
-    let (queue, lost) = queue(64);
-    let (queue, lost) = (Arc::new(queue), Arc::new(lost));
-    let done = Arc::new(AtomicBool::new(false));
-    let producer = {
-        let (queue, lost) = (Arc::clone(&queue), Arc::clone(&lost));
-        let done = Arc::clone(&done);
-        std::thread::spawn(move || {
-            let mut refused = 0_u64;
-            for n in 0..SENT {
-                if !push_or_lose(&queue, &lost, n) {
-                    refused += 1;
+    use super::allocations;
+
+    /// A backend whose one input hands its sink to the test.
+    #[derive(Debug)]
+    struct Tap(Arc<Mutex<Option<InputSink>>>);
+
+    #[derive(Debug)]
+    struct Open;
+
+    impl InputInterface for Open {
+        fn close(&self) -> Result<(), Error> {
+            Ok(())
+        }
+    }
+
+    impl ClientInterface for Tap {
+        fn open_input(&self, request: OpenInput<'_>) -> Result<InputHandle, Error> {
+            let OpenInput { sink, .. } = request;
+            *self.0.lock().unwrap() = Some(sink);
+            Ok(Open.into())
+        }
+
+        fn open_output(&self, _: OpenOutput<'_>) -> Result<OutputHandle, Error> {
+            Err(Error::Unsupported("an output"))
+        }
+    }
+
+    /// An input's queue past its capacity counts each arrival it refuses, keeps the ones it holds, and
+    /// allocates nothing on either side: the push of the delivering thread and the read of the
+    /// application.
+    #[test]
+    fn a_full_queue_counts_what_it_refuses_and_allocates_nothing() {
+        const CAPACITY: usize = 16;
+        const PUSHED: usize = 64;
+        let shared = Arc::new(Mutex::new(None));
+        let client = Builder::new()
+            .event_capacity(CAPACITY)
+            .custom({
+                let shared = Arc::clone(&shared);
+                move |context: Context| {
+                    context.list(Listing::new(vec![Port::new(
+                        PortId::from(1),
+                        OsPortIdentity::Other("tap".to_owned()),
+                        "Tap",
+                        PortDirection::Input,
+                    )]));
+                    Ok(Tap(shared))
                 }
-            }
-            done.store(true, Ordering::SeqCst);
-            refused
-        })
-    };
-    let mut received = Vec::new();
-    loop {
-        // Read `done` first: items pushed before it was set are all visible after it.
-        let finished = done.load(Ordering::SeqCst);
-        while let Some(n) = queue.pop() {
-            received.push(n);
-        }
-        if finished {
-            break;
-        }
-        std::thread::yield_now();
-    }
-    let refused = producer.join().unwrap();
-    assert_eq!(refused, lost.get().lost);
-    assert_eq!(
-        u64::try_from(received.len()).unwrap() + refused,
-        u64::from(SENT)
-    );
-    assert!(
-        received.windows(2).all(|pair| pair[0] < pair[1]),
-        "in order"
-    );
-}
-
-/// A push and a pop allocate nothing once the queue is made: the delivery path of an input.
-#[test]
-fn a_push_and_a_pop_allocate_nothing() {
-    let (queue, lost) = queue(16);
-    let ((), allocations) = allocations(|| {
-        for round in 0..8_u64 {
-            for n in 0..16 {
-                assert!(push_or_lose(&queue, &lost, round * 16 + n));
-            }
-            assert!(
-                !push_or_lose(&queue, &lost, 0),
-                "a push past the capacity is refused"
+            })
+            .open()
+            .expect("a client");
+        let input = client.open_input(PortId::from(1)).expect("an input");
+        let sink = shared.lock().unwrap().clone().expect("the input's sink");
+        let note = Ump::masked([0x2090_3C64, 0, 0, 0]);
+        for round in 0..4_u64 {
+            let ((), pushing) = allocations(|| {
+                for _ in 0..PUSHED {
+                    sink.push(Arrival::new(note, Instant::from_micros(0)));
+                }
+            });
+            assert_eq!(pushing, 0, "a push allocated in round {round}");
+            let (taken, reading) =
+                allocations(|| std::iter::from_fn(|| input.next_event()).count());
+            assert_eq!(reading, 0, "a read allocated in round {round}");
+            assert_eq!(taken, CAPACITY, "the queue holds its capacity");
+            assert_eq!(
+                input.losses(),
+                Losses::lost((round + 1) * (PUSHED - CAPACITY) as u64),
+                "each refused arrival is counted once, and the count is never reset"
             );
-            for n in 0..16 {
-                assert_eq!(queue.pop(), Some(round * 16 + n));
-            }
         }
-        lost.add(Losses::lost(3));
-    });
-    assert_eq!(allocations, 0);
-}
-
-/// A hook called from a thread of the operating system's that panics is contained: the call says it
-/// did not return, and the next call of a hook that does not panic returns. Containing it allocates
-/// nothing for the call that does not panic.
-#[cfg(any(services_backend, winmm_backend))]
-#[test]
-fn a_hook_that_panics_is_contained() {
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
-
-    let armed = Arc::new(AtomicBool::new(true));
-    let notify = {
-        let armed = Arc::clone(&armed);
-        Notify::new(move || {
-            assert!(!armed.load(Ordering::SeqCst), "the hook panics");
-        })
-    };
-    assert!(!notify.call_contained(), "the panic did not unwind out");
-    armed.store(false, Ordering::SeqCst);
-    assert!(notify.call_contained());
-    let ((), allocations) = allocations(|| {
-        assert!(notify.call_contained());
-    });
-    assert_eq!(allocations, 0);
+    }
 }
 
 /// Reading bytes into packets and joining packets into messages allocate nothing once the reader
@@ -283,7 +157,7 @@ fn packing_bytes_allocates_nothing() {
     use tutti_ump::Ump;
 
     let mut reader = Reader::new();
-    let mut writer = Writer::new(32).expect("a writer");
+    let mut writer = Writer::new(32);
     let long: Vec<u8> = std::iter::once(0xF0)
         .chain((1..=40).map(|byte| byte % 100 + 1))
         .chain(std::iter::once(0xF7))

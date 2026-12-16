@@ -80,7 +80,7 @@ impl Core {
             events_lost: Tally::new(),
             settings,
             notify: Mutex::new(notify),
-            table: Mutex::new(PortTable::new()),
+            table: Mutex::new(PortTable::default()),
             status: Status::default(),
             open_handles: Mutex::new(Vec::new()),
             releases: Mutex::new(Vec::new()),

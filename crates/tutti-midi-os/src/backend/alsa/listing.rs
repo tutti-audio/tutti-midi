@@ -8,14 +8,14 @@ use tutti_ump::stream::Protocol;
 use super::endpoint_info::from_record;
 use crate::{EndpointInfo, OsPortIdentity, Port, PortDirection, PortId};
 
-/// The handle a port is listed under: its sequencer address.
+/// The id a port is listed under: its sequencer address.
 pub(super) fn id_of(address: Address) -> PortId {
     PortId::from(u64::from(address))
 }
 
-/// The address a handle names; `None` for a handle no port here made.
-pub(super) fn address_of(handle: PortId) -> Option<Address> {
-    Address::try_from(u64::from(handle)).ok()
+/// The address an id names; `None` for an id no port here made.
+pub(super) fn address_of(id: PortId) -> Option<Address> {
+    Address::try_from(u64::from(id)).ok()
 }
 
 /// Which way a port with `caps` carries MIDI, if another client can subscribe to it either way.
@@ -46,10 +46,7 @@ pub(super) fn display_name(client: &str, port: &str) -> String {
 pub(super) fn protocol_of(endpoint: Option<&EndpointInfo>) -> Option<Protocol> {
     match endpoint {
         None => Some(Protocol::Midi1),
-        Some(endpoint) => match endpoint.protocol {
-            Some(MaybeReserved::Value(protocol)) => Some(protocol),
-            _ => None,
-        },
+        Some(endpoint) => endpoint.protocol.and_then(MaybeReserved::value),
     }
 }
 
@@ -58,7 +55,7 @@ pub(super) fn protocol_of(endpoint: Option<&EndpointInfo>) -> Option<Protocol> {
 pub(super) fn protocols_of(endpoint: Option<&EndpointInfo>) -> Option<Protocols> {
     match endpoint {
         None => Some(Protocols::Midi1),
-        Some(endpoint) => endpoint.info.protocols,
+        Some(endpoint) => endpoint.protocols,
     }
 }
 

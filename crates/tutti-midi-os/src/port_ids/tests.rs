@@ -1,0 +1,57 @@
+use super::*;
+
+/// A minted handle is never given to another key, not even after the first key is gone.
+#[test]
+fn minted_ids_are_never_reused() {
+    let mut minter = PortIds::new();
+    let a = minter.id("a");
+    let b = minter.id("b");
+    assert_ne!(a, b);
+    assert_eq!(minter.id("a"), a, "a key keeps its handle");
+    let c = minter.id("c");
+    assert!(c != a && c != b);
+}
+
+/// A key that was never given a handle has none to look up, and a key that was keeps it though it
+/// went away.
+#[test]
+fn a_handle_is_looked_up_without_minting() {
+    let mut minter = PortIds::new();
+    assert_eq!(minter.get(&"a"), None);
+    let a = minter.id("a");
+    assert_eq!(minter.get(&"a"), Some(a));
+    assert_eq!(minter.get(&"b"), None, "looking up mints nothing");
+    assert_ne!(minter.id("b"), a);
+}
+
+/// Two identical devices have two occurrences, so a device that goes keeps the others' keys.
+#[test]
+fn a_shifted_list_keeps_each_devices_handle() {
+    let mut minter = PortIds::new();
+    let mut key = |list: &[&'static str]| -> Vec<PortId> {
+        with_occurrences(list)
+            .into_iter()
+            .map(|key| minter.id(key))
+            .collect()
+    };
+    let before = key(&["synth", "pad", "pad"]);
+    assert_eq!(
+        with_occurrences(&["synth", "pad", "pad"]),
+        [("synth", 0), ("pad", 0), ("pad", 1)]
+    );
+    // The synth, which was first in the list, goes: the others shift by one place.
+    let after = key(&["pad", "pad"]);
+    assert_eq!(after, before[1..]);
+}
+
+/// An id gives back the key it was made for, and one that was never made gives nothing.
+#[test]
+fn an_id_names_its_key() {
+    let mut minter = PortIds::new();
+    let a = minter.id(("a", 1));
+    let b = minter.id(("a", 2));
+    assert_ne!(a, b, "a key with another second part is another port");
+    assert_eq!(minter.key_of(a), Some(&("a", 1)));
+    assert_eq!(minter.key_of(b), Some(&("a", 2)));
+    assert_eq!(minter.key_of(PortId::from(9)), None);
+}

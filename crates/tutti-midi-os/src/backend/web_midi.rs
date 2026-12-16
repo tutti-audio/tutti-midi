@@ -15,12 +15,14 @@
 //! [`Event::Ready`](crate::Event::Ready) follows. When it rejects, the client ends with the error
 //! ([`Client::error`](crate::Client::error), and the hook is called):
 //!
-//! - `NotAllowedError` and `SecurityError` are [`Error::Denied`](crate::Error::Denied): the user or
+//! - `NotAllowedError` and `SecurityError` are [`Error::PermissionDenied`](crate::Error::PermissionDenied): the user or
 //!   the page's policy refused, and a page with no secure context.
-//! - `NotSupportedError`, and a browser with no `requestMIDIAccess`, are
-//!   [`Error::Unavailable`](crate::Error::Unavailable) with
+//! - A browser with no `requestMIDIAccess` is [`Error::Unavailable`](crate::Error::Unavailable) with
 //!   [`Unavailable::WebMidiMissing`](crate::Unavailable::WebMidiMissing).
-//! - Any other `DOMException` is an [`Error::Os`](crate::Error::Os) naming `requestMIDIAccess`.
+//! - Any other `DOMException` (`AbortError` for a page that is closing, `InvalidStateError` for a
+//!   system that raised errors, and `NotSupportedError`, which the Web MIDI text gives for what
+//!   those do not cover) is an [`Error::Os`](crate::Error::Os) naming `requestMIDIAccess`, with
+//!   the exception's name and message as its source.
 //!
 //! The access is asked for with [`Builder::sysex`](crate::Builder::sysex): without it the browser
 //! refuses a System Exclusive message on a send, which the output counts lost.
@@ -32,8 +34,8 @@
 //! different ids. Only a `connected` port is listed. A `statechange` of the access lists them again.
 //! Web MIDI carries MIDI 1.0 bytes and reports nothing else, so a port's
 //! [`protocols`](crate::Port::protocols) and [`protocol`](crate::Port::protocol) are both
-//! `Some(Midi1)`, and a packet with no MIDI 1.0 form is refused on a send and counted lost on a
-//! receive, as on every backend.
+//! `Some(Midi1)`, and a packet of Type 0x4, or that has no bytes on a byte stream (M2-104 section
+//! 6.2), is refused on a send and counted lost on a receive.
 //!
 //! # Messages
 //!
@@ -46,8 +48,9 @@
 //! # Time
 //!
 //! A `DOMHighResTimeStamp` is milliseconds on `performance.now()`. An input's `timeStamp` is paired
-//! with the client's clock once for a run of events; a `timeStamp` of 0 or NaN is "when seen", and the
-//! event is at the time the callback ran. `send_at` hands the browser the time of `at` on
+//! with the client's clock once for a run of events; a `timeStamp` that is not a positive finite number
+//! carries no time (the DOM promises none on every event), and the event is at the time the callback
+//! ran. `send_at` hands the browser the time of `at` on
 //! `performance.now()`, paired afresh for each call; `send` gives the browser no time, which it takes
 //! as now. The browser holds the packets of `send_at` until their time and reports no delivery, so an
 //! output's `close` cannot wait for them: it returns at once, and the page's event loop delivers what
@@ -61,7 +64,6 @@
 mod failure;
 mod names;
 mod open_ports;
-mod port_ids;
 mod time;
 mod wire;
 

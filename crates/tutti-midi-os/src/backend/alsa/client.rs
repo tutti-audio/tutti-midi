@@ -32,13 +32,13 @@ pub(crate) struct Alsa {
 
 impl ClientInterface for Alsa {
     fn open_input(&self, request: OpenInput<'_>) -> Result<InputHandle, Error> {
-        let (port, sink) = request.into_parts();
-        open_input(&self.shared, &self.context, port, sink).map(InputHandle::new)
+        let OpenInput { port, sink } = request;
+        open_input(&self.shared, &self.context, port, sink).map(Into::into)
     }
 
     fn open_output(&self, request: OpenOutput<'_>) -> Result<OutputHandle, Error> {
-        let (port, sink) = request.into_parts();
-        open_output(&self.shared, &self.context, port, sink).map(OutputHandle::new)
+        let OpenOutput { port, sink } = request;
+        open_output(&self.shared, &self.context, port, sink).map(Into::into)
     }
 
     fn publish(&self, request: Publish<'_>) -> Result<VirtualEndpointHandle, Error> {
@@ -134,7 +134,7 @@ impl Shared {
 ///
 /// The call of alsa-lib or of the operating system that failed.
 pub(super) fn parts(context: &Context) -> Result<(Shared, ThreadState), Error> {
-    let socket = |error: std::io::Error| Error::os("socketpair", error.raw_os_error(), error);
+    let socket = |error| Error::from_io("socketpair", error);
     let (wake_tx, wake_rx) = UnixStream::pair().map_err(socket)?;
     wake_tx.set_nonblocking(true).map_err(socket)?;
     wake_rx.set_nonblocking(true).map_err(socket)?;

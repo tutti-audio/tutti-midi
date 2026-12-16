@@ -82,7 +82,6 @@ fn a_pairing_is_read_again_when_missing_late_or_older_than_its_age() {
     let s = Duration::from_secs;
     let kept = Arrivals {
         pairing: Some((Pairing::new(at(0), s(10)), at(0))),
-        latest: None,
     };
     assert!(Arrivals::default().is_stale(s(9), at(0)));
     assert!(!kept.is_stale(s(9), at(0)));
@@ -125,26 +124,6 @@ fn an_unreadable_clock_places_an_event_at_the_read() {
     assert_eq!(arrivals.at(Duration::from_secs(1), at(77), || None), at(77));
 }
 
-/// Events leave the input in the order they arrived, whatever two pairings of the clocks say: an
-/// event placed before the one ahead of it is put at its instant, and one placed after it keeps
-/// its own.
-#[test]
-fn an_event_is_never_placed_before_the_one_ahead_of_it() {
-    let mut arrivals = Arrivals::default();
-    assert_eq!(arrivals.in_order(at(5)), at(5), "the first is as placed");
-    assert_eq!(
-        arrivals.in_order(at(7)),
-        at(7),
-        "a later one keeps its place"
-    );
-    assert_eq!(
-        arrivals.in_order(at(6)),
-        at(7),
-        "one placed before the one ahead is put with it"
-    );
-    assert_eq!(arrivals.in_order(at(8)), at(8));
-}
-
 /// An instant is never after the reading it was placed at, even when the pairing says so.
 #[test]
 fn an_instant_is_never_after_the_reading() {
@@ -154,10 +133,25 @@ fn an_instant_is_never_after_the_reading() {
     assert_eq!(placed, at(10));
 }
 
-/// An unstamped event is at the read and is also never before the one ahead.
+/// The operating system's clock is read between two readings of the client's, and the pairing is at
+/// their midpoint; a reading that is refused leaves the client's clock read once.
 #[test]
-fn an_unstamped_event_is_at_the_read_but_not_before_the_one_ahead() {
-    let mut arrivals = Arrivals::default();
-    assert_eq!(arrivals.unstamped(at(9)), at(9));
-    assert_eq!(arrivals.unstamped(at(8)), at(9));
+fn a_measure_reads_the_clock_around_the_other() {
+    use std::cell::Cell;
+
+    let readings = Cell::new(0);
+    let now = || {
+        readings.set(readings.get() + 1);
+        at(if readings.get() == 1 { 0 } else { 20 })
+    };
+    let pairing = Pairing::measure(now, || Duration::from_secs(7));
+    assert_eq!(
+        pairing,
+        Pairing::midpoint(at(0), at(20), Duration::from_secs(7))
+    );
+    assert_eq!(readings.get(), 2);
+    readings.set(0);
+    let refused: Result<Pairing, &str> = Pairing::try_measure(now, || Err("no reading"));
+    assert_eq!(refused, Err("no reading"));
+    assert_eq!(readings.get(), 1);
 }

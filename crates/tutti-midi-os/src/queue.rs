@@ -4,9 +4,6 @@
 //! and `pop` never allocate and never wait: a push to a full queue gives the item back. The thread
 //! that delivers is this crate's input thread, not an audio thread. What the queue refuses is
 //! counted in a [`Tally`] beside it, by [`push_or_lose`].
-//!
-//! `tests/queue` includes this file by its path, to test the code the crate ships: it keeps no
-//! `crate::` import.
 
 use crossbeam_queue::ArrayQueue;
 use tutti_rt_gauge::Tally;

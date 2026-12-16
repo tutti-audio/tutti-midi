@@ -55,7 +55,6 @@
 #![forbid(unsafe_code)]
 
 mod backend;
-mod backends;
 #[cfg(any(services_backend, winmm_backend, target_os = "macos", test))]
 mod batch;
 mod builder;
@@ -63,6 +62,7 @@ mod capabilities;
 mod client;
 mod core;
 pub mod custom;
+mod endpoint;
 mod endpoint_info;
 mod error;
 mod event;
@@ -83,21 +83,25 @@ mod output_state;
 ))]
 mod pairing;
 mod port;
+#[cfg(any(services_backend, winmm_backend, web_backend, test))]
+mod port_ids;
 mod port_table;
 mod queue;
 // What an output scheduled with a system that holds the packets and cannot be asked for them.
 #[cfg(any(services_backend, target_os = "macos", test))]
 mod scheduled;
 mod status;
+mod takes;
 #[cfg(test)]
 mod test_support;
 pub mod virtual_endpoint;
 mod warm;
 
-pub use backends::Backend;
+pub use backend::Backend;
 pub use builder::Builder;
 pub use capabilities::Capabilities;
 pub use client::Client;
+pub use endpoint::VirtualEndpoint;
 pub use endpoint_info::{EndpointInfo, FunctionBlockInfo};
 pub use error::{Error, Unavailable};
 pub use event::{Arrival, Event};
@@ -107,4 +111,3 @@ pub use output::Output;
 pub use port::{Port, PortDirection, PortId};
 pub use tutti_rt_main_thread;
 pub use tutti_ump;
-pub use virtual_endpoint::VirtualEndpoint;

@@ -8,7 +8,7 @@ use std::time::Duration;
 /// [`Context::settings`](crate::custom::Context::settings).
 ///
 /// `Settings` is `Send` and `Sync`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct Settings {
     /// The client's name, shown to other applications ([`Builder::name`](crate::Builder::name)).

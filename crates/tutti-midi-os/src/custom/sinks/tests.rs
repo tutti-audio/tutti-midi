@@ -35,7 +35,7 @@ fn an_output_sink_ends_its_output_once() {
     let fixture = Fixture::with_hook(&Builder::new(), Some(hook));
     let (sink, state) = fixture.output();
     sink.fail(Error::ResourceBusy);
-    sink.fail(Error::Denied);
+    sink.fail(Error::PermissionDenied);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert!(sink.is_closed() && state.status.is_closed());
     assert!(matches!(state.status.error(), Some(Error::ResourceBusy)));
@@ -52,7 +52,7 @@ fn a_closed_output_sink_takes_no_failure() {
     let fixture = Fixture::with_hook(&Builder::new(), Some(hook));
     let (sink, state) = fixture.output();
     state.status.close();
-    sink.fail(Error::Denied);
+    sink.fail(Error::PermissionDenied);
     assert!(state.status.error().is_none());
     assert_eq!(calls.load(Ordering::SeqCst), 0);
 }

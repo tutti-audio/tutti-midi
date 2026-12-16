@@ -33,8 +33,9 @@ impl InputSink {
     /// Queues `arrival`, kept to what [`Arrival::at`](crate::Arrival) promises: its instant is
     /// brought into `[the instant of the one before it on this input, now]`, so a backend that
     /// stamps late or early still gives times that never run backward and are never ahead of the
-    /// clock. A packet with no MIDI 1.0 form pushed on a MIDI 1.0 input
-    /// ([`Port::protocol`](crate::Port::protocol) is `Some(Protocol::Midi1)`) is counted lost and not
+    /// clock. A packet the input's port does not take (its
+    /// [`Port::protocol`](crate::Port::protocol) does not use the message type: Type 0x4 on
+    /// `Some(Protocol::Midi1)`, Type 0x2 on `Some(Protocol::Midi2)`) is counted lost and not
     /// queued; on an input whose protocol is `None` every packet is queued. If the queue holds
     /// [`Settings::event_capacity`](crate::custom::Settings::event_capacity) arrivals already, the
     /// arrival is counted in [`Input::losses`](crate::Input::losses) instead.

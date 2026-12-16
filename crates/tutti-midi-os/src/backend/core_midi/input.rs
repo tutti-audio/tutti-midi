@@ -1,7 +1,6 @@
 //! An input: a Core MIDI input port connected to one source, whose callback fills the input's queue.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use tutti_core_midi::{HostTime, Input, Message, Timebase, find_source};
 use tutti_rt_lock::Mutex;
@@ -21,7 +20,7 @@ pub(super) struct ConnectedInput {
     port: Mutex<Option<Input>>,
     sink: InputSink,
     /// The losses of the port reported to the sink so far.
-    reported: AtomicU64,
+    reported: Mutex<Losses>,
 }
 
 impl ConnectedInput {
@@ -29,12 +28,13 @@ impl ConnectedInput {
     /// message), and the panic of its callback, if there was one.
     pub(super) fn report(&self) {
         let (lost, panicked) = match self.port.lock().as_ref() {
-            Some(port) => (port.losses().lost, port.panicked()),
+            Some(port) => (port.losses(), port.panicked()),
             None => return,
         };
-        let before = self.reported.swap(lost, Ordering::AcqRel);
-        if lost > before {
-            self.sink.lose(Losses::lost(lost - before));
+        let before = std::mem::replace(&mut *self.reported.lock(), lost);
+        let fresh = lost.saturating_sub(before);
+        if fresh != Losses::ZERO {
+            self.sink.lose(fresh);
         }
         if panicked {
             self.sink.fail(Error::Panicked);
@@ -75,9 +75,7 @@ pub(super) fn protocol_of(port: &Port) -> Protocol {
 
 /// The pairing of the host clock with the client's, read once for a delivered list.
 pub(super) fn pairing(sink: &InputSink, timebase: Timebase) -> Pairing {
-    let before = sink.now();
-    let os = timebase.duration(HostTime::now());
-    Pairing::midpoint(before, sink.now(), os)
+    Pairing::measure(|| sink.now(), || timebase.duration(HostTime::now()))
 }
 
 /// Opens an input on the source of `port`, which delivers to `sink`.
@@ -119,7 +117,7 @@ pub(super) fn open_input(
     let receiving = Arc::new(ConnectedInput {
         port: Mutex::new(Some(input)),
         sink,
-        reported: AtomicU64::new(0),
+        reported: Mutex::new(Losses::ZERO),
     });
     Ok((CoreMidiInput(Arc::clone(&receiving)), receiving))
 }
@@ -152,7 +150,7 @@ pub(super) fn arrive(
     }
     let now = sink.now();
     let at = if message.timestamp.get() == 0 {
-        arrivals.unstamped(now)
+        now
     } else {
         arrivals.at(timebase.duration(message.timestamp), now, || Some(*pairing))
     };

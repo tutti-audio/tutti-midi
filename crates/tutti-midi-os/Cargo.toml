@@ -21,7 +21,7 @@ default = ["midi-services"]
 midi-services = ["dep:tutti-midi-services"]
 # Windows Multimedia (winmm), MIDI 1.0 bytes. Additive: it may be on with `midi-services`, and
 # the application chooses at run time (`Builder::backend`). No effect off Windows.
-winmm = ["dep:tutti-winmm", "dep:arrayvec", "dep:thread-priority"]
+winmm = ["dep:tutti-winmm", "dep:thread-priority"]
 # `Serialize` and `Deserialize` on `PortDirection`, `OsPortIdentity` and `WinMmPort`.
 serde = ["dep:serde", "tutti-ump/serde"]
 # The Linux suite that needs the kernel's `snd-seq` loaded and `/dev/snd/seq` open to the user.
@@ -55,17 +55,12 @@ tutti-core-midi = { workspace = true }
 tutti-midi-services = { workspace = true, optional = true }
 tutti-winmm = { workspace = true, optional = true }
 thread-priority = { workspace = true, optional = true }
-# The two-message scratch of the byte-stream reader, WinMM's. It is a dev-dependency too, because the
-# packing of `midi1` is tested on every target.
-arrayvec = { workspace = true, optional = true }
 
-# Web MIDI, through the browser's own objects: safe bindings, no `unsafe` in this crate. The
-# two-message scratch of the byte-stream reader is shared with WinMM.
+# Web MIDI, through the browser's own objects: safe bindings, no `unsafe` in this crate.
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
 js-sys = "0.3.107"
 wasm-bindgen = "0.2.130"
 wasm-bindgen-futures = "0.4.80"
-arrayvec = { workspace = true }
 web-sys = { version = "0.3.107", features = [
     "Event",
     "EventTarget",
@@ -91,7 +86,6 @@ tutti-midi-services = { workspace = true }
 tutti-winmm = { workspace = true }
 
 [dev-dependencies]
-arrayvec = { workspace = true }
 serde_json = "1.0.100"
 
 [package.metadata.docs.rs]

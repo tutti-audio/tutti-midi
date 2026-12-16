@@ -16,9 +16,9 @@ use tutti_ump::{Instant, Ump};
 
 use super::client::Shared;
 use super::clock::pair;
-use super::os_error;
+use super::error::os_error;
+use super::listing::{address_of, live_identity};
 use super::own::client_name;
-use super::ports::{address_of, live_identity};
 use super::seq_client::{SeqClient, version_for};
 use crate::custom::{Context, OutputInterface, OutputSink};
 use crate::one_shot::OneShot;
@@ -115,7 +115,8 @@ impl OutputInterface for Output {
     ///
     /// A message the destination refuses whole is not taken, nor anything after it. One it took
     /// part of is taken (its head is out, and sending it again would double it) and the packets
-    /// it did not take are counted lost.
+    /// it did not take are counted lost. When that message is the last of the call, every packet
+    /// is taken and the call is `Ok`.
     fn send(&self, packets: &[Ump]) -> Result<(), Error> {
         let seq = self.seq.lock();
         let mut taken = 0;
@@ -128,13 +129,17 @@ impl OutputInterface for Output {
                 if sent > 0 {
                     self.sink.lose(Losses::lost((len - sent) as u64));
                 }
-                return Err(if error.would_block() {
-                    Error::WouldBlock {
-                        taken: if sent == 0 { taken } else { taken + len },
-                    }
+                if !error.would_block() {
+                    return Err(os_error(error));
+                }
+                // A message cut at the end of the call leaves no packet to send again.
+                return if sent > 0 && taken + len == packets.len() {
+                    Ok(())
                 } else {
-                    os_error(error)
-                });
+                    Err(Error::WouldBlock {
+                        taken: if sent == 0 { taken } else { taken + len },
+                    })
+                };
             }
             taken += len;
         }
@@ -235,7 +240,7 @@ pub(super) fn open_output(
         .map_err(os_error)?;
     client
         .connect_to(local, dest)
-        .map_err(|error| super::subscription_error(error, port.id))?;
+        .map_err(|error| super::error::subscription_error(error, port.id))?;
     // The number may have been given to another client between the listing and the subscription.
     if live_identity(&client, dest).as_ref() != Some(&port.identity) {
         let _ = client.disconnect_to(local, dest);
@@ -248,6 +253,7 @@ pub(super) fn open_output(
         client,
         queue,
         own,
+        Vec::new(),
         Arc::new(OneShot::<()>::default()),
     )));
     Ok(Output::new(seq, local, context.clone(), sink))

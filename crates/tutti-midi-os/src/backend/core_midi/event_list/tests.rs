@@ -88,6 +88,20 @@ fn a_message_of_several_packets_is_not_cut() {
     assert!(prefix(&batch[call..]) == 2, "and goes in whole");
 }
 
+/// A message longer than one list is named by its first packet, and a call of messages that each fit
+/// has none.
+#[test]
+fn a_message_longer_than_one_list_is_named() {
+    assert_eq!(first_too_long(&[]), None);
+    assert_eq!(first_too_long(&[note1(60), note(61)]), None);
+    let mut batch = vec![note1(60), sysex(Form::Start, &[1, 2, 3, 4, 5, 6])];
+    batch.extend((0..MAX_LIST_WORDS / 2).map(|_| sysex(Form::Continue, &[1, 2, 3, 4, 5, 6])));
+    batch.push(sysex(Form::End, &[7]));
+    assert_eq!(first_too_long(&batch), Some(1));
+    // Taken apart at the long message, the packets before it are whole messages that fit.
+    assert_eq!(first_too_long(&batch[..1]), None);
+}
+
 /// A call fits one list when its words and headers are within the limit, and not one word over.
 #[test]
 fn a_call_fits_one_list_up_to_the_limit() {

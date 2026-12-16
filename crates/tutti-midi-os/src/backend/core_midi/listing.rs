@@ -1,8 +1,7 @@
 //! The ports: Core MIDI's sources and destinations, as this crate's list.
 
 use tutti_core_midi::{Endpoint, EndpointKind, UniqueId};
-use tutti_ump::reserved::MaybeReserved;
-use tutti_ump::stream::{self, ProductInstanceId};
+use tutti_ump::stream::ProductInstanceId;
 
 use super::thread::Shared;
 use crate::custom::Listing;
@@ -87,40 +86,32 @@ fn port<K: EndpointKind>(
         .or_else(|| endpoint.name())
         .unwrap_or_else(|| format!("MIDI Endpoint {}", id.get()));
     let protocol = match endpoint.protocol() {
-        Some(MaybeReserved::Value(protocol)) => Some(protocol),
-        Some(MaybeReserved::Reserved(_)) => None,
-        None => info.and_then(|info| match info.protocol {
-            MaybeReserved::Value(protocol) => Some(protocol),
-            MaybeReserved::Reserved(_) => None,
-        }),
+        Some(protocol) => protocol.value(),
+        None => info.and_then(|info| info.protocol.value()),
     };
     let mut port = Port::new(
         port_id(id),
         OsPortIdentity::CoreMidi(id.get()),
-        &name,
+        name,
         direction,
-        info.and_then(|info| info.protocols),
-        protocol,
     );
+    port.protocols = info.and_then(|info| info.protocols);
+    port.protocol = protocol;
     port.endpoint = info.map(endpoint_info_of);
     port
 }
 
-/// The UMP Endpoint Core MIDI reports, as this crate's `EndpointInfo`.
-///
-/// Core MIDI does not report the UMP version of an Endpoint, and the field is not optional: it is the
-/// version `tutti_ump` implements.
+/// The UMP Endpoint Core MIDI reports, as this crate's `EndpointInfo`. Core MIDI does not report the
+/// UMP version of an Endpoint, so it has none here.
 fn endpoint_info_of(info: &tutti_core_midi::EndpointInfo) -> EndpointInfo {
     EndpointInfo {
         name: info.name.clone(),
-        info: stream::EndpointInfo {
-            version: tutti_ump::discovery::Endpoint::VERSION,
-            static_function_blocks: info.static_function_blocks,
-            number_of_function_blocks: info.number_of_function_blocks,
-            protocols: info.protocols,
-            rx_jr: info.rx_jr,
-            tx_jr: info.tx_jr,
-        },
+        version: None,
+        static_function_blocks: info.static_function_blocks,
+        number_of_function_blocks: info.number_of_function_blocks,
+        protocols: info.protocols,
+        rx_jr: info.rx_jr,
+        tx_jr: info.tx_jr,
         protocol: Some(info.protocol),
         identity: info.identity,
         product_instance_id: info
@@ -137,3 +128,6 @@ fn endpoint_info_of(info: &tutti_core_midi::EndpointInfo) -> EndpointInfo {
             .collect(),
     }
 }
+
+#[cfg(test)]
+mod tests;

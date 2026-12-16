@@ -105,7 +105,7 @@ fn a_loopback_endpoint_supports_both_protocols_and_has_agreed_none() {
     });
     assert_eq!(port.protocols, Some(Protocols::Both));
     let endpoint = port.endpoint.expect("the service reports the endpoint");
-    assert_eq!(endpoint.info.protocols, Some(Protocols::Both));
+    assert_eq!(endpoint.protocols, Some(Protocols::Both));
     assert_eq!(endpoint.protocol, None);
     assert_eq!(
         port.protocol, None,

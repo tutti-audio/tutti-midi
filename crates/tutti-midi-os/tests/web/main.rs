@@ -105,33 +105,36 @@ async fn a_page_without_web_midi_is_unavailable() {
     assert!(client.ports().is_empty());
 }
 
-/// A browser that rejects with `NotAllowedError` or `SecurityError` is `Denied`.
+/// A browser that rejects with `NotAllowedError` or `SecurityError` is `PermissionDenied`.
 #[wasm_bindgen_test]
 async fn a_refusal_of_the_user_or_the_page_is_denied() {
     for name in ["NotAllowedError", "SecurityError"] {
         let client = with_rejection(name, ended_client()).await;
-        assert!(matches!(client.error(), Some(Error::Denied)), "{name}");
+        assert!(
+            matches!(client.error(), Some(Error::PermissionDenied)),
+            "{name}"
+        );
         assert!(client.is_closed());
     }
 }
 
-/// A browser that rejects with `NotSupportedError` is `Unavailable`, and one that rejects with
-/// anything else is an `Os` error naming the call.
+/// A browser that rejects with any other name (`NotSupportedError`, which the Web MIDI text gives
+/// for what the others do not cover, or `AbortError`) is an `Os` error naming the call.
 #[wasm_bindgen_test]
-async fn the_other_rejections_are_unavailable_or_an_os_error() {
-    let client = with_rejection("NotSupportedError", ended_client()).await;
-    assert!(matches!(
-        client.error(),
-        Some(Error::Unavailable(Unavailable::WebMidiMissing))
-    ));
-    let client = with_rejection("AbortError", ended_client()).await;
-    assert!(matches!(
-        client.error(),
-        Some(Error::Os {
-            call: "requestMIDIAccess",
-            ..
-        })
-    ));
+async fn the_other_rejections_are_an_os_error() {
+    for name in ["NotSupportedError", "AbortError"] {
+        let client = with_rejection(name, ended_client()).await;
+        assert!(
+            matches!(
+                client.error(),
+                Some(Error::Os {
+                    call: "requestMIDIAccess",
+                    ..
+                })
+            ),
+            "{name}"
+        );
+    }
 }
 
 /// A client that was not given access reads silence: no ports, no events, and a call that names a port

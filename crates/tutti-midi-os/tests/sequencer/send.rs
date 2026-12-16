@@ -80,11 +80,17 @@ fn send_at_delivers_in_the_order_of_the_times() {
 /// A MIDI 2.0 packet to a MIDI 1.0 port is refused by name, with its position, and nothing is
 /// sent, not even the packets before it.
 #[test]
-fn a_midi2_packet_to_a_midi1_port_has_no_midi1_form() {
+fn a_midi2_packet_to_a_midi1_port_is_not_in_the_protocol() {
     let _slot = crate::support::slot();
     let (_rig, device, output) = rig_with_output("form");
     let refused = output.send(&[midi1_note_on(), midi2_note_on()]);
-    assert!(matches!(refused, Err(Error::NoMidi1Form { index: 1 })));
+    assert!(matches!(
+        refused,
+        Err(Error::NotInProtocol {
+            index: 1,
+            protocol: Protocol::Midi1
+        })
+    ));
     output.send(&[midi1_note_off()]).expect("a send");
     assert_eq!(
         next_ump(&device.client),
@@ -93,10 +99,22 @@ fn a_midi2_packet_to_a_midi1_port_has_no_midi1_form() {
     );
 }
 
-/// For `send_at` the packet with no form is counted refused at the call, and the rest is
+/// Flex Data (Type 0xD) is a message type a MIDI 1.0 Protocol port may use (M2-104 section
+/// 3.2.1.2), so it is sent, not refused.
+#[test]
+fn a_flex_data_packet_goes_to_a_midi1_port() {
+    let _slot = crate::support::slot();
+    let (_rig, device, output) = rig_with_output("flex");
+    // Set Tempo (Flex Data status 0x00, bank 0x00 in the Setup and Performance addresses).
+    let flex = Ump::masked([0xD010_0000, 0x02FA_F080, 0, 0]);
+    output.send(&[flex]).expect("a send");
+    assert_eq!(next_ump(&device.client), flex);
+}
+
+/// For `send_at` the packet the Protocol does not use is counted refused at the call, and the rest is
 /// scheduled.
 #[test]
-fn send_at_counts_a_packet_with_no_midi1_form_refused() {
+fn send_at_counts_a_packet_not_in_the_protocol_refused() {
     let _slot = crate::support::slot();
     let (rig, device, output) = rig_with_output("formtimed");
     output
@@ -182,6 +200,40 @@ fn a_message_the_destination_fills_inside_is_cut_and_its_tail_counted() {
         Err(Error::WouldBlock { taken }) if taken == n + expected_lost
     ));
     assert_eq!(output.unsent().lost, expected_lost as u64);
+}
+
+/// A message cut at the end of the call leaves nothing for the caller to resend: the call took
+/// every packet, so it is `Ok`, and the tail the destination had no room for is counted lost.
+#[test]
+fn a_cut_final_message_is_taken_and_its_tail_counted() {
+    let _slot = crate::support::slot();
+    let rig = Rig::open("cutlast");
+    let n = room(&rig, "measure");
+    let device = Device::ump("cutlast", UmpVersion::Midi1, sink());
+    let output = rig
+        .client
+        .open_output(&rig.listed(&device.listed_as()))
+        .expect("an output");
+    // SysEx7 (M2-104 section 7.7): a Start, a Continue and an End packet of one message.
+    let message = [
+        Ump::masked([0x3016_0102, 0x0304_0506, 0, 0]),
+        Ump::masked([0x3026_0708, 0x090A_0B0C, 0, 0]),
+        Ump::masked([0x3033_0D0E, 0x0F00_0000, 0, 0]),
+    ];
+    // Single packets, then whole messages, then one message that has room for its first packet
+    // only: it is the last of the call.
+    let singles = (n + 3 - 1) % 3;
+    let wholes = (n - singles - 1) / 3;
+    let mut batch = vec![midi1_note_on(); singles];
+    for _ in 0..=wholes {
+        batch.extend_from_slice(&message);
+    }
+    assert_eq!(batch.len(), n + 2);
+    assert!(
+        output.send(&batch).is_ok(),
+        "the call took every packet, the last one cut"
+    );
+    assert_eq!(output.unsent().lost, 2, "the tail of the cut message");
 }
 
 /// A `send_at` the output pool cannot hold whole is refused with the packets returned, and none of

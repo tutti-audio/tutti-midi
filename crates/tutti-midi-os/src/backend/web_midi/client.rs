@@ -16,8 +16,8 @@ use super::input::open_input;
 use super::listing::look;
 use super::open_ports::OpenPorts;
 use super::output::open_output;
-use super::port_ids::PortIds;
 use crate::custom::{ClientInterface, Context, InputHandle, OpenInput, OpenOutput, OutputHandle};
+use crate::port_ids::PortIds;
 use crate::{Capabilities, Error, PortDirection};
 
 /// The Web MIDI backend. It is neither `Send` nor `Sync`: it lives on the page's thread.
@@ -34,7 +34,7 @@ impl fmt::Debug for WebMidi {
 /// What the backend and its callbacks share.
 struct State {
     context: Context,
-    ids: RefCell<PortIds>,
+    ids: RefCell<PortIds<(PortDirection, String)>>,
     /// How many handles are open on each input.
     open: Rc<RefCell<OpenPorts<Promise>>>,
     /// The access, once the browser gave it, and the listener that has the ports listed again.
@@ -90,7 +90,7 @@ impl State {
 
 impl ClientInterface for WebMidi {
     fn open_input(&self, request: OpenInput<'_>) -> Result<InputHandle, Error> {
-        let (port, sink) = request.into_parts();
+        let OpenInput { port, sink } = request;
         let access = self.state.access()?;
         let key = self.state.ids.borrow().key_of(port.id).cloned();
         let Some((PortDirection::Input, id)) = key else {
@@ -101,11 +101,11 @@ impl ClientInterface for WebMidi {
             .get(&id)
             .filter(|input| input.state() == MidiPortDeviceState::Connected)
             .ok_or(Error::NotFound(port.id))?;
-        open_input(input, Rc::clone(&self.state.open), sink).map(InputHandle::new)
+        open_input(input, Rc::clone(&self.state.open), sink).map(Into::into)
     }
 
     fn open_output(&self, request: OpenOutput<'_>) -> Result<OutputHandle, Error> {
-        let (port, sink) = request.into_parts();
+        let OpenOutput { port, sink } = request;
         let access = self.state.access()?;
         let key = self.state.ids.borrow().key_of(port.id).cloned();
         let Some((PortDirection::Output, id)) = key else {
@@ -116,7 +116,7 @@ impl ClientInterface for WebMidi {
             .get(&id)
             .filter(|output| output.state() == MidiPortDeviceState::Connected)
             .ok_or(Error::NotFound(port.id))?;
-        open_output(output, &self.state.context, sink).map(OutputHandle::new)
+        open_output(output, &self.state.context, sink).map(Into::into)
     }
 
     /// Web MIDI carries MIDI 1.0 bytes and publishes no endpoint: the one thing it answers is whether
@@ -128,7 +128,7 @@ impl ClientInterface for WebMidi {
             .borrow()
             .as_ref()
             .is_some_and(|live| live.access.sysex_enabled());
-        Capabilities::new().with_sysex(sysex)
+        Capabilities::new().with_sysex(sysex).with_byte_stream(true)
     }
 
     /// Takes the listener off the access. There is no thread to end.
@@ -158,7 +158,7 @@ pub(crate) fn open(context: Context) -> Result<Arc<dyn ClientInterface>, Error> 
     let sysex = context.settings().sysex;
     let state = Rc::new(State {
         context,
-        ids: RefCell::new(PortIds::default()),
+        ids: RefCell::new(PortIds::new()),
         open: Rc::new(RefCell::new(OpenPorts::default())),
         live: RefCell::new(None),
     });

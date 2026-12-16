@@ -1,7 +1,6 @@
 //! What the WinMM suites share: the peer, another application's ports, and the SysEx messages.
 
 use std::sync::mpsc::{self, Receiver};
-use tutti_midi_os::tutti_ump::midi1::U7;
 use tutti_midi_os::tutti_ump::sysex7::{Packets, Payload};
 use tutti_midi_os::tutti_ump::{Group, Ump};
 use tutti_winmm::{Direction, Event, Input, Output, Port, ports};
@@ -105,12 +104,4 @@ pub(crate) fn sysex_packets(payload: &[u8]) -> Vec<Ump> {
         Payload::try_from(payload).expect("seven-bit bytes"),
     )
     .collect()
-}
-
-/// The 7-bit values of `payload`, which the binding sends.
-pub(crate) fn seven_bit(payload: &[u8]) -> Vec<U7> {
-    payload
-        .iter()
-        .map(|byte| U7::new(*byte).expect("seven bits"))
-        .collect()
 }

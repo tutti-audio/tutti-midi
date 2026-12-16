@@ -75,7 +75,7 @@ fn a_published_endpoint_reads_and_sends_through_its_sinks() {
 }
 
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-/// A MIDI 1.0 Endpoint takes packets with a MIDI 1.0 form only: others are counted lost.
+/// A MIDI 1.0 Endpoint takes the message types its Protocol uses: Type 0x4 is counted lost.
 fn a_midi1_endpoint_counts_what_it_cannot_take() {
     let main = MainThreadMarker::new().expect("main runs on the main thread");
     let rig = Rig::open(Vec::new());

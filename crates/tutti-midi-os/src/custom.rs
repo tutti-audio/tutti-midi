@@ -47,15 +47,17 @@
 //! - It checks a call before the backend sees it: that the client is open, that the first listing
 //!   is complete (a backend that never lists leaves every open at
 //!   [`Error::NotReady`](crate::Error::NotReady)), that the port is listed and allows the
-//!   direction. It refuses a packet with no MIDI 1.0 form on a MIDI 1.0 port (`Some(Midi1)`), and an empty send,
-//!   so `send` and `send_at` see only what the port can take.
+//!   direction. It refuses a packet the port's Protocol does not use (Type 0x4 on `Some(Midi1)`, Type 0x2 on
+//!   `Some(Midi2)`; M2-104 sections 3.2 and 3.3.1), a packet with no bytes where the backend reports
+//!   [`Capabilities::byte_stream`](crate::Capabilities::byte_stream) (section 6.2), and an empty
+//!   send, so `send` and `send_at` see only what the port can take.
 //! - It notes a handle as open on its port before the backend is asked to open it, so a port that
 //!   disappears while the backend connects ends the handle. If the client closes while the backend
 //!   opens, the open is refused as closed and the handle the backend made is released.
 //! - It owns the queues, bounded by [`Settings::event_capacity`], and counts what they refuse. It
 //!   keeps what [`Input`](crate::Input) promises: the instants of an input never run backward and
-//!   are never ahead of the clock (the sink clamps them), and an input whose port is in MIDI 1.0 (`Port::protocol` is `Some(Midi1)`) is given no packet
-//!   without a MIDI 1.0 form (the sink counts it lost); a port whose protocol is `None` takes all.
+//!   are never ahead of the clock (the sink clamps them), and an input is given no packet its port does not take (the sink counts it lost); a port whose
+//!   protocol is `None` takes all.
 //! - It takes nothing after a close: the sinks of a closed input, or of a closed client, discard
 //!   what is pushed, [`Context::list`], [`Context::notify`] and [`Context::fail`] do nothing, and
 //!   the application's hook is dropped.
@@ -99,7 +101,8 @@
 //! [`Error::Os`](crate::Error::Os) for a failed call of its system with
 //! [`Error::os`](crate::Error::os), keeping the system's own error as the source. It never returns
 //! [`Error::NotReady`](crate::Error::NotReady), [`Error::WrongDirection`](crate::Error::WrongDirection),
-//! [`Error::NoMidi1Form`](crate::Error::NoMidi1Form) or
+//! [`Error::NotInProtocol`](crate::Error::NotInProtocol),
+//! [`Error::NoByteStreamForm`](crate::Error::NoByteStreamForm) or
 //! [`Error::InvalidInput`](crate::Error::InvalidInput): the crate gives those, and reports one a
 //! backend returns as the backend's mistake. A port that goes missing after a successful call
 //! reads silence.
@@ -201,9 +204,9 @@
 //!                 OsPortIdentity::Other("store".into()),
 //!                 "Store",
 //!                 PortDirection::Output,
-//!                 Some(Protocols::Midi1),
-//!                 Some(Protocol::Midi1),
-//!             );
+//!             )
+//!             .with_protocols(Protocols::Midi1)
+//!             .with_protocol(Protocol::Midi1);
 //!             context.list(Listing::new(vec![port]));
 //!             Ok(Store { sent })
 //!         }
@@ -223,17 +226,23 @@
 
 mod context;
 mod interface;
+mod listing;
+mod open;
 mod publish;
 mod settings;
 mod sinks;
+mod thread;
 mod wasm_not_send_sync;
 
-pub use context::{Context, Listing, SpawnedThread, Stop};
+pub use context::Context;
 pub use interface::{
-    AsAny, ClientInterface, CommonTraits, InputHandle, InputInterface, OutputHandle,
-    OutputInterface, VirtualEndpointInterface,
+    ClientInterface, CommonTraits, InputHandle, InputInterface, OutputHandle, OutputInterface,
+    VirtualEndpointInterface,
 };
-pub use publish::{OpenInput, OpenOutput, Publish, VirtualEndpointHandle};
+pub use listing::Listing;
+pub use open::{OpenInput, OpenOutput};
+pub use publish::{Publish, VirtualEndpointHandle};
 pub use settings::Settings;
 pub use sinks::{InputSink, OutputSink};
+pub use thread::{SpawnedThread, Stop};
 pub use wasm_not_send_sync::WasmNotSendSync;

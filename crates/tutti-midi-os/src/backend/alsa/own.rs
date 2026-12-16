@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use tutti_alsa::ClientId;
+use tutti_alsa::{ClientId, MAX_CLIENT_NAME};
 use tutti_rt_lock::Mutex;
 
 /// The set of the sequencer clients this crate opened.
@@ -41,12 +41,11 @@ impl Drop for OwnClient {
 }
 
 /// The name of a client opened for an input or an output: the client's name and `suffix`, cut at
-/// a character boundary to the 63 bytes a sequencer client name keeps.
+/// a character boundary to the [`MAX_CLIENT_NAME`] bytes a sequencer client name keeps.
 pub(super) fn client_name(name: &str, suffix: &str) -> String {
+    let room = MAX_CLIENT_NAME.saturating_sub(suffix.len());
     let mut base = name.to_owned();
-    while base.len() + suffix.len() > 63 {
-        base.pop();
-    }
+    base.truncate(base.floor_char_boundary(room));
     base + suffix
 }
 

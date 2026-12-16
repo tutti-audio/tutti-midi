@@ -7,8 +7,8 @@ use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{MidiAccess, MidiInput, MidiOutput, MidiPortDeviceState};
 
 use super::names::display_name;
-use super::port_ids::PortIds;
 use crate::custom::Listing;
+use crate::port_ids::PortIds;
 use crate::{OsPortIdentity, Port, PortDirection};
 
 /// The values of a `maplike` the browser gives, as objects of type `T`.
@@ -25,7 +25,7 @@ fn values<T: JsCast>(iterator: Iterator) -> Vec<T> {
 
 /// A port as listed.
 fn port(
-    ids: &mut PortIds,
+    ids: &mut PortIds<(PortDirection, String)>,
     direction: PortDirection,
     id: String,
     name: Option<String>,
@@ -33,18 +33,18 @@ fn port(
 ) -> Port {
     let shown = display_name(name.as_deref(), manufacturer.as_deref(), &id);
     Port::new(
-        ids.id_of(direction, &id),
+        ids.id((direction, id.clone())),
         OsPortIdentity::WebMidi(id),
-        &shown,
+        shown,
         direction,
-        // Web MIDI carries MIDI 1.0 bytes and reports nothing else.
-        Some(Protocols::Midi1),
-        Some(Protocol::Midi1),
     )
+    // Web MIDI carries MIDI 1.0 bytes and reports nothing else.
+    .with_protocols(Protocols::Midi1)
+    .with_protocol(Protocol::Midi1)
 }
 
 /// The connected ports of `access`: its inputs as input ports and its outputs as output ports.
-pub(super) fn look(access: &MidiAccess, ids: &mut PortIds) -> Listing {
+pub(super) fn look(access: &MidiAccess, ids: &mut PortIds<(PortDirection, String)>) -> Listing {
     let mut ports = Vec::new();
     for input in values::<MidiInput>(access.inputs().values()) {
         if input.state() == MidiPortDeviceState::Connected {

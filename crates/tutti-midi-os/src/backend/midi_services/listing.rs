@@ -6,7 +6,7 @@ use tutti_midi_services::{Endpoint, Error as Binding, Notification, Operation};
 use super::endpoint_info::{endpoint_info_of, protocol_of, protocols_of};
 use super::error::map;
 use crate::custom::Context;
-use crate::port_table::PortIds;
+use crate::port_ids::PortIds;
 use crate::{Error, OsPortIdentity, Port, PortDirection, PortId, Unavailable};
 
 /// What a change of the watcher's comes to.

@@ -5,13 +5,14 @@ use std::time::Duration;
 
 use tutti_rt_lock::Mutex;
 use tutti_ump::tutti_units::Losses;
+use tutti_ump::{Message, Ump};
 use tutti_winmm::Event;
 
 use super::client::Shared;
 use super::error::{self, close_input};
 use super::port_start::PortStart;
 use crate::custom::{Context, InputInterface, InputSink};
-use crate::midi1::{Reader, channel_voice_ump, system_ump};
+use crate::midi1::{Reader, system_ump};
 use crate::{Arrival, Error, Port};
 
 /// The backend half of an input: the open port. Dropping it closes the port without waiting for the
@@ -69,7 +70,10 @@ impl Delivery {
                 at,
             } => {
                 let at = self.port_start.arrival(at, now);
-                sink.push(Arrival::new(channel_voice_ump(channel, message), at));
+                sink.push(Arrival::new(
+                    Ump::from(Message::midi1(channel, message)),
+                    at,
+                ));
             }
             Event::System { message, at } => {
                 let at = self.port_start.arrival(at, now);

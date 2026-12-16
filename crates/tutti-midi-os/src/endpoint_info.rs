@@ -1,9 +1,10 @@
 //! What the operating system reports of a UMP Endpoint: [`EndpointInfo`] and [`FunctionBlockInfo`].
 
-use tutti_ump::function_block;
+use tutti_ump::discovery::Protocols;
+use tutti_ump::function_block::{self, Count};
 use tutti_ump::midi1::device_inquiry::IdentityReply;
 use tutti_ump::reserved::MaybeReserved;
-use tutti_ump::stream::{self, ProductInstanceId, Protocol};
+use tutti_ump::stream::{ProductInstanceId, Protocol, UmpVersion};
 
 /// What the operating system reports of a UMP Endpoint (M2-104 section 7.1), unchecked.
 ///
@@ -26,19 +27,30 @@ use tutti_ump::stream::{self, ProductInstanceId, Protocol};
 /// # Ok(())
 /// # }
 /// ```
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct EndpointInfo {
     /// The Endpoint's name (section 7.1.4).
     pub name: Option<String>,
-    /// The Endpoint Info Notification (section 7.1.2): the UMP version, whether its blocks are
-    /// static, how many it has, the protocols it supports and its JR Timestamp directions.
-    pub info: stream::EndpointInfo,
+    /// The UMP version of the Endpoint Info Notification (section 7.1.2), or `None` where the
+    /// operating system gives none (Core MIDI).
+    pub version: Option<UmpVersion>,
+    /// Whether the Function Blocks never change (Endpoint Info Notification, section 7.1.2).
+    pub static_function_blocks: bool,
+    /// How many Function Blocks it has (section 7.1.2).
+    pub number_of_function_blocks: MaybeReserved<Count>,
+    /// The protocols it supports (section 7.1.2), or `None` where the system gives none.
+    pub protocols: Option<Protocols>,
+    /// Whether it receives JR Timestamps (section 7.1.2).
+    pub rx_jr: bool,
+    /// Whether it transmits JR Timestamps (section 7.1.2).
+    pub tx_jr: bool,
     /// The protocol in use, with a reserved value kept as read.
     pub protocol: Option<MaybeReserved<Protocol>>,
     /// The Device Identity (section 7.1.3).
     pub identity: Option<IdentityReply>,
-    /// The Product Instance Id (section 7.1.5).
+    /// The Product Instance Id (section 7.1.5), or `None` where the system gives none or gives
+    /// text that is not one (at most 42 ASCII characters).
     pub product_instance_id: Option<ProductInstanceId>,
     /// The Function Blocks (section 7.1.8), by number.
     pub blocks: Vec<FunctionBlockInfo>,
@@ -48,7 +60,7 @@ pub struct EndpointInfo {
 /// Block Info Notification (M2-104 section 7.1.8) and its name (section 7.1.9).
 ///
 /// `FunctionBlockInfo` is `Send` and `Sync`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct FunctionBlockInfo {
     /// The Function Block Info Notification, with reserved values kept.
     pub info: function_block::Info,

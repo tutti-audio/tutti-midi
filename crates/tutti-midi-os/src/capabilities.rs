@@ -26,6 +26,7 @@ pub struct Capabilities {
     midi2: bool,
     endpoint_info: bool,
     sysex: bool,
+    byte_stream: bool,
 }
 
 impl Capabilities {
@@ -46,6 +47,7 @@ impl Capabilities {
             midi2: false,
             endpoint_info: false,
             sysex: false,
+            byte_stream: false,
         }
     }
 
@@ -75,6 +77,15 @@ impl Capabilities {
         self.sysex
     }
 
+    /// Whether the backend's wire is a MIDI 1.0 byte stream (M2-104 section 6.2: WinMM, Web MIDI).
+    /// A packet with no bytes on it is refused by [`Error::NoByteStreamForm`](crate::Error::NoByteStreamForm)
+    /// on a send, and counted lost on an arrival. A byte stream has no Group: the Group of a packet
+    /// to send is not used.
+    #[must_use]
+    pub const fn byte_stream(&self) -> bool {
+        self.byte_stream
+    }
+
     /// Sets [`virtual_endpoint`](Self::virtual_endpoint).
     #[must_use]
     pub const fn with_virtual_endpoint(mut self, yes: bool) -> Self {
@@ -93,6 +104,13 @@ impl Capabilities {
     #[must_use]
     pub const fn with_endpoint_info(mut self, yes: bool) -> Self {
         self.endpoint_info = yes;
+        self
+    }
+
+    /// Sets [`byte_stream`](Self::byte_stream).
+    #[must_use]
+    pub const fn with_byte_stream(mut self, yes: bool) -> Self {
+        self.byte_stream = yes;
         self
     }
 

@@ -200,7 +200,7 @@ impl World {
             storm: Cell::new(false),
         };
         let mut world = Self {
-            table: PortTable::new(),
+            table: PortTable::default(),
             events: Vec::new(),
             names: BTreeMap::new(),
             reports: PortReports::default(),

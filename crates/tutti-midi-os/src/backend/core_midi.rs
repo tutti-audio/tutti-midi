@@ -72,9 +72,9 @@
 mod backoff;
 #[cfg(target_os = "macos")]
 mod client;
+mod event_list;
 #[cfg(target_os = "macos")]
 mod input;
-mod list;
 #[cfg(target_os = "macos")]
 mod listing;
 #[cfg(target_os = "macos")]
@@ -82,9 +82,9 @@ mod output;
 #[cfg(target_os = "macos")]
 mod process;
 #[cfg(target_os = "macos")]
-mod publish;
-#[cfg(target_os = "macos")]
 mod thread;
+#[cfg(target_os = "macos")]
+mod virtual_endpoint;
 
 #[cfg(target_os = "macos")]
 pub(crate) use client::open;

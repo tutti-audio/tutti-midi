@@ -6,8 +6,8 @@ use tutti_rt_lock::Mutex;
 use super::input::open_input as connect_input;
 use super::output::open_output as connect_output;
 use super::process::{self, Claim};
-use super::publish::publish;
 use super::thread::{self, Shared};
+use super::virtual_endpoint::publish;
 use crate::custom::{
     ClientInterface, Context, InputHandle, OpenInput, OpenOutput, OutputHandle, Publish,
     SpawnedThread, VirtualEndpointHandle,
@@ -31,17 +31,17 @@ pub(crate) struct CoreMidi {
 
 impl ClientInterface for CoreMidi {
     fn open_input(&self, request: OpenInput<'_>) -> Result<InputHandle, Error> {
-        let (port, sink) = request.into_parts();
+        let OpenInput { port, sink } = request;
         let client = process::client().ok_or(Error::NotReady)?;
         let (input, receiving) = connect_input(client, &self.context, port, sink)?;
         self.shared.add_input(&receiving);
-        Ok(InputHandle::new(input))
+        Ok(input.into())
     }
 
     fn open_output(&self, request: OpenOutput<'_>) -> Result<OutputHandle, Error> {
-        let (port, sink) = request.into_parts();
+        let OpenOutput { port, sink } = request;
         let client = process::client().ok_or(Error::NotReady)?;
-        connect_output(client, &self.context, port, sink).map(OutputHandle::new)
+        connect_output(client, &self.context, port, sink).map(Into::into)
     }
 
     /// Publishes a UMP Endpoint on the main thread. See the module's docs.

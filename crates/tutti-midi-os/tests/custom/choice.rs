@@ -68,9 +68,9 @@ fn the_function_runs_after_the_settings_are_checked_and_its_error_is_opens() {
     ));
     assert!(!ran.load(Ordering::SeqCst));
     let failed = Builder::new()
-        .custom(|_: Context| -> Result<Minimal, Error> { Err(Error::Denied) })
+        .custom(|_: Context| -> Result<Minimal, Error> { Err(Error::PermissionDenied) })
         .open();
-    assert!(matches!(failed, Err(Error::Denied)));
+    assert!(matches!(failed, Err(Error::PermissionDenied)));
 }
 
 /// The settings a builder was given reach the backend through its `Context`.

@@ -10,12 +10,12 @@ use tutti_ump::tutti_units::Losses;
 use tutti_ump::{Instant, Ump};
 
 use super::client::os_error;
+use super::event_list::{first_too_long, fits, prefix};
 use super::input::not_found_or_os;
-use super::list::{fits, prefix};
 use super::listing::unique_id;
 use crate::custom::{Context, OutputInterface, OutputSink};
 use crate::pairing::Pairing;
-use crate::scheduled::Scheduled;
+use crate::scheduled::{Scheduled, wait_for_schedule};
 use crate::{Error, OsPortIdentity, Port};
 
 /// The backend half of an output: the port, the destination it sends to, and what has been
@@ -63,20 +63,16 @@ pub(super) fn open_output(
         destination,
         protocol: port.protocol.unwrap_or(Protocol::Midi2),
         timebase,
-        scheduled: Mutex::new(Scheduled::default()),
+        scheduled: Mutex::new(Scheduled::new(context.settings().scheduled_capacity)),
         context: context.clone(),
         sink,
     })
 }
 
 impl CoreMidiOutput {
-    /// The host time of the client's instant `at`, by a pairing of the two clocks read now: the time
-    /// Core MIDI is asked to send at.
+    /// The host time of the client's instant `at`: the time Core MIDI is asked to send at.
     fn host_time(&self, at: Instant) -> HostTime {
-        let before = self.context.now();
-        let os = self.timebase.duration(HostTime::now());
-        let pairing = Pairing::midpoint(before, self.context.now(), os);
-        self.timebase.host_time(pairing.departure(at))
+        host_time(&self.context, &self.timebase, at)
     }
 
     /// Unschedules what the destination holds for a future time, and counts what was ahead as lost.
@@ -104,15 +100,13 @@ impl OutputInterface for CoreMidiOutput {
         let Some(port) = guard.as_mut() else {
             return Err(Error::Closed);
         };
+        // A message longer than one event list can never be sent: none of the call is.
+        if let Some(index) = first_too_long(packets) {
+            return Err(Error::TooLong { index });
+        }
         let mut taken = 0;
         while taken < packets.len() {
             let call = prefix(&packets[taken..]);
-            if call == 0 {
-                // A message longer than one event list can never be sent.
-                return Err(Error::backend_mistake(
-                    "a message longer than one Core MIDI event list".to_owned(),
-                ));
-            }
             port.send(
                 &self.destination,
                 self.protocol,
@@ -132,21 +126,26 @@ impl OutputInterface for CoreMidiOutput {
         }
         let host = self.host_time(at);
         let now = self.context.now();
+        if !self.scheduled.lock().reserve(at, packets.len(), now) {
+            return Err(TrySendError::Full(()));
+        }
         let sent = {
             let mut guard = self.port.lock();
             let Some(port) = guard.as_mut() else {
+                self.scheduled.lock().release(at, packets.len());
                 return Err(TrySendError::Disconnected(()));
             };
             port.send_at(&self.destination, self.protocol, host, packets)
         };
         match sent {
-            Ok(()) => {
-                self.scheduled.lock().add(at, packets.len(), now);
-                Ok(())
+            Ok(()) => Ok(()),
+            Err(tutti_core_midi::Error::EventListFull) => {
+                self.scheduled.lock().release(at, packets.len());
+                Err(TrySendError::Full(()))
             }
-            Err(tutti_core_midi::Error::EventListFull) => Err(TrySendError::Full(())),
             // The lock of the port is let go: the hook the end calls is the application's.
             Err(error) => {
+                self.scheduled.lock().release(at, packets.len());
                 self.sink.fail(os_error(error));
                 Err(TrySendError::Disconnected(()))
             }
@@ -193,33 +192,9 @@ impl Drop for CoreMidiOutput {
     }
 }
 
-/// Waits until the time of the latest packet in `scheduled`, at most the close timeout, by the
-/// client's clock: Core MIDI delivers a packet at its time and reports no delivery. At the bound it
-/// calls `unschedule`, counts what was ahead as lost and says so.
-///
-/// # Errors
-///
-/// [`Error::TimedOut`] with the count in `unsent`, if packets are still scheduled at the bound.
-pub(super) fn wait_for_schedule(
-    scheduled: &Mutex<Scheduled>,
-    context: &Context,
-    sink: &OutputSink,
-    unschedule: impl FnOnce(),
-) -> Result<(), Error> {
-    let timeout = context.settings().close_timeout;
-    let now = context.now();
-    let latest = scheduled.lock().latest(now);
-    let Some(latest) = latest else {
-        return Ok(());
-    };
-    let due = latest.saturating_duration_since(now);
-    std::thread::sleep(due.min(timeout));
-    if due <= timeout {
-        return Ok(());
-    }
-    let ahead = scheduled.lock().ahead(context.now());
-    unschedule();
-    let lost = Losses::lost(ahead as u64);
-    sink.lose(lost);
-    Err(Error::timed_out("the scheduled packets to be delivered").with_unsent(lost))
+/// The host time of the client's instant `at`, by a pairing of the host clock with the client's read
+/// now: the time Core MIDI is asked to send at.
+pub(super) fn host_time(context: &Context, timebase: &Timebase, at: Instant) -> HostTime {
+    let pairing = Pairing::measure(|| context.now(), || timebase.duration(HostTime::now()));
+    timebase.host_time(pairing.departure(at))
 }

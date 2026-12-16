@@ -65,20 +65,15 @@ fn run_loop(
         }
         let now = context.now();
         let mut wait = next_look.saturating_duration_since(moment);
-        let mut at = 0;
-        while at < outputs.len() {
-            match outputs[at].poll(now, moment) {
-                ControlFlow::Continue(hint) => {
-                    if let Some(hint) = hint {
-                        wait = wait.min(hint);
-                    }
-                    at += 1;
+        outputs.retain_mut(|output| match output.poll(now, moment) {
+            ControlFlow::Continue(hint) => {
+                if let Some(hint) = hint {
+                    wait = wait.min(hint);
                 }
-                ControlFlow::Break(()) => {
-                    outputs.swap_remove(at);
-                }
+                true
             }
-        }
+            ControlFlow::Break(()) => false,
+        });
         // Whether the time passed or the thread was woken, the next turn looks at everything.
         let _woken = waiter
             .wait_for(wait.max(Duration::from_micros(1)))

@@ -2,27 +2,35 @@ use std::error::Error as _;
 
 use super::*;
 
-/// A refusal by the user or by the page's policy is `Denied`, whichever of the two names the browser
+/// A refusal by the user or by the page's policy is `PermissionDenied`, whichever of the two names the browser
 /// uses.
 #[test]
 fn a_refusal_of_access_is_denied() {
     assert!(matches!(
         open_failure("NotAllowedError", "no"),
-        Error::Denied
+        Error::PermissionDenied
     ));
     assert!(matches!(
         open_failure("SecurityError", "not secure"),
-        Error::Denied
+        Error::PermissionDenied
     ));
 }
 
-/// A browser that cannot give Web MIDI is `Unavailable`.
+/// `NotSupportedError` is what the Web MIDI text names for a rejection that is none of the others
+/// ("or otherwise"), not a browser with no Web MIDI, which has no `requestMIDIAccess` to call: it is an
+/// `Os` error that keeps the exception's name.
 #[test]
-fn a_browser_with_no_web_midi_is_unavailable() {
+fn not_supported_is_the_catch_all_and_an_os_error() {
+    let error = open_failure("NotSupportedError", "no");
     assert!(matches!(
-        open_failure("NotSupportedError", ""),
-        Error::Unavailable(Unavailable::WebMidiMissing)
+        &error,
+        Error::Os {
+            call: "requestMIDIAccess",
+            ..
+        }
     ));
+    let cause = error.source().expect("the exception").to_string();
+    assert_eq!(cause, "NotSupportedError: no");
 }
 
 /// Any other exception is an `Os` error that names the call and keeps the exception's name and message.

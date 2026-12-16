@@ -31,8 +31,9 @@ pub(super) const FIRST_INPUT: u64 = 2;
 /// wait: the descriptors are level-triggered.
 const MAX_REPORTED: usize = 64;
 
-/// What a wait found on a descriptor.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What a wait found on a descriptor, in the order of the worse of two readings of one client's
+/// descriptors: idle, then ready, then broken.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Readiness {
     /// Nothing.
     Idle,
@@ -51,15 +52,6 @@ impl Readiness {
             Self::Ready
         } else {
             Self::Idle
-        }
-    }
-
-    /// The worse of two readings of one client's descriptors: broken, then ready, then idle.
-    pub(super) fn worse(self, other: Self) -> Self {
-        match (self, other) {
-            (Self::Broken, _) | (_, Self::Broken) => Self::Broken,
-            (Self::Ready, _) | (_, Self::Ready) => Self::Ready,
-            _ => Self::Idle,
         }
     }
 }

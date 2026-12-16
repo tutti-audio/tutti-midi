@@ -96,9 +96,7 @@ impl Drop for WebInput {
 
 /// The pairing of `performance.now()` with the client's clock, read now.
 fn pairing_now(sink: &InputSink) -> Option<Pairing> {
-    let before = sink.now();
-    let os = reading(performance_now()?);
-    Some(Pairing::midpoint(before, sink.now(), os))
+    Pairing::try_measure(|| sink.now(), || performance_now().map(reading).ok_or(())).ok()
 }
 
 /// Starts listening on `port`, delivering to `sink`: the port is opened, and the listener added when it
@@ -124,10 +122,11 @@ pub(super) fn open_input(
             return;
         };
         let now = delivery.now();
-        // A `timeStamp` of 0 or NaN is "when seen".
+        // A `timeStamp` that is no positive finite number carries no time: the event is placed by when it
+        // was seen.
         let at = match stamp(message.time_stamp()) {
             Some(stamp) => arrivals.at(stamp, now, || pairing_now(&delivery)),
-            None => arrivals.unstamped(now),
+            None => now,
         };
         let mut queued = false;
         reader.push(&bytes, |ump| {

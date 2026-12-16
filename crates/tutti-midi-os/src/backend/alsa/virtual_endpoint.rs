@@ -14,11 +14,11 @@ use tutti_rt_lock::Mutex;
 
 use super::client::Shared;
 use super::endpoint_info::to_record;
+use super::error::os_error;
 use super::input::{Input, ThreadInput};
-use super::os_error;
+use super::listing::id_of;
 use super::output::Output;
 use super::own::client_name;
-use super::ports::id_of;
 use super::seq_client::{SeqClient, version_for};
 use crate::Error;
 use std::sync::mpsc::TrySendError;
@@ -39,9 +39,13 @@ pub(super) fn publish(
     context: &Context,
     request: Publish<'_>,
 ) -> Result<VirtualEndpointHandle, Error> {
-    let endpoint = request.endpoint();
-    let protocol = request.protocol();
-    let (input, output) = request.into_sinks();
+    let Publish {
+        endpoint,
+        protocol,
+        input,
+        output,
+        ..
+    } = request;
     let name = &context.settings().name;
     let client =
         Client::open(&client_name(name, " endpoint"), version_for(protocol)).map_err(os_error)?;
@@ -66,9 +70,10 @@ pub(super) fn publish(
         client,
         queue,
         own,
+        descriptors,
         Arc::clone(&released),
     )));
-    shared.register(ThreadInput::new(Arc::clone(&seq), descriptors, input));
+    shared.register(ThreadInput::new(Arc::clone(&seq), input));
     Ok(VirtualEndpointHandle::new(
         handle,
         Input::new(shared.clone(), context.clone(), released),

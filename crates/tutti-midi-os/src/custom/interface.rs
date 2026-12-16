@@ -10,29 +10,14 @@ use tutti_ump::{Instant, Ump};
 use super::{OpenInput, OpenOutput, Publish, VirtualEndpointHandle, WasmNotSendSync};
 use crate::{Capabilities, Error};
 
-/// A value that can be seen as a `&dyn Any`, so that a handle can be given back as the type the
-/// backend made it (`Client::as_custom` and its siblings).
-///
-/// Every `'static` type has it.
-pub trait AsAny {
-    /// `self` as a `&dyn Any`.
-    fn as_any(&self) -> &dyn Any;
-}
-
-impl<T: Any> AsAny for T {
-    fn as_any(&self) -> &dyn Any {
-        self
-    }
-}
-
 /// What every backend type is: `Any`, `Debug` and [`WasmNotSendSync`] (`Send` and `Sync` except on
 /// the web), so that a [`Client`](crate::Client) and its handles are `Send` and `Sync` as they
 /// document, where threads exist.
 ///
 /// Every type that is `Debug`, `'static` and [`WasmNotSendSync`] has it.
-pub trait CommonTraits: AsAny + Any + Debug + WasmNotSendSync {}
+pub trait CommonTraits: Any + Debug + WasmNotSendSync {}
 
-impl<T: AsAny + Any + Debug + WasmNotSendSync> CommonTraits for T {}
+impl<T: Any + Debug + WasmNotSendSync> CommonTraits for T {}
 
 /// A backend: the connection to a MIDI system that a [`Client`](crate::Client) stands on.
 ///
@@ -66,8 +51,8 @@ pub trait ClientInterface: CommonTraits {
     /// [`Error::NotFound`] if the port went away or changed owner since it was listed,
     /// [`Error::ResourceBusy`] if another application holds it, [`Error::Os`] for a failed call of
     /// the system, and the other variants where they say what happened. An error only the crate
-    /// gives ([`Error::NotReady`], [`Error::WrongDirection`], [`Error::NoMidi1Form`],
-    /// [`Error::InvalidInput`]) is reported as the backend's mistake, an [`Error::Os`].
+    /// gives ([`Error::NotReady`], [`Error::WrongDirection`], [`Error::NotInProtocol`],
+    /// [`Error::NoByteStreamForm`], [`Error::InvalidInput`]) is reported as the backend's mistake, an [`Error::Os`].
     fn open_input(&self, request: OpenInput<'_>) -> Result<InputHandle, Error>;
 
     /// Opens the port of `request` for output, which reports what it could not send to the
@@ -164,7 +149,7 @@ pub trait InputInterface: CommonTraits {
 /// [`Publish`] request, which is `Send`; what is sent goes through the
 /// [`OutputInterface`] the backend gives with it, which is `Send` and `Sync`, so input and output
 /// cross threads while the Endpoint does not.
-pub trait VirtualEndpointInterface: AsAny + Any + Debug {
+pub trait VirtualEndpointInterface: Any + Debug {
     /// Removes the Endpoint from the system, and waits until it is gone, for at most
     /// [`Settings::close_timeout`](crate::custom::Settings::close_timeout).
     ///
@@ -188,8 +173,8 @@ pub trait VirtualEndpointInterface: AsAny + Any + Debug {
 
 /// A port opened for output: the backend's half of an [`Output`](crate::Output).
 ///
-/// The client has refused, before a call reaches this handle, a packet with no MIDI 1.0 form on a
-/// MIDI 1.0 port, an empty call, and any call on a closed output; `send` and `send_at` see only
+/// The client has refused, before a call reaches this handle, a packet the port's Protocol does not
+/// use (or, for a backend that reports a byte stream, that has no bytes), an empty call, and any call on a closed output; `send` and `send_at` see only
 /// what the port can take.
 pub trait OutputInterface: CommonTraits {
     /// Sends `packets` now, in order. It never waits.
@@ -198,8 +183,9 @@ pub trait OutputInterface: CommonTraits {
     /// [`Error::WouldBlock`] with the packets taken, fewer than `packets` has. A message the
     /// destination fills inside is taken whole, its tail counted with
     /// [`OutputSink::lose`](crate::custom::OutputSink::lose), because its head cannot be sent twice.
-    /// A `WouldBlock` that claims more than `packets` has, or all of it, is reported as the
-    /// backend's mistake.
+    /// When that message is the last of the call, the call took every packet and returns `Ok(())`
+    /// with the tail counted. A `WouldBlock` that claims more than `packets` has, or all of it, is
+    /// reported as the backend's mistake.
     ///
     /// # Errors
     ///
@@ -262,17 +248,9 @@ pub trait OutputInterface: CommonTraits {
 #[derive(Debug)]
 pub struct InputHandle(pub(crate) Arc<dyn InputInterface>);
 
-impl InputHandle {
-    /// A handle on `input`.
-    #[must_use]
-    pub fn new(input: impl InputInterface) -> Self {
-        Self(Arc::new(input))
-    }
-}
-
 impl<T: InputInterface> From<T> for InputHandle {
     fn from(input: T) -> Self {
-        Self::new(input)
+        Self(Arc::new(input))
     }
 }
 
@@ -282,16 +260,8 @@ impl<T: InputInterface> From<T> for InputHandle {
 #[derive(Debug)]
 pub struct OutputHandle(pub(crate) Arc<dyn OutputInterface>);
 
-impl OutputHandle {
-    /// A handle on `output`.
-    #[must_use]
-    pub fn new(output: impl OutputInterface) -> Self {
-        Self(Arc::new(output))
-    }
-}
-
 impl<T: OutputInterface> From<T> for OutputHandle {
     fn from(output: T) -> Self {
-        Self::new(output)
+        Self(Arc::new(output))
     }
 }

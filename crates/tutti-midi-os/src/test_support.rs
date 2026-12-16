@@ -10,7 +10,9 @@ use crate::input_state::InputState;
 use crate::notify::Notify;
 use crate::output_state::OutputState;
 use crate::status::Status;
+use crate::takes::Takes;
 use tutti_midi_time::Clock;
+use tutti_ump::stream::Protocol;
 
 /// A client's shared state with no backend on it.
 pub(crate) struct Fixture {
@@ -38,7 +40,7 @@ impl Fixture {
         let state = Arc::new(InputState::new(
             self.core.settings.event_capacity,
             Arc::new(Status::default()),
-            true,
+            Takes::new(Some(Protocol::Midi1), false),
         ));
         (
             InputSink::new(Arc::clone(&self.core), Arc::clone(&state)),

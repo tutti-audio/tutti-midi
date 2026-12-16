@@ -91,12 +91,52 @@ fn a_spawned_thread_has_the_name_it_was_given() {
                 let _ = sender.send(std::thread::current().name().map(str::to_owned));
                 Ok(())
             })?;
-            Ok(SpawnsThread(thread))
+            Ok(SpawnsThread(thread.into()))
         })
         .open()
         .unwrap();
     let name = receiver.recv_timeout(HANG_GUARD).expect("the thread runs");
     assert_eq!(name.as_deref(), Some("a name of its own"));
+}
+
+/// A thread that joins itself (a hook that closes the client runs on the backend's thread) waits for
+/// nothing and leaves the join to the others: a later `join` from another thread still waits for the
+/// thread, and ends at the bound while it runs.
+#[test]
+fn a_join_from_the_thread_itself_leaves_the_handle_to_wait() {
+    let (own_result, own) = mpsc::channel();
+    let (give, given) = mpsc::channel::<Arc<tutti_midi_os::custom::SpawnedThread>>();
+    let (hand_over, handed) = mpsc::channel();
+    let client = Builder::new()
+        .close_timeout(std::time::Duration::from_millis(50))
+        .custom(move |context: Context| {
+            let thread = Arc::new(context.spawn("joins itself", move |stop| {
+                let me = given.recv().expect("the handle of this thread");
+                let _ = own_result.send(me.join());
+                // The thread runs until the client closes.
+                let _ = stop.wait_timeout(HANG_GUARD);
+                Ok(())
+            })?);
+            let _ = give.send(Arc::clone(&thread));
+            let _ = hand_over.send(Arc::clone(&thread));
+            Ok(SpawnsThread(thread))
+        })
+        .open()
+        .unwrap();
+    let thread = handed
+        .recv_timeout(HANG_GUARD)
+        .expect("the thread's handle");
+    assert!(matches!(
+        own.recv_timeout(HANG_GUARD)
+            .expect("the thread joined itself"),
+        Ok(())
+    ));
+    assert!(
+        matches!(thread.join(), Err(Error::TimedOut { .. })),
+        "the thread is still running: a join from another thread waits for it"
+    );
+    client.close();
+    assert!(thread.join().is_ok());
 }
 
 /// A handle that is dropped before the client closes is released by its drop, once, and the close
@@ -128,8 +168,8 @@ fn an_error_of_a_thread_ends_the_client() {
             let _ = sender.send(());
         })
         .custom(|context: Context| {
-            let thread = context.spawn("failing", |_stop| Err(Error::Denied))?;
-            Ok(SpawnsThread(thread))
+            let thread = context.spawn("failing", |_stop| Err(Error::PermissionDenied))?;
+            Ok(SpawnsThread(thread.into()))
         })
         .open()
         .unwrap();
@@ -137,7 +177,7 @@ fn an_error_of_a_thread_ends_the_client() {
         .recv_timeout(HANG_GUARD)
         .expect("the hook is called");
     assert!(client.is_closed());
-    assert!(matches!(client.error(), Some(Error::Denied)));
+    assert!(matches!(client.error(), Some(Error::PermissionDenied)));
 }
 
 /// A panic of a spawned thread's body is contained and ends the client with `Panicked`.
@@ -150,7 +190,7 @@ fn a_panic_of_a_thread_ends_the_client_with_panicked() {
         })
         .custom(|context: Context| {
             let thread = context.spawn("panicking", |_stop| panic!("the body panics"))?;
-            Ok(SpawnsThread(thread))
+            Ok(SpawnsThread(thread.into()))
         })
         .open()
         .unwrap();
@@ -181,11 +221,11 @@ fn a_failure_of_the_system_ends_the_client_and_its_handles() {
     let rig = Rig::open(vec![port(1, PortDirection::Input)]);
     let input = rig.client.open_input(PortId::from(1)).unwrap();
     let before = rig.hook_calls();
-    rig.loopback().context.fail(Error::Denied);
+    rig.loopback().context.fail(Error::PermissionDenied);
     assert_eq!(rig.hook_calls(), before + 1);
     assert!(rig.client.is_closed() && input.is_closed());
-    assert!(matches!(rig.client.error(), Some(Error::Denied)));
-    assert!(matches!(input.error(), Some(Error::Denied)));
+    assert!(matches!(rig.client.error(), Some(Error::PermissionDenied)));
+    assert!(matches!(input.error(), Some(Error::PermissionDenied)));
 }
 
 /// The hook of a client may close it from the backend's own thread, which is not joined by itself.
@@ -213,7 +253,7 @@ fn a_hook_that_closes_the_client_on_the_backends_thread_does_not_wait_for_itself
                         Ok(())
                     }
                 })?;
-                Ok(SpawnsThread(thread))
+                Ok(SpawnsThread(thread.into()))
             })
             .open()
             .unwrap(),
@@ -229,7 +269,7 @@ fn a_hook_that_closes_the_client_on_the_backends_thread_does_not_wait_for_itself
 
 /// A backend that is only a thread, to read what the thread does.
 #[derive(Debug)]
-struct SpawnsThread(tutti_midi_os::custom::SpawnedThread);
+struct SpawnsThread(Arc<tutti_midi_os::custom::SpawnedThread>);
 
 impl tutti_midi_os::custom::ClientInterface for SpawnsThread {
     fn open_input(
@@ -273,7 +313,7 @@ fn a_closed_client_lists_and_notifies_nothing() {
         port(2, PortDirection::Input),
     ]));
     context.notify();
-    context.fail(Error::Denied);
+    context.fail(Error::PermissionDenied);
     assert_eq!(rig.hook_calls(), calls);
     assert!(rig.events().is_empty());
     assert_eq!(rig.client.ports().len(), 1);
@@ -310,7 +350,7 @@ fn the_hook_is_dropped_when_the_client_ends() {
 
     let failed = open(&token, &calls);
     let context = failed.as_custom::<KeepsContext>().unwrap().0.clone();
-    context.fail(Error::Denied);
+    context.fail(Error::PermissionDenied);
     context.fail(Error::ResourceBusy);
     assert_eq!(
         calls.load(Ordering::SeqCst),
@@ -318,7 +358,7 @@ fn the_hook_is_dropped_when_the_client_ends() {
         "the end that closed it called the hook once"
     );
     assert_eq!(Arc::strong_count(&token), 1, "ended: the hook is gone");
-    assert!(matches!(failed.error(), Some(Error::Denied)));
+    assert!(matches!(failed.error(), Some(Error::PermissionDenied)));
 }
 
 /// A backend that only keeps its `Context`.
@@ -349,11 +389,11 @@ fn a_thread_that_waits_on_its_stop_ends_with_the_close() {
     let client = Builder::new()
         .custom(|context: Context| {
             let thread = context.spawn("waits", move |stop| {
-                let set = stop.wait(HANG_GUARD);
+                let set = stop.wait_timeout(HANG_GUARD);
                 let _ = ended.send(set);
                 Ok(())
             })?;
-            Ok(SpawnsThread(thread))
+            Ok(SpawnsThread(thread.into()))
         })
         .open()
         .unwrap();
@@ -377,7 +417,7 @@ fn a_thread_that_does_not_end_times_out_the_close() {
                 let _ = released.recv();
                 Ok(())
             })?;
-            Ok(SpawnsThread(thread))
+            Ok(SpawnsThread(thread.into()))
         })
         .open()
         .unwrap();

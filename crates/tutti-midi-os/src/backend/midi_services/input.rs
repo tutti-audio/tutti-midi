@@ -63,7 +63,7 @@ impl<P: FnMut() -> Option<Pairing>> Delivery<P> {
                 let now = self.sink.now();
                 let at = match since_origin(self.frequency, message.timestamp) {
                     Some(stamp) => self.arrivals.at(stamp, now, &mut self.pair),
-                    None => self.arrivals.unstamped(now),
+                    None => now,
                 };
                 self.sink.push(Arrival::new(message.ump, at));
             }

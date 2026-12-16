@@ -172,11 +172,7 @@ fn a_bad_username_fails_where_the_link_is_made_naming_its_setting() {
             Builder::new().user(&too_long, "pw"),
             "longer than 988 bytes",
         ),
-        (
-            "user",
-            Builder::new().user("", "pw"),
-            "shorter than 1 bytes",
-        ),
+        ("user", Builder::new().user("", "pw"), "must not be empty"),
         ("user", Builder::new().user("a\0b", "pw"), "NUL"),
         (
             "users",

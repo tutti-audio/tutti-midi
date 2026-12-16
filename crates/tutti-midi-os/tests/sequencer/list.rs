@@ -177,7 +177,7 @@ fn an_endpoint_record_gives_the_protocol_and_the_blocks() {
     assert_eq!(read.direction, given.direction);
     assert_eq!(read.first_group, given.first_group);
     assert_eq!(read.groups_spanned, given.groups_spanned);
-    assert_eq!(endpoint.info.protocols, Some(Protocols::Both));
+    assert_eq!(endpoint.protocols, Some(Protocols::Both));
 }
 
 /// This client's own clients are not listed: the engine's ports are never offered back.

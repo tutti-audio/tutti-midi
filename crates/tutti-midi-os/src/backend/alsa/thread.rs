@@ -15,8 +15,8 @@ use std::time::Duration;
 use super::announce::AnnounceClient;
 use super::client::{Shared, ThreadState};
 use super::input::{MAX_READ_EVENTS, ThreadInput};
+use super::listing::look;
 use super::poll::{ANNOUNCE, FIRST_INPUT, Poller, Readiness, WAKE, drain_wake};
-use super::ports::look;
 use crate::Error;
 use crate::custom::Context;
 
@@ -40,7 +40,7 @@ fn run_loop(
     mut announce: AnnounceClient,
     wake: &UnixStream,
 ) -> Result<(), Error> {
-    let os = |call, error: std::io::Error| Error::os(call, error.raw_os_error(), error);
+    let os = Error::from_io;
     let mut poller = Poller::new().map_err(|error| os("epoll_create", error))?;
     poller
         .add(wake, WAKE)
@@ -75,27 +75,15 @@ fn run_loop(
         for mut input in shared.take_pending() {
             input.token = next_token;
             next_token += 1;
-            let added = input
-                .descriptors
-                .iter()
-                .try_for_each(|descriptor| poller.add(descriptor, input.token));
-            match added {
+            match input.add_to(&poller) {
                 Ok(()) => inputs.push(input),
                 Err(error) => {
                     input.sink.fail(os("epoll_ctl", error));
                 }
             }
         }
-        let mut at = 0;
-        while at < inputs.len() {
-            if inputs[at].sink.is_closed() {
-                let input = inputs.swap_remove(at);
-                for descriptor in &input.descriptors {
-                    poller.remove(descriptor);
-                }
-            } else {
-                at += 1;
-            }
+        for input in inputs.extract_if(.., |input| input.sink.is_closed()) {
+            input.remove_from(&poller);
         }
 
         let buffered = inputs.iter().any(|input| input.buffered);
@@ -115,10 +103,10 @@ fn run_loop(
             found = true;
             match token {
                 WAKE => woken = true,
-                ANNOUNCE => announced = announced.worse(readiness),
+                ANNOUNCE => announced = announced.max(readiness),
                 token => {
                     if let Some(input) = inputs.iter_mut().find(|input| input.token == token) {
-                        input.readiness = input.readiness.worse(readiness);
+                        input.readiness = input.readiness.max(readiness);
                     }
                 }
             }

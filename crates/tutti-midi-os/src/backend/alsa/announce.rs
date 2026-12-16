@@ -41,8 +41,8 @@ use std::time::Duration;
 use rustix::io::dup;
 use tutti_alsa::{Client, ClientId, Event, Notification, PortCaps, PortType, UmpVersion};
 
-use super::os_error;
-use super::ports::{address_of, id_of};
+use super::error::os_error;
+use super::listing::{address_of, id_of};
 use super::read_failures::ReadFailures;
 use crate::custom::Listing;
 use crate::{Error, OsPortIdentity, Port, PortId};
@@ -163,21 +163,21 @@ pub(super) struct PortReports {
     unquiet: bool,
 }
 
-/// The handles of `kept` and of `listed` that `handles` still lists.
+/// The ids of `kept` and of `listed` that `ids` still lists.
 fn carried(
     kept: BTreeSet<PortId>,
     listed: impl Iterator<Item = PortId>,
-    handles: &BTreeSet<PortId>,
+    ids: &BTreeSet<PortId>,
 ) -> BTreeSet<PortId> {
     kept.into_iter()
         .chain(listed)
-        .filter(|handle| handles.contains(handle))
+        .filter(|id| ids.contains(id))
         .collect()
 }
 
 /// Whether `notification` is about the client `client`.
-fn on_client(handle: PortId, client: ClientId) -> bool {
-    address_of(handle).is_some_and(|at| at.client() == client)
+fn on_client(id: PortId, client: ClientId) -> bool {
+    address_of(id).is_some_and(|at| at.client() == client)
 }
 
 impl PortReports {
@@ -544,15 +544,7 @@ pub(super) fn descriptors_of(client: &Client) -> Result<Vec<OwnedFd>, Error> {
         .input_descriptors()
         .map_err(os_error)?
         .into_iter()
-        .map(|descriptor| {
-            dup(descriptor).map_err(|errno| {
-                Error::os(
-                    "dup",
-                    Some(errno.raw_os_error()),
-                    std::io::Error::from_raw_os_error(errno.raw_os_error()),
-                )
-            })
-        })
+        .map(|descriptor| dup(descriptor).map_err(|errno| Error::from_io("dup", errno.into())))
         .collect()
 }
 

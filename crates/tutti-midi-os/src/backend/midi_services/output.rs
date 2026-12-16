@@ -12,7 +12,7 @@ use super::clock::{pair, ticks_at};
 use super::error::map;
 use crate::batch::whole_messages;
 use crate::custom::{Context, OutputInterface, OutputSink};
-use crate::scheduled::Scheduled;
+use crate::scheduled::{Scheduled, wait_for_schedule};
 use crate::{Error, OsPortIdentity, Port};
 
 /// The backend half of an output: the connection, and what has been scheduled on it.
@@ -57,6 +57,24 @@ impl Output {
             return Err(ScheduleError::Full);
         }
         let now = self.context.now();
+        if !self.scheduled.lock().reserve(at, packets.len(), now) {
+            return Err(ScheduleError::Full);
+        }
+        let sent = self.deliver(connection, at, now, packets);
+        if sent.is_err() {
+            self.scheduled.lock().release(at, packets.len());
+        }
+        sent
+    }
+
+    /// Hands `packets` to the service for `at`, read at `now`.
+    fn deliver(
+        &self,
+        connection: &Connection,
+        at: Instant,
+        now: Instant,
+        packets: &[Ump],
+    ) -> Result<(), ScheduleError> {
         let sent = if at <= now {
             connection.send_all(packets)
         } else {
@@ -73,10 +91,7 @@ impl Output {
             }
         };
         match sent {
-            Ok(()) => {
-                self.scheduled.lock().add(at, packets.len(), now);
-                Ok(())
-            }
+            Ok(()) => Ok(()),
             Err(
                 Binding::BufferFull
                 | Binding::TimestampOutOfRange
@@ -170,22 +185,9 @@ impl OutputInterface for Output {
     /// connection is closed anyway, and they are counted in `unsent` when the output drops, which
     /// follows. [`Error::Os`] if the connection will not close.
     fn close(&self) -> Result<(), Error> {
-        let timeout = self.context.settings().close_timeout;
-        let now = self.context.now();
-        let latest = self.scheduled.lock().latest(now);
-        let mut gave_up = None;
-        if let Some(latest) = latest {
-            let due = latest.saturating_duration_since(now);
-            std::thread::sleep(due.min(timeout));
-            if due > timeout {
-                // What is still ahead of the clock when the wait ends is given up on, and is lost
-                // with the connection.
-                let ahead = self.scheduled.lock().ahead(self.context.now());
-                let lost = Losses::lost(ahead as u64);
-                self.sink.lose(lost);
-                gave_up = Some(lost);
-            }
-        }
+        // What is still ahead of the clock when the wait ends is given up on, and is lost with the
+        // connection.
+        let waited = wait_for_schedule(&self.scheduled, &self.context, &self.sink, || {});
         let connection = self.connection.write().take();
         let closed = match connection {
             Some(connection) => connection
@@ -193,12 +195,7 @@ impl OutputInterface for Output {
                 .map_err(|error| map(Operation::DisconnectEndpointConnection, error)),
             None => Ok(()),
         };
-        if let Some(unsent) = gave_up {
-            return Err(
-                Error::timed_out("the scheduled packets to be delivered").with_unsent(unsent)
-            );
-        }
-        closed
+        waited.and(closed)
     }
 
     /// Closes the connection and counts as lost the packets still scheduled on it: the service
@@ -250,7 +247,7 @@ pub(super) fn open_output(
             })?;
     Ok(Output {
         connection: RwLock::new(Some(connection)),
-        scheduled: Mutex::new(Scheduled::default()),
+        scheduled: Mutex::new(Scheduled::new(context.settings().scheduled_capacity)),
         shared: shared.clone(),
         context: context.clone(),
         sink,

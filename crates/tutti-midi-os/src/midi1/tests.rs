@@ -12,13 +12,13 @@ fn u7(n: u8) -> U7 {
     U7::new(n).unwrap()
 }
 
-/// What a message of the three MIDI 1.0 types is, and what has no form (M2-104 Appendix D.2):
-/// MIDI 2.0 Channel Voice (type 4), Data (type 5, SysEx8 among them), Flex Data (type D) and UMP
-/// Stream (type F); a Utility message other than the NOOP.
+/// What has bytes on a MIDI 1.0 byte stream (M2-104 section 6.2): the three MIDI 1.0 types and the
+/// Utility NOOP; MIDI 2.0 Channel Voice (type 4), Data (type 5, SysEx8 among them), Flex Data (type
+/// D), UMP Stream (type F) and the Utility messages but the NOOP have none.
 #[test]
-fn a_packet_has_a_midi1_form_by_its_message_type() {
+fn a_packet_has_bytes_on_a_byte_stream_by_its_message_type() {
     for first in [0x2090_3C64, 0x10F8_0000, 0x3004_7E7F, 0x0000_0000] {
-        assert!(has_midi1_form(ump(first, 0)), "{first:#010x}");
+        assert!(has_byte_stream_form(ump(first, 0)), "{first:#010x}");
     }
     for first in [
         0x4090_3C00,
@@ -28,18 +28,8 @@ fn a_packet_has_a_midi1_form_by_its_message_type() {
         0x0010_0000, // JR Clock
         0x0020_0000, // JR Timestamp
     ] {
-        assert!(!has_midi1_form(ump(first, 0)), "{first:#010x}");
+        assert!(!has_byte_stream_form(ump(first, 0)), "{first:#010x}");
     }
-}
-
-/// The position named is the first of the packets that has none.
-#[test]
-fn the_first_packet_without_a_form_is_named() {
-    let note_on = ump(0x2090_3C64, 0);
-    let midi2 = ump(0x4090_3C00, 0x8000_0000);
-    assert_eq!(first_without_midi1_form(&[]), None);
-    assert_eq!(first_without_midi1_form(&[note_on, note_on]), None);
-    assert_eq!(first_without_midi1_form(&[note_on, midi2, midi2]), Some(1));
 }
 
 /// M2-104 section 7.3: `0x90 0x3C 0x64` is the word `0x2090_3C64`; a Program Change has one data
@@ -103,11 +93,15 @@ fn a_message_makes_its_packet() {
     let channel = MidiChannel::new(3).unwrap();
     let note_on = channel_voice::Message::note_on(NoteNumber::new(60).unwrap(), u7(100));
     assert_eq!(
-        channel_voice_ump(MidiChannel::MIN, note_on).words()[0],
+        Ump::from(Message::midi1(MidiChannel::MIN, note_on)).words()[0],
         0x2090_3C64
     );
     assert_eq!(
-        channel_voice_ump(channel, channel_voice::Message::ProgramChange(u7(10))).words()[0],
+        Ump::from(Message::midi1(
+            channel,
+            channel_voice::Message::ProgramChange(u7(10))
+        ))
+        .words()[0],
         0x20C3_0A00
     );
     assert_eq!(
@@ -119,7 +113,7 @@ fn a_message_makes_its_packet() {
 /// A Channel Voice or System packet is what the wire carries, and a SysEx7 packet joins.
 #[test]
 fn packets_become_wire_messages_and_sysex_joins() {
-    let mut writer = Writer::new(16).unwrap();
+    let mut writer = Writer::new(16);
     let note_on = channel_voice::Message::note_on(NoteNumber::new(60).unwrap(), u7(100));
     assert!(matches!(
         writer.push(ump(0x2090_3C64, 0)),
@@ -142,7 +136,7 @@ fn packets_become_wire_messages_and_sysex_joins() {
 /// A message longer than `sysex_capacity` is dropped whole and counted, never cut.
 #[test]
 fn a_sysex_past_the_capacity_is_dropped_and_counted() {
-    let mut writer = Writer::new(4).unwrap();
+    let mut writer = Writer::new(4);
     assert!(matches!(
         writer.push(ump(0x3016_0102, 0x0304_0506)),
         Wire::Nothing

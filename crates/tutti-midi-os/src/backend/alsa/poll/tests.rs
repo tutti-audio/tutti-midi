@@ -23,10 +23,10 @@ fn a_descriptor_is_broken_before_it_is_ready() {
         Readiness::Broken
     );
     use Readiness::{Broken, Idle, Ready};
-    assert_eq!(Idle.worse(Idle), Idle);
-    assert_eq!(Idle.worse(Ready), Ready);
-    assert_eq!(Ready.worse(Broken), Broken);
-    assert_eq!(Broken.worse(Idle), Broken);
+    assert_eq!(Idle.max(Idle), Idle);
+    assert_eq!(Idle.max(Ready), Ready);
+    assert_eq!(Ready.max(Broken), Broken);
+    assert_eq!(Broken.max(Idle), Broken);
 }
 
 /// A timeout is whole seconds and the nanoseconds past them, saturating.

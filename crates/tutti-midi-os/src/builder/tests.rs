@@ -50,6 +50,44 @@ fn a_zero_capacity_is_refused_by_name() {
     assert!(Builder::new().event_capacity(1).settings().is_ok());
 }
 
+/// A capacity past its bound is refused, naming it and the bound; one at the bound is taken.
+#[test]
+fn a_capacity_past_its_bound_is_refused_by_name() {
+    let (setting, reason) = refused(Builder::new().event_capacity(usize::MAX));
+    assert_eq!(setting, "event_capacity");
+    assert_eq!(reason, format!("at most {}", Builder::MAX_EVENT_CAPACITY));
+    let (setting, reason) = refused(Builder::new().scheduled_capacity(usize::MAX));
+    assert_eq!(setting, "scheduled_capacity");
+    assert_eq!(
+        reason,
+        format!("at most {}", Builder::MAX_SCHEDULED_CAPACITY)
+    );
+    let (setting, reason) = refused(Builder::new().sysex_capacity(usize::MAX));
+    assert_eq!(setting, "sysex_capacity");
+    assert_eq!(reason, format!("at most {}", Builder::MAX_SYSEX_CAPACITY));
+    assert_eq!(
+        refused(Builder::new().event_capacity(Builder::MAX_EVENT_CAPACITY + 1)).0,
+        "event_capacity",
+        "one past the bound"
+    );
+    // `open` refuses before it makes a queue.
+    assert!(matches!(
+        Builder::new().sysex_capacity(usize::MAX).open(),
+        Err(Error::InvalidInput {
+            setting: "sysex_capacity",
+            ..
+        })
+    ));
+    assert!(
+        Builder::new()
+            .event_capacity(Builder::MAX_EVENT_CAPACITY)
+            .scheduled_capacity(Builder::MAX_SCHEDULED_CAPACITY)
+            .sysex_capacity(Builder::MAX_SYSEX_CAPACITY)
+            .settings()
+            .is_ok()
+    );
+}
+
 /// A zero interval or timeout is refused, naming it.
 #[test]
 fn a_zero_duration_is_refused_by_name() {

@@ -2,16 +2,14 @@
 
 use core::fmt;
 
-use tutti_ump::stream::ProductInstanceId;
-
 /// How the operating system names a MIDI port in a way that survives a restart.
 ///
 /// Which variant a [`Port`](crate::Port) carries depends on the backend: ALSA client and port
 /// names, Core MIDI's unique id, a Windows MIDI Services endpoint id, a WinMM port with its
 /// direction, a Web MIDI port's id or, for a backend outside this crate, [`Other`](Self::Other).
-/// [`Product`](Self::Product) is never made by this crate: it is what an application builds from
-/// [`EndpointInfo::product_instance_id`](crate::EndpointInfo::product_instance_id) when the
-/// device reports one.
+/// Which device is which across restarts is the application's to decide: it may build its own
+/// identity from [`EndpointInfo::product_instance_id`](crate::EndpointInfo::product_instance_id)
+/// when the device reports one.
 ///
 /// With the `serde` feature the identity is written by variant name, so renaming a variant
 /// breaks saved files.
@@ -25,16 +23,12 @@ use tutti_ump::stream::ProductInstanceId;
 ///
 /// let identity = OsPortIdentity::alsa("Keystep", "Keystep MIDI 1");
 /// // ALSA names only: another unit of the same name has the same identity.
-/// assert!(!identity.names_a_unit());
 /// assert_eq!(identity, OsPortIdentity::alsa("Keystep", "Keystep MIDI 1"));
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub enum OsPortIdentity {
-    /// The UMP Product Instance Id (M2-104 section 7.1.5): the device's own, the same across
-    /// restarts and across ports.
-    Product(ProductInstanceId),
     /// Core MIDI's `MIDIUniqueID`, persistent across restarts.
     CoreMidi(i32),
     /// ALSA names only: a client number is a handle to the current connection, so the client
@@ -57,8 +51,7 @@ pub enum OsPortIdentity {
     /// across sessions where the browser can (W3C Web MIDI API, `MIDIPort`, `id`). An input and
     /// an output have different ids.
     WebMidi(String),
-    /// A port of a backend outside this crate , by an identifier
-    /// the backend gives: it must name one unit of the device and survive a restart, as the
+    /// A port of a backend outside this crate, by an identifier the backend gives: it must name one unit of the device and survive a restart, as the
     /// identifiers of the variants above do.
     Other(String),
 }
@@ -83,25 +76,6 @@ impl OsPortIdentity {
     #[must_use]
     pub fn winmm_output(port: WinMmPort) -> Self {
         Self::WinMmOutput(port)
-    }
-
-    /// Whether the identity names one unit across a replug: every identity but a bare name
-    /// (ALSA's client and port, a WinMM port with no interface path), which another unit of the
-    /// same name shares.
-    #[must_use]
-    pub fn names_a_unit(&self) -> bool {
-        match self {
-            Self::Product(_)
-            | Self::CoreMidi(_)
-            | Self::MidiServices(_)
-            | Self::WebMidi(_)
-            | Self::Other(_)
-            | Self::WinMmInput(WinMmPort::Interface(_))
-            | Self::WinMmOutput(WinMmPort::Interface(_)) => true,
-            Self::Alsa { .. }
-            | Self::WinMmInput(WinMmPort::Named { .. })
-            | Self::WinMmOutput(WinMmPort::Named { .. }) => false,
-        }
     }
 }
 
@@ -154,7 +128,6 @@ impl fmt::Display for WinMmPort {
 impl fmt::Display for OsPortIdentity {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Product(id) => write!(f, "product:{id}"),
             Self::CoreMidi(id) => write!(f, "coremidi:{id}"),
             Self::Alsa { client, port } => write!(f, "alsa:{client}/{port}"),
             Self::WinMmInput(port) => write!(f, "winmm-in:{port}"),

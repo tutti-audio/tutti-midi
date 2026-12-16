@@ -10,13 +10,13 @@ use crate::custom::{ClientInterface, Context, Settings, WasmNotSendSync};
 use crate::notify::Notify;
 use crate::{Backend, Client, Error};
 
-/// The longest client name in bytes where the operating system limits it: alsa-lib keeps 63
-/// (`snd_seq_set_client_name`).
-const MAX_NAME_BYTES: Option<usize> = if cfg!(target_os = "linux") {
-    Some(63)
-} else {
-    None
-};
+/// The longest client name in bytes where the operating system limits it: alsa-lib keeps
+/// [`tutti_alsa::MAX_CLIENT_NAME`] (`snd_seq_set_client_name`).
+#[cfg(target_os = "linux")]
+const MAX_NAME_BYTES: Option<usize> = Some(tutti_alsa::MAX_CLIENT_NAME);
+/// The longest client name in bytes where the operating system limits it: no other limits it.
+#[cfg(not(target_os = "linux"))]
+const MAX_NAME_BYTES: Option<usize> = None;
 
 /// The name of a client opened with no [`name`](Builder::name), when the executable has none.
 const FALLBACK_NAME: &str = "midi";
@@ -94,6 +94,16 @@ impl Default for Builder {
 }
 
 impl Builder {
+    /// The largest [`event_capacity`](Self::event_capacity): about a million events, which a queue
+    /// of `Port`s makes some hundreds of megabytes.
+    pub const MAX_EVENT_CAPACITY: usize = 1_048_576;
+
+    /// The largest [`scheduled_capacity`](Self::scheduled_capacity).
+    pub const MAX_SCHEDULED_CAPACITY: usize = 1_048_576;
+
+    /// The largest [`sysex_capacity`](Self::sysex_capacity): 64 MiB.
+    pub const MAX_SYSEX_CAPACITY: usize = 67_108_864;
+
     /// A builder with every default.
     pub fn new() -> Self {
         Self {
@@ -122,7 +132,8 @@ impl Builder {
 
     /// The most events or arrivals each queue holds before it counts the next one lost: one queue
     /// for the [`Client`]'s events, and one for every [`Input`](crate::Input) and
-    /// [`VirtualEndpoint`](crate::VirtualEndpoint). At least 1. Default 4096.
+    /// [`VirtualEndpoint`](crate::VirtualEndpoint). At least 1 and at most
+    /// [`MAX_EVENT_CAPACITY`](Self::MAX_EVENT_CAPACITY). Default 4096.
     ///
     /// A queue is made with room for its capacity: at the default, about 100 KiB for an input's
     /// arrivals and about 900 KiB for the client's events (a `Port` is large).
@@ -132,11 +143,13 @@ impl Builder {
     }
 
     /// The most packets one [`Output`](crate::Output) holds for
-    /// [`send_at`](crate::Output::send_at). At least 1. Default 1024. It binds only where this
-    /// crate holds the packets (WinMM, whose driver takes no time on a send); elsewhere the
-    /// operating system holds them, within its own limits.
+    /// [`send_at`](crate::Output::send_at). At least 1 and at most
+    /// [`MAX_SCHEDULED_CAPACITY`](Self::MAX_SCHEDULED_CAPACITY). Default 1024. Where this crate
+    /// holds the packets (WinMM, whose driver takes no time on a send) it holds that many; where the
+    /// operating system holds them (Core MIDI, Windows MIDI Services) this crate counts the packets
+    /// ahead of the clock and refuses a call that would pass the capacity, as the system may before.
     ///
-    /// ALSA's queue and Windows MIDI Services hold the packets, so this does not bind there.
+    /// ALSA's queue holds the packets within the kernel's output pool, so this does not bind there.
     pub fn scheduled_capacity(mut self, packets: usize) -> Self {
         self.scheduled_capacity = packets;
         self
@@ -144,7 +157,7 @@ impl Builder {
 
     /// The most bytes of one System Exclusive message this crate assembles for a backend that
     /// speaks MIDI 1.0 bytes (WinMM, Web MIDI); a longer one is dropped whole and counted. At
-    /// least 1. Default 65 536. Ignored by the other backends, which carry System Exclusive as UMP.
+    /// least 1 and at most [`MAX_SYSEX_CAPACITY`](Self::MAX_SYSEX_CAPACITY). Default 65 536. Ignored by the other backends, which carry System Exclusive as UMP.
     pub fn sysex_capacity(mut self, bytes: usize) -> Self {
         self.sysex_capacity = bytes;
         self
@@ -259,7 +272,7 @@ impl Builder {
     ///   [`backend`](Self::backend) chosen together with a [`custom`](Self::custom) one.
     /// - [`Error::Unsupported`] for a target with no backend, a Linux build without alsa-lib 1.2.13
     ///   or newer, and on Windows a backend whose cargo feature is off, or neither on.
-    /// - [`Error::Unavailable`], [`Error::Denied`] or [`Error::Os`] where the operating system
+    /// - [`Error::Unavailable`], [`Error::PermissionDenied`] or [`Error::Os`] where the operating system
     ///   refuses the first call.
     /// - [`Error::ResourceBusy`] on macOS when the process already has a `Client`.
     /// - [`Error::Thread`] if the operating system refuses the thread.
@@ -287,13 +300,28 @@ impl Builder {
             Some(name) => check_name(name.clone())?,
             None => default_name(),
         };
-        for (setting, value) in [
-            ("event_capacity", self.event_capacity),
-            ("scheduled_capacity", self.scheduled_capacity),
-            ("sysex_capacity", self.sysex_capacity),
+        for (setting, value, most) in [
+            (
+                "event_capacity",
+                self.event_capacity,
+                Self::MAX_EVENT_CAPACITY,
+            ),
+            (
+                "scheduled_capacity",
+                self.scheduled_capacity,
+                Self::MAX_SCHEDULED_CAPACITY,
+            ),
+            (
+                "sysex_capacity",
+                self.sysex_capacity,
+                Self::MAX_SYSEX_CAPACITY,
+            ),
         ] {
             if value == 0 {
                 return Err(Error::invalid(setting, "at least 1"));
+            }
+            if value > most {
+                return Err(Error::invalid(setting, format!("at most {most}")));
             }
         }
         for (setting, value) in [
@@ -348,9 +376,7 @@ fn default_name() -> String {
         return FALLBACK_NAME.to_owned();
     };
     if let Some(max) = MAX_NAME_BYTES {
-        while stem.len() > max {
-            stem.pop();
-        }
+        stem.truncate(stem.floor_char_boundary(max));
     }
     stem
 }

@@ -13,7 +13,12 @@ use crate::{EndpointInfo, FunctionBlockInfo};
 pub(super) fn endpoint_info_of(name: &str, binding_info: binding::EndpointInfo) -> EndpointInfo {
     EndpointInfo {
         name: Some(name.to_owned()).filter(|name| !name.is_empty()),
-        info: binding_info.info,
+        version: Some(binding_info.info.version),
+        static_function_blocks: binding_info.info.static_function_blocks,
+        number_of_function_blocks: binding_info.info.number_of_function_blocks,
+        protocols: binding_info.info.protocols,
+        rx_jr: binding_info.info.rx_jr,
+        tx_jr: binding_info.info.tx_jr,
         protocol: binding_info.protocol.map(MaybeReserved::Value),
         identity: binding_info.identity,
         product_instance_id: binding_info.product_instance_id,

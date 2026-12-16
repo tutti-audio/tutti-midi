@@ -19,7 +19,7 @@ use tutti_core_midi::{
     FunctionBlock, HostTime, Message, Timebase, UmpSender, VirtualEndpoint as Endpoint, endpoints,
 };
 use tutti_rt_lock::Mutex;
-use tutti_ump::function_block::{self, Info};
+use tutti_ump::function_block::Info;
 use tutti_ump::midi1::U7;
 use tutti_ump::midi1::device_inquiry::{IdentityReply, SoftwareRevisionLevel};
 use tutti_ump::midi1::sysex::ManufacturerId;
@@ -30,14 +30,14 @@ use web_time::Instant as Clock;
 use super::client::os_error;
 use super::input::{arrive, pairing};
 use super::listing::port_id;
-use super::output::wait_for_schedule;
+use super::output::host_time;
 use crate::Error;
 use crate::custom::{
     Context, InputSink, OutputInterface, OutputSink, Publish, VirtualEndpointHandle,
     VirtualEndpointInterface,
 };
-use crate::pairing::{Arrivals, Pairing};
-use crate::scheduled::Scheduled;
+use crate::pairing::Arrivals;
+use crate::scheduled::{Scheduled, wait_for_schedule};
 
 /// `kMIDINotPermitted` (`MIDIServices.h`).
 const NOT_PERMITTED: i32 = -10844;
@@ -45,7 +45,7 @@ const NOT_PERMITTED: i32 = -10844;
 /// How long a refused step waits before it is tried again.
 const RETRY_PAUSE: Duration = Duration::from_millis(10);
 
-/// Publishes `request.endpoint()`, and blocks while Core MIDI refuses a step.
+/// Publishes `request.endpoint`, and blocks while Core MIDI refuses a step.
 ///
 /// # Errors
 ///
@@ -56,12 +56,16 @@ pub(super) fn publish(
     context: &Context,
     request: Publish<'_>,
 ) -> Result<VirtualEndpointHandle, Error> {
-    let endpoint = request.endpoint();
-    let main = request.main();
-    let Some(protocol) = request.protocol() else {
+    let Publish {
+        endpoint,
+        main,
+        protocol,
+        input,
+        output,
+    } = request;
+    let Some(protocol) = protocol else {
         return Err(Error::Unsupported("an Endpoint in a reserved protocol"));
     };
-    let (input, output) = request.into_sinks();
     let client = super::process::client().ok_or(Error::NotReady)?;
     let timebase = Timebase::get().map_err(os_error)?;
     let bound = context.settings().publish_timeout;
@@ -128,7 +132,7 @@ pub(super) fn publish(
     let output_half = EndpointOutput {
         sender,
         timebase,
-        scheduled: Mutex::new(Scheduled::default()),
+        scheduled: Mutex::new(Scheduled::new(context.settings().scheduled_capacity)),
         context: context.clone(),
         sink: output,
     };
@@ -139,7 +143,7 @@ pub(super) fn publish(
 /// non-commercial manufacturer id, which M2-101 Appendix D gives for UMP Endpoint Discovery, with no
 /// family, member or revision.
 fn unidentified() -> IdentityReply {
-    let zero = U7::new(0).expect("0 is a 7-bit value");
+    let zero = U7::MIN;
     IdentityReply {
         manufacturer: ManufacturerId::MIDI2_NON_COMMERCIAL,
         family_code: [zero; 2],
@@ -151,16 +155,15 @@ fn unidentified() -> IdentityReply {
 /// The Function Blocks of `endpoint`, each as the Function Block Info the system takes and its name.
 fn blocks_of(endpoint: &tutti_ump::discovery::Endpoint) -> Vec<(Info, Option<String>)> {
     endpoint
-        .blocks()
-        .iter()
-        .zip(0..)
-        .filter_map(|(block, number)| {
-            let number = function_block::Number::new(number)?;
+        .number_of_function_blocks()
+        .ids()
+        .zip(endpoint.blocks())
+        .map(|(number, block)| {
             let name = block.name().as_str();
-            Some((
+            (
                 Info::from((number, block)),
                 (!name.is_empty()).then(|| name.to_owned()),
-            ))
+            )
         })
         .collect()
 }
@@ -257,12 +260,9 @@ struct EndpointOutput {
 }
 
 impl EndpointOutput {
-    /// The host time of the client's instant `at`, by a pairing of the two clocks read now.
+    /// The host time of the client's instant `at`.
     fn host_time(&self, at: Instant) -> HostTime {
-        let before = self.context.now();
-        let os = self.timebase.duration(HostTime::now());
-        let pairing = Pairing::midpoint(before, self.context.now(), os);
-        self.timebase.host_time(pairing.departure(at))
+        host_time(&self.context, &self.timebase, at)
     }
 }
 
@@ -283,12 +283,16 @@ impl OutputInterface for EndpointOutput {
     }
 
     /// Hands each packet to Core MIDI for `at`, which holds it until then, in a call of its own: there
-    /// is no list to fill, so this never answers `Full`. The packets handed over are noted before an
-    /// error returns, so `close` waits for them, and the packets after the one that failed are counted
+    /// is no list to fill, so it answers `Full` only when the packets ahead would pass
+    /// `scheduled_capacity`, with nothing sent. The packets handed over are noted before an error
+    /// returns, so `close` waits for them, and the packets after the one that failed are counted
     /// lost.
     fn send_at(&self, at: Instant, packets: &[Ump]) -> Result<(), TrySendError<()>> {
         let host = self.host_time(at);
         let now = self.context.now();
+        if !self.scheduled.lock().reserve(at, packets.len(), now) {
+            return Err(TrySendError::Full(()));
+        }
         let mut scheduled = 0;
         let mut failure = None;
         for packet in packets {
@@ -300,8 +304,8 @@ impl OutputInterface for EndpointOutput {
                 }
             }
         }
-        if scheduled > 0 {
-            self.scheduled.lock().add(at, scheduled, now);
+        if scheduled < packets.len() {
+            self.scheduled.lock().release(at, packets.len() - scheduled);
         }
         match failure {
             None => Ok(()),

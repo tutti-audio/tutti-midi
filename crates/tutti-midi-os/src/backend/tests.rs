@@ -178,3 +178,19 @@ mod windows {
         }
     }
 }
+
+/// Each service prints as its maker writes it.
+#[test]
+fn a_service_prints_its_name() {
+    #[cfg(target_os = "linux")]
+    assert_eq!(Backend::Alsa.to_string(), "ALSA");
+    #[cfg(target_os = "macos")]
+    assert_eq!(Backend::CoreMidi.to_string(), "Core MIDI");
+    #[cfg(windows)]
+    {
+        assert_eq!(Backend::MidiServices.to_string(), "Windows MIDI Services");
+        assert_eq!(Backend::WinMm.to_string(), "WinMM");
+    }
+    #[cfg(web_backend)]
+    assert_eq!(Backend::WebMidi.to_string(), "Web MIDI");
+}

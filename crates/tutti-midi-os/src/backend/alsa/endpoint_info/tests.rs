@@ -93,7 +93,20 @@ fn a_record_read_back_is_the_endpoint_it_was_made_from() {
     let (record, _) = to_record(&endpoint());
     let info = from_record(record.clone());
     assert_eq!(info.name, record.name);
-    assert_eq!(info.info, record.info);
+    assert_eq!(info.version, Some(record.info.version));
+    assert_eq!(
+        info.static_function_blocks,
+        record.info.static_function_blocks
+    );
+    assert_eq!(
+        info.number_of_function_blocks,
+        record.info.number_of_function_blocks
+    );
+    assert_eq!(info.protocols, record.info.protocols);
+    assert_eq!(
+        (info.rx_jr, info.tx_jr),
+        (record.info.rx_jr, record.info.tx_jr)
+    );
     assert_eq!(info.protocol, Some(record.protocol));
     assert_eq!(info.identity, None);
     assert_eq!(info.product_instance_id, None);

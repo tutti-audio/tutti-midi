@@ -1,29 +1,16 @@
 //! The byte-stream backends' packing of MIDI 1.0 bytes into UMP and back: [`Reader`] and
 //! [`Writer`], and the packets of one message.
 //!
-//! A byte stream has no Group, so its packets are on the first (M2-104 section 6.2, "MIDI 1.0 Byte
-//! Stream Ports"). Nothing here allocates once a [`Writer`] is made: a [`Reader`] holds its scratch
-//! inline.
+//! A byte stream has no Group, so this crate puts its packets on the first; M2-104 section 6.2,
+//! "MIDI 1.0 Byte Stream Ports", says only that the Function Blocks of such a port span a single
+//! Group. The Group of a packet to send is not used. Nothing here allocates once a [`Writer`] is made.
 
-use arrayvec::ArrayVec;
-use tutti_ump::assembler::{CapacityError, Step};
+use tutti_ump::assembler::Step;
 use tutti_ump::midi1::{MidiChannel, channel_voice, system};
 use tutti_ump::{Group, Message, Ump, byte_stream, sysex7};
 
 /// The Group of a byte stream: it has none, so its UMPs are on the first.
 const GROUP: Group = Group::MIN;
-
-/// The UMP of a MIDI 1.0 Channel Voice message (type 2), on Group 1.
-#[cfg(any(winmm_backend, test))]
-pub(crate) fn channel_voice_ump(channel: MidiChannel, message: channel_voice::Message) -> Ump {
-    Ump::from(Message::Midi1ChannelVoice(
-        tutti_ump::Address {
-            group: GROUP,
-            channel,
-        },
-        message,
-    ))
-}
 
 /// The UMP of a System message (type 1), on Group 1.
 #[cfg(any(winmm_backend, test))]
@@ -31,31 +18,34 @@ pub(crate) fn system_ump(message: system::Message) -> Ump {
     Ump::from(Message::System(GROUP, message))
 }
 
-/// A MIDI 1.0 byte stream into UMP, one byte at a time. A byte yields at most two messages,
-/// held in an array of the reader, not a `Vec`.
+/// A MIDI 1.0 byte stream into UMP.
 #[derive(Clone, Debug)]
 pub(crate) struct Reader {
     reader: byte_stream::Reader,
-    scratch: ArrayVec<Message, 2>,
+}
+
+/// Hands each message it is extended with to a function, as a UMP.
+struct Emit<F>(F);
+
+impl<F: FnMut(Ump)> Extend<Message> for Emit<F> {
+    fn extend<I: IntoIterator<Item = Message>>(&mut self, messages: I) {
+        for message in messages {
+            (self.0)(Ump::from(message));
+        }
+    }
 }
 
 impl Reader {
     pub(crate) const fn new() -> Self {
         Self {
             reader: byte_stream::Reader::new(GROUP),
-            scratch: ArrayVec::new_const(),
         }
     }
 
     /// Reads `bytes` in order and calls `out` for each UMP they complete. A SysEx message
     /// that spans calls continues in the reader; its first packet carries the `0xF0`.
-    pub(crate) fn push(&mut self, bytes: &[u8], mut out: impl FnMut(Ump)) {
-        for &byte in bytes {
-            self.reader.push(byte, &mut self.scratch);
-            for message in self.scratch.drain(..) {
-                out(Ump::from(message));
-            }
-        }
+    pub(crate) fn push(&mut self, bytes: &[u8], out: impl FnMut(Ump)) {
+        self.reader.push_all(bytes, &mut Emit(out));
     }
 
     /// Reads one whole message that arrives by itself (a Web MIDI event holds one message): the
@@ -102,18 +92,17 @@ pub(crate) struct Writer {
 impl Writer {
     /// A writer that joins messages of up to `sysex_capacity` payload bytes. The buffer is
     /// allocated here.
-    ///
-    /// # Errors
-    ///
-    /// [`CapacityError`] if the assembler cannot be made (not for one lane).
-    pub(crate) fn new(sysex_capacity: usize) -> Result<Self, CapacityError> {
-        Ok(Self {
-            assembler: sysex7::Assembler::boxed(sysex_capacity, 1)?,
-        })
+    pub(crate) fn new(sysex_capacity: usize) -> Self {
+        Self {
+            // One lane is within the sixteen an assembler takes, and the buffer is as long as it
+            // asks.
+            assembler: sysex7::Assembler::boxed(sysex_capacity, 1)
+                .expect("an assembler of one lane"),
+        }
     }
 
-    /// What `ump` is on the wire. The caller has checked that it has a MIDI 1.0 form; a
-    /// packet that has none is [`Wire::Nothing`].
+    /// What `ump` is on the wire. The caller has checked that it has bytes on a byte
+    /// stream; a packet that has none is [`Wire::Nothing`].
     pub(crate) fn push(&mut self, ump: Ump) -> Wire<'_> {
         match self.assembler.push(ump) {
             Step::Complete(payload) => return Wire::SysEx(payload),

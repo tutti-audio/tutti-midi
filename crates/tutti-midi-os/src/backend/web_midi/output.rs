@@ -31,7 +31,7 @@ pub(crate) struct WebOutput {
     /// The bytes of the message being sent, kept to be reused.
     scratch: RefCell<Vec<u8>>,
     /// The messages the writer dropped that were counted lost.
-    reported: Cell<u64>,
+    reported: Cell<Losses>,
     context: Context,
     sink: OutputSink,
 }
@@ -52,17 +52,12 @@ pub(super) fn open_output(
     context: &Context,
     sink: OutputSink,
 ) -> Result<WebOutput, Error> {
-    let writer = Writer::new(context.settings().sysex_capacity).map_err(|_| {
-        Error::invalid(
-            "sysex_capacity",
-            "a capacity the joiner of SysEx7 packets can hold",
-        )
-    })?;
+    let writer = Writer::new(context.settings().sysex_capacity);
     Ok(WebOutput {
         port,
         writer: RefCell::new(writer),
         scratch: RefCell::new(Vec::new()),
-        reported: Cell::new(0),
+        reported: Cell::new(Losses::ZERO),
         context: context.clone(),
         sink,
     })
@@ -78,10 +73,11 @@ impl WebOutput {
         for (at, &ump) in packets.iter().enumerate() {
             bytes.clear();
             let wrote = append(writer.push(ump), &mut bytes);
-            let dropped = writer.dropped().lost;
-            if dropped > self.reported.get() {
+            let dropped = writer.dropped();
+            let fresh = dropped.saturating_sub(self.reported.get());
+            if fresh != Losses::ZERO {
                 // A message past `sysex_capacity` was taken and is not sent.
-                self.sink.lose(Losses::lost(dropped - self.reported.get()));
+                self.sink.lose(fresh);
                 self.reported.set(dropped);
             }
             if !wrote {
@@ -109,9 +105,11 @@ impl WebOutput {
 
     /// The `DOMHighResTimeStamp` of the client's instant `at`, by a pairing of the two clocks read now.
     fn time_of(&self, at: Instant) -> Option<f64> {
-        let before = self.context.now();
-        let os = reading(performance_now()?);
-        let pairing = Pairing::midpoint(before, self.context.now(), os);
+        let pairing = Pairing::try_measure(
+            || self.context.now(),
+            || performance_now().map(reading).ok_or(()),
+        )
+        .ok()?;
         Some(timestamp(pairing.departure(at)))
     }
 }

@@ -1,6 +1,6 @@
 //! Reading a sequencer port: opening an input, and the thread's read of it.
 
-use std::os::fd::OwnedFd;
+use std::io;
 use std::sync::Arc;
 
 use tutti_alsa::{Client, Event, PortCaps, PortType};
@@ -10,10 +10,10 @@ use tutti_ump::tutti_units::Losses;
 use super::announce::descriptors_of;
 use super::client::Shared;
 use super::clock::pair;
-use super::os_error;
+use super::error::os_error;
+use super::listing::{address_of, live_identity};
 use super::own::client_name;
-use super::poll::Readiness;
-use super::ports::{address_of, live_identity};
+use super::poll::{Poller, Readiness};
 use super::read_failures::ReadFailures;
 use super::seq_client::{SeqClient, version_for};
 use crate::custom::{Context, InputInterface, InputSink, VirtualEndpointInterface};
@@ -28,8 +28,6 @@ pub(super) const MAX_READ_EVENTS: usize = 4096;
 #[derive(Debug)]
 pub(crate) struct ThreadInput {
     seq: Arc<Mutex<SeqClient>>,
-    /// The client's input descriptors, duplicated: the thread waits on these without the lock.
-    pub(super) descriptors: Vec<OwnedFd>,
     pub(super) sink: InputSink,
     /// The token its descriptors are waited on under.
     pub(super) token: u64,
@@ -42,14 +40,25 @@ pub(crate) struct ThreadInput {
 }
 
 impl ThreadInput {
-    pub(super) fn new(
-        seq: Arc<Mutex<SeqClient>>,
-        descriptors: Vec<OwnedFd>,
-        sink: InputSink,
-    ) -> Self {
+    /// Waits on the client's descriptors, each reported as this input's token.
+    pub(super) fn add_to(&self, poller: &Poller) -> io::Result<()> {
+        self.seq
+            .lock()
+            .descriptors()
+            .iter()
+            .try_for_each(|descriptor| poller.add(descriptor, self.token))
+    }
+
+    /// Stops waiting on the client's descriptors.
+    pub(super) fn remove_from(&self, poller: &Poller) {
+        for descriptor in self.seq.lock().descriptors() {
+            poller.remove(descriptor);
+        }
+    }
+
+    pub(super) fn new(seq: Arc<Mutex<SeqClient>>, sink: InputSink) -> Self {
         Self {
             seq,
-            descriptors,
             sink,
             token: 0,
             readiness: Readiness::Idle,
@@ -87,7 +96,7 @@ impl ThreadInput {
                                 .at(stamp, now, || pair(|| sink.now(), queue, client).ok())
                         }
                         // A port that is not timestamping: the read is the best there is.
-                        None => self.arrivals.unstamped(now),
+                        None => now,
                     };
                     drop(seq);
                     self.sink.push(Arrival::new(ump, at));
@@ -207,7 +216,7 @@ pub(super) fn open_input(
     let queue = client.set_port_timestamping(local).map_err(os_error)?;
     client
         .connect_from(local, source)
-        .map_err(|error| super::subscription_error(error, port.id))?;
+        .map_err(|error| super::error::subscription_error(error, port.id))?;
     // The number may have been given to another client between the listing and the subscription.
     if live_identity(&client, source).as_ref() != Some(&port.identity) {
         let _ = client.disconnect_from(local, source);
@@ -219,9 +228,10 @@ pub(super) fn open_input(
         client,
         queue,
         own,
+        descriptors,
         Arc::clone(&one_shot),
     )));
-    shared.register(ThreadInput::new(seq, descriptors, sink));
+    shared.register(ThreadInput::new(seq, sink));
     Ok(Input::new(shared.clone(), context.clone(), one_shot))
 }
 

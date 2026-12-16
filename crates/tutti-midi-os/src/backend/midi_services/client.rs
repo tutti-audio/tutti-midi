@@ -37,13 +37,13 @@ pub(crate) struct MidiServices {
 
 impl ClientInterface for MidiServices {
     fn open_input(&self, request: OpenInput<'_>) -> Result<InputHandle, Error> {
-        let (port, sink) = request.into_parts();
-        open_input(&self.shared, port, sink).map(InputHandle::new)
+        let OpenInput { port, sink } = request;
+        open_input(&self.shared, port, sink).map(Into::into)
     }
 
     fn open_output(&self, request: OpenOutput<'_>) -> Result<OutputHandle, Error> {
-        let (port, sink) = request.into_parts();
-        open_output(&self.shared, &self.context, port, sink).map(OutputHandle::new)
+        let OpenOutput { port, sink } = request;
+        open_output(&self.shared, &self.context, port, sink).map(Into::into)
     }
 
     fn capabilities(&self) -> Capabilities {

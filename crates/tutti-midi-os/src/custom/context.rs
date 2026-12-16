@@ -1,18 +1,14 @@
-//! [`Context`], [`Listing`], [`SpawnedThread`] and [`Stop`]: what a backend reaches the client's
-//! shared state through.
+//! [`Context`]: what a backend reaches the client's shared state through.
 
-use std::collections::BTreeSet;
 use std::sync::Arc;
-use std::thread::JoinHandle;
-use std::time::Duration;
 
-use tutti_rt_lock::Mutex;
 use tutti_ump::Instant;
 
-use super::Settings;
+use super::{Listing, Settings, SpawnedThread, Stop};
+use crate::Error;
 use crate::core::Core;
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 use crate::one_shot::OneShot;
-use crate::{Error, Port, PortId};
 
 /// What a backend reaches the client's shared state through: the settings, the clock, the list of
 /// ports, the hook and the client's error.
@@ -141,7 +137,7 @@ impl Context {
         body: impl FnOnce(Stop) -> Result<(), Error> + Send + 'static,
     ) -> Result<SpawnedThread, Error> {
         let run = Arc::clone(&self.core);
-        let stop = Stop(self.core.stop());
+        let stop = Stop::new(self.core.stop());
         let ended = Arc::new(OneShot::default());
         let signal = Arc::clone(&ended);
         let handle = std::thread::Builder::new()
@@ -151,139 +147,10 @@ impl Context {
                 signal.set(());
             })
             .map_err(|error| Error::Thread(Arc::new(error)))?;
-        Ok(SpawnedThread {
-            handle: Mutex::new(Some(handle)),
+        Ok(SpawnedThread::new(
+            handle,
             ended,
-            bound: self.core.settings.close_timeout,
-        })
-    }
-}
-
-/// The whole list of ports one look at the system found, and the ports whose owner changed.
-///
-/// [`Context::list`] takes it. The client compares it with the list it keeps: a port that is new,
-/// or changed in its name, direction, protocol or endpoint, is reported
-/// [`Present`](crate::Event::Present); one that is no longer in the list, is reported
-/// [`Gone`](crate::Event::Gone), and ends the handles open on it with [`Error::NotFound`].
-///
-/// `Listing` is `Send` and `Sync`.
-///
-/// # Examples
-///
-/// ```
-/// use tutti_midi_os::custom::Listing;
-/// use tutti_midi_os::PortId;
-///
-/// let listing = Listing::new(Vec::new()).with_replaced([PortId::from(3)]);
-/// assert!(listing.ports().is_empty());
-/// assert_eq!(listing.replaced().collect::<Vec<_>>(), [PortId::from(3)]);
-/// ```
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct Listing {
-    pub(crate) ports: Vec<Port>,
-    pub(crate) replaced: BTreeSet<PortId>,
-}
-
-impl Listing {
-    /// A listing of `ports`, with no port replaced.
-    #[must_use]
-    pub fn new(ports: Vec<Port>) -> Self {
-        Self {
-            ports,
-            replaced: BTreeSet::new(),
-        }
-    }
-
-    /// This listing with `handles` named as the ports whose owner changed though the listing shows
-    /// an identical one (ALSA reuses a client number): each is reported `Gone` and then
-    /// `Present`, so a handle never silently names another device.
-    #[must_use]
-    pub fn with_replaced(mut self, handles: impl IntoIterator<Item = PortId>) -> Self {
-        self.replaced.extend(handles);
-        self
-    }
-
-    /// Every port present. A port that is not here is gone.
-    #[must_use]
-    pub fn ports(&self) -> &[Port] {
-        &self.ports
-    }
-
-    /// The handles whose port has a new owner.
-    pub fn replaced(&self) -> impl Iterator<Item = PortId> + '_ {
-        self.replaced.iter().copied()
-    }
-}
-
-/// A signal the crate sets when the client closes or ends on an error, given to the body of every
-/// thread [`Context::spawn`] starts.
-///
-/// A thread that sleeps or waits with a bound waits on it ([`wait`](Self::wait)); a thread that
-/// polls a descriptor still needs the backend to wake it, but a thread that forgot to be woken
-/// does not hang the close: the join is bounded.
-///
-/// `Stop` is `Send` and `Sync`.
-#[derive(Clone, Debug)]
-pub struct Stop(Arc<OneShot<()>>);
-
-impl Stop {
-    /// Whether the client has closed.
-    #[must_use]
-    pub fn is_set(&self) -> bool {
-        self.0.wait(Duration::ZERO).is_some()
-    }
-
-    /// Waits until the client closes, for at most `timeout`. Returns whether it did.
-    #[must_use]
-    pub fn wait(&self, timeout: Duration) -> bool {
-        self.0.wait(timeout).is_some()
-    }
-}
-
-/// A thread a backend started with [`Context::spawn`], joined when it drops.
-///
-/// `SpawnedThread` is `Send` and `Sync`.
-#[derive(Debug)]
-pub struct SpawnedThread {
-    handle: Mutex<Option<JoinHandle<()>>>,
-    ended: Arc<OneShot<()>>,
-    bound: Duration,
-}
-
-impl SpawnedThread {
-    /// Waits for the thread to end, for at most [`Settings::close_timeout`]. It does nothing the
-    /// second time, and does nothing when called from the thread itself (a hook that closes the
-    /// client runs on the backend's thread), so a thread never waits for itself.
-    ///
-    /// The thread ends when the client is closed and the backend has woken it, or when it waits
-    /// on its [`Stop`].
-    ///
-    /// # Errors
-    ///
-    /// [`Error::TimedOut`] if the thread has not ended at the bound. It is left to end on its own,
-    /// and a later `join` finds nothing to wait for.
-    pub fn join(&self) -> Result<(), Error> {
-        let handle = self.handle.lock().take();
-        let Some(handle) = handle else {
-            return Ok(());
-        };
-        if handle.thread().id() == std::thread::current().id() {
-            return Ok(());
-        }
-        if self.ended.wait(self.bound).is_some() {
-            // A panic of the body was contained and recorded as the client's error.
-            let _ = handle.join();
-            Ok(())
-        } else {
-            Err(Error::timed_out("a thread of the backend to end"))
-        }
-    }
-}
-
-impl Drop for SpawnedThread {
-    /// Joins the thread, for at most the close timeout: a backend wakes it first.
-    fn drop(&mut self) {
-        let _ = self.join();
+            self.core.settings.close_timeout,
+        ))
     }
 }

@@ -23,11 +23,16 @@ use tutti_midi_os::{
 /// A bound that only guards a hang.
 pub(crate) const HANG_GUARD: Duration = Duration::from_secs(30);
 
-/// A note on, channel 1, key 60: a packet with a MIDI 1.0 form.
+/// A note on, channel 1, key 60: Message Type 0x2, which the MIDI 1.0 Protocol uses and the MIDI 2.0
+/// Protocol does not (M2-104 sections 3.2.1.1 and 3.3.1).
 pub(crate) const NOTE: Ump = Ump::masked([0x2090_3C64, 0, 0, 0]);
 
-/// A MIDI 2.0 note on: a packet with no MIDI 1.0 form.
+/// A MIDI 2.0 note on: Message Type 0x4, which the MIDI 1.0 Protocol does not use (section 3.2).
 pub(crate) const NOTE_2: Ump = Ump::masked([0x4090_3C00, 0xC000_0000, 0, 0]);
+
+/// A Flex Data Set Tempo: Message Type 0xD, which both Protocols use (sections 3.2.1.2 and 3.3.1)
+/// and a MIDI 1.0 byte stream has no bytes for (section 6.2).
+pub(crate) const FLEX_DATA: Ump = Ump::masked([0xD010_0000, 0x02FA_F080, 0, 0]);
 
 /// The lock of a test's own state, which a failed assertion elsewhere may have poisoned.
 fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -61,6 +66,8 @@ pub(crate) struct Shared {
     pub(crate) scheduled: Mutex<Vec<(PortId, Instant, Ump)>>,
     /// The error the next `close` of an input returns.
     pub(crate) input_close_error: Mutex<Option<Error>>,
+    /// Whether the backend reports a MIDI 1.0 byte stream wire (`Capabilities::byte_stream`).
+    pub(crate) byte_stream: AtomicBool,
     /// Whether `send_at` answers `Disconnected`.
     pub(crate) send_at_disconnected: AtomicBool,
     /// Whether `ClientInterface::close` panics.
@@ -155,7 +162,7 @@ fn deliver_to(sinks: &[InputSink], ump: Ump) {
 impl ClientInterface for Loopback {
     fn open_input(&self, request: OpenInput<'_>) -> Result<InputHandle, Error> {
         self.opening()?;
-        let (port, sink) = request.into_parts();
+        let OpenInput { port, sink, .. } = request;
         locked(&self.shared.inputs).push((port.id, sink));
         Ok(LoopInput {
             shared: Arc::clone(&self.shared),
@@ -165,12 +172,12 @@ impl ClientInterface for Loopback {
 
     fn open_output(&self, request: OpenOutput<'_>) -> Result<OutputHandle, Error> {
         self.opening()?;
-        let (port, sink) = request.into_parts();
+        let OpenOutput { port, sink, .. } = request;
         Ok(LoopOutput::new(port.id, sink, Arc::clone(&self.shared)).into())
     }
 
     fn publish(&self, request: Publish<'_>) -> Result<VirtualEndpointHandle, Error> {
-        let (input, output) = request.into_sinks();
+        let Publish { input, output, .. } = request;
         let port = PortId::from(1000);
         locked(&self.shared.inputs).push((port, input));
         Ok(VirtualEndpointHandle::new(
@@ -186,6 +193,7 @@ impl ClientInterface for Loopback {
         Capabilities::new()
             .with_virtual_endpoint(true)
             .with_sysex(true)
+            .with_byte_stream(self.shared.byte_stream.load(Ordering::SeqCst))
     }
 
     fn close(&self) -> Result<(), Error> {
@@ -367,11 +375,23 @@ pub(crate) fn port(number: u64, direction: PortDirection) -> Port {
     Port::new(
         PortId::from(number),
         OsPortIdentity::Other(format!("loop-{number}")),
-        &format!("Loop {number}"),
+        format!("Loop {number}"),
         direction,
-        Some(Protocols::Midi1),
-        Some(Protocol::Midi1),
     )
+    .with_protocols(Protocols::Midi1)
+    .with_protocol(Protocol::Midi1)
+}
+
+/// A port in `protocol` (and the protocols it supports: all, if the protocol is not agreed).
+pub(crate) fn port_in(number: u64, direction: PortDirection, protocol: Option<Protocol>) -> Port {
+    let mut port = port(number, direction);
+    port.protocol = protocol;
+    port.protocols = Some(match protocol {
+        Some(Protocol::Midi1) => Protocols::Midi1,
+        Some(Protocol::Midi2) => Protocols::Midi2,
+        None => Protocols::Both,
+    });
+    port
 }
 
 /// What a test holds of a client it opened over a [`Loopback`].

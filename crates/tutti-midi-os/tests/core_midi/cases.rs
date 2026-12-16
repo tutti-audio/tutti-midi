@@ -42,8 +42,8 @@ pub(crate) const ALL: &[(&str, fn())] = &[
         a_close_that_times_out_counts_what_it_gave_up_on,
     ),
     (
-        "a_midi1_port_refuses_what_has_no_midi1_form_and_passes_what_has",
-        a_midi1_port_refuses_what_has_no_midi1_form_and_passes_what_has,
+        "a_midi1_port_refuses_type_4_and_passes_type_2",
+        a_midi1_port_refuses_type_4_and_passes_type_2,
     ),
     (
         "a_peer_that_goes_ends_the_handles_open_on_its_ports",
@@ -228,9 +228,9 @@ fn a_close_that_times_out_counts_what_it_gave_up_on() {
     }
 }
 
-/// On a port in MIDI 1.0 a packet with no MIDI 1.0 form is refused by name and a MIDI 1.0 packet
-/// goes through; an input on a MIDI 1.0 source delivers a MIDI 1.0 packet as it came.
-fn a_midi1_port_refuses_what_has_no_midi1_form_and_passes_what_has() {
+/// On a port in MIDI 1.0 a packet of Type 0x4 is refused by name and a MIDI 1.0 packet goes
+/// through; an input on a MIDI 1.0 source delivers a MIDI 1.0 packet as it came.
+fn a_midi1_port_refuses_type_4_and_passes_type_2() {
     let rig = Rig::open("midi1");
     rig.ready();
     let name = unique("midi1");
@@ -244,7 +244,10 @@ fn a_midi1_port_refuses_what_has_no_midi1_form_and_passes_what_has() {
     let output = rig.client.open_output(&destination).expect("an output");
     assert!(matches!(
         output.send(&[note(60)]),
-        Err(Error::NoMidi1Form { index: 0 })
+        Err(Error::NotInProtocol {
+            index: 0,
+            protocol: Protocol::Midi1
+        })
     ));
     let one_word = Ump::masked([0x2090_3C40, 0, 0, 0]);
     output.send(&[one_word]).expect("a send");

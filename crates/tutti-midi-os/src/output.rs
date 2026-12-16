@@ -1,5 +1,6 @@
 //! [`Output`]: a port opened for writing.
 
+use std::any::Any;
 use std::borrow::Cow;
 use std::sync::Arc;
 use std::sync::mpsc::TrySendError;
@@ -10,8 +11,8 @@ use tutti_ump::{Instant, Ump};
 
 use crate::core::Owner;
 use crate::custom::OutputInterface;
-use crate::midi1::{first_without_midi1_form, has_midi1_form};
 use crate::output_state::OutputState;
+use crate::takes::Takes;
 use crate::{Error, PortId};
 
 /// A port opened for output: the packets sent here go to the port.
@@ -19,10 +20,14 @@ use crate::{Error, PortId};
 /// [`Client::open_output`](crate::Client::open_output) opens one. [`send`](Self::send) sends
 /// now and [`send_at`](Self::send_at) at a time of the client's clock; neither ever waits.
 ///
-/// A packet with no MIDI 1.0 form (M2-104 Appendix D.2: MIDI 2.0 Channel Voice, Data, Flex Data
-/// and UMP Stream messages, and Utility messages but NOOP) cannot go to a MIDI 1.0 port: this
-/// crate never translates MIDI 2.0 to MIDI 1.0, so [`send`](Self::send) refuses it by name and
-/// [`send_at`](Self::send_at) counts it in [`unsent`](Self::unsent).
+/// The Protocol a port is in decides what it takes (M2-104 sections 3.2 and 3.3.1): a MIDI 1.0
+/// port takes every message type but Type 0x4 (MIDI 2.0 Channel Voice), and a MIDI 2.0 port every
+/// type but Type 0x2 (MIDI 1.0 Channel Voice). This crate never translates between them, so
+/// [`send`](Self::send) refuses a packet the port does not take by name
+/// ([`Error::NotInProtocol`]) and [`send_at`](Self::send_at) counts it in
+/// [`unsent`](Self::unsent). A port whose Protocol is not agreed (`None`) refuses nothing. On a
+/// backend whose wire is a MIDI 1.0 byte stream (WinMM, Web MIDI; section 6.2) a packet that has no
+/// bytes there is refused too, by [`Error::NoByteStreamForm`].
 ///
 /// # Closing and dropping
 ///
@@ -75,6 +80,7 @@ pub struct Output {
     backend: Arc<dyn OutputInterface>,
     port: PortId,
     protocol: Option<Protocol>,
+    takes: Takes,
 }
 
 impl Output {
@@ -85,17 +91,19 @@ impl Output {
         port: PortId,
         protocol: Option<Protocol>,
     ) -> Self {
+        let takes = Takes::new(protocol, owner.interface.capabilities().byte_stream());
         Self {
             owner,
             state,
             backend,
             port,
             protocol,
+            takes,
         }
     }
 
-    pub(crate) fn backend_as_any(&self) -> &dyn std::any::Any {
-        (*self.backend).as_any()
+    pub(crate) fn backend_as_any(&self) -> &dyn Any {
+        &*self.backend
     }
 
     /// The backend [`Builder::custom`](crate::Builder::custom) made this output as, as the type `T`
@@ -104,7 +112,7 @@ impl Output {
     /// backend or another type.
     #[must_use]
     pub fn as_custom<T: OutputInterface>(&self) -> Option<&T> {
-        (*self.backend).as_any().downcast_ref()
+        self.backend_as_any().downcast_ref()
     }
 
     /// Sends `packets` now, in order. It never waits.
@@ -113,12 +121,13 @@ impl Output {
     /// [`Error::WouldBlock`] with `taken` packets taken, and may be repeated for
     /// `&packets[taken..]`. A message of several packets (a System Exclusive message) that the
     /// destination fills inside is cut: it is taken whole, its head sent, and its tail counted
-    /// in [`unsent`](Self::unsent), because the head cannot be sent twice.
+    /// in [`unsent`](Self::unsent), because the head cannot be sent twice. When that message is the
+    /// last of the call, every packet is taken and the call returns `Ok(())`.
     ///
     /// # Errors
     ///
-    /// - [`Error::NoMidi1Form`] with the position of the first packet that has no MIDI 1.0 form,
-    ///   on a MIDI 1.0 port. Nothing is sent.
+    /// - [`Error::NotInProtocol`] or [`Error::NoByteStreamForm`] with the position of the first
+    ///   packet the port does not take. Nothing is sent.
     /// - [`Error::WouldBlock`] as above.
     /// - [`Error::Closed`] if the output or the client is closed, and [`Error::Os`] for a call of
     ///   the system that failed.
@@ -144,10 +153,8 @@ impl Output {
         if self.is_closed() {
             return Err(Error::Closed);
         }
-        if self.protocol == Some(Protocol::Midi1)
-            && let Some(index) = first_without_midi1_form(packets)
-        {
-            return Err(Error::NoMidi1Form { index });
+        if let Some((index, refusal)) = self.takes.first_refused(packets) {
+            return Err(refusal.error(index));
         }
         if packets.is_empty() {
             return Ok(());
@@ -177,7 +184,7 @@ impl Output {
     /// crate's thread holds them, at most
     /// [`scheduled_capacity`](crate::Builder::scheduled_capacity) at once.
     ///
-    /// A packet with no MIDI 1.0 form on a MIDI 1.0 port is not scheduled and is counted in
+    /// A packet the port does not take is not scheduled and is counted in
     /// [`unsent`](Self::unsent); the call is otherwise accepted. A packet that cannot be sent
     /// when its time comes is counted there too.
     ///
@@ -211,13 +218,12 @@ impl Output {
         if self.is_closed() {
             return Err(TrySendError::Disconnected(packets.to_vec()));
         }
-        // A packet with no MIDI 1.0 form on a MIDI 1.0 port is counted refused at the call, and
-        // the call is otherwise accepted.
-        let refused = if self.protocol == Some(Protocol::Midi1) {
-            packets.iter().filter(|ump| !has_midi1_form(**ump)).count()
-        } else {
-            0
-        };
+        // A packet the port does not take is counted refused at the call, and the call is
+        // otherwise accepted.
+        let refused = packets
+            .iter()
+            .filter(|ump| self.takes.refuses(**ump))
+            .count();
         let kept: Cow<'_, [Ump]> = if refused == 0 {
             Cow::Borrowed(packets)
         } else {
@@ -225,7 +231,7 @@ impl Output {
                 packets
                     .iter()
                     .copied()
-                    .filter(|ump| has_midi1_form(*ump))
+                    .filter(|ump| !self.takes.refuses(*ump))
                     .collect(),
             )
         };

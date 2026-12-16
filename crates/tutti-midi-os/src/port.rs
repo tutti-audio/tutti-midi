@@ -1,5 +1,7 @@
 //! The ports the operating system lists: [`Port`], its [`PortId`] and [`PortDirection`].
 
+use core::fmt;
+
 use tutti_ump::discovery::Protocols;
 use tutti_ump::stream::Protocol;
 
@@ -25,6 +27,13 @@ use crate::{EndpointInfo, OsPortIdentity};
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct PortId(u64);
+
+/// The id's number, as it is printed in an error.
+impl fmt::Display for PortId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
 
 impl From<u64> for PortId {
     /// An id from a backend's own identifier: ALSA's `Address`, Core MIDI's
@@ -64,7 +73,7 @@ impl From<&Port> for PortId {
 /// assert!(PortDirection::Bidirectional.is_input() && PortDirection::Bidirectional.is_output());
 /// assert!(!PortDirection::Input.is_output());
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum PortDirection {
     /// It sends MIDI to this host.
@@ -73,6 +82,17 @@ pub enum PortDirection {
     Output,
     /// Both: one port carries each way.
     Bidirectional,
+}
+
+/// `input`, `output` or `input and output`.
+impl fmt::Display for PortDirection {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Input => "input",
+            Self::Output => "output",
+            Self::Bidirectional => "input and output",
+        })
+    }
 }
 
 impl PortDirection {
@@ -105,7 +125,7 @@ impl PortDirection {
 /// # Ok(())
 /// # }
 /// ```
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct Port {
     /// What to give [`Client::open_input`](crate::Client::open_input) and
@@ -124,9 +144,10 @@ pub struct Port {
     /// M2-104 section 7.1.6). `None` is a protocol not agreed yet, as on Windows MIDI Services
     /// before negotiation: the specification gives no default, and no backend makes one up.
     ///
-    /// A MIDI 1.0 port (`Some(Protocol::Midi1)`) takes and delivers packets with a MIDI 1.0 form
-    /// only: [`Output::send`](crate::Output::send) refuses others, and an input counts one it
-    /// receives lost. With `None` nothing is refused or dropped.
+    /// A port in a Protocol takes and delivers the message types it uses (M2-104 sections 3.2 and
+    /// 3.3.1): MIDI 1.0 every type but 0x4, MIDI 2.0 every type but 0x2.
+    /// [`Output::send`](crate::Output::send) refuses others, and an input counts one it receives
+    /// lost. With `None` nothing is refused or dropped.
     pub protocol: Option<Protocol>,
     /// What the operating system reports of the port's UMP Endpoint, unchecked. `None` for a
     /// MIDI 1.0 port that has no Endpoint record.
@@ -134,12 +155,14 @@ pub struct Port {
 }
 
 impl Port {
-    /// A port with no [`endpoint`](Self::endpoint) record.
+    /// A port that reports no [`protocols`](Self::protocols), no [`protocol`](Self::protocol) and no
+    /// [`endpoint`](Self::endpoint) record.
     ///
     /// Only a backend makes a `Port`. `identity` is what survives a restart (for a backend
-    /// outside this crate, [`OsPortIdentity::Other`]); `protocols` and `protocol` are what the system
-    /// reports, and `None` where it reports nothing (never a guess). Set `endpoint` on the result
-    /// where the system reports one.
+    /// outside this crate, [`OsPortIdentity::Other`]). Each fact the system reports is added with
+    /// [`with_protocols`](Self::with_protocols), [`with_protocol`](Self::with_protocol) and
+    /// [`with_endpoint`](Self::with_endpoint); one the system does not report is left out, never a
+    /// guess.
     ///
     /// # Examples
     ///
@@ -153,9 +176,9 @@ impl Port {
     ///     OsPortIdentity::Other("my-synth".into()),
     ///     "My Synth",
     ///     PortDirection::Output,
-    ///     Some(Protocols::Midi1),
-    ///     Some(Protocol::Midi1),
-    /// );
+    /// )
+    /// .with_protocols(Protocols::Midi1)
+    /// .with_protocol(Protocol::Midi1);
     /// assert_eq!(port.name, "My Synth");
     /// assert!(port.endpoint.is_none());
     /// ```
@@ -163,20 +186,39 @@ impl Port {
     pub fn new(
         id: PortId,
         identity: OsPortIdentity,
-        name: &str,
+        name: impl Into<String>,
         direction: PortDirection,
-        protocols: Option<Protocols>,
-        protocol: Option<Protocol>,
     ) -> Self {
         Self {
             id,
             identity,
-            name: name.to_owned(),
+            name: name.into(),
             direction,
-            protocols,
-            protocol,
+            protocols: None,
+            protocol: None,
             endpoint: None,
         }
+    }
+
+    /// Sets [`protocols`](Self::protocols).
+    #[must_use]
+    pub fn with_protocols(mut self, protocols: Protocols) -> Self {
+        self.protocols = Some(protocols);
+        self
+    }
+
+    /// Sets [`protocol`](Self::protocol).
+    #[must_use]
+    pub fn with_protocol(mut self, protocol: Protocol) -> Self {
+        self.protocol = Some(protocol);
+        self
+    }
+
+    /// Sets [`endpoint`](Self::endpoint).
+    #[must_use]
+    pub fn with_endpoint(mut self, endpoint: EndpointInfo) -> Self {
+        self.endpoint = Some(endpoint);
+        self
     }
 }
 

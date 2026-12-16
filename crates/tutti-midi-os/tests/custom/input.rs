@@ -4,10 +4,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use tutti_midi_os::tutti_ump::Ump;
+use tutti_midi_os::tutti_ump::stream::Protocol;
 use tutti_midi_os::tutti_ump::tutti_units::Losses;
 use tutti_midi_os::{Error, PortDirection, PortId};
 
-use crate::loopback::{Rig, port};
+use crate::loopback::{FLEX_DATA, NOTE, NOTE_2, Rig, port, port_in};
 
 fn key(number: u32) -> Ump {
     Ump::masked([0x2090_0064 | (number << 8), 0, 0, 0])
@@ -177,7 +178,7 @@ fn a_failed_input_reads_closed_calls_the_hook_once_and_keeps_the_first_error() {
     let sink = rig.loopback().sink_of(PortId::from(1));
     let before = rig.hook_calls();
     sink.fail(Error::ResourceBusy);
-    sink.fail(Error::Denied);
+    sink.fail(Error::PermissionDenied);
     assert_eq!(rig.hook_calls(), before + 1);
     assert!(input.is_closed());
     assert!(matches!(input.error(), Some(Error::ResourceBusy)));
@@ -291,38 +292,57 @@ fn arrival_instants_are_kept_between_the_previous_and_now() {
     assert_eq!(second.at, first.at);
 }
 
-/// A packet with no MIDI 1.0 form pushed on a MIDI 1.0 input is counted lost and not queued; a
-/// MIDI 2.0 input takes it.
-#[test]
-fn a_packet_with_no_midi1_form_on_a_midi1_input_is_lost() {
-    use tutti_midi_os::tutti_ump::stream::Protocol;
-
-    let mut midi2 = port(2, PortDirection::Input);
-    midi2.protocols = Some(tutti_midi_os::tutti_ump::discovery::Protocols::Midi2);
-    midi2.protocol = Some(Protocol::Midi2);
-    let rig = Rig::open(vec![port(1, PortDirection::Input), midi2]);
-    let first = rig.client.open_input(PortId::from(1)).unwrap();
-    let second = rig.client.open_input(PortId::from(2)).unwrap();
-    for (handle, input) in [(1, &first), (2, &second)] {
-        let sink = rig.loopback().sink_of(PortId::from(handle));
-        sink.push(tutti_midi_os::Arrival::new(
-            crate::loopback::NOTE_2,
-            sink.now(),
-        ));
-        sink.push(tutti_midi_os::Arrival::new(
-            crate::loopback::NOTE,
-            sink.now(),
-        ));
-        let read: Vec<_> = std::iter::from_fn(|| input.next_event()).collect();
-        if handle == 1 {
-            assert_eq!(read.len(), 1, "only the packet with a MIDI 1.0 form");
-            assert_eq!(read[0].ump, crate::loopback::NOTE);
-            assert_eq!(input.losses().lost, 1);
-        } else {
-            assert_eq!(read.len(), 2);
-            assert_eq!(input.losses().lost, 0);
-        }
+/// What an input reads after `pushed` is pushed on it, and what it counts lost: the packets of the
+/// types its port's Protocol uses arrive, the rest are counted (M2-104 sections 3.2, 3.3.1).
+fn pushed(
+    protocol: Option<Protocol>,
+    byte_stream: bool,
+    pushed: &[tutti_midi_os::tutti_ump::Ump],
+) -> (Vec<tutti_midi_os::tutti_ump::Ump>, u64) {
+    let rig = Rig::open(vec![port_in(1, PortDirection::Input, protocol)]);
+    rig.shared.byte_stream.store(byte_stream, Ordering::SeqCst);
+    let input = rig.client.open_input(PortId::from(1)).unwrap();
+    let sink = rig.loopback().sink_of(PortId::from(1));
+    for ump in pushed {
+        sink.push(tutti_midi_os::Arrival::new(*ump, sink.now()));
     }
+    let read = std::iter::from_fn(|| input.next_event())
+        .map(|arrival| arrival.ump)
+        .collect();
+    (read, input.losses().lost)
+}
+
+/// A MIDI 1.0 input counts Type 0x4 lost and takes the other types, Flex Data among them (M2-104
+/// sections 3.2 and 3.2.1.2).
+#[test]
+fn a_midi1_input_loses_type_4_only() {
+    let (read, lost) = pushed(Some(Protocol::Midi1), false, &[NOTE_2, NOTE, FLEX_DATA]);
+    assert_eq!(read, [NOTE, FLEX_DATA]);
+    assert_eq!(lost, 1);
+}
+
+/// A MIDI 2.0 input counts Type 0x2 lost and takes the other types (section 3.3.1).
+#[test]
+fn a_midi2_input_loses_type_2_only() {
+    let (read, lost) = pushed(Some(Protocol::Midi2), false, &[NOTE, NOTE_2, FLEX_DATA]);
+    assert_eq!(read, [NOTE_2, FLEX_DATA]);
+    assert_eq!(lost, 1);
+}
+
+/// An input whose Protocol is not agreed takes everything.
+#[test]
+fn an_input_with_no_protocol_takes_everything() {
+    let (read, lost) = pushed(None, false, &[NOTE, NOTE_2, FLEX_DATA]);
+    assert_eq!(read, [NOTE, NOTE_2, FLEX_DATA]);
+    assert_eq!(lost, 0);
+}
+
+/// An input of a MIDI 1.0 byte stream also counts lost what has no bytes there (section 6.2).
+#[test]
+fn a_byte_stream_input_loses_what_has_no_bytes() {
+    let (read, lost) = pushed(Some(Protocol::Midi1), true, &[FLEX_DATA, NOTE, NOTE_2]);
+    assert_eq!(read, [NOTE]);
+    assert_eq!(lost, 2);
 }
 
 /// An open that a close overtakes is refused as closed, and the handle the backend made is let

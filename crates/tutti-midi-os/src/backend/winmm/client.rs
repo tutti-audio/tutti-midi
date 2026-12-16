@@ -1,4 +1,4 @@
-//! The shared the handles share with the thread, and the thread.
+//! What the handles share with the thread, and the thread's start.
 
 use std::sync::Arc;
 
@@ -30,19 +30,19 @@ pub(crate) struct WinMm {
 
 impl ClientInterface for WinMm {
     fn open_input(&self, request: OpenInput<'_>) -> Result<InputHandle, Error> {
-        let (port, sink) = request.into_parts();
-        open_input(&self.shared, &self.context, port, sink).map(InputHandle::new)
+        let OpenInput { port, sink } = request;
+        open_input(&self.shared, &self.context, port, sink).map(Into::into)
     }
 
     fn open_output(&self, request: OpenOutput<'_>) -> Result<OutputHandle, Error> {
-        let (port, sink) = request.into_parts();
-        open_output(&self.shared, &self.context, port, sink).map(OutputHandle::new)
+        let OpenOutput { port, sink } = request;
+        open_output(&self.shared, &self.context, port, sink).map(Into::into)
     }
 
     fn capabilities(&self) -> Capabilities {
         // MIDI 1.0 bytes, packed into UMP: no MIDI 2.0 and no Endpoint record, and System Exclusive
         // messages are assembled up to `sysex_capacity`.
-        Capabilities::new().with_sysex(true)
+        Capabilities::new().with_sysex(true).with_byte_stream(true)
     }
 
     /// Wakes the thread, which sees the close, and waits for it to end.

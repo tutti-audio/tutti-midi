@@ -1,11 +1,11 @@
 //! [`Client`]: the process's connection to the operating system's MIDI service.
 
+use std::any::Any;
 use std::sync::Arc;
 
 use tutti_rt_main_thread::MainThreadMarker;
 use tutti_ump::Instant;
 use tutti_ump::discovery::Endpoint;
-use tutti_ump::stream::Protocol;
 use tutti_ump::tutti_units::Losses;
 
 use crate::core::{Core, Owner};
@@ -16,9 +16,10 @@ use crate::input_state::InputState;
 use crate::notify::Notify;
 use crate::output_state::OutputState;
 use crate::status::Status;
+use crate::takes::Takes;
 use crate::{
     Backend, Builder, Capabilities, Error, Event, Input, Output, Port, PortDirection, PortId,
-    VirtualEndpoint, backends,
+    VirtualEndpoint, backend,
 };
 use tutti_midi_time::Clock;
 
@@ -124,8 +125,8 @@ impl Client {
         let (interface, backend): (Arc<dyn ClientInterface>, _) = match custom {
             Some(open) => (open(context)?, None),
             None => {
-                let backend = backends::chosen(backend, Backend::available())?;
-                (backends::open(backend, context)?, Some(backend))
+                let backend = backend::chosen(backend, Backend::available())?;
+                (backend::open(backend, context)?, Some(backend))
             }
         };
         Ok(Self {
@@ -217,7 +218,7 @@ impl Client {
         let state = Arc::new(InputState::new(
             core.settings.event_capacity,
             Arc::new(Status::default()),
-            port.protocol == Some(Protocol::Midi1),
+            Takes::new(port.protocol, self.capabilities().byte_stream()),
         ));
         // Before the backend connects: a report that removes the port while it does ends the
         // input.
@@ -245,8 +246,8 @@ impl Client {
 
     /// Opens `port` for output. `port` is a [`PortId`], a `&Port`, or the id's number.
     ///
-    /// The output is opened for the protocol the port is in ([`Port::protocol`]): a packet with
-    /// no MIDI 1.0 form is refused by a MIDI 1.0 output (see [`Output::send`]).
+    /// The output is opened for the protocol the port is in ([`Port::protocol`]): a packet its
+    /// Protocol does not use is refused (see [`Output::send`]).
     ///
     /// # Errors
     ///
@@ -431,7 +432,7 @@ impl Client {
     /// ```
     #[must_use]
     pub fn as_custom<T: ClientInterface>(&self) -> Option<&T> {
-        (*self.owner.interface).as_any().downcast_ref()
+        (&*self.owner.interface as &dyn Any).downcast_ref()
     }
 
     /// Closes the client: its handles then report [`is_closed`](Input::is_closed) and refuse sends

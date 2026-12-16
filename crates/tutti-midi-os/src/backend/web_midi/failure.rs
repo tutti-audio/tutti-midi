@@ -2,14 +2,13 @@
 
 use std::io;
 
-use crate::{Error, Unavailable};
+use crate::Error;
 
 /// The error of a `requestMIDIAccess` that rejected with a `DOMException` named `name`, whose message
 /// is `message`.
 pub(super) fn open_failure(name: &str, message: &str) -> Error {
     match name {
-        "NotAllowedError" | "SecurityError" => Error::Denied,
-        "NotSupportedError" => Error::Unavailable(Unavailable::WebMidiMissing),
+        "NotAllowedError" | "SecurityError" => Error::PermissionDenied,
         _ => Error::os(
             "requestMIDIAccess",
             None,

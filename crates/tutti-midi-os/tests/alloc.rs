@@ -8,8 +8,11 @@
 //! too.
 //!
 //! What this shows is that delivery allocated nothing across the bursts it measured, not a proof
-//! that it never does: the allocations of a wake that listed ports are left out, by taking the
-//! least of several runs.
+//! that it never does. One burst of each size comes first and is not measured: it makes whatever the
+//! first wake of the thread allocates. Every burst after it is measured and must allocate nothing,
+//! so a rare allocation fails the test rather than hiding behind the best of several runs. A port
+//! that comes or goes on the machine while it runs makes the thread list, which allocates and is
+//! no part of the delivery: the test is for a machine whose sequencer is quiet.
 //!
 //! The binary holds one test, so the counts are of that test's threads alone. It needs `snd-seq`:
 //! run it with `--features sequencer-tests`.
@@ -213,16 +216,17 @@ fn delivering_a_burst_allocates_nothing_per_packet() {
         gate.after.load(Ordering::SeqCst) - gate.before.load(Ordering::SeqCst)
     };
 
-    // Other clients of the machine make the thread list the ports, which allocates and is no part
-    // of the delivery: a wake that listed only adds to a count, so the least of several is the
-    // delivery's, and it is nothing: waiting and reading allocate no memory.
-    let least = |size: usize| (0..8).map(|_| measure(size)).min().unwrap();
-    let (small, large) = (least(SMALL), least(BURST));
-    assert_eq!(
-        (small, large),
-        (0, 0),
-        "the thread allocated for {SMALL} packets and for {BURST}"
-    );
+    // A burst of each size warms the thread; every burst after it is measured.
+    let _ = (measure(SMALL), measure(BURST));
+    for round in 0..8 {
+        for size in [SMALL, BURST] {
+            assert_eq!(
+                measure(size),
+                0,
+                "the thread allocated for {size} packets in round {round}"
+            );
+        }
+    }
     assert_eq!(input.losses().lost, 0);
 
     // The application takes a burst as it arrives, allocating nothing: the loop only reads.

@@ -15,14 +15,11 @@ pub(super) fn pair(
     session: &Session,
     frequency: TimestampFrequency,
 ) -> Option<Pairing> {
-    let before = now();
-    let ticks = session.now().ok()?;
-    let after = now();
-    Some(Pairing::midpoint(
-        before,
-        after,
-        since_origin(frequency, ticks)?,
-    ))
+    Pairing::try_measure(now, || {
+        let ticks = session.now().ok().ok_or(())?;
+        since_origin(frequency, ticks).ok_or(())
+    })
+    .ok()
 }
 
 /// The time `ticks` of the service's clock last, as a `Duration` since its origin.

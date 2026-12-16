@@ -5,7 +5,7 @@ use crate::midi1::{Reader, Writer};
 
 /// The bytes a single UMP is, through the writer a backend makes.
 fn bytes_of(ump: Ump) -> Option<Vec<u8>> {
-    let mut writer = Writer::new(64).expect("a writer");
+    let mut writer = Writer::new(64);
     let mut out = Vec::new();
     append(writer.push(ump), &mut out).then_some(out)
 }
@@ -57,7 +57,7 @@ fn a_sysex_message_is_framed_when_whole() {
         }
         Ump::masked(words)
     }
-    let mut writer = Writer::new(64).expect("a writer");
+    let mut writer = Writer::new(64);
     let mut out = Vec::new();
     assert!(!append(
         writer.push(packet(Form::Start, &[1, 2, 3, 4, 5, 6])),

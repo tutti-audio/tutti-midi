@@ -15,7 +15,5 @@ pub(super) fn pair(
     queue: &mut Queue,
     client: &Client,
 ) -> Result<Pairing, Error> {
-    let before = now();
-    let reading = queue.now(client)?;
-    Ok(Pairing::midpoint(before, now(), reading))
+    Pairing::try_measure(now, || queue.now(client))
 }

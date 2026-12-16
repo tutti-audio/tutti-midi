@@ -1,10 +1,12 @@
 //! What an output's handle and the thread share: the packets it sends, waiting for their time, and
 //! where the output is in its end.
 
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use tutti_rt_gauge::Tally;
 use tutti_rt_lock::Mutex;
+use tutti_ump::tutti_units::Losses;
 use tutti_ump::{Instant, Ump};
 
 use crate::Error;
@@ -46,7 +48,7 @@ pub(super) struct Outgoing {
     /// The packets the thread has taken from the schedule and not yet sent.
     current: AtomicUsize,
     /// The packets taken and not sent so far, counted as the thread counts them.
-    lost: AtomicU64,
+    lost: Tally<Losses>,
     /// What closing the port came to, given once, when the thread has released it.
     released: OneShot<Result<(), Error>>,
 }
@@ -60,7 +62,7 @@ impl Outgoing {
                 end: None,
             }),
             current: AtomicUsize::new(0),
-            lost: AtomicU64::new(0),
+            lost: Tally::new(),
             released: OneShot::default(),
         }
     }
@@ -138,14 +140,14 @@ impl Outgoing {
         locked.schedule.discard()
     }
 
-    /// Counts `packets` taken and not sent.
-    pub(super) fn count_lost(&self, packets: u64) {
-        self.lost.fetch_add(packets, Ordering::AcqRel);
+    /// Counts `losses` taken and not sent.
+    pub(super) fn lose(&self, losses: Losses) {
+        self.lost.add(losses);
     }
 
     /// The packets taken and not sent so far.
-    pub(super) fn lost(&self) -> u64 {
-        self.lost.load(Ordering::Acquire)
+    pub(super) fn lost(&self) -> Losses {
+        self.lost.get()
     }
 
     /// Gives what closing the port came to.

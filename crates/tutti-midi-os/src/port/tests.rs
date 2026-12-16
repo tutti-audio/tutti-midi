@@ -31,12 +31,21 @@ fn a_new_port_keeps_its_fields_and_has_no_endpoint() {
         OsPortIdentity::Other("p".into()),
         "P",
         PortDirection::Output,
-        Some(Protocols::Midi1),
-        Some(Protocol::Midi1),
-    );
+    )
+    .with_protocols(Protocols::Midi1)
+    .with_protocol(Protocol::Midi1);
     assert_eq!(port.id, PortId::from(3));
     assert_eq!(port.name, "P");
     assert_eq!(port.protocols, Some(Protocols::Midi1));
     assert_eq!(port.protocol, Some(Protocol::Midi1));
     assert!(port.endpoint.is_none());
+}
+
+/// An id prints as its number, a direction in words, as an error shows them.
+#[test]
+fn an_id_and_a_direction_print_as_words() {
+    assert_eq!(PortId::from(42).to_string(), "42");
+    assert_eq!(PortDirection::Input.to_string(), "input");
+    assert_eq!(PortDirection::Output.to_string(), "output");
+    assert_eq!(PortDirection::Bidirectional.to_string(), "input and output");
 }

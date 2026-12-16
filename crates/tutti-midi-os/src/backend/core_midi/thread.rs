@@ -128,7 +128,7 @@ fn start(context: &Context, stop: &Stop) -> Result<Client, Error> {
                 return Err(Error::timed_out("the Core MIDI server to start"));
             }
             Step::Wait => {
-                if stop.wait(backoff.deadline().saturating_duration_since(now)) {
+                if stop.wait_timeout(backoff.deadline().saturating_duration_since(now)) {
                     return Err(Error::Closed);
                 }
             }

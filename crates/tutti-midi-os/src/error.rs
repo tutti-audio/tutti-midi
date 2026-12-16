@@ -5,6 +5,7 @@ use std::fmt;
 use std::io;
 use std::sync::Arc;
 
+use tutti_ump::stream::Protocol;
 use tutti_ump::tutti_units::Losses;
 
 use crate::PortDirection;
@@ -52,7 +53,7 @@ pub enum Error {
     /// The operating system's MIDI service is not there.
     Unavailable(Unavailable),
     /// The browser refused access to MIDI (`NotAllowedError`, `SecurityError`).
-    Denied,
+    PermissionDenied,
     /// The id names no port of the client's list. A stale id never opens another device.
     NotFound(PortId),
     /// The port does not allow the direction asked for.
@@ -72,10 +73,26 @@ pub enum Error {
         /// How many of the packets the destination took.
         taken: usize,
     },
-    /// A packet has no MIDI 1.0 form and the port is MIDI 1.0 (M2-104 Appendix D.2). Nothing was
+    /// A packet is of a message type the Protocol the port is in does not use: Type 0x4 on a MIDI
+    /// 1.0 port (M2-104 section 3.2), Type 0x2 on a MIDI 2.0 port (section 3.3.1). Nothing was
     /// sent.
-    NoMidi1Form {
+    NotInProtocol {
         /// The position of the first such packet.
+        index: usize,
+        /// The Protocol the port is in.
+        protocol: Protocol,
+    },
+    /// A packet has no bytes on the MIDI 1.0 byte stream the port is (M2-104 section 6.2). Nothing
+    /// was sent.
+    NoByteStreamForm {
+        /// The position of the first such packet.
+        index: usize,
+    },
+    /// A message is longer than the system takes in one send, so none of the call was sent: the
+    /// message starts at the packet at `index` (a System Exclusive 8 message, for one, can be as
+    /// long as 65 536 bytes on Core MIDI).
+    TooLong {
+        /// The position of the first packet of the message.
         index: usize,
     },
     /// The client or the handle is closed.
@@ -111,17 +128,31 @@ impl fmt::Display for Error {
             Self::InvalidInput { setting, rule } => write!(f, "{setting}: {rule}"),
             Self::Unsupported(what) => write!(f, "not supported here: {what}"),
             Self::Unavailable(why) => write!(f, "the MIDI service is unavailable: {why}"),
-            Self::Denied => f.write_str("access to MIDI was denied"),
-            Self::NotFound(id) => write!(f, "no port has id {}", u64::from(*id)),
+            Self::PermissionDenied => f.write_str("access to MIDI was denied"),
+            Self::NotFound(id) => write!(f, "no port has id {id}"),
             Self::WrongDirection { id, needed } => {
-                write!(f, "port {} does not allow {needed:?}", u64::from(*id))
+                write!(f, "port {id} does not allow {needed}")
             }
             Self::ResourceBusy => f.write_str("the port or client is held by another user"),
             Self::NotReady => f.write_str("the first listing of ports is not complete"),
             Self::WouldBlock { taken } => {
                 write!(f, "the destination is full after {taken} packets")
             }
-            Self::NoMidi1Form { index } => write!(f, "packet {index} has no MIDI 1.0 form"),
+            Self::NotInProtocol { index, protocol } => {
+                write!(
+                    f,
+                    "packet {index} is of a message type {protocol} does not use"
+                )
+            }
+            Self::NoByteStreamForm { index } => {
+                write!(f, "packet {index} has no bytes on a MIDI 1.0 byte stream")
+            }
+            Self::TooLong { index } => {
+                write!(
+                    f,
+                    "the message at packet {index} is longer than one send takes"
+                )
+            }
             Self::Closed => f.write_str("the client or handle is closed"),
             Self::TimedOut { waiting_for, .. } => write!(f, "timed out waiting for {waiting_for}"),
             Self::Panicked => f.write_str("a callback of the MIDI service panicked"),
@@ -167,8 +198,6 @@ impl fmt::Display for Unavailable {
         })
     }
 }
-
-impl StdError for Unavailable {}
 
 impl Error {
     /// The operating system's code of the failed call, as [`io::Error::raw_os_error`] gives it:
@@ -228,13 +257,15 @@ impl Error {
 
     /// The error a backend returned, as the crate reports it: an error only this crate gives
     /// ([`NotReady`](Self::NotReady), [`WrongDirection`](Self::WrongDirection),
-    /// [`NoMidi1Form`](Self::NoMidi1Form), [`InvalidInput`](Self::InvalidInput)) is a backend's
+    /// [`NotInProtocol`](Self::NotInProtocol), [`NoByteStreamForm`](Self::NoByteStreamForm),
+    /// [`InvalidInput`](Self::InvalidInput)) is a backend's
     /// mistake and is named as one, a call of the system that failed.
     pub(crate) fn into_backend_error(self) -> Self {
         match self {
             Self::NotReady
             | Self::WrongDirection { .. }
-            | Self::NoMidi1Form { .. }
+            | Self::NotInProtocol { .. }
+            | Self::NoByteStreamForm { .. }
             | Self::InvalidInput { .. } => Self::backend_mistake(format!(
                 "the backend returned `{self}`, which only the crate gives"
             )),
@@ -281,23 +312,35 @@ impl Error {
             source: Arc::new(source),
         }
     }
+
+    /// A failed call of the operating system that reported `error`: [`Error::Os`] naming the `call`,
+    /// with the code `error` has, and `error` as the source.
+    #[cfg_attr(
+        not(any(target_os = "linux", test)),
+        expect(dead_code, reason = "ALSA's backend makes `io::Error`s")
+    )]
+    pub(crate) fn from_io(call: &'static str, error: io::Error) -> Self {
+        Self::os(call, error.raw_os_error(), error)
+    }
 }
 
 /// The kind is the `std` word for the cause: `InvalidInput`, `Unsupported`, `NotFound`,
 /// `ResourceBusy`, `WouldBlock`, `PermissionDenied` for
-/// [`Error::Denied`], `NotConnected` for the handles that are closed or not ready, and `Other`
+/// [`Error::PermissionDenied`], `NotConnected` for the handles that are closed or not ready, and `Other`
 /// for the rest. The error is kept as the source.
 impl From<Error> for io::Error {
     fn from(error: Error) -> Self {
         let kind = match &error {
             Error::InvalidInput { .. }
             | Error::WrongDirection { .. }
-            | Error::NoMidi1Form { .. } => io::ErrorKind::InvalidInput,
+            | Error::NotInProtocol { .. }
+            | Error::NoByteStreamForm { .. }
+            | Error::TooLong { .. } => io::ErrorKind::InvalidInput,
             Error::Unsupported(_) => io::ErrorKind::Unsupported,
             Error::NotFound(_) => io::ErrorKind::NotFound,
             Error::ResourceBusy => io::ErrorKind::ResourceBusy,
             Error::WouldBlock { .. } => io::ErrorKind::WouldBlock,
-            Error::Denied => io::ErrorKind::PermissionDenied,
+            Error::PermissionDenied => io::ErrorKind::PermissionDenied,
             Error::NotReady => io::ErrorKind::NotConnected,
             Error::Closed => io::ErrorKind::BrokenPipe,
             Error::TimedOut { .. } => io::ErrorKind::TimedOut,

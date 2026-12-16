@@ -42,6 +42,33 @@ impl Pairing {
         Self::new(before.checked_add(half).unwrap_or(before), os)
     }
 
+    /// The pairing of the operating system's clock with the client's, read now: `now` reads the
+    /// client's clock, and `read` the operating system's, between two of its readings.
+    #[cfg_attr(
+        not(any(target_os = "macos", test)),
+        expect(dead_code, reason = "Core MIDI's host clock always answers")
+    )]
+    pub(crate) fn measure(now: impl Fn() -> Instant, read: impl FnOnce() -> Duration) -> Self {
+        let before = now();
+        let os = read();
+        Self::midpoint(before, now(), os)
+    }
+
+    /// [`measure`](Self::measure) where the operating system's clock may refuse its reading, which is
+    /// the error and ends the measure: the client's clock is read once.
+    #[cfg_attr(
+        all(target_os = "macos", not(test)),
+        expect(dead_code, reason = "Core MIDI's host clock always answers")
+    )]
+    pub(crate) fn try_measure<E>(
+        now: impl Fn() -> Instant,
+        read: impl FnOnce() -> Result<Duration, E>,
+    ) -> Result<Self, E> {
+        let before = now();
+        let os = read()?;
+        Ok(Self::midpoint(before, now(), os))
+    }
+
     /// The instant of an event stamped `stamp` on the operating system's clock: as long before
     /// the client's reading as `stamp` is before the operating system's. A stamp after the
     /// reading, or one that reaches before the client clock's origin, is the client's reading.
@@ -69,15 +96,11 @@ impl Pairing {
     }
 }
 
-/// The instants of the events of one input: a pairing kept while it is trusted, and the order the
-/// events arrived in.
+/// The instants of the events of one input: a pairing kept while it is trusted.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Arrivals {
     /// The pairing, and the client's reading when it was taken.
     pairing: Option<(Pairing, Instant)>,
-    /// The instant given to the event before: an input delivers its events in order, so none
-    /// arrives before the one ahead of it.
-    latest: Option<Instant>,
 }
 
 impl Arrivals {
@@ -94,7 +117,9 @@ impl Arrivals {
     /// operating system's clock, not one per event. With no pairing to be had the event is at
     /// `now`.
     ///
-    /// The instant is never after `now`, and never before the one given to the event ahead.
+    /// The instant is never after `now`. It may be before the one given to the event ahead, when
+    /// two pairings place events by readings of two clocks that were not taken at one instant: the
+    /// input's sink brings it up to that one.
     pub(crate) fn at(
         &mut self,
         stamp: Duration,
@@ -104,26 +129,9 @@ impl Arrivals {
         if self.is_stale(stamp, now) {
             self.pairing = pair().map(|pairing| (pairing, now));
         }
-        let placed = self
-            .pairing
+        self.pairing
             .map_or(now, |(pairing, _)| pairing.arrival(stamp))
-            .min(now);
-        self.in_order(placed)
-    }
-
-    /// The instant of an event the operating system did not stamp: `now`, but never before the
-    /// event ahead.
-    pub(crate) fn unstamped(&mut self, now: Instant) -> Instant {
-        self.in_order(now)
-    }
-
-    /// `placed`, or the instant of the event before it when that is later. Two pairings place
-    /// events by readings of two clocks that were not taken at one instant, so an event read
-    /// after a refresh can land before one placed by the pairing before it.
-    fn in_order(&mut self, placed: Instant) -> Instant {
-        let at = self.latest.map_or(placed, |latest| latest.max(placed));
-        self.latest = Some(at);
-        at
+            .min(now)
     }
 }
 

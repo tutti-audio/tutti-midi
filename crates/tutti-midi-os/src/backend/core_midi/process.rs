@@ -184,12 +184,7 @@ fn run() {
 
 /// The shared state, for the thread that starts inside the initialiser of it.
 fn process_ready() -> &'static Process {
-    loop {
-        if let Some(process) = PROCESS.get() {
-            return process;
-        }
-        std::thread::yield_now();
-    }
+    PROCESS.wait()
 }
 
 /// A notification of the client: one that changes the ports has the open client list them again.

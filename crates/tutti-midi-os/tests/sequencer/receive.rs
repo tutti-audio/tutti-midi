@@ -92,11 +92,12 @@ fn a_ump_peers_four_word_packet_arrives_whole() {
     assert_eq!(arrival.ump, sysex8);
 }
 
-/// A port the sequencer reports in MIDI 1.0 (a client with no Endpoint record) delivers packets with
-/// a MIDI 1.0 form only: one without (SysEx8, M2-104 section 7.8) is counted lost and not queued,
-/// and the packet that follows it arrives.
+/// A port the sequencer reports in MIDI 1.0 (a client with no Endpoint record) delivers every
+/// message type the MIDI 1.0 Protocol uses (M2-104 sections 3.2 and 3.2.1.2): SysEx8 (Type 0x5)
+/// arrives, and nothing is counted lost. Only Type 0x4 is not used there, which the kernel
+/// converts away before it reaches this port.
 #[test]
-fn a_midi1_port_counts_a_packet_with_no_midi1_form_lost() {
+fn a_midi1_port_delivers_a_packet_the_midi1_protocol_uses() {
     use tutti_midi_os::tutti_ump::discovery::Protocols;
 
     let _slot = crate::support::slot();
@@ -117,15 +118,10 @@ fn a_midi1_port_counts_a_packet_with_no_midi1_form_lost() {
         .client
         .send_to_subscribers(device.port, &note)
         .expect("a send");
-    let [arrival] = arrivals(&rig, &input, 1)[..] else {
-        unreachable!()
-    };
-    assert_eq!(arrival.ump, note, "what follows the dropped packet arrives");
-    assert_eq!(
-        input.losses().lost,
-        1,
-        "the packet with no MIDI 1.0 form is counted lost"
-    );
+    let received = arrivals(&rig, &input, 2);
+    assert_eq!(received[0].ump, sysex8, "SysEx8 passes a MIDI 1.0 port");
+    assert_eq!(received[1].ump, note);
+    assert_eq!(input.losses().lost, 0);
     assert!(input.next_event().is_none());
 }
 

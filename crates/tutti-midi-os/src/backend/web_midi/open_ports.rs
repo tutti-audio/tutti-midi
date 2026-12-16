@@ -1,5 +1,7 @@
 //! How many handles of this client are open on each port, and which ports are closing.
 
+use std::collections::BTreeMap;
+
 /// The count of open handles on each `MIDIPort.id` an input was opened on. A `MIDIPort` is one
 /// object for every handle of a client, so the port is closed when the last of them lets go, not
 /// when the first does. A port that was closed is closing until the browser says it is closed (`C`
@@ -9,17 +11,17 @@
 /// it was given, and this crate does not guess at one that does not.
 #[derive(Debug)]
 pub(super) struct OpenPorts<C> {
-    counts: Vec<(String, usize)>,
+    counts: BTreeMap<String, usize>,
     /// The port, the number of its close, and what says when it is done.
-    closing: Vec<(String, u64, C)>,
+    closing: BTreeMap<String, (u64, C)>,
     counter: u64,
 }
 
 impl<C> Default for OpenPorts<C> {
     fn default() -> Self {
         Self {
-            counts: Vec::new(),
-            closing: Vec::new(),
+            counts: BTreeMap::new(),
+            closing: BTreeMap::new(),
             counter: 0,
         }
     }
@@ -31,52 +33,47 @@ impl<C: Clone> OpenPorts<C> {
     /// replaces this one, and the browser does its closes in the order they were asked for.
     pub(super) fn closing(&mut self, key: &str, closed: C) -> u64 {
         self.counter += 1;
-        self.closing.retain(|(known, _, _)| known != key);
-        self.closing.push((key.to_owned(), self.counter, closed));
+        self.closing.insert(key.to_owned(), (self.counter, closed));
         self.counter
     }
 
     /// What says when the port `key` has closed, while it is closing: the latest close of it.
     pub(super) fn closed_when(&self, key: &str) -> Option<C> {
-        self.closing
-            .iter()
-            .find(|(known, _, _)| known == key)
-            .map(|(_, _, closed)| closed.clone())
+        self.closing.get(key).map(|(_, closed)| closed.clone())
     }
 
     /// Notes that the close numbered `number` of the port `key` settled. A close that a later one
     /// replaced leaves the later one.
     pub(super) fn settled(&mut self, key: &str, number: u64) {
-        self.closing
-            .retain(|(known, kept, _)| known != key || *kept != number);
+        if self
+            .closing
+            .get(key)
+            .is_some_and(|(kept, _)| *kept == number)
+        {
+            self.closing.remove(key);
+        }
     }
 
     /// How many handles are open on the port `key`.
     pub(super) fn count(&self, key: &str) -> usize {
-        self.counts
-            .iter()
-            .find(|(known, _)| known == key)
-            .map_or(0, |(_, count)| *count)
+        self.counts.get(key).copied().unwrap_or(0)
     }
 
     /// Notes a handle opened on the port `key`. The port stays closing until its close settles: the
     /// handle waits for that, as every handle opened meanwhile does.
     pub(super) fn opened(&mut self, key: &str) {
-        match self.counts.iter_mut().find(|(known, _)| known == key) {
-            Some((_, count)) => *count += 1,
-            None => self.counts.push((key.to_owned(), 1)),
-        }
+        *self.counts.entry(key.to_owned()).or_insert(0) += 1;
     }
 
     /// Notes a handle on the port `key` let go. Returns whether it was the last: the port may close.
     /// A handle that was never noted is the last of none.
     pub(super) fn released(&mut self, key: &str) -> bool {
-        let Some(at) = self.counts.iter().position(|(known, _)| known == key) else {
+        let Some(count) = self.counts.get_mut(key) else {
             return false;
         };
-        self.counts[at].1 -= 1;
-        if self.counts[at].1 == 0 {
-            self.counts.swap_remove(at);
+        *count -= 1;
+        if *count == 0 {
+            self.counts.remove(key);
             true
         } else {
             false

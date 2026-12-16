@@ -45,7 +45,7 @@ fn the_list_is_given_when_the_first_pass_is_done_and_ready_follows_the_ports() {
     ));
     let ports = list(listing.apply(Ok(Notification::EnumerationCompleted)));
     assert_eq!(ports.len(), 2);
-    let mut table = PortTable::new();
+    let mut table = PortTable::default();
     let reported = events(&mut table, ports);
     assert!(matches!(reported.last(), Some(Event::Ready)));
     assert_eq!(
@@ -63,7 +63,7 @@ fn the_list_is_given_when_the_first_pass_is_done_and_ready_follows_the_ports() {
 fn a_change_after_the_first_pass_gives_the_list_and_a_removal_is_gone() {
     let mut listing = listing();
     listing.apply(Ok(Notification::Added(endpoint("a", "A"))));
-    let mut table = PortTable::new();
+    let mut table = PortTable::default();
     events(
         &mut table,
         list(listing.apply(Ok(Notification::EnumerationCompleted))),

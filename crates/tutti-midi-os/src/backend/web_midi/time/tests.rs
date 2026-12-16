@@ -7,7 +7,7 @@ fn a_stamp_is_milliseconds() {
     assert_eq!(stamp(1000.0), Some(Duration::from_secs(1)));
 }
 
-/// What Web MIDI gives an event it did not stamp, and what is no time, is "when seen".
+/// What is no time (0, a negative number, NaN, an infinity) is placed by when it was seen.
 #[test]
 fn zero_nan_negative_and_infinite_stamps_are_no_time() {
     for ms in [

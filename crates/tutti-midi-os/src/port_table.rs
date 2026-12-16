@@ -17,10 +17,6 @@ pub(crate) struct PortTable {
 }
 
 impl PortTable {
-    pub(crate) fn new() -> Self {
-        Self::default()
-    }
-
     /// Makes `present`, the whole list of one look, the kept list, and returns the events:
     ///
     /// - `Gone` for each kept port that is not in `present`, whose identity is another in
@@ -101,58 +97,6 @@ impl PortTable {
     pub(crate) fn ports(&self) -> Vec<Port> {
         self.kept.values().cloned().collect()
     }
-}
-
-/// Ids for the ports of a backend whose operating system gives none: a counter, never reused
-/// in the process.
-#[cfg(any(services_backend, winmm_backend, test))]
-#[derive(Debug)]
-pub(crate) struct PortIds<K: Ord> {
-    next: u64,
-    handles: BTreeMap<K, PortId>,
-}
-
-#[cfg(any(services_backend, winmm_backend, test))]
-impl<K: Ord> PortIds<K> {
-    pub(crate) fn new() -> Self {
-        Self {
-            next: 0,
-            handles: BTreeMap::new(),
-        }
-    }
-
-    /// The id `key` has, if it ever had one.
-    #[cfg(any(services_backend, test))]
-    pub(crate) fn get(&self, key: &K) -> Option<PortId> {
-        self.handles.get(key).copied()
-    }
-
-    /// The id of the port `key` names: the one it had, or a new one. A key that disappears and
-    /// comes back keeps its id, and no id is given to two keys.
-    pub(crate) fn id(&mut self, key: K) -> PortId {
-        let next = &mut self.next;
-        *self.handles.entry(key).or_insert_with(|| {
-            let handle = PortId::from(*next);
-            *next += 1;
-            handle
-        })
-    }
-}
-
-/// Each key with its occurrence: the position among the keys before it that are equal to it. Two
-/// identical devices have the keys `(key, 0)` and `(key, 1)`, so a list that shifts when another
-/// device goes keeps each device's key.
-#[cfg(any(winmm_backend, test))]
-pub(crate) fn with_occurrences<K: Ord + Clone>(keys: &[K]) -> Vec<(K, usize)> {
-    let mut seen: BTreeMap<K, usize> = BTreeMap::new();
-    keys.iter()
-        .map(|key| {
-            let occurrence = seen.entry(key.clone()).or_insert(0);
-            let at = *occurrence;
-            *occurrence += 1;
-            (key.clone(), at)
-        })
-        .collect()
 }
 
 #[cfg(test)]

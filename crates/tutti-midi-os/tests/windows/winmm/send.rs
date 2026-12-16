@@ -99,16 +99,24 @@ fn sysex_packets_are_sent_as_one_message_each() {
     assert_eq!(w.received.sysex(), framed(&second));
 }
 
-/// A packet with no MIDI 1.0 form is refused by name with its position and nothing is sent, not even
-/// the packets before it; for `send_at` it is counted refused at the call and the rest is
-/// scheduled.
+/// A packet the MIDI 1.0 Protocol does not use (Type 0x4), or that has no bytes on the byte stream
+/// (Flex Data, Type 0xD), is refused by name with its position and nothing is sent, not even the
+/// packets before it; for `send_at` it is counted refused at the call and the rest is scheduled.
 #[test]
-fn a_midi2_packet_has_no_midi1_form() {
+fn a_packet_without_bytes_is_refused() {
     let _slot = slot();
     let w = wired("form", |builder| builder);
     assert!(matches!(
         w.output.send(&[note_on(), NOTE_ON_2]),
-        Err(Error::NoMidi1Form { index: 1 })
+        Err(Error::NotInProtocol {
+            index: 1,
+            protocol: Protocol::Midi1
+        })
+    ));
+    assert!(matches!(
+        w.output
+            .send(&[note_on(), Ump::masked([0xD010_0000, 0x02FA_F080, 0, 0])]),
+        Err(Error::NoByteStreamForm { index: 1 })
     ));
     w.output
         .send_at(w.rig.client.now(), &[NOTE_ON_2, note(7)])

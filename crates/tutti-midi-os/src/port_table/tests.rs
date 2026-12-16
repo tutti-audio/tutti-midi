@@ -35,7 +35,7 @@ fn never(_: PortId) -> bool {
 /// The first listing is a Present per port, then Ready once.
 #[test]
 fn the_first_listing_is_a_present_per_port_then_ready() {
-    let mut table = PortTable::new();
+    let mut table = PortTable::default();
     assert!(matches!(
         table.port(PortId::from(1), PortDirection::Input),
         Err(Error::NotReady)
@@ -51,7 +51,7 @@ fn the_first_listing_is_a_present_per_port_then_ready() {
 /// A repeat of the same list reports nothing.
 #[test]
 fn an_unchanged_repeat_reports_nothing() {
-    let mut table = PortTable::new();
+    let mut table = PortTable::default();
     table.update(vec![port(1, "a")], never);
     assert!(table.update(vec![port(1, "a")], never).is_empty());
 }
@@ -59,7 +59,7 @@ fn an_unchanged_repeat_reports_nothing() {
 /// A name, a protocol, a direction or an endpoint that changes is a Present with no Gone.
 #[test]
 fn a_changed_port_is_present_again_without_gone() {
-    let mut table = PortTable::new();
+    let mut table = PortTable::default();
     table.update(vec![port(1, "a")], never);
     table.finish_listing();
     let mut renamed = port(1, "a");
@@ -82,7 +82,7 @@ fn a_changed_port_is_present_again_without_gone() {
 /// A port that is no longer listed is Gone, and is not kept.
 #[test]
 fn a_removed_port_is_gone() {
-    let mut table = PortTable::new();
+    let mut table = PortTable::default();
     table.update(vec![port(1, "a"), port(2, "b")], never);
     assert_eq!(shape(&table.update(vec![port(2, "b")], never)), ["-1"]);
     assert!(!table.has(PortId::from(1)));
@@ -92,7 +92,7 @@ fn a_removed_port_is_gone() {
 /// A handle the operating system gives to another device is Gone, then Present.
 #[test]
 fn a_handle_under_another_identity_is_gone_then_present() {
-    let mut table = PortTable::new();
+    let mut table = PortTable::default();
     table.update(vec![port(1, "a")], never);
     assert_eq!(
         shape(&table.update(vec![port(1, "other")], never)),
@@ -104,7 +104,7 @@ fn a_handle_under_another_identity_is_gone_then_present() {
 /// shows an identical one.
 #[test]
 fn a_departed_port_is_gone_then_present_though_identical() {
-    let mut table = PortTable::new();
+    let mut table = PortTable::default();
     table.update(vec![port(1, "a"), port(2, "b")], never);
     let events = table.update(vec![port(1, "a"), port(2, "b")], |handle| {
         handle == PortId::from(1)
@@ -116,7 +116,7 @@ fn a_departed_port_is_gone_then_present_though_identical() {
 /// two devices under one handle.
 #[test]
 fn gone_comes_before_present() {
-    let mut table = PortTable::new();
+    let mut table = PortTable::default();
     table.update(vec![port(1, "a"), port(2, "b")], never);
     let events = table.update(vec![port(1, "other"), port(3, "c")], never);
     assert_eq!(shape(&events), ["-1", "-2", "+other", "+c"]);
@@ -125,7 +125,7 @@ fn gone_comes_before_present() {
 /// The kept list is what the events say: replaying them over the old list gives the new one.
 #[test]
 fn the_events_replayed_over_the_old_list_give_the_new_list() {
-    let mut table = PortTable::new();
+    let mut table = PortTable::default();
     let mut replayed: BTreeMap<PortId, Port> = BTreeMap::new();
     for look in [
         vec![port(1, "a"), port(2, "b")],
@@ -149,55 +149,11 @@ fn the_events_replayed_over_the_old_list_give_the_new_list() {
     }
 }
 
-/// A minted handle is never given to another key, not even after the first key is gone.
-#[test]
-fn minted_handles_are_never_reused() {
-    let mut minter = PortIds::new();
-    let a = minter.id("a");
-    let b = minter.id("b");
-    assert_ne!(a, b);
-    assert_eq!(minter.id("a"), a, "a key keeps its handle");
-    let c = minter.id("c");
-    assert!(c != a && c != b);
-}
-
-/// A key that was never given a handle has none to look up, and a key that was keeps it though it
-/// went away.
-#[test]
-fn a_handle_is_looked_up_without_minting() {
-    let mut minter = PortIds::new();
-    assert_eq!(minter.get(&"a"), None);
-    let a = minter.id("a");
-    assert_eq!(minter.get(&"a"), Some(a));
-    assert_eq!(minter.get(&"b"), None, "looking up mints nothing");
-    assert_ne!(minter.id("b"), a);
-}
-
-/// Two identical devices have two occurrences, so a device that goes keeps the others' keys.
-#[test]
-fn a_shifted_list_keeps_each_devices_handle() {
-    let mut minter = PortIds::new();
-    let mut key = |list: &[&'static str]| -> Vec<PortId> {
-        with_occurrences(list)
-            .into_iter()
-            .map(|key| minter.id(key))
-            .collect()
-    };
-    let before = key(&["synth", "pad", "pad"]);
-    assert_eq!(
-        with_occurrences(&["synth", "pad", "pad"]),
-        [("synth", 0), ("pad", 0), ("pad", 1)]
-    );
-    // The synth, which was first in the list, goes: the others shift by one place.
-    let after = key(&["pad", "pad"]);
-    assert_eq!(after, before[1..]);
-}
-
 /// Opening is refused before the first listing is complete, for a handle that is not listed, and
 /// for a direction the port does not allow; otherwise it names the port.
 #[test]
 fn a_port_opens_only_when_listed_ready_and_allowing_the_direction() {
-    let mut table = PortTable::new();
+    let mut table = PortTable::default();
     let handle = PortId::from(1);
     table.update(vec![port(1, "a")], never);
     assert!(

@@ -1,5 +1,5 @@
 use tutti_ump::function_block::Count;
-use tutti_ump::stream::{EndpointInfo as Info, UmpVersion};
+use tutti_ump::stream::UmpVersion;
 
 use super::*;
 use tutti_ump::discovery::Protocols;
@@ -7,14 +7,12 @@ use tutti_ump::discovery::Protocols;
 fn endpoint(protocol: Option<MaybeReserved<Protocol>>) -> EndpointInfo {
     EndpointInfo {
         name: None,
-        info: Info {
-            version: UmpVersion { major: 1, minor: 1 },
-            static_function_blocks: false,
-            number_of_function_blocks: MaybeReserved::Value(Count::new(0).unwrap()),
-            protocols: None,
-            rx_jr: false,
-            tx_jr: false,
-        },
+        version: Some(UmpVersion { major: 1, minor: 1 }),
+        static_function_blocks: false,
+        number_of_function_blocks: MaybeReserved::Value(Count::new(0).unwrap()),
+        protocols: None,
+        rx_jr: false,
+        tx_jr: false,
         protocol,
         identity: None,
         product_instance_id: None,
@@ -76,9 +74,9 @@ fn a_clients_protocol_is_what_the_sequencer_reports() {
 fn a_clients_protocols_are_its_records_and_midi1_for_a_legacy_client() {
     assert_eq!(protocols_of(None), Some(Protocols::Midi1));
     let mut record = endpoint(None);
-    record.info.protocols = Some(Protocols::Both);
+    record.protocols = Some(Protocols::Both);
     assert_eq!(protocols_of(Some(&record)), Some(Protocols::Both));
-    record.info.protocols = None;
+    record.protocols = None;
     assert_eq!(protocols_of(Some(&record)), None);
 }
 

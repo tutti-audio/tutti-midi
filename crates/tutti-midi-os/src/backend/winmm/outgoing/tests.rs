@@ -111,9 +111,9 @@ fn the_release_is_given_once_to_the_one_that_waits() {
 #[test]
 fn the_packets_lost_add_up() {
     let outgoing = Outgoing::new(1);
-    assert_eq!(outgoing.lost(), 0);
-    outgoing.count_lost(2);
-    outgoing.count_lost(3);
-    assert_eq!(outgoing.lost(), 5);
-    assert_eq!(outgoing.lost(), 5);
+    assert_eq!(outgoing.lost(), Losses::ZERO);
+    outgoing.lose(Losses::lost(2));
+    outgoing.lose(Losses::lost(3));
+    assert_eq!(outgoing.lost(), Losses::lost(5));
+    assert_eq!(outgoing.lost(), Losses::lost(5));
 }

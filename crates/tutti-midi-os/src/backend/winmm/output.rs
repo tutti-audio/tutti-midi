@@ -8,7 +8,6 @@ use std::sync::Arc;
 use std::sync::mpsc::TrySendError;
 use std::time::Duration;
 
-use tutti_ump::midi1::U7;
 use tutti_ump::tutti_units::Losses;
 use tutti_ump::{Instant, Ump};
 
@@ -39,8 +38,8 @@ pub(super) struct ThreadOutput {
     sending: Sending,
     /// The packets of the System Exclusive message being joined.
     joined: u64,
-    /// Messages the joiner dropped for their length, counted lost so far.
-    dropped_counted: u64,
+    /// What the joiner has dropped, counted lost so far.
+    dropped_counted: Losses,
     failure: Option<Error>,
 }
 
@@ -112,13 +111,11 @@ impl ThreadOutput {
             Wire::SysEx(payload) => {
                 let packets = self.joined + 1;
                 self.joined = 0;
-                let bytes: Option<Vec<U7>> =
-                    payload.bytes().iter().map(|byte| U7::new(*byte)).collect();
                 let framed = payload.bytes().len() + 2;
-                return match bytes.map(|bytes| port.send_sysex(&bytes)) {
-                    Some(Ok(())) => Some(sysex_bound(framed)),
-                    Some(Err(_)) | None => {
-                        self.lose(packets);
+                return match port.send_sysex(payload) {
+                    Ok(()) => Some(sysex_bound(framed)),
+                    Err(_) => {
+                        self.lose(Losses::lost(packets));
                         None
                     }
                 };
@@ -127,10 +124,11 @@ impl ThreadOutput {
                 if is_sysex {
                     self.joined += 1;
                 }
-                let dropped = self.writer.dropped().lost;
-                if dropped > self.dropped_counted {
+                let dropped = self.writer.dropped();
+                let fresh = dropped.saturating_sub(self.dropped_counted);
+                if fresh != Losses::ZERO {
                     // A message past `sysex_capacity` was taken and is not sent.
-                    self.lose(dropped - self.dropped_counted);
+                    self.lose(fresh);
                     self.dropped_counted = dropped;
                     self.joined = 0;
                 }
@@ -138,15 +136,15 @@ impl ThreadOutput {
             }
         };
         if written.is_err() {
-            self.lose(1);
+            self.lose(Losses::lost(1));
         }
         None
     }
 
-    /// Counts `packets` taken and not sent, here and in what `close` reports.
-    fn lose(&self, packets: u64) {
-        self.outgoing.count_lost(packets);
-        self.sink.lose(Losses::lost(packets));
+    /// Counts `losses` taken and not sent, here and in what `close` reports.
+    fn lose(&self, losses: Losses) {
+        self.outgoing.lose(losses);
+        self.sink.lose(losses);
     }
 
     /// Ends the output on `error`, the first it has.
@@ -164,7 +162,7 @@ impl ThreadOutput {
         let joined = usize::try_from(std::mem::take(&mut self.joined)).unwrap_or(usize::MAX);
         let lost = waiting + current + joined;
         if lost > 0 {
-            self.lose(lost as u64);
+            self.lose(Losses::lost(lost as u64));
         }
         let closed = match self.port.take() {
             Some(port) => port.close().map_err(os),
@@ -252,8 +250,7 @@ impl OutputInterface for Output {
                 self.shared.wake_or_fail(&self.context);
                 let _ = self.outgoing.wait_released(timeout);
                 let lost = self.outgoing.lost().saturating_sub(lost_before);
-                Err(Error::timed_out("the scheduled packets to be sent")
-                    .with_unsent(Losses::lost(lost)))
+                Err(Error::timed_out("the scheduled packets to be sent").with_unsent(lost))
             }
         }
     }
@@ -294,12 +291,7 @@ pub(super) fn open_output(
     }
     .map_err(|error| error::open(error, handle))?;
     let outgoing = Arc::new(Outgoing::new(context.settings().scheduled_capacity));
-    let writer = Writer::new(context.settings().sysex_capacity).map_err(|_| {
-        Error::invalid(
-            "sysex_capacity",
-            "a capacity the joiner of SysEx7 packets can hold",
-        )
-    })?;
+    let writer = Writer::new(context.settings().sysex_capacity);
     let output = ThreadOutput {
         port: Some(opened),
         sending: Sending::new(Arc::clone(&outgoing)),
@@ -307,7 +299,7 @@ pub(super) fn open_output(
         sink,
         writer,
         joined: 0,
-        dropped_counted: 0,
+        dropped_counted: Losses::ZERO,
         failure: None,
     };
     // A thread that has ended gives the output back, which is let go here: nothing would send for it.

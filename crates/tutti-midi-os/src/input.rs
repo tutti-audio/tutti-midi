@@ -1,5 +1,6 @@
 //! [`Input`]: a port opened for reading.
 
+use std::any::Any;
 use std::sync::Arc;
 
 use tutti_ump::stream::Protocol;
@@ -19,10 +20,12 @@ use crate::{Arrival, Error, PortId};
 /// [`losses`](Self::losses).
 ///
 /// A MIDI 1.0 source arrives as MIDI 1.0 UMP (message types 0x1, 0x2 and 0x3; a byte stream is on
-/// Group 1). Nothing is converted to MIDI 2.0 here. On a MIDI 1.0 port
-/// ([`Port::protocol`](crate::Port::protocol) is `Some(Protocol::Midi1)`) a packet with no MIDI 1.0 form is not
-/// delivered but counted in [`losses`](Self::losses); on a port whose protocol is not agreed (`None`)
-/// everything the system sends is delivered.
+/// Group 1). Nothing is converted to MIDI 2.0 here. The Protocol of the port
+/// ([`Port::protocol`](crate::Port::protocol)) decides what is delivered (M2-104 sections 3.2 and
+/// 3.3.1): on a MIDI 1.0 port a Type 0x4 packet, and on a MIDI 2.0 port a Type 0x2 packet, is not
+/// delivered but counted in [`losses`](Self::losses); on a port whose protocol is not agreed
+/// (`None`) everything the system sends is delivered. A backend whose wire is a MIDI 1.0 byte
+/// stream also counts lost what has no bytes there.
 ///
 /// # Closing and dropping
 ///
@@ -85,7 +88,7 @@ impl Input {
     /// backend or another type.
     #[must_use]
     pub fn as_custom<T: InputInterface>(&self) -> Option<&T> {
-        (*self.backend).as_any().downcast_ref()
+        (&*self.backend as &dyn Any).downcast_ref()
     }
 
     /// Removes and returns the oldest [`Arrival`], or `None` if there is none. It never waits.
@@ -117,7 +120,7 @@ impl Input {
     }
 
     /// The arrivals lost: the queue was full, or the system's data was unreadable or invalid.
-    /// Cumulative, never reset on read.
+    /// Cumulative, never reset on read. What arrives after the input is closed is not counted.
     #[must_use]
     pub fn losses(&self) -> Losses {
         self.state.losses()
