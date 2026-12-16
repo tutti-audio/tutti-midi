@@ -3,7 +3,6 @@
 use tutti_core_midi::{Endpoint, EndpointKind, UniqueId};
 use tutti_ump::stream::ProductInstanceId;
 
-use super::thread::Shared;
 use crate::custom::Listing;
 use crate::{EndpointInfo, FunctionBlockInfo, OsPortIdentity, Port, PortDirection, PortId};
 
@@ -20,26 +19,12 @@ pub(super) fn unique_id(id: PortId) -> Option<UniqueId> {
 }
 
 /// The ports Core MIDI lists now: each source an input and each destination an output, never one
-/// port of both. `shared` learns whether Core MIDI reports UMP Endpoints.
-pub(super) fn look(shared: &Shared) -> Listing {
+/// port of both.
+pub(super) fn look() -> Listing {
     // Not while an Endpoint of this process is being made: its ports are the process's own.
     let _publishing = super::process::PUBLISHING.lock();
-    let infos = match tutti_core_midi::endpoints() {
-        Ok(infos) => {
-            shared
-                .endpoint_info
-                .store(true, std::sync::atomic::Ordering::Release);
-            infos
-        }
-        Err(tutti_core_midi::Error::UmpEndpointUnsupported) => {
-            shared
-                .endpoint_info
-                .store(false, std::sync::atomic::Ordering::Release);
-            Vec::new()
-        }
-        // A failed read of the Endpoints is no Endpoint: the ports are listed without.
-        Err(_) => Vec::new(),
-    };
+    // A failed read of the Endpoints is no Endpoint: the ports are listed without.
+    let infos = tutti_core_midi::endpoints().unwrap_or_default();
     let (sources, destinations) = (tutti_core_midi::sources(), tutti_core_midi::destinations());
     let listed: Vec<i32> = sources
         .iter()

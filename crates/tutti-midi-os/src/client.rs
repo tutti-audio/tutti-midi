@@ -311,7 +311,7 @@ impl Client {
     /// [`VirtualEndpoint::next_event`].
     ///
     /// `main` is a [`MainThreadMarker`], which exists only on the main thread; get it with
-    /// [`MainThreadMarker::new`]. macOS 15 needs the call on the main thread, and every other
+    /// [`MainThreadMarker::new`]. Core MIDI needs the call on the main thread, and every other
     /// target takes the argument for the same signature.
     ///
     /// The Endpoint is removed from the system when the [`VirtualEndpoint`] is closed or dropped. It
@@ -325,8 +325,7 @@ impl Client {
     /// # Errors
     ///
     /// - [`Error::Closed`] if the client is closed.
-    /// - [`Error::Unsupported`] where the system has no virtual Endpoint (Windows, the web, macOS
-    ///   before 15), or the Endpoint is in a reserved protocol.
+    /// - [`Error::Unsupported`] where the system has no virtual Endpoint (Windows, the web), or the Endpoint is in a reserved protocol.
     /// - [`Error::NotReady`] on Core MIDI if the process's Core MIDI client is not made.
     /// - [`Error::TimedOut`] on Core MIDI if the system keeps refusing a step for
     ///   [`Builder::publish_timeout`](crate::Builder::publish_timeout).

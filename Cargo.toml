@@ -36,10 +36,10 @@ tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "7e37c
 # The MIDI specification crates, pinned by revision of their repository until they are on crates.io.
 tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "4321cff1062517d2e010ad2a2a643f8ebf03ecac", version = "0.1.0", default-features = false }
 # The bindings to the operating systems' MIDI services, pinned by revision of their repository.
-tutti-alsa = { git = "https://github.com/tutti-audio/tutti-midi-platform", rev = "ff983abe7632be0887e2c4225a4171292f2678d9", version = "0.1.0" }
-tutti-core-midi = { git = "https://github.com/tutti-audio/tutti-midi-platform", rev = "ff983abe7632be0887e2c4225a4171292f2678d9", version = "0.1.0" }
-tutti-winmm = { git = "https://github.com/tutti-audio/tutti-midi-platform", rev = "ff983abe7632be0887e2c4225a4171292f2678d9", version = "0.1.0" }
-tutti-midi-services = { git = "https://github.com/tutti-audio/tutti-midi-platform", rev = "ff983abe7632be0887e2c4225a4171292f2678d9", version = "0.1.0" }
+tutti-alsa = { git = "https://github.com/tutti-audio/tutti-midi-platform", rev = "fd7814d8ec1af20e2bd90266c5c1bdb254cc058a", version = "0.1.0" }
+tutti-core-midi = { git = "https://github.com/tutti-audio/tutti-midi-platform", rev = "fd7814d8ec1af20e2bd90266c5c1bdb254cc058a", version = "0.1.0" }
+tutti-winmm = { git = "https://github.com/tutti-audio/tutti-midi-platform", rev = "fd7814d8ec1af20e2bd90266c5c1bdb254cc058a", version = "0.1.0" }
+tutti-midi-services = { git = "https://github.com/tutti-audio/tutti-midi-platform", rev = "fd7814d8ec1af20e2bd90266c5c1bdb254cc058a", version = "0.1.0" }
 tutti-network-midi = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "4321cff1062517d2e010ad2a2a643f8ebf03ecac", version = "0.1.0" }
 # Pinned to the revision of the tutti-rt repository the other tutti crates resolve to; not on crates.io yet. tutti-rt-lock alone is newer (it has `Mutex::new_initialised`): tutti-units still pins the other tutti-rt crates, and two copies of tutti-rt-atomic-cell would split `Tally<Losses>`.
 tutti-rt-main-thread = { git = "https://github.com/tutti-audio/tutti-rt", rev = "9bbe158f54e65a3e6c680288386d835326410e2d", version = "0.1.0" }

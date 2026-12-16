@@ -333,16 +333,13 @@ fn an_input_closes_and_opens_again() {
     rig.client.open_input(&port).expect("an input again");
 }
 
-/// Core MIDI speaks MIDI 2.0 and System Exclusive as UMP, and reports UMP Endpoints and publishes one
-/// where the system has them (macOS 15 and later).
+/// Core MIDI speaks MIDI 2.0 and System Exclusive as UMP, reports UMP Endpoints and publishes one.
 fn the_capabilities_follow_what_the_system_reports() {
     let rig = Rig::open("capabilities");
     rig.ready();
     let capabilities = rig.client.capabilities();
     assert!(capabilities.midi2() && capabilities.sysex());
-    let has_endpoints = tutti_core_midi::endpoints().is_ok();
-    assert_eq!(capabilities.endpoint_info(), has_endpoints);
-    assert_eq!(capabilities.virtual_endpoint(), has_endpoints);
+    assert!(capabilities.endpoint_info() && capabilities.virtual_endpoint());
     assert_eq!(rig.client.backend(), Some(Backend::CoreMidi));
 }
 

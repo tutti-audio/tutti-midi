@@ -20,7 +20,7 @@ while let Some(event) = client.next_event() {
 | Target | Backend | Publish a virtual Endpoint |
 |---|---|---|
 | Linux (alsa-lib 1.2.13 or newer, at build time) | ALSA's UMP sequencer | yes |
-| macOS | Core MIDI | macOS 15 and later |
+| macOS 15 and later | Core MIDI | yes |
 | Windows | Windows MIDI Services and WinMM, chosen at run time | no |
 | `wasm32-unknown-unknown` | Web MIDI | no |
 

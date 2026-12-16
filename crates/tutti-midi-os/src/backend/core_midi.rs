@@ -41,12 +41,12 @@
 //! The sources are the input ports and the destinations the output ports, each under its
 //! `MIDIUniqueID` ([`PortId`](crate::PortId), and [`OsPortIdentity::CoreMidi`](crate::OsPortIdentity)).
 //! `Port::protocol` is the endpoint's `kMIDIPropertyProtocolID`, and `Port::protocols` and
-//! `Port::endpoint` come from the UMP Endpoint Core MIDI reports for it (macOS 15 and later); a
+//! `Port::endpoint` come from the UMP Endpoint Core MIDI reports for it; a
 //! field the system does not report is `None`.
 //!
 //! # UMP discovery
 //!
-//! From macOS 15 the system does the discovery of UMP Endpoints itself: it sends Endpoint
+//! The system does the discovery of UMP Endpoints itself: it sends Endpoint
 //! Discovery and Function Block Discovery (M2-104 sections 7.1.1 and 7.1.8), runs MIDI-CI
 //! Discovery (`MIDICIDeviceManager`) and keeps the answers in a cache that the backend reads
 //! (`MIDIUMPEndpointManager`). The backend never sends UMP Stream discovery of its own on this
@@ -58,7 +58,7 @@
 //! destination or a UMP Endpoint that was added, removed or changed, as the notification's payload
 //! says; a device's or an entity's own change does not. The notifications arrive on the thread that
 //! runs the client's loop (macOS 26.6; Apple names none), with the client's own notifications
-//! for the same change. Before macOS 15 only those arrive, and an Endpoint has no `EndpointInfo`.
+//! for the same change.
 //!
 //! # Time
 //!
@@ -72,9 +72,7 @@
 //!
 //! # Virtual endpoints
 //!
-//! From macOS 15 `publish` makes a `MIDIUMPMutableEndpoint` through the binding's `VirtualEndpoint`;
-//! before that it is [`Error::Unsupported`](crate::Error::Unsupported), and
-//! `Capabilities::virtual_endpoint` is whether the system has the API, found out at run time. It runs on
+//! `publish` makes a `MIDIUMPMutableEndpoint` through the binding's `VirtualEndpoint`. It runs on
 //! the main thread, as Apple documents the class, and blocks there: Core MIDI refuses a step with
 //! `kMIDINotPermitted` (-10844) for a few milliseconds while other processes create endpoints, so each
 //! step is repeated for at most [`Settings::publish_timeout`](crate::custom::Settings::publish_timeout)

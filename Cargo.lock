@@ -1044,7 +1044,7 @@ dependencies = [
 [[package]]
 name = "tutti-alsa"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-midi-platform?rev=ff983abe7632be0887e2c4225a4171292f2678d9#ff983abe7632be0887e2c4225a4171292f2678d9"
+source = "git+https://github.com/tutti-audio/tutti-midi-platform?rev=fd7814d8ec1af20e2bd90266c5c1bdb254cc058a#fd7814d8ec1af20e2bd90266c5c1bdb254cc058a"
 dependencies = [
  "libc",
  "pkg-config",
@@ -1057,7 +1057,7 @@ dependencies = [
 [[package]]
 name = "tutti-core-midi"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-midi-platform?rev=ff983abe7632be0887e2c4225a4171292f2678d9#ff983abe7632be0887e2c4225a4171292f2678d9"
+source = "git+https://github.com/tutti-audio/tutti-midi-platform?rev=fd7814d8ec1af20e2bd90266c5c1bdb254cc058a#fd7814d8ec1af20e2bd90266c5c1bdb254cc058a"
 dependencies = [
  "block2",
  "core-foundation",
@@ -1116,7 +1116,7 @@ dependencies = [
 [[package]]
 name = "tutti-midi-services"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-midi-platform?rev=ff983abe7632be0887e2c4225a4171292f2678d9#ff983abe7632be0887e2c4225a4171292f2678d9"
+source = "git+https://github.com/tutti-audio/tutti-midi-platform?rev=fd7814d8ec1af20e2bd90266c5c1bdb254cc058a#fd7814d8ec1af20e2bd90266c5c1bdb254cc058a"
 dependencies = [
  "thiserror",
  "tutti-rt-gauge",
@@ -1309,7 +1309,7 @@ dependencies = [
 [[package]]
 name = "tutti-winmm"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-midi-platform?rev=ff983abe7632be0887e2c4225a4171292f2678d9#ff983abe7632be0887e2c4225a4171292f2678d9"
+source = "git+https://github.com/tutti-audio/tutti-midi-platform?rev=fd7814d8ec1af20e2bd90266c5c1bdb254cc058a#fd7814d8ec1af20e2bd90266c5c1bdb254cc058a"
 dependencies = [
  "loom",
  "thiserror",

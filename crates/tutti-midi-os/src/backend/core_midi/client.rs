@@ -50,21 +50,13 @@ impl ClientInterface for CoreMidi {
     }
 
     /// Core MIDI speaks MIDI 2.0 (an event list is UMP) and carries System Exclusive messages as UMP;
-    /// it reports UMP Endpoints, and publishes one, from macOS 15, which the first listing found out.
+    /// it reports UMP Endpoints and publishes one.
     fn capabilities(&self) -> Capabilities {
         Capabilities::new()
             .with_midi2(true)
-            .with_endpoint_info(
-                self.shared
-                    .endpoint_info
-                    .load(std::sync::atomic::Ordering::Acquire),
-            )
+            .with_endpoint_info(true)
             .with_sysex(true)
-            .with_virtual_endpoint(
-                self.shared
-                    .endpoint_info
-                    .load(std::sync::atomic::Ordering::Acquire),
-            )
+            .with_virtual_endpoint(true)
     }
 
     /// Wakes the thread to end and joins it, for at most the close timeout. The process's own thread,

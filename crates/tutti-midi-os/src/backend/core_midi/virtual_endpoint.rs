@@ -49,7 +49,7 @@ const RETRY_PAUSE: Duration = Duration::from_millis(10);
 ///
 /// # Errors
 ///
-/// [`Error::Unsupported`] before macOS 15, [`Error::TimedOut`] if a step is still refused at the
+/// [`Error::Unsupported`] for a reserved protocol, [`Error::TimedOut`] if a step is still refused at the
 /// publish timeout, [`Error::NotReady`] without the process's client, and [`Error::Os`] for the call
 /// of Core MIDI that failed.
 pub(super) fn publish(
@@ -176,11 +176,6 @@ fn retry<T>(
     loop {
         match call() {
             Ok(value) => return Ok(value),
-            Err(tutti_core_midi::Error::UmpEndpointUnsupported) => {
-                return Err(Error::Unsupported(
-                    "Core MIDI has no UMP Endpoint before macOS 15",
-                ));
-            }
             Err(error) if error.raw_os_error() == Some(NOT_PERMITTED) => {
                 if started.elapsed() >= bound {
                     return Err(Error::timed_out(waiting_for));

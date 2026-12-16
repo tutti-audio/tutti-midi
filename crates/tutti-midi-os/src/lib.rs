@@ -2,7 +2,7 @@
 //! write to an output, and publish a virtual UMP Endpoint.
 //!
 //! Packets are Universal MIDI Packets ([`Ump`](tutti_ump::Ump)), the packet format of MIDI 2.0,
-//! on every platform. This crate has a backend for ALSA on Linux, Core MIDI on macOS, Windows
+//! on every platform. This crate has a backend for ALSA on Linux, Core MIDI on macOS 15 and later, Windows
 //! MIDI Services and WinMM on Windows, and Web MIDI in the browser (`wasm32-unknown-unknown`). On
 //! every other target [`Client::open`] returns [`Error::Unsupported`], so the same code compiles
 //! everywhere.
@@ -89,7 +89,7 @@
 //! | Target | Backend | [`Client::publish`] |
 //! |---|---|---|
 //! | Linux, alsa-lib 1.2.13 or newer at build time | ALSA's UMP sequencer | yes |
-//! | macOS | Core MIDI | macOS 15 and later |
+//! | macOS 15 and later | Core MIDI | yes |
 //! | Windows | Windows MIDI Services and WinMM, chosen at run time | no |
 //! | `wasm32-unknown-unknown` | Web MIDI | no |
 //!

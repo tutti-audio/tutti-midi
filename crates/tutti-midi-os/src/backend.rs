@@ -33,7 +33,7 @@ use crate::{Builder, Error};
 /// | Backend | Target | Cargo feature | Speaks | Thread of this crate | `send_at` of an [`Output`](crate::Output) |
 /// |---|---|---|---|---|---|
 /// | `Alsa` | Linux | none; alsa-lib 1.2.13 or newer when built | UMP | one, polls the sequencer | the kernel's queue holds the packets |
-/// | `CoreMidi` | macOS | none | UMP | one, runs Core MIDI's run loop for the rest of the process and is never joined | Core MIDI holds the packets, up to [`scheduled_capacity`](Builder::scheduled_capacity) |
+/// | `CoreMidi` | macOS 15 and later | none | UMP | one, runs Core MIDI's run loop for the rest of the process and is never joined | Core MIDI holds the packets, up to [`scheduled_capacity`](Builder::scheduled_capacity) |
 /// | `MidiServices` | Windows | `midi-services` (default) | UMP, MIDI 1.0 and 2.0 | two, only while the service starts: one the client owns that waits for the start, and one that starts the service; the API's own threads deliver after | the service holds the packets, within a window it sets, up to [`scheduled_capacity`](Builder::scheduled_capacity) |
 /// | `WinMm` | Windows | `winmm` | MIDI 1.0 bytes, packed into UMP and back | one: lists the ports every [`list_interval`](Builder::list_interval), owns the outputs, writes scheduled packets when they are due | this crate holds the packets, up to [`scheduled_capacity`](Builder::scheduled_capacity) |
 /// | `WebMidi` | `wasm32-unknown-unknown` | none | MIDI 1.0 bytes, packed into UMP and back | none: it runs on the page's thread | the browser holds the packets: `send(data, timestamp)` |

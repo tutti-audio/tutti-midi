@@ -1,7 +1,6 @@
 //! The client's thread: it has the process thread make the client, then lists the ports whenever
 //! Core MIDI says they changed.
 
-use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Weak};
 
 use tutti_core_midi::Client;
@@ -22,8 +21,6 @@ pub(super) struct Shared {
     /// What the thread is woken for.
     wake: Mutex<Wake>,
     changed: Condvar,
-    /// Whether Core MIDI reports UMP Endpoints (macOS 15 and later).
-    pub(super) endpoint_info: AtomicBool,
     /// The open inputs, whose losses the thread reports.
     inputs: Mutex<Vec<Weak<ConnectedInput>>>,
 }
@@ -101,7 +98,7 @@ pub(super) fn run(context: &Context, shared: &Arc<Shared>, stop: &Stop) -> Resul
 
 /// Lists the ports into the client's list, and reports the inputs.
 fn list(context: &Context, shared: &Shared) {
-    context.list_with(|| listing::look(shared));
+    context.list_with(listing::look);
     shared.report_inputs();
 }
 
