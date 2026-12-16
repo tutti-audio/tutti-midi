@@ -17,6 +17,9 @@ mod notify;
 #[path = "../../src/queue.rs"]
 mod queue;
 
+#[path = "../../src/warm.rs"]
+mod warm;
+
 #[path = "../../src/midi1/bytes.rs"]
 #[expect(
     dead_code,

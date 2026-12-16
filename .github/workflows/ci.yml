@@ -47,6 +47,33 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
 
+  # Core MIDI against the system's MIDI server. Each case opens the process's one Core MIDI client,
+  # so each runs in a process of its own, which nextest gives it. An app keeps its client for as long
+  # as it runs, and the MIDI server stays up while a client does: it exits about six seconds after its
+  # last client, and a process that connects as it exits gets -304. The example holds a client for the
+  # whole test run, as an app does.
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup show
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: nextest@0.9.145
+      - run: cargo clippy -p tutti-midi-os --all-targets --all-features --locked
+      - name: nextest, with a Core MIDI client alive
+        run: |
+          cargo build -p tutti-midi-os --example keep_alive --locked
+          mkfifo client.stdin
+          target/debug/examples/keep_alive < client.stdin > client.out &
+          exec 3> client.stdin
+          trap 'exec 3>&-; wait' EXIT
+          for _ in $(seq 60); do grep -q 'client ready' client.out && break; sleep 0.5; done
+          grep -q 'client ready' client.out
+          cargo nextest run -p tutti-midi-os --locked
+      - run: cargo test -p tutti-midi-os --doc --locked
+
   # The one public surface compiles on every target: a target whose backend has not arrived gets the
   # one that refuses `Client::open` by name. `DOCS_RS` is what lets the bindings of a later round
   # build where their system library is not.
@@ -121,11 +148,12 @@ jobs:
   result:
     name: CI result
     if: always()
-    needs: [check, targets, docsrs, min-versions, package, deny]
+    needs: [check, macos, targets, docsrs, min-versions, package, deny]
     runs-on: ubuntu-latest
     steps:
       - run: |
           test "${{ needs.check.result }}" = success
+          test "${{ needs.macos.result }}" = success
           test "${{ needs.targets.result }}" = success
           test "${{ needs.docsrs.result }}" = success
           test "${{ needs.min-versions.result }}" = success

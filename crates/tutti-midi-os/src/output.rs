@@ -311,8 +311,21 @@ impl Output {
     /// receiver has it: `close` ends when the system has delivered, not when the application at
     /// the other end has read.
     pub fn close(self) -> Result<(), Error> {
+        self.close_shared()
+    }
+
+    /// [`close`](Self::close) for an output that other handles share: the output reads closed, and
+    /// the backend is asked to close, once whoever calls first.
+    pub(crate) fn close_shared(&self) -> Result<(), Error> {
         self.state.status.close();
         self.owner.core.guarded_close(|| self.backend.close())
+    }
+
+    /// Reads the output as closed and has the backend let go of its object now, for an output that
+    /// other handles share: a send of theirs is then refused as closed. It does not wait.
+    pub(crate) fn release_shared(&self) {
+        self.state.status.close();
+        self.owner.core.guarded(|| self.backend.release());
     }
 }
 

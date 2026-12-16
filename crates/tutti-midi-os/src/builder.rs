@@ -150,7 +150,7 @@ impl Builder {
     }
 
     /// How often a backend whose operating system gives no notice of a change lists the ports
-    /// again (WinMM, and Core MIDI when its run loop has no source). Non-zero. Default one second.
+    /// again (WinMM). Non-zero. Default one second.
     /// Ignored by the other backends, which announce every change.
     pub fn list_interval(mut self, interval: Duration) -> Self {
         self.list_interval = interval;
@@ -169,7 +169,7 @@ impl Builder {
     /// Service Control Manager, which bounds a service start itself, and a client that is closed or
     /// dropped while it waits is joined after the call returns.
     ///
-    /// Core MIDI follows, and has no effect in this release.
+    /// On Core MIDI it bounds the retries of the client's creation while the MIDI server starts.
     pub fn start_timeout(mut self, timeout: Duration) -> Self {
         self.start_timeout = timeout;
         self
@@ -178,8 +178,6 @@ impl Builder {
     /// How long each step of [`Client::publish`] is retried on Core MIDI while the system refuses
     /// it (`kMIDINotPermitted`), which blocks the calling thread. Non-zero. Default 2 seconds. Ignored by
     /// the other backends.
-    ///
-    /// No effect in this release: Core MIDI follows.
     pub fn publish_timeout(mut self, timeout: Duration) -> Self {
         self.publish_timeout = timeout;
         self

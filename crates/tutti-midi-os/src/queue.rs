@@ -37,13 +37,16 @@ pub(crate) struct Queue<T> {
 impl<T> Queue<T> {
     /// An empty queue that holds at most `capacity` items.
     pub(crate) fn new(capacity: usize) -> Self {
-        Self {
+        let queue = Self {
             capacity,
             locked: Mutex::new(Locked {
                 items: VecDeque::with_capacity(capacity),
                 losses: Losses::ZERO,
             }),
-        }
+        };
+        // The first lock may allocate; a push or a pop never does.
+        crate::warm::lock_once(&queue.locked);
+        queue
     }
 
     /// Appends `item`, or counts it lost if the queue holds `capacity` items. Returns whether it

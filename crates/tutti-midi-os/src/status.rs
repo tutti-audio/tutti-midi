@@ -5,8 +5,16 @@ use tutti_rt_lock::Mutex;
 use crate::Error;
 
 /// Whether a client or a handle is closed, and why it ended if it ended on an error.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct Status(Mutex<Ended>);
+
+impl Default for Status {
+    fn default() -> Self {
+        let status = Self(Mutex::new(Ended::default()));
+        crate::warm::lock_once(&status.0);
+        status
+    }
+}
 
 #[derive(Debug, Default)]
 struct Ended {

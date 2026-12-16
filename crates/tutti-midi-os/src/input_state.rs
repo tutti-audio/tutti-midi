@@ -29,12 +29,14 @@ impl InputState {
     /// form only if `midi1_only`; `status` is shared with the output half of a
     /// [`VirtualEndpoint`](crate::VirtualEndpoint).
     pub(crate) fn new(capacity: usize, status: Arc<Status>, midi1_only: bool) -> Self {
-        Self {
+        let state = Self {
             arrivals: Queue::new(capacity),
             status,
             midi1_only,
             last: Mutex::new(Instant::from_micros(0)),
-        }
+        };
+        crate::warm::lock_once(&state.last);
+        state
     }
 
     /// Queues `arrival` at an instant within `[the last queued, now]`; a packet with no MIDI 1.0 form

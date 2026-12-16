@@ -9,7 +9,7 @@ use std::time::Duration;
 use tutti_midi_os::custom::{
     ClientInterface, Context, InputHandle, InputInterface, InputSink, Listing, OpenInput,
     OpenOutput, OutputHandle, OutputInterface, OutputSink, Publish, SpawnedThread, Stop,
-    VirtualEndpointHandle,
+    VirtualEndpointHandle, VirtualEndpointInterface,
 };
 use tutti_midi_os::tutti_ump::discovery::Protocols;
 use tutti_midi_os::tutti_ump::stream::Protocol;
@@ -234,6 +234,17 @@ impl InputInterface for LoopInput {
             !self.shared.release_panics.load(Ordering::SeqCst),
             "release panics"
         );
+    }
+}
+
+/// The same object is a published Endpoint's: it ends as an input does.
+impl VirtualEndpointInterface for LoopInput {
+    fn close(&self) -> Result<(), Error> {
+        InputInterface::close(self)
+    }
+
+    fn release(&self) {
+        InputInterface::release(self);
     }
 }
 

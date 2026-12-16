@@ -98,6 +98,48 @@ fn a_virtual_endpoint_close_that_panics_is_contained() {
 }
 
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+/// The halves of an Endpoint cross threads while the Endpoint stays: a sender sends and a receiver
+/// reads from another thread, and after the Endpoint is closed a send is refused as closed.
+fn the_halves_send_and_read_from_another_thread() {
+    let main = MainThreadMarker::new().expect("main runs on the main thread");
+    let rig = Rig::open(Vec::new());
+    let published = rig.client.publish(main, &endpoint()).unwrap();
+    let sender = published.sender();
+    let receiver = published.receiver();
+    rig.loopback().deliver(published.port(), NOTE);
+    std::thread::spawn({
+        let sender = sender.clone();
+        move || sender.send(&[NOTE])
+    })
+    .join()
+    .expect("the sending thread ran")
+    .unwrap();
+    assert_eq!(rig.shared.sent.lock().unwrap().len(), 1);
+    let read = std::thread::spawn(move || receiver.next_event())
+        .join()
+        .expect("the reading thread ran");
+    assert_eq!(read.unwrap().ump, NOTE);
+    published.close().unwrap();
+    assert!(sender.is_closed());
+    assert!(matches!(sender.send(&[NOTE]), Err(Error::Closed)));
+}
+
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+/// Dropping the Endpoint releases both of the backend's objects while a clone of its sender is alive,
+/// and the sender's next send is refused as closed.
+fn dropping_the_endpoint_releases_it_while_a_sender_lives() {
+    let main = MainThreadMarker::new().expect("main runs on the main thread");
+    let rig = Rig::open(Vec::new());
+    let published = rig.client.publish(main, &endpoint()).unwrap();
+    let sender = published.sender();
+    drop(published);
+    assert_eq!(rig.shared.releases.load(Ordering::SeqCst), 2);
+    assert!(sender.is_closed());
+    assert!(matches!(sender.send(&[NOTE]), Err(Error::Closed)));
+    assert_eq!(rig.shared.sent.lock().unwrap().len(), 0);
+}
+
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 fn main() {
     let cases: &[(&str, fn())] = &[
         (
@@ -111,6 +153,14 @@ fn main() {
         (
             "a_midi1_endpoint_counts_what_it_cannot_take",
             a_midi1_endpoint_counts_what_it_cannot_take,
+        ),
+        (
+            "the_halves_send_and_read_from_another_thread",
+            the_halves_send_and_read_from_another_thread,
+        ),
+        (
+            "dropping_the_endpoint_releases_it_while_a_sender_lives",
+            dropping_the_endpoint_releases_it_while_a_sender_lives,
         ),
         (
             "a_virtual_endpoint_close_that_panics_is_contained",

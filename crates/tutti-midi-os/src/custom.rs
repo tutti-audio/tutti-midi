@@ -7,7 +7,7 @@
 //! as it does on the operating system's own backends, which are written against these same
 //! traits.
 //!
-//! A backend is three kinds of object, each a trait:
+//! A backend is four kinds of object, each a trait:
 //!
 //! - [`ClientInterface`], the connection. It opens ports, may publish a virtual Endpoint, and
 //!   reports its [`Capabilities`](crate::Capabilities).
@@ -16,6 +16,12 @@
 //!   [`Output`](crate::Output), and [`Client::as_custom`](crate::Client::as_custom),
 //!   [`Input::as_custom`](crate::Input::as_custom) and
 //!   [`Output::as_custom`](crate::Output::as_custom) give them back as the types the backend made.
+//! - [`VirtualEndpointInterface`], a virtual Endpoint the backend published: the object that
+//!   receives and ends it. It is the one interface that asks for neither `Send` nor `Sync`, because
+//!   the system's Endpoint may be a main-thread object; the [`VirtualEndpoint`](crate::VirtualEndpoint)
+//!   that holds it is neither `Send` nor `Sync` on any target. The backend gives it with an
+//!   [`OutputInterface`], which sends and is `Send` and `Sync`, in a [`VirtualEndpointHandle`];
+//!   what arrives goes to the [`InputSink`] of the [`Publish`] request, which is `Send`.
 //!
 //! The backend reaches the client's shared state through [`Context`], and each handle through its
 //! sink, [`InputSink`] or [`OutputSink`].
@@ -24,8 +30,10 @@
 //!
 //! On every target but `wasm32-unknown-unknown` a backend, a [`Context`] and the sinks are `Send` and
 //! `Sync` ([`CommonTraits`] asks for it through [`WasmNotSendSync`]), and so are [`Client`](crate::Client),
-//! [`Input`](crate::Input), [`Output`](crate::Output) and [`VirtualEndpoint`](crate::VirtualEndpoint).
-//! On the web a browser's MIDI objects cannot cross threads, so a backend need be neither, those four
+//! [`Input`](crate::Input), [`Output`](crate::Output) and the [`Sender`](crate::virtual_endpoint::Sender)
+//! and [`Receiver`](crate::virtual_endpoint::Receiver) of a [`VirtualEndpoint`](crate::VirtualEndpoint),
+//! which is neither on any target (see [`VirtualEndpointInterface`]).
+//! On the web a browser's MIDI objects cannot cross threads, so a backend need be neither, those
 //! types are neither, and [`Context::spawn`] is [`Error::Unsupported`](crate::Error::Unsupported).
 //!
 //! # What the crate does for a backend
@@ -58,7 +66,10 @@
 //!   either ends the client with [`Error::Panicked`](crate::Error::Panicked). Dropping an
 //!   [`Input`](crate::Input), [`Output`](crate::Output) or
 //!   [`VirtualEndpoint`](crate::VirtualEndpoint) calls `release` too, so a backend sees one after
-//!   a `close`, or two.
+//!   a `close`, or two. A [`VirtualEndpointInterface`] is the exception: it may not leave its thread,
+//!   so the client closing cannot release it, and only the drop or `close` of its
+//!   [`VirtualEndpoint`](crate::VirtualEndpoint) does. The [`OutputInterface`] given with it is
+//!   released at the client's close as any other.
 //! - It checks what a backend returns: an error only the crate gives is the backend's mistake, an
 //!   [`Error::Os`](crate::Error::Os) naming it, and so is a `WouldBlock` that says all or more of
 //!   the packets were taken. When `send` answers [`Error::Closed`](crate::Error::Closed) or
@@ -219,7 +230,7 @@ mod sinks;
 pub use context::{Context, Listing, SpawnedThread, Stop};
 pub use interface::{
     AsAny, ClientInterface, CommonTraits, InputHandle, InputInterface, OutputHandle,
-    OutputInterface, WasmNotSendSync,
+    OutputInterface, VirtualEndpointInterface, WasmNotSendSync,
 };
 pub use publish::{OpenInput, OpenOutput, Publish, VirtualEndpointHandle};
 pub use settings::Settings;

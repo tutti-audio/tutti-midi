@@ -16,7 +16,7 @@ use super::poll::Readiness;
 use super::ports::{address_of, live_identity};
 use super::read_failures::ReadFailures;
 use super::seq_client::{SeqClient, version_for};
-use crate::custom::{Context, InputInterface, InputSink};
+use crate::custom::{Context, InputInterface, InputSink, VirtualEndpointInterface};
 use crate::one_shot::OneShot;
 use crate::pairing::Arrivals;
 use crate::{Arrival, Error, Port};
@@ -157,6 +157,13 @@ impl InputInterface for Input {
         } else {
             Err(Error::timed_out("the sequencer client to be released"))
         }
+    }
+}
+
+impl VirtualEndpointInterface for Input {
+    /// Ends the Endpoint's sequencer client as [`InputInterface::close`] ends an input's.
+    fn close(&self) -> Result<(), Error> {
+        InputInterface::close(self)
     }
 }
 

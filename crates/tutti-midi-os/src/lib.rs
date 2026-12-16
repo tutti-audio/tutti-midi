@@ -42,8 +42,8 @@
 //!
 //! ALSA, Core MIDI and Web MIDI have no feature: the target selects them. This release has the ALSA
 //! backend, which needs alsa-lib 1.2.13 or newer when the crate is built (without it the crate
-//! builds and [`Builder::open`] is [`Error::Unsupported`], naming the reason), and the two Windows
-//! backends. Core MIDI and Web MIDI follow.
+//! builds and [`Builder::open`] is [`Error::Unsupported`], naming the reason), the Core MIDI backend
+//! and the two Windows backends. Web MIDI follows.
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![cfg_attr(
     all(target_arch = "wasm32", target_os = "unknown"),
@@ -56,7 +56,7 @@
 
 mod backend;
 mod backends;
-#[cfg(any(services_backend, winmm_backend, test))]
+#[cfg(any(services_backend, winmm_backend, target_os = "macos", test))]
 mod batch;
 mod builder;
 mod capabilities;
@@ -74,12 +74,21 @@ mod notify;
 mod one_shot;
 mod output;
 mod output_state;
-#[cfg(any(all(target_os = "linux", alsa_backend), services_backend, test))]
+#[cfg(any(
+    all(target_os = "linux", alsa_backend),
+    services_backend,
+    target_os = "macos",
+    test
+))]
 mod pairing;
 mod port;
 mod port_table;
 mod queue;
-mod virtual_endpoint;
+// What an output scheduled with a system that holds the packets and cannot be asked for them.
+#[cfg(any(services_backend, target_os = "macos", test))]
+mod scheduled;
+pub mod virtual_endpoint;
+mod warm;
 // WinMM's: the one backend that holds the packets of `send_at` itself.
 #[cfg(any(winmm_backend, test))]
 mod schedule;

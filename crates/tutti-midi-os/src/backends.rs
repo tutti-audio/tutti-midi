@@ -57,6 +57,9 @@ pub enum Backend {
     /// ALSA's UMP sequencer, on Linux.
     #[cfg(target_os = "linux")]
     Alsa,
+    /// Core MIDI, on macOS: UMP end to end, with the host clock's timestamps.
+    #[cfg(target_os = "macos")]
+    CoreMidi,
     /// Windows MIDI Services: UMP end to end, with the service's timestamps. Needs the
     /// `midi-services` feature.
     #[cfg(windows)]
@@ -85,6 +88,8 @@ impl Backend {
         const COMPILED: &[Backend] = &[
             #[cfg(all(target_os = "linux", alsa_backend))]
             Backend::Alsa,
+            #[cfg(target_os = "macos")]
+            Backend::CoreMidi,
             #[cfg(services_backend)]
             Backend::MidiServices,
             #[cfg(winmm_backend)]
@@ -98,6 +103,8 @@ impl Backend {
         match self {
             #[cfg(target_os = "linux")]
             Self::Alsa => "ALSA: this build had no alsa-lib 1.2.13 or newer",
+            #[cfg(target_os = "macos")]
+            Self::CoreMidi => "Core MIDI: not built",
             #[cfg(windows)]
             Self::MidiServices => "Windows MIDI Services: the `midi-services` feature is off",
             #[cfg(windows)]
@@ -135,6 +142,8 @@ pub(crate) fn open(backend: Backend, context: Context) -> Result<Arc<dyn ClientI
     match backend {
         #[cfg(all(target_os = "linux", alsa_backend))]
         Backend::Alsa => crate::backend::alsa::open(context),
+        #[cfg(target_os = "macos")]
+        Backend::CoreMidi => crate::backend::core_midi::open(context),
         #[cfg(services_backend)]
         Backend::MidiServices => crate::backend::midi_services::open(context),
         #[cfg(winmm_backend)]

@@ -10,9 +10,9 @@ use tutti_ump::{Instant, Ump};
 use super::client::Shared;
 use super::clock::{pair, ticks_at};
 use super::error::map;
-use super::scheduled::Scheduled;
 use crate::batch::whole_messages;
 use crate::custom::{Context, OutputInterface, OutputSink};
+use crate::scheduled::Scheduled;
 use crate::{Error, OsPortIdentity, Port};
 
 /// The backend half of an output: the connection, and what has been scheduled on it.

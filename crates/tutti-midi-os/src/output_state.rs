@@ -19,10 +19,12 @@ impl OutputState {
     /// The state of an output; `status` is shared with the input half of a
     /// [`VirtualEndpoint`](crate::VirtualEndpoint).
     pub(crate) fn new(status: Arc<Status>) -> Self {
-        Self {
+        let state = Self {
             unsent: Mutex::new(Losses::ZERO),
             status,
-        }
+        };
+        crate::warm::lock_once(&state.unsent);
+        state
     }
 
     /// The packets taken and then not sent.

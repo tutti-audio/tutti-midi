@@ -30,9 +30,11 @@ impl<T: Any> AsAny for T {
 /// A browser's MIDI objects (`web_sys`) cannot cross threads, so a backend for the web has handles
 /// that are neither. This trait is how [`CommonTraits`] asks for `Send` and `Sync` where threads
 /// exist, and for nothing where they do not; on the web, [`Client`](crate::Client),
-/// [`Input`](crate::Input), [`Output`](crate::Output) and [`VirtualEndpoint`](crate::VirtualEndpoint)
-/// are therefore neither `Send` nor `Sync`, and [`Context::spawn`](crate::custom::Context::spawn)
-/// is [`Error::Unsupported`]. Everywhere else they are both, as their documentation says.
+/// [`Input`](crate::Input), [`Output`](crate::Output) and the halves of a
+/// [`VirtualEndpoint`](crate::VirtualEndpoint) are therefore neither `Send` nor `Sync`, and
+/// [`Context::spawn`](crate::custom::Context::spawn) is [`Error::Unsupported`]. Everywhere else they
+/// are both, as their documentation says. The [`VirtualEndpoint`](crate::VirtualEndpoint) itself is
+/// neither on any target.
 ///
 /// Every type has it where it asks for nothing, and every `Send + Sync` type has it elsewhere.
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
@@ -174,6 +176,40 @@ pub trait InputInterface: CommonTraits {
     /// no lock for a wait. A panic of it is contained and ends the client with [`Error::Panicked`].
     ///
     /// The default does nothing: a backend whose delivery stops with the handle needs no release.
+    fn release(&self) {}
+}
+
+/// A virtual Endpoint a backend published: the backend's half of a
+/// [`VirtualEndpoint`](crate::VirtualEndpoint), without the half that sends.
+///
+/// Unlike every other interface of this module it asks for neither `Send` nor `Sync`: the system's
+/// Endpoint object may belong to the main thread (Core MIDI's `MIDIUMPMutableEndpoint` does), and the
+/// [`VirtualEndpoint`](crate::VirtualEndpoint) that holds it is neither `Send` nor `Sync` on any
+/// target. Its methods run on the thread that published, which is the thread of the
+/// [`MainThreadMarker`](crate::tutti_rt_main_thread::MainThreadMarker) of [`Publish::main`](crate::custom::Publish::main).
+/// What arrives at the Endpoint goes to the [`InputSink`](crate::custom::InputSink) of the
+/// [`Publish`] request, which is `Send`; what is sent goes through the
+/// [`OutputInterface`] the backend gives with it, which is `Send` and `Sync`, so input and output
+/// cross threads while the Endpoint does not.
+pub trait VirtualEndpointInterface: AsAny + Any + Debug {
+    /// Removes the Endpoint from the system, and waits until it is gone, for at most
+    /// [`Settings::close_timeout`](crate::custom::Settings::close_timeout).
+    ///
+    /// The Endpoint's state is closed already, so the sink takes nothing more. It may be called after
+    /// [`release`](Self::release), and then has nothing to remove.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::TimedOut`] at the bound ([`Error::timed_out`]), and [`Error::Os`] where the system
+    /// refuses. A panic of it is contained and is [`Error::Panicked`].
+    fn close(&self) -> Result<(), Error>;
+
+    /// Lets go of the system's object without waiting, because the
+    /// [`VirtualEndpoint`](crate::VirtualEndpoint) is dropped. It does nothing the second time, and
+    /// may come after [`close`](Self::close). A panic of it is contained and ends the client with
+    /// [`Error::Panicked`].
+    ///
+    /// The default does nothing: a backend whose Endpoint ends with the value needs no release.
     fn release(&self) {}
 }
 

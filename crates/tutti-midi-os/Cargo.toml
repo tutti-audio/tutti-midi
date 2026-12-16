@@ -45,6 +45,9 @@ tutti-alsa = { workspace = true }
 thread-priority = { workspace = true }
 rustix = { workspace = true, features = ["std", "event"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+tutti-core-midi = { workspace = true }
+
 [target.'cfg(windows)'.dependencies]
 tutti-midi-services = { workspace = true, optional = true }
 tutti-winmm = { workspace = true, optional = true }
@@ -72,4 +75,12 @@ rustdoc-args = ["--cfg", "docsrs"]
 [[test]]
 name = "custom_publish"
 path = "tests/custom_publish/main.rs"
+harness = false
+
+# The Core MIDI suite is one target of its own: it starts peers (copies of this binary, each with a
+# Core MIDI client of its own, since a process has one) and answers nextest's command line itself
+# (`tests/core_midi`). Off macOS it has no cases.
+[[test]]
+name = "core_midi"
+path = "tests/core_midi/main.rs"
 harness = false

@@ -21,7 +21,11 @@ use super::own::client_name;
 use super::ports::id_of;
 use super::seq_client::{SeqClient, version_for};
 use crate::Error;
-use crate::custom::{Context, Publish, VirtualEndpointHandle};
+use std::sync::mpsc::TrySendError;
+
+use tutti_ump::{Instant, Ump};
+
+use crate::custom::{Context, OutputInterface, Publish, VirtualEndpointHandle};
 use crate::one_shot::OneShot;
 
 /// Publishes `request.endpoint` on a new client, which the thread reads for what other clients
@@ -68,6 +72,57 @@ pub(super) fn publish(
     Ok(VirtualEndpointHandle::new(
         handle,
         Input::new(shared.clone(), context.clone(), released),
-        Output::new(seq, port, context.clone(), output),
+        EndpointOutput(Mutex::new(Some(Arc::new(Output::new(
+            seq,
+            port,
+            context.clone(),
+            output,
+        ))))),
     ))
+}
+
+/// The half of an Endpoint that sends. [`release`](OutputInterface::release) lets go of the
+/// sequencer client the output holds, so that closing or dropping the Endpoint removes it even while a
+/// clone of its [`Sender`](crate::virtual_endpoint::Sender) is alive; a send after it is closed.
+///
+/// A call takes a reference to the output under the lock and works on it after the lock is let go, so
+/// a `close` that waits for the queue never blocks a `send`.
+#[derive(Debug)]
+struct EndpointOutput(Mutex<Option<Arc<Output>>>);
+
+impl EndpointOutput {
+    fn output(&self) -> Option<Arc<Output>> {
+        self.0.lock().clone()
+    }
+}
+
+impl OutputInterface for EndpointOutput {
+    fn send(&self, packets: &[Ump]) -> Result<(), Error> {
+        match self.output() {
+            Some(output) => output.send(packets),
+            None => Err(Error::Closed),
+        }
+    }
+
+    fn send_at(&self, at: Instant, packets: &[Ump]) -> Result<(), TrySendError<()>> {
+        match self.output() {
+            Some(output) => output.send_at(at, packets),
+            None => Err(TrySendError::Disconnected(())),
+        }
+    }
+
+    fn scheduled(&self) -> usize {
+        self.output().map_or(0, |output| output.scheduled())
+    }
+
+    fn close(&self) -> Result<(), Error> {
+        match self.output() {
+            Some(output) => output.close(),
+            None => Ok(()),
+        }
+    }
+
+    fn release(&self) {
+        drop(self.0.lock().take());
+    }
 }

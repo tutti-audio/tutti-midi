@@ -70,7 +70,7 @@ pub(crate) struct Core {
 
 impl Core {
     pub(crate) fn new(clock: Clock, settings: Settings, notify: Option<Notify>) -> Self {
-        Self {
+        let core = Self {
             clock,
             events: Queue::new(settings.event_capacity),
             settings,
@@ -80,7 +80,10 @@ impl Core {
             open_handles: Mutex::new(Vec::new()),
             releases: Mutex::new(Vec::new()),
             stop: Arc::new(OneShot::default()),
-        }
+        };
+        // The hook's lock is taken by every thread that delivers.
+        crate::warm::lock_once(&core.notify);
+        core
     }
 
     /// Notes that a handle with `status` is open on the port `handle`: when the port goes away,

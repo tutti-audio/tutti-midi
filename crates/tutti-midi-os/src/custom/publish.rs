@@ -4,7 +4,7 @@ use tutti_rt_main_thread::MainThreadMarker;
 use tutti_ump::discovery::Endpoint;
 use tutti_ump::stream::Protocol;
 
-use super::{InputHandle, InputSink, OutputHandle, OutputSink};
+use super::{InputSink, OutputHandle, OutputSink, VirtualEndpointInterface};
 use crate::{Port, PortId};
 
 /// What [`ClientInterface::open_input`](crate::custom::ClientInterface::open_input) is asked for:
@@ -149,29 +149,34 @@ impl<'a> Publish<'a> {
 }
 
 /// The backend's half of a virtual Endpoint it published: the port other applications subscribe
-/// to, the handle that receives and ends the Endpoint, and the handle that sends.
+/// to, the Endpoint object that receives and ends it, and the handle that sends.
 ///
-/// Dropping the last handle of both removes the Endpoint from the system.
+/// The Endpoint object is neither `Send` nor `Sync` (see
+/// [`VirtualEndpointInterface`]), so this handle is neither: it is made, used and dropped on the
+/// thread that published. Dropping it calls the Endpoint's
+/// [`release`](VirtualEndpointInterface::release) if the
+/// [`VirtualEndpoint`](crate::VirtualEndpoint) that holds it has not.
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct VirtualEndpointHandle {
     pub(crate) port: PortId,
-    pub(crate) input: InputHandle,
+    pub(crate) endpoint: Box<dyn VirtualEndpointInterface>,
     pub(crate) output: OutputHandle,
 }
 
 impl VirtualEndpointHandle {
-    /// An Endpoint at `port`, made of `input` and `output`. The port is the handle other
-    /// applications subscribe to; it is not in the client's list of ports.
+    /// An Endpoint at `port`, made of `endpoint`, which receives and ends it, and `output`, which
+    /// sends. The port is the id other applications subscribe to; it is not in the client's list of
+    /// ports.
     #[must_use]
     pub fn new(
         port: PortId,
-        input: impl Into<InputHandle>,
+        endpoint: impl VirtualEndpointInterface,
         output: impl Into<OutputHandle>,
     ) -> Self {
         Self {
             port,
-            input: input.into(),
+            endpoint: Box::new(endpoint),
             output: output.into(),
         }
     }

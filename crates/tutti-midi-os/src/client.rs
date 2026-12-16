@@ -299,12 +299,17 @@ impl Client {
     /// `main` proves the call is on the main thread, which macOS 15 needs and every other
     /// target takes for the same shape.
     ///
-    /// The Endpoint is removed from the system when the [`VirtualEndpoint`] is closed or dropped.
+    /// The Endpoint is removed from the system when the [`VirtualEndpoint`] is closed or dropped. It
+    /// is neither `Send` nor `Sync`: it stays on this thread, and its
+    /// [`sender`](VirtualEndpoint::sender) and [`receiver`](VirtualEndpoint::receiver) cross threads.
+    ///
+    /// On Core MIDI the call blocks, while the system refuses a step, for at most
+    /// [`Builder::publish_timeout`](crate::Builder::publish_timeout).
     ///
     /// # Errors
     ///
     /// - [`Error::Closed`] if the client is closed.
-    /// - [`Error::Unsupported`] where the system has no virtual Endpoint: Windows and the web.
+    /// - [`Error::Unsupported`] where the system has no virtual Endpoint: Windows, the web and macOS before 15.
     /// - [`Error::Os`] for a call of the system that failed.
     ///
     /// # Examples

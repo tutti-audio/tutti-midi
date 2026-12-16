@@ -1,6 +1,6 @@
-//! What an output has scheduled with the service and the service has not yet delivered.
+//! What an output has scheduled with the system and the system has not yet delivered.
 //!
-//! The service holds a message sent with a time ahead of its clock until then, and this crate
+//! The system holds a message sent with a time ahead of its clock until then, and this crate
 //! cannot ask it what it holds. So an output keeps the times it scheduled, and counts what is
 //! still ahead of the client's clock when it closes: that is what it waits for, and what it counts
 //! lost if it is dropped first.

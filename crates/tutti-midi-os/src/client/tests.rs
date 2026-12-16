@@ -11,7 +11,9 @@ fn the_types_documented_send_and_sync_are() {
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     send_sync::<Output>();
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    send_sync::<VirtualEndpoint>();
+    send_sync::<crate::virtual_endpoint::Sender>();
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    send_sync::<crate::virtual_endpoint::Receiver>();
     send_sync::<Builder>();
     send_sync::<Port>();
     send_sync::<PortId>();
@@ -47,4 +49,25 @@ fn the_client_and_its_handles_are_not_send_or_sync_on_the_web() {
     <Input as AmbiguousIfSend<_>>::check();
     <Output as AmbiguousIfSend<_>>::check();
     <VirtualEndpoint as AmbiguousIfSend<_>>::check();
+    <crate::virtual_endpoint::Sender as AmbiguousIfSend<_>>::check();
+    <crate::virtual_endpoint::Receiver as AmbiguousIfSend<_>>::check();
+}
+
+/// A virtual Endpoint is a main-thread object, so it is neither `Send` nor `Sync` on any target: a
+/// bound that two blanket impls satisfy at once is ambiguous, so this does not compile if it is
+/// either.
+#[test]
+fn a_virtual_endpoint_is_neither_send_nor_sync() {
+    trait AmbiguousIfSend<A> {
+        fn check() {}
+    }
+    impl<T: ?Sized> AmbiguousIfSend<()> for T {}
+    impl<T: ?Sized + Send> AmbiguousIfSend<u8> for T {}
+    trait AmbiguousIfSync<A> {
+        fn check() {}
+    }
+    impl<T: ?Sized> AmbiguousIfSync<()> for T {}
+    impl<T: ?Sized + Sync> AmbiguousIfSync<u8> for T {}
+    <VirtualEndpoint as AmbiguousIfSend<_>>::check();
+    <VirtualEndpoint as AmbiguousIfSync<_>>::check();
 }

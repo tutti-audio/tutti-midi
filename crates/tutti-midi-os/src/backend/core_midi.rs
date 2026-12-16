@@ -1,0 +1,90 @@
+//! The macOS backend: Core MIDI, through `tutti-core-midi`, as an implementation of
+//! [`ClientInterface`](crate::custom::ClientInterface) and its handles.
+//!
+//! # One client per process
+//!
+//! A process has one Core MIDI client, made once and never disposed (Apple's `MIDIClientDispose`
+//! documentation: do not dispose a client; disposing the last one may make the MIDI server exit).
+//! So at most one [`Client`](crate::Client) of this crate is open in a process: a second `open`
+//! while one is open is [`Error::ResourceBusy`](crate::Error::ResourceBusy), and so is an `open` in
+//! a process where another user of `tutti-core-midi` made the client. A `Client` that is closed or
+//! dropped leaves the process's Core MIDI client in place, and the next `open` uses it.
+//!
+//! The process's client is named by the first `open` that makes it
+//! ([`Builder::name`](crate::Builder::name)); a later `Client` with another name uses that one. A
+//! `Client` keeps the claim on the process's client until it is closed or dropped: after a start that
+//! failed or timed out a second `open` is `ResourceBusy` until then, and a `close` whose join timed out
+//! keeps it until the drop.
+//!
+//! # Threads
+//!
+//! Core MIDI delivers the notifications of the process's client to the run loop that was current when
+//! the client was first made, and only while a thread runs that loop; Apple says not to dispose the
+//! client. So the process has one thread named `tutti-midi-os` that makes the client and then runs its
+//! loop for the rest of the process. The first `open` starts it, it sits idle while no
+//! [`Client`](crate::Client) is open, and it is never joined: it is the lifecycle of the OS's client, not
+//! of a `Client`. A notification that changes the ports reaches the open `Client`.
+//!
+//! Each `Client` has a thread of its own as well, named the same, which asks the process thread for the
+//! client (retrying while the server is starting, status -304, for at most
+//! [`Settings::start_timeout`](crate::custom::Settings::start_timeout)) and then lists the ports each
+//! time a notification says they changed. It is joined by [`Client::close`](crate::Client::close) within
+//! [`Settings::close_timeout`](crate::custom::Settings::close_timeout). Because the process thread
+//! outlives every `Client`, a `Client` opened after another closed lists what appeared in between.
+//!
+//! `open` returns at once. The first listing, and so [`Event::Ready`](crate::Event::Ready), follows
+//! the client's start, and a start that fails ends the client with the error
+//! ([`Client::error`](crate::Client::error) and the hook).
+//!
+//! # Ports
+//!
+//! The sources are the input ports and the destinations the output ports, each under its
+//! `MIDIUniqueID` ([`PortId`](crate::PortId), and [`OsPortIdentity::CoreMidi`](crate::OsPortIdentity)).
+//! `Port::protocol` is the endpoint's `kMIDIPropertyProtocolID`, and `Port::protocols` and
+//! `Port::endpoint` come from the UMP Endpoint Core MIDI reports for it (macOS 15 and later); a
+//! field the system does not report is `None`.
+//!
+//! # Time
+//!
+//! An output that closes with packets still scheduled unschedules them with `MIDIFlushOutput`, which
+//! takes a destination and no narrower scope: it cancels everything scheduled to that destination, other
+//! clients' events included (Apple's header: all pending MIDI events scheduled to be sent to the
+//! destination are unscheduled).
+//!
+//! A packet is stamped in host time (`mach_absolute_time` ticks), which the input pairs with the
+//! client's clock once per delivered list, and `send_at` converts the same way.
+//!
+//! # Virtual endpoints
+//!
+//! From macOS 15 `publish` makes a `MIDIUMPMutableEndpoint` through the binding's `VirtualEndpoint`;
+//! before that it is [`Error::Unsupported`](crate::Error::Unsupported), and
+//! `Capabilities::virtual_endpoint` is whether the system has the API, found out at run time. It runs on
+//! the main thread, as Apple documents the class, and blocks there: Core MIDI refuses a step with
+//! `kMIDINotPermitted` (-10844) for a few milliseconds while other processes create endpoints, so each
+//! step is repeated for at most [`Settings::publish_timeout`](crate::custom::Settings::publish_timeout)
+//! and then fails with [`Error::TimedOut`](crate::Error::TimedOut). The
+//! [`VirtualEndpoint`](crate::VirtualEndpoint) stays on the main thread; its
+//! [`Sender`](crate::virtual_endpoint::Sender) sends through the binding's `UmpSender`, and what other
+//! applications write reaches its [`Receiver`](crate::virtual_endpoint::Receiver) from Core MIDI's thread.
+//! The endpoint's own source and destination are never in the list of ports. Losses of what was written
+//! to it are reported when it closes or drops.
+
+mod backoff;
+#[cfg(target_os = "macos")]
+mod client;
+#[cfg(target_os = "macos")]
+mod input;
+mod list;
+#[cfg(target_os = "macos")]
+mod listing;
+#[cfg(target_os = "macos")]
+mod output;
+#[cfg(target_os = "macos")]
+mod process;
+#[cfg(target_os = "macos")]
+mod publish;
+#[cfg(target_os = "macos")]
+mod thread;
+
+#[cfg(target_os = "macos")]
+pub(crate) use client::open;

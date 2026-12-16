@@ -168,6 +168,60 @@ fn what_the_endpoint_sends_reaches_a_subscriber() {
     assert_eq!(published.scheduled(), 0);
 }
 
+/// The sending half of the Endpoint sends from another thread, and the receiving half reads on one:
+/// the Endpoint stays on its thread.
+#[test]
+fn the_halves_cross_threads_while_the_endpoint_stays() {
+    let _slot = crate::support::slot();
+    let rig = Rig::open("publish");
+    let name = unique("published");
+    let published = rig
+        .client
+        .publish(main_thread(), &endpoint(&name, Protocol::Midi2))
+        .expect("an Endpoint");
+    let sender = published.sender();
+    let receiver = published.receiver();
+
+    let peer = Peer::open(&unique("peer"), UmpVersion::Midi2).expect("a peer");
+    let (_, address) = endpoint_client(&peer, &name);
+    let into = peer
+        .open_port("in", sink(), PortType::MIDI_GENERIC | PortType::APPLICATION)
+        .expect("a port");
+    peer.connect_from(into, address)
+        .expect("a subscription from the Endpoint");
+    let out = peer
+        .open_port(
+            "out",
+            source(),
+            PortType::MIDI_GENERIC | PortType::APPLICATION,
+        )
+        .expect("a port");
+    peer.connect_to(out, address)
+        .expect("a subscription to the Endpoint");
+    std::thread::spawn(move || sender.send(&[midi2_note_on()]))
+        .join()
+        .expect("the sending thread ran")
+        .expect("a send");
+    assert_eq!(next_ump(&peer), midi2_note_on());
+    peer.send_to_subscribers(out, &midi2_note_on())
+        .expect("a send");
+    let reader = std::thread::spawn(move || {
+        // A bound that only guards a hang.
+        let guard = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while std::time::Instant::now() < guard {
+            if let Some(arrival) = receiver.next_event() {
+                return arrival;
+            }
+            std::thread::yield_now();
+        }
+        panic!("an arrival within the hang guard");
+    });
+    assert_eq!(
+        reader.join().expect("the reading thread ran").ump,
+        midi2_note_on()
+    );
+}
+
 /// Dropping the Endpoint removes it from the system: its client exits.
 #[test]
 fn dropping_the_endpoint_removes_it() {
@@ -184,6 +238,30 @@ fn dropping_the_endpoint_removes_it() {
     let announcements = Announcements::open();
     drop(published);
     announcements.until(|| clients_named(&peer, &name).is_empty());
+}
+
+/// Dropping the Endpoint removes it while a clone of its sender is alive, and the sender's next send is
+/// refused as closed.
+#[test]
+fn dropping_the_endpoint_removes_it_while_a_sender_lives() {
+    let _slot = crate::support::slot();
+    let rig = Rig::open("publish");
+    let name = unique("published");
+    let published = rig
+        .client
+        .publish(main_thread(), &endpoint(&name, Protocol::Midi2))
+        .expect("an Endpoint");
+    let sender = published.sender();
+    let peer = Peer::open(&unique("peer"), UmpVersion::Midi2).expect("a peer");
+    endpoint_client(&peer, &name);
+    let announcements = Announcements::open();
+    drop(published);
+    announcements.until(|| clients_named(&peer, &name).is_empty());
+    assert!(sender.is_closed());
+    assert!(matches!(
+        sender.send(&[midi2_note_on()]),
+        Err(tutti_midi_os::Error::Closed)
+    ));
 }
 
 /// Closing the Endpoint is the same removal, and the client's other handles go on.
