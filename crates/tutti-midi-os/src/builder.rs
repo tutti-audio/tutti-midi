@@ -12,10 +12,10 @@ use crate::{Backend, Client, Error};
 
 /// The longest client name in bytes where the operating system limits it: alsa-lib keeps
 /// [`tutti_alsa::MAX_CLIENT_NAME`] (`snd_seq_set_client_name`).
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", alsa_backend))]
 const MAX_NAME_BYTES: Option<usize> = Some(tutti_alsa::MAX_CLIENT_NAME);
-/// The longest client name in bytes where the operating system limits it: no other limits it.
-#[cfg(not(target_os = "linux"))]
+/// The longest client name in bytes where the operating system limits it: no other backend limits it.
+#[cfg(not(all(target_os = "linux", alsa_backend)))]
 const MAX_NAME_BYTES: Option<usize> = None;
 
 /// The name of a client opened with no [`name`](Builder::name), when the executable has none.

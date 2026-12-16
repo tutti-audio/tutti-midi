@@ -316,7 +316,7 @@ impl Error {
     /// A failed call of the operating system that reported `error`: [`Error::Os`] naming the `call`,
     /// with the code `error` has, and `error` as the source.
     #[cfg_attr(
-        not(any(target_os = "linux", test)),
+        not(any(all(target_os = "linux", alsa_backend), test)),
         expect(dead_code, reason = "ALSA's backend makes `io::Error`s")
     )]
     pub(crate) fn from_io(call: &'static str, error: io::Error) -> Self {
