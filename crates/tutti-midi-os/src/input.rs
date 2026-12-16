@@ -120,7 +120,7 @@ impl Input {
     /// Cumulative, never reset on read.
     #[must_use]
     pub fn losses(&self) -> Losses {
-        self.state.arrivals.losses()
+        self.state.losses()
     }
 
     /// Whether the input is closed: it was closed, the port is gone, delivery failed, or the

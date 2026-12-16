@@ -1,4 +1,5 @@
-//! The queue between the thread that delivers and the reader: order, capacity, losses, and that a
+//! The queue between the thread that delivers and the reader: order, capacity, the refusals it
+//! counts, and that a
 //! delivery never allocates once the queue is made; and the same of the packing of MIDI 1.0 bytes
 //! into UMP and back that a byte-stream backend does on its way to the queue.
 //!
@@ -29,9 +30,6 @@ mod notify;
 #[path = "../../src/queue.rs"]
 mod queue;
 
-#[path = "../../src/warm.rs"]
-mod warm;
-
 #[path = "../../src/midi1/bytes.rs"]
 #[expect(
     dead_code,
@@ -40,8 +38,10 @@ mod warm;
 mod bytes;
 
 use bytes::{Reader, Wire, Writer};
+use crossbeam_queue::ArrayQueue;
 use notify::Notify;
-use queue::Queue;
+use queue::push_or_lose;
+use tutti_rt_gauge::Tally;
 
 thread_local! {
     static ALLOCATIONS: Cell<usize> = const { Cell::new(0) };
@@ -89,16 +89,21 @@ fn allocations<R>(body: impl FnOnce() -> R) -> (R, usize) {
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-/// Items leave in the order they came, across swaps of the inbox and outbox.
+/// The queue of an input and the count of what it refused.
+fn queue<T>(capacity: usize) -> (ArrayQueue<T>, Tally<Losses>) {
+    (ArrayQueue::new(capacity), Tally::new())
+}
+
+/// Items leave in the order they came.
 #[test]
 fn items_leave_oldest_first() {
-    let queue = Queue::new(8);
+    let (queue, lost) = queue(8);
     for n in 0..3 {
-        assert!(queue.push(n));
+        assert!(push_or_lose(&queue, &lost, n));
     }
     assert_eq!(queue.pop(), Some(0));
-    // A push between pops lands behind what the outbox still holds.
-    assert!(queue.push(3));
+    // A push between pops lands behind what is still in the queue.
+    assert!(push_or_lose(&queue, &lost, 3));
     assert_eq!(
         std::iter::from_fn(|| queue.pop()).collect::<Vec<_>>(),
         [1, 2, 3]
@@ -106,18 +111,17 @@ fn items_leave_oldest_first() {
     assert_eq!(queue.pop(), None);
 }
 
-/// The capacity counts both halves: a queue with items in its outbox is as full as one with them
-/// in its inbox.
+/// The capacity bounds the queue: a push past it is refused and counted, and a pop makes room.
 #[test]
 fn the_capacity_bounds_the_whole_queue() {
-    let queue = Queue::new(3);
-    assert!(queue.push(1));
-    assert!(queue.push(2));
-    assert_eq!(queue.pop(), Some(1), "one item left in the outbox");
-    assert!(queue.push(3));
-    assert!(queue.push(4));
-    assert!(!queue.push(5), "three held");
-    assert_eq!(queue.losses(), Losses::lost(1));
+    let (queue, lost) = queue(3);
+    assert!(push_or_lose(&queue, &lost, 1));
+    assert!(push_or_lose(&queue, &lost, 2));
+    assert_eq!(queue.pop(), Some(1));
+    assert!(push_or_lose(&queue, &lost, 3));
+    assert!(push_or_lose(&queue, &lost, 4));
+    assert!(!push_or_lose(&queue, &lost, 5), "three held");
+    assert_eq!(lost.get(), Losses::lost(1));
     assert_eq!(
         std::iter::from_fn(|| queue.pop()).collect::<Vec<_>>(),
         [2, 3, 4]
@@ -127,15 +131,15 @@ fn the_capacity_bounds_the_whole_queue() {
 /// A loss is counted once, where it happens, and is not reset by a read.
 #[test]
 fn a_loss_is_counted_once_and_kept() {
-    let queue = Queue::new(1);
-    assert!(queue.push('a'));
-    assert!(!queue.push('b'));
-    assert!(!queue.push('c'));
-    assert_eq!(queue.losses(), Losses::lost(2));
+    let (queue, lost) = queue(1);
+    assert!(push_or_lose(&queue, &lost, 'a'));
+    assert!(!push_or_lose(&queue, &lost, 'b'));
+    assert!(!push_or_lose(&queue, &lost, 'c'));
+    assert_eq!(lost.get(), Losses::lost(2));
     assert_eq!(queue.pop(), Some('a'));
-    assert_eq!(queue.losses(), Losses::lost(2));
-    queue.lose(Losses::lost(3));
-    assert_eq!(queue.losses(), Losses::lost(5));
+    assert_eq!(lost.get(), Losses::lost(2));
+    lost.add(Losses::lost(3));
+    assert_eq!(lost.get(), Losses::lost(5));
 }
 
 /// A hook that panics is contained, and the caller is told it did not return; one that returns is
@@ -149,29 +153,29 @@ fn a_hook_that_panics_is_contained_and_reported() {
 /// An empty queue answers at once.
 #[test]
 fn an_empty_queue_answers_none() {
-    let queue: Queue<u8> = Queue::new(2);
+    let (queue, lost): (ArrayQueue<u8>, _) = queue(2);
     assert_eq!(queue.pop(), None);
-    assert_eq!(queue.losses(), Losses::ZERO);
+    assert_eq!(lost.get(), Losses::ZERO);
 }
 
-/// The hook is called when asked and with no lock of the queue held: it can push and pop.
+/// The hook is called when asked, and may push to and pop from the queue.
 #[test]
 fn the_hook_may_use_the_queue() {
-    let queue = Arc::new(Queue::new(4));
+    let (queue, lost) = queue(4);
+    let (queue, lost) = (Arc::new(queue), Arc::new(lost));
     let seen = Arc::new(AtomicUsize::new(0));
     let notify = {
-        let queue = Arc::clone(&queue);
+        let (queue, lost) = (Arc::clone(&queue), Arc::clone(&lost));
         let seen = Arc::clone(&seen);
         Notify::new(move || {
-            // Would deadlock if the caller held the queue's lock.
             while queue.pop().is_some() {
                 seen.fetch_add(1, Ordering::SeqCst);
             }
-            queue.push(99);
+            push_or_lose(&queue, &lost, 99);
         })
     };
-    assert!(queue.push(1));
-    assert!(queue.push(2));
+    assert!(push_or_lose(&queue, &lost, 1));
+    assert!(push_or_lose(&queue, &lost, 2));
     notify.call();
     assert_eq!(seen.load(Ordering::SeqCst), 2);
     assert_eq!(queue.pop(), Some(99));
@@ -182,15 +186,16 @@ fn the_hook_may_use_the_queue() {
 #[test]
 fn a_producer_and_a_reader_lose_nothing_they_were_not_told_of() {
     const SENT: u32 = 20_000;
-    let queue = Arc::new(Queue::new(64));
+    let (queue, lost) = queue(64);
+    let (queue, lost) = (Arc::new(queue), Arc::new(lost));
     let done = Arc::new(AtomicBool::new(false));
     let producer = {
-        let queue = Arc::clone(&queue);
+        let (queue, lost) = (Arc::clone(&queue), Arc::clone(&lost));
         let done = Arc::clone(&done);
         std::thread::spawn(move || {
             let mut refused = 0_u64;
             for n in 0..SENT {
-                if !queue.push(n) {
+                if !push_or_lose(&queue, &lost, n) {
                     refused += 1;
                 }
             }
@@ -211,7 +216,7 @@ fn a_producer_and_a_reader_lose_nothing_they_were_not_told_of() {
         std::thread::yield_now();
     }
     let refused = producer.join().unwrap();
-    assert_eq!(refused, queue.losses().lost);
+    assert_eq!(refused, lost.get().lost);
     assert_eq!(
         u64::try_from(received.len()).unwrap() + refused,
         u64::from(SENT)
@@ -225,18 +230,21 @@ fn a_producer_and_a_reader_lose_nothing_they_were_not_told_of() {
 /// A push and a pop allocate nothing once the queue is made: the delivery path of an input.
 #[test]
 fn a_push_and_a_pop_allocate_nothing() {
-    let queue = Queue::new(16);
+    let (queue, lost) = queue(16);
     let ((), allocations) = allocations(|| {
         for round in 0..8_u64 {
             for n in 0..16 {
-                assert!(queue.push(round * 16 + n));
+                assert!(push_or_lose(&queue, &lost, round * 16 + n));
             }
-            assert!(!queue.push(0), "a push past the capacity is refused");
+            assert!(
+                !push_or_lose(&queue, &lost, 0),
+                "a push past the capacity is refused"
+            );
             for n in 0..16 {
                 assert_eq!(queue.pop(), Some(round * 16 + n));
             }
         }
-        queue.lose(Losses::lost(3));
+        lost.add(Losses::lost(3));
     });
     assert_eq!(allocations, 0);
 }

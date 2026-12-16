@@ -16,11 +16,11 @@ use crate::input_state::InputState;
 use crate::notify::Notify;
 use crate::output_state::OutputState;
 use crate::status::Status;
-use crate::time::Clock;
 use crate::{
     Backend, Builder, Capabilities, Error, Event, Input, Output, Port, PortDirection, PortId,
     VirtualEndpoint, backends,
 };
+use tutti_midi_time::Clock;
 
 /// The process's connection to the operating system's MIDI service: it lists the ports the
 /// system offers, reports ports that appear or vanish, opens ports for input and output, and

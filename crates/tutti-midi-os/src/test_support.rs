@@ -10,7 +10,7 @@ use crate::input_state::InputState;
 use crate::notify::Notify;
 use crate::output_state::OutputState;
 use crate::status::Status;
-use crate::time::Clock;
+use tutti_midi_time::Clock;
 
 /// A client's shared state with no backend on it.
 pub(crate) struct Fixture {

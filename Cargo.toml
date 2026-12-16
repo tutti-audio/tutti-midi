@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/tutti-midi-os",
+    "crates/tutti-midi-time",
     "crates/tutti-network-midi-udp",
 ]
 
@@ -33,18 +34,22 @@ debug_assert_with_mut_call = "warn"
 [workspace.dependencies]
 tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "88cfed802724378b9ed30380f09a0c05ad2c74a6", version = "0.1.0", default-features = false }
 # The MIDI specification crates, pinned by revision of their repository until they are on crates.io.
-tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "7f5a9ee7a6d315c759c338b5a052359d0790d80a", version = "0.1.0", default-features = false }
+tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "cdf7c3e323cb8b1be1831ed109d0bce04114ce70", version = "0.1.0", default-features = false }
 # The bindings to the operating systems' MIDI services, pinned by revision of their repository.
-tutti-alsa = { git = "https://github.com/tutti-audio/tutti-midi-platform", rev = "28e0234a98d3fe130f890920f70680c8eb58050d", version = "0.1.0" }
-tutti-core-midi = { git = "https://github.com/tutti-audio/tutti-midi-platform", rev = "28e0234a98d3fe130f890920f70680c8eb58050d", version = "0.1.0" }
-tutti-winmm = { git = "https://github.com/tutti-audio/tutti-midi-platform", rev = "28e0234a98d3fe130f890920f70680c8eb58050d", version = "0.1.0" }
-tutti-midi-services = { git = "https://github.com/tutti-audio/tutti-midi-platform", rev = "28e0234a98d3fe130f890920f70680c8eb58050d", version = "0.1.0" }
-tutti-network-midi = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "7f5a9ee7a6d315c759c338b5a052359d0790d80a", version = "0.1.0" }
+tutti-alsa = { git = "https://github.com/tutti-audio/tutti-midi-platform", rev = "d57624456748044e18e946f4d44b529138a88520", version = "0.1.0" }
+tutti-core-midi = { git = "https://github.com/tutti-audio/tutti-midi-platform", rev = "d57624456748044e18e946f4d44b529138a88520", version = "0.1.0" }
+tutti-winmm = { git = "https://github.com/tutti-audio/tutti-midi-platform", rev = "d57624456748044e18e946f4d44b529138a88520", version = "0.1.0" }
+tutti-midi-services = { git = "https://github.com/tutti-audio/tutti-midi-platform", rev = "d57624456748044e18e946f4d44b529138a88520", version = "0.1.0" }
+tutti-network-midi = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "cdf7c3e323cb8b1be1831ed109d0bce04114ce70", version = "0.1.0" }
 # Pinned to the revision of the tutti-rt repository the other tutti crates resolve to; not on crates.io yet.
 tutti-rt-main-thread = { git = "https://github.com/tutti-audio/tutti-rt", rev = "107df38c922971f816c809a874fa36eec90ebfbe", version = "0.1.0" }
+tutti-rt-gauge = { git = "https://github.com/tutti-audio/tutti-rt", rev = "107df38c922971f816c809a874fa36eec90ebfbe", version = "0.1.0" }
 tutti-rt-panic = { git = "https://github.com/tutti-audio/tutti-rt", rev = "107df38c922971f816c809a874fa36eec90ebfbe", version = "0.1.0" }
 tutti-rt-lock = { git = "https://github.com/tutti-audio/tutti-rt", rev = "107df38c922971f816c809a874fa36eec90ebfbe", version = "0.1.0" }
+tutti-midi-time = { path = "crates/tutti-midi-time", version = "0.1.0" }
 web-time = "1.1"
+# The bounded queue of an input, shared by the thread that delivers and the reader.
+crossbeam-queue = { version = "0.3.14", default-features = false, features = ["alloc"] }
 thread-priority = "3.1"
 rustix = { version = "1", default-features = false }
 arrayvec = { version = "0.7", default-features = false }
@@ -53,4 +58,4 @@ getrandom = "0.4.3"
 mdns-sd = "0.22.1"
 if-addrs = "0.15"
 # Test helpers of the specification crates' repository; not published.
-tutti-midi-testing = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "7f5a9ee7a6d315c759c338b5a052359d0790d80a" }
+tutti-midi-testing = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "cdf7c3e323cb8b1be1831ed109d0bce04114ce70" }

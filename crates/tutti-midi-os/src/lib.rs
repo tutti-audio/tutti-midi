@@ -88,15 +88,11 @@ mod queue;
 // What an output scheduled with a system that holds the packets and cannot be asked for them.
 #[cfg(any(services_backend, target_os = "macos", test))]
 mod scheduled;
-pub mod virtual_endpoint;
-mod warm;
-// WinMM's: the one backend that holds the packets of `send_at` itself.
-#[cfg(any(winmm_backend, test))]
-mod schedule;
 mod status;
 #[cfg(test)]
 mod test_support;
-mod time;
+pub mod virtual_endpoint;
+mod warm;
 
 pub use backends::Backend;
 pub use builder::Builder;

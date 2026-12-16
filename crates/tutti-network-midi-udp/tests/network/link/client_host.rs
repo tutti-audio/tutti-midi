@@ -220,3 +220,27 @@ fn a_link_is_send_and_sync_in_either_role() {
     assert_traits::<Builder>();
     assert_traits::<tutti_network_midi_udp::Error>();
 }
+
+/// An event comes with the time the endpoint queued it, a reading of the link's clock: not after
+/// the link's clock when the event is read, and the times of the events of one link never go
+/// backwards.
+#[test]
+fn the_events_of_a_link_carry_times_of_its_clock_that_never_go_backwards() {
+    let host = host(identity("Studio", "HOST-1"));
+    let client = client(identity("Laptop", "CLIENT-1"), host.local_addr().unwrap());
+    let mut times = Vec::new();
+    loop {
+        while let Some(arrival) = client.next_event() {
+            assert!(arrival.at <= client.now());
+            times.push(arrival.at);
+            if matches!(arrival.event, Event::Established { .. }) {
+                assert!(times.windows(2).all(|pair| pair[0] <= pair[1]), "{times:?}");
+                return;
+            }
+        }
+        client
+            .woken
+            .recv_timeout(HANG_GUARD)
+            .expect("no event within the hang guard");
+    }
+}

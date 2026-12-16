@@ -34,8 +34,11 @@ winmm-tests = []
 
 [dependencies]
 web-time = { workspace = true }
+tutti-midi-time = { workspace = true }
 serde = { workspace = true, optional = true }
 tutti-ump = { workspace = true, default-features = false }
+crossbeam-queue = { workspace = true }
+tutti-rt-gauge = { workspace = true }
 tutti-rt-lock = { workspace = true }
 tutti-rt-main-thread = { workspace = true }
 tutti-rt-panic = { workspace = true }

@@ -33,3 +33,11 @@ fn the_clock_never_runs_backward() {
         last = now;
     }
 }
+
+/// An instant converts to the reading it was made from.
+#[test]
+fn an_instant_converts_back_to_its_reading() {
+    let clock = Clock::new();
+    let reading = clock.origin + Duration::from_millis(7);
+    assert_eq!(clock.to_os(clock.at(reading)), Some(reading));
+}

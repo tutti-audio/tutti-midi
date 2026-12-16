@@ -11,25 +11,23 @@ use tutti_units::Losses;
 #[cfg(doc)]
 use tutti_network_midi::Event;
 
+use tutti_midi_time::Clock;
+
 use crate::role::bye_reason;
 use crate::thread::join_unless_current;
 use crate::{Error, Role};
 use tutti_network_midi::{Client, EndpointIdentity, Host, bye, session};
 use tutti_ump::Ump;
 
-mod arrival;
 mod builder;
-mod clock;
 mod notify;
-mod schedule;
 mod serve;
 mod state;
 
-pub use arrival::Arrival;
 pub use builder::Builder;
-use clock::Clock;
 pub(crate) use notify::Notify;
 use state::{Locked, Settings, Shared, moved_earlier};
+pub use tutti_network_midi::Arrival;
 
 /// One end of a Network MIDI 2.0 connection over a UDP socket.
 ///
@@ -45,8 +43,8 @@ use state::{Locked, Settings, Shared, moved_earlier};
 /// [`Builder::notify`] sets a hook that says an event may be waiting, so the application need
 /// not poll `next_event`.
 ///
-/// If events arrive faster than you read them, the queue of
-/// [`event_capacity`](Builder::event_capacity) entries drops the excess as that setting says and
+/// If events arrive faster than you read them, the endpoint's queue of
+/// [`event_capacity`](Builder::event_capacity) events drops the excess as that setting says and
 /// counts it in [`losses`](Self::losses).
 ///
 /// The thread asks the operating system for the highest priority it will give; if the system
@@ -428,11 +426,7 @@ impl<E: Role> NetworkLink<E> {
             socket,
             clock,
             waits: settings.waits,
-            locked: Mutex::new(Locked::new(
-                endpoint,
-                settings.scheduled_capacity,
-                settings.event_capacity,
-            )),
+            locked: Mutex::new(Locked::new(endpoint, settings.scheduled_capacity)),
             notify: settings.notify,
         });
         Self {
@@ -501,7 +495,6 @@ impl<E: Role> NetworkLink<E> {
         let before = locked.due();
         let now = self.shared.clock.now();
         let result = f(&mut locked.endpoint, now);
-        locked.collect(now);
         let sent = locked.send_all(|t| self.shared.socket.send_to(&t.udp_packet, t.to).map(drop));
         let earlier = moved_earlier(before, locked.due());
         drop(locked);
@@ -520,7 +513,8 @@ impl<E: Role> NetworkLink<E> {
     ///
     /// A Host's link returns the events of all its Clients; each names its peer. A Client's link
     /// reports [`Event::Established`] when the Host accepts; see [`Event`] for the rest. The time
-    /// is a reading of [`now`](Self::now), and the times of the events of one link never go
+    /// is the reading of [`now`](Self::now) that the call or the thread's turn that made the
+    /// endpoint raise the event took, and the times of the events of one link never go
     /// backwards. At most [`event_capacity`](Builder::event_capacity) events are kept; see
     /// [`losses`](Self::losses).
     ///
@@ -535,7 +529,7 @@ impl<E: Role> NetworkLink<E> {
     /// # }
     /// ```
     pub fn next_event(&self) -> Option<Arrival> {
-        self.shared.lock().arrivals.pop()
+        self.shared.lock().endpoint.next_event()
     }
 
     /// Returns the current time as an [`Instant`] counted from this link's origin, the same clock
@@ -554,8 +548,7 @@ impl<E: Role> NetworkLink<E> {
     /// Returns how many events were dropped because the event queue was full when they arrived:
     /// [`Losses::lost`] counts new events that were refused and [`Losses::evicted`] counts queued
     /// events that were discarded to make room (see [`event_capacity`](Builder::event_capacity)
-    /// for which). The endpoint's own count, for a burst past the capacity within one call, is
-    /// added. The count only grows.
+    /// for which). The count only grows.
     #[must_use]
     pub fn losses(&self) -> Losses {
         self.shared.lock().losses()
@@ -634,7 +627,6 @@ impl<E: Role> NetworkLink<E> {
             locked.closed = true;
             let now = self.shared.clock.now();
             locked.endpoint.power_down(now);
-            locked.collect(now);
             // Nobody is left to tell of a Bye that cannot be sent.
             let _ = locked.send_all(|t| self.shared.socket.send_to(&t.udp_packet, t.to).map(drop));
         }

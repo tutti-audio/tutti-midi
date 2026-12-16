@@ -5,7 +5,7 @@ use super::*;
 /// The test passes constructed instants: no clock is read.
 #[test]
 fn scheduled_packets_reach_the_endpoint_at_their_time_and_not_before() {
-    let mut locked = Locked::new(Probe::new(), SCHEDULED, EVENTS);
+    let mut locked = Locked::new(Probe::new(), SCHEDULED);
     let peer = Some("127.0.0.1:9".parse().unwrap());
     locked.scheduled.push(at(300), peer, &[note(3)]).unwrap();
     locked
@@ -39,7 +39,7 @@ fn scheduled_packets_reach_the_endpoint_at_their_time_and_not_before() {
 /// A time already past is sent at the next turn.
 #[test]
 fn scheduled_packets_of_a_past_time_are_sent_at_the_next_turn() {
-    let mut locked = Locked::new(Probe::new(), SCHEDULED, EVENTS);
+    let mut locked = Locked::new(Probe::new(), SCHEDULED);
     locked.scheduled.push(at(5), None, &[note(1)]).unwrap();
     locked.turn(at(1_000_000));
     assert_eq!(locked.endpoint.sent.len(), 1);
@@ -48,7 +48,7 @@ fn scheduled_packets_of_a_past_time_are_sent_at_the_next_turn() {
 /// The next turn is due at the earlier of the endpoint's deadline and the scheduled packets' time.
 #[test]
 fn the_thread_is_due_at_the_earlier_of_the_deadline_and_the_scheduled_time() {
-    let mut locked = Locked::new(Probe::new(), SCHEDULED, EVENTS);
+    let mut locked = Locked::new(Probe::new(), SCHEDULED);
     assert_eq!(locked.due(), None);
     locked.endpoint.due = Some(at(50));
     assert_eq!(locked.due(), Some(at(50)));
@@ -61,7 +61,7 @@ fn the_thread_is_due_at_the_earlier_of_the_deadline_and_the_scheduled_time() {
 /// Scheduled packets the endpoint refuses when their time comes are dropped and counted as unsent.
 #[test]
 fn scheduled_packets_the_endpoint_refuses_are_counted_unsent() {
-    let mut locked = Locked::new(Probe::new(), SCHEDULED, EVENTS);
+    let mut locked = Locked::new(Probe::new(), SCHEDULED);
     locked.endpoint.refuses = true;
     locked
         .scheduled
@@ -81,7 +81,7 @@ fn scheduled_packets_the_endpoint_refuses_are_counted_unsent() {
 /// `turn` reports a timer that was due, and only that.
 #[test]
 fn a_turn_reports_whether_a_timer_fell_due() {
-    let mut locked = Locked::new(Probe::new(), SCHEDULED, EVENTS);
+    let mut locked = Locked::new(Probe::new(), SCHEDULED);
     assert!(!locked.turn(at(10)), "no timer");
     locked.endpoint.due = Some(at(50));
     assert!(!locked.turn(at(49)));
@@ -92,7 +92,7 @@ fn a_turn_reports_whether_a_timer_fell_due() {
 /// no longer scheduled.
 #[test]
 fn scheduled_packets_left_when_the_thread_ends_are_counted_unsent() {
-    let mut locked = Locked::new(Probe::new(), SCHEDULED, EVENTS);
+    let mut locked = Locked::new(Probe::new(), SCHEDULED);
     locked
         .scheduled
         .push(at(100), None, &[note(1), note(2)])

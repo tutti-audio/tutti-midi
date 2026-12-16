@@ -4,13 +4,13 @@ use std::io;
 use std::net::{SocketAddr, UdpSocket};
 use std::time::Duration;
 use tutti_network_midi::session::SendError;
-use tutti_network_midi::{Event, Transmit};
+use tutti_network_midi::{Arrival, Event, Transmit};
 use tutti_ump::{Instant, Ump};
 use tutti_units::Losses;
 
 use super::state::{Locked, Settings, Waits};
 use crate::Role;
-use crate::link::Clock;
+use tutti_midi_time::Clock;
 
 mod arrival;
 mod notify;
@@ -33,7 +33,7 @@ pub(super) struct Probe {
     /// The number the next queued UDP packet carries, big endian.
     next: u32,
     queued: VecDeque<Transmit>,
-    events: VecDeque<Event>,
+    events: VecDeque<Arrival>,
     /// What `losses` reports.
     pub(super) lost: u64,
     /// What `deadline` reports.
@@ -84,15 +84,15 @@ impl Probe {
         }
     }
 
-    /// Queues `event` for `next_event`.
-    pub(super) fn push_event(&mut self, event: Event) {
-        self.events.push_back(event);
-    }
-
-    /// Queues `count` events for `next_event`.
-    pub(super) fn raise(&mut self, count: usize) {
-        self.events.extend((0..count).map(|_| Event::SessionReset {
-            peer: RING.parse().unwrap(),
+    /// Queues `count` events for `next_event`, queued at `at`.
+    pub(super) fn raise(&mut self, count: usize, at: Instant) {
+        self.events.extend((0..count).map(|_| {
+            Arrival::new(
+                Event::SessionReset {
+                    peer: RING.parse().unwrap(),
+                },
+                at,
+            )
         }));
     }
 }
@@ -100,9 +100,10 @@ impl Probe {
 impl Role for Probe {}
 
 impl crate::role::Sealed for Probe {
-    fn on_udp_packet(&mut self, from: SocketAddr, _: &[u8], _: Instant) {
+    fn on_udp_packet(&mut self, from: SocketAddr, _: &[u8], now: Instant) {
         if self.echoes {
-            self.events.push_back(Event::SessionReset { peer: from });
+            self.events
+                .push_back(Arrival::new(Event::SessionReset { peer: from }, now));
         }
     }
     fn on_timeout(&mut self, now: Instant) {
@@ -110,7 +111,7 @@ impl crate::role::Sealed for Probe {
             assert!(!self.panics, "the probe panics when it is due");
             self.due = None;
             if self.rings {
-                self.raise(1);
+                self.raise(1, now);
             }
         }
     }
@@ -133,7 +134,7 @@ impl crate::role::Sealed for Probe {
     fn next_transmit(&mut self) -> Option<Transmit> {
         self.queued.pop_front()
     }
-    fn next_event(&mut self) -> Option<Event> {
+    fn next_event(&mut self) -> Option<Arrival> {
         self.events.pop_front()
     }
     fn losses(&self) -> Losses {
@@ -154,9 +155,6 @@ impl crate::role::Sealed for Probe {
 /// The most UMP packets the links of the tests keep for `send_at`.
 pub(super) const SCHEDULED: usize = 8;
 
-/// The most events the links of the tests queue for `next_event`.
-pub(super) const EVENTS: usize = 4;
-
 /// A link over a loopback socket with no thread, so what `wake_thread` sends stays in the
 /// socket's queue for the test to count.
 fn unrun() -> NetworkLink<Probe> {
@@ -174,7 +172,6 @@ pub(super) const WAITS: Waits = Waits {
 /// The settings of the links the tests make, with `notify` as their hook.
 pub(super) fn settings(notify: Option<Notify>) -> Settings {
     Settings {
-        event_capacity: EVENTS,
         waits: WAITS,
         scheduled_capacity: SCHEDULED,
         notify,

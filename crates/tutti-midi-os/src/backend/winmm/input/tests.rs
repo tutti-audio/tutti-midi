@@ -110,7 +110,7 @@ fn an_invalid_message_is_one_loss_and_a_broken_sysex_forgets_what_was_read() {
         message: 0x40,
         at: Duration::ZERO,
     });
-    assert_eq!(state.arrivals.losses().lost, 1);
+    assert_eq!(state.losses().lost, 1);
     delivery.deliver(Event::Long {
         data: &[0xF0, 0x7E, 0x7F],
         at: Duration::ZERO,
@@ -119,7 +119,7 @@ fn an_invalid_message_is_one_loss_and_a_broken_sysex_forgets_what_was_read() {
         data: &[],
         at: Duration::ZERO,
     });
-    assert_eq!(state.arrivals.losses().lost, 2);
+    assert_eq!(state.losses().lost, 2);
     delivery.deliver(Event::Long {
         data: &[0x06, 0x01, 0xF7],
         at: Duration::ZERO,
@@ -142,7 +142,7 @@ fn a_full_queue_counts_each_packet_it_refused() {
     for _ in 0..5 {
         delivery.deliver(note_on());
     }
-    assert_eq!(state.arrivals.losses().lost, 3);
+    assert_eq!(state.losses().lost, 3);
     assert_eq!(words(&state).len(), 2);
 }
 

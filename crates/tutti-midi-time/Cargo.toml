@@ -1,0 +1,22 @@
+[package]
+name = "tutti-midi-time"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "A clock that counts the program clock as a tutti_ump::Instant, and a schedule of UMP packets that wait for their instant"
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["midi", "midi2", "ump", "clock", "schedule"]
+categories = ["multimedia::audio", "date-and-time"]
+
+[lints]
+workspace = true
+
+[dependencies]
+web-time = { workspace = true }
+tutti-ump = { workspace = true, default-features = false }
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]

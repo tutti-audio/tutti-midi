@@ -50,7 +50,7 @@ impl InputSink {
     /// was unreadable or invalid, or that its own buffer overran.
     pub fn lose(&self, losses: Losses) {
         if !self.is_closed() {
-            self.state.arrivals.lose(losses);
+            self.state.lose(losses);
         }
     }
 

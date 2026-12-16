@@ -3,7 +3,7 @@
 
 use std::net::SocketAddr;
 use tutti_network_midi::session::SendError;
-use tutti_network_midi::{Client, Event, Host, Transmit, bye, session};
+use tutti_network_midi::{Arrival, Client, Host, Transmit, bye, session};
 use tutti_ump::{Instant, Ump};
 use tutti_units::Losses;
 
@@ -41,8 +41,8 @@ mod sealed {
         ) -> Result<(), SendError>;
         /// Returns the next UDP packet to send, or `None` if none is queued.
         fn next_transmit(&mut self) -> Option<Transmit>;
-        /// Returns the next event, or `None` if none is queued.
-        fn next_event(&mut self) -> Option<Event>;
+        /// Returns the next event with the time it was queued, or `None` if none is queued.
+        fn next_event(&mut self) -> Option<Arrival>;
         /// Returns how many events and packets were discarded.
         fn losses(&self) -> Losses;
         /// Returns the time at which [`on_timeout`](Self::on_timeout) next has work to do, if any.
@@ -92,7 +92,7 @@ impl Sealed for Client {
     fn next_transmit(&mut self) -> Option<Transmit> {
         Client::next_transmit(self)
     }
-    fn next_event(&mut self) -> Option<Event> {
+    fn next_event(&mut self) -> Option<Arrival> {
         Client::next_event(self)
     }
     fn losses(&self) -> Losses {
@@ -137,7 +137,7 @@ impl Sealed for Host {
     fn next_transmit(&mut self) -> Option<Transmit> {
         Host::next_transmit(self)
     }
-    fn next_event(&mut self) -> Option<Event> {
+    fn next_event(&mut self) -> Option<Arrival> {
         Host::next_event(self)
     }
     fn losses(&self) -> Losses {

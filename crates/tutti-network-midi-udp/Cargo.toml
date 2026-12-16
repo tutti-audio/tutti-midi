@@ -16,6 +16,7 @@ workspace = true
 
 [dependencies]
 web-time = { workspace = true }
+tutti-midi-time = { workspace = true }
 thread-priority = { workspace = true }
 getrandom = { workspace = true }
 mdns-sd = { workspace = true }

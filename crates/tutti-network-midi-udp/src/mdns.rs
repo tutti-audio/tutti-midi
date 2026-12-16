@@ -344,7 +344,7 @@ struct Shared {
 /// What the lock guards.
 struct State {
     /// The Host events not yet read, oldest first: a queue whose room was taken when the browser
-    /// was made. Every Host event ranks 0, so one that finds it full is dropped and counted.
+    /// was made. A Host event that finds it full is dropped and counted.
     hosts: Queue<HostEvent>,
     /// What ended the thread.
     failed: Option<Error>,
@@ -355,7 +355,7 @@ struct State {
 impl Shared {
     /// Queues `host`, or counts it lost when the queue is full.
     fn push(&self, host: HostEvent) {
-        self.state.lock().hosts.push(host, |_| 0);
+        self.state.lock().hosts.push(host);
     }
 
     /// Calls the application's hook, if any. Never called with the lock taken.

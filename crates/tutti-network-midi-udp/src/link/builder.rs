@@ -16,10 +16,11 @@ mod authentication;
 mod session;
 
 use super::state::{Settings, Waits};
-use super::{Clock, NetworkLink, Notify};
+use super::{NetworkLink, Notify};
 use crate::{Error, OsNonceSource};
 use authentication::Admit;
 use session::{checked, non_zero};
+use tutti_midi_time::Clock;
 
 const fn ms(millis: u64) -> Duration {
     Duration::from_millis(millis)
@@ -377,7 +378,6 @@ impl Builder {
         Settings {
             waits: self.waits,
             scheduled_capacity: self.scheduled_capacity,
-            event_capacity: self.event_capacity,
             notify: self.notify.clone(),
         }
     }

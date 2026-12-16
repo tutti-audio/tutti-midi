@@ -81,7 +81,7 @@ fn an_unreadable_message_is_one_loss() {
     let (hook, calls) = counting();
     let (mut delivery, state, _fixture) = delivery(16, Some(hook), || None);
     delivery.deliver(Err(Binding::NotAMessage { words: 3 }));
-    assert_eq!(state.arrivals.losses().lost, 1);
+    assert_eq!(state.losses().lost, 1);
     assert!(words(&state).is_empty());
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 }
@@ -93,7 +93,7 @@ fn a_full_queue_counts_each_message_it_refused() {
     for key in 0..5 {
         delivery.deliver(message(0, key));
     }
-    assert_eq!(state.arrivals.losses().lost, 3);
+    assert_eq!(state.losses().lost, 3);
     assert_eq!(words(&state).len(), 2);
 }
 
@@ -107,7 +107,7 @@ fn a_closed_input_takes_nothing_and_does_not_call_the_hook() {
     delivery.deliver(message(0, 1));
     delivery.deliver(Err(Binding::NotAMessage { words: 3 }));
     assert!(words(&state).is_empty());
-    assert_eq!(state.arrivals.losses().lost, 0);
+    assert_eq!(state.losses().lost, 0);
     assert_eq!(calls.load(Ordering::SeqCst), 0);
 }
 

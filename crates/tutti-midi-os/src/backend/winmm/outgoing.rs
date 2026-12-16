@@ -10,7 +10,7 @@ use tutti_ump::{Instant, Ump};
 use crate::Error;
 use crate::batch::whole_messages;
 use crate::one_shot::OneShot;
-use crate::schedule::{Entry, Schedule};
+use tutti_midi_time::{Entry, Schedule};
 
 /// How the output has been asked to end; no request at all is `None` where it is kept, and packets
 /// are taken and sent.
@@ -33,7 +33,7 @@ pub(super) enum Refusal {
 
 #[derive(Debug)]
 struct Locked {
-    schedule: Schedule,
+    schedule: Schedule<()>,
     accepting: bool,
     end: Option<Closing>,
 }
@@ -71,7 +71,10 @@ impl Outgoing {
         if !locked.accepting {
             return Err(Refusal::Ended);
         }
-        locked.schedule.push(at, packets).map_err(|_| Refusal::Full)
+        locked
+            .schedule
+            .push(at, (), packets)
+            .map_err(|_| Refusal::Full)
     }
 
     /// Schedules for `at` as many whole messages of `packets` as the schedule has room for, and
@@ -85,13 +88,13 @@ impl Outgoing {
         // The room was measured for exactly these packets, so the push is not refused.
         locked
             .schedule
-            .push(at, &packets[..taken])
+            .push(at, (), &packets[..taken])
             .map_err(|_| Refusal::Full)?;
         Ok(taken)
     }
 
     /// The earliest entry that is due at `now`.
-    pub(super) fn take_due(&self, now: Instant) -> Option<Entry> {
+    pub(super) fn take_due(&self, now: Instant) -> Option<Entry<()>> {
         let mut locked = self.locked.lock();
         let entry = locked.schedule.take_due(now)?;
         self.current.store(entry.packets.len(), Ordering::Release);

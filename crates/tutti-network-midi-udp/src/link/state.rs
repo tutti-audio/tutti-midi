@@ -8,23 +8,19 @@ use tutti_rt_lock::Mutex;
 use tutti_ump::Instant;
 use tutti_units::Losses;
 
-use super::arrival::rank;
-use super::schedule::Schedule;
-use super::{Arrival, Clock, Notify};
-use crate::queue::Queue;
+use super::Notify;
 use crate::{Error, Role};
+use std::net::SocketAddr;
+use tutti_midi_time::{Clock, Schedule};
 use tutti_network_midi::Transmit;
 
-/// What the lock guards: the endpoint, the events it raised and the time of each, the packets
+/// What the lock guards: the endpoint, which queues its events with their times, the packets
 /// `send_at` waits to send, the counts of what was lost, whether the link was closed and what ended its
 /// thread.
 pub(super) struct Locked<E> {
     pub(super) endpoint: E,
-    /// The events taken from the endpoint and not yet read, oldest first, each with the time it
-    /// was taken: the link's one bounded queue, of `event_capacity` entries.
-    pub(super) arrivals: Queue<Arrival>,
     /// The UMP packets of `send_at` waiting for their time.
-    pub(super) scheduled: Schedule,
+    pub(super) scheduled: Schedule<Option<SocketAddr>>,
     /// UDP packets dropped because the OS refused them for their destination.
     pub(super) refused: Losses,
     /// UMP packets of `send_at` the endpoint refused when their time came.
@@ -49,10 +45,9 @@ pub(super) struct Waits {
 }
 
 impl<E: Role> Locked<E> {
-    pub(super) fn new(endpoint: E, scheduled_capacity: usize, event_capacity: usize) -> Self {
+    pub(super) fn new(endpoint: E, scheduled_capacity: usize) -> Self {
         Self {
             endpoint,
-            arrivals: Queue::new(event_capacity),
             scheduled: Schedule::new(scheduled_capacity),
             refused: Losses::ZERO,
             unsent: Losses::ZERO,
@@ -70,22 +65,9 @@ impl<E: Role> Locked<E> {
         self.unsent += Losses::lost(u64::try_from(left).unwrap_or(u64::MAX));
     }
 
-    /// Moves every event the endpoint has queued into `arrivals`, each stamped `now`, which is the
-    /// reading of the clock the caller took under the lock. Called after every call that can make
-    /// the endpoint raise an event, so the endpoint's own queue is empty between calls and each
-    /// event carries the time it was read. A full `arrivals` evicts or drops as
-    /// [`Queue::push`] says, by the [`rank`] of each event.
-    pub(super) fn collect(&mut self, now: Instant) {
-        while let Some(event) = self.endpoint.next_event() {
-            self.arrivals
-                .push(Arrival { event, at: now }, |queued| rank(&queued.event));
-        }
-    }
-
-    /// What was lost: the endpoint's count (its own queue, in a burst past the capacity within one
-    /// call) and this link's queue's.
+    /// What was lost: the endpoint's count, which includes its event queue's.
     pub(super) fn losses(&self) -> Losses {
-        self.endpoint.losses() + self.arrivals.lost()
+        self.endpoint.losses()
     }
 
     /// The earliest time the thread has work at: the endpoint's deadline or the time of the
@@ -106,7 +88,7 @@ impl<E: Role> Locked<E> {
         while let Some(entry) = self.scheduled.take_due(now) {
             if self
                 .endpoint
-                .send_packets(now, entry.peer, &entry.packets)
+                .send_packets(now, entry.tag, &entry.packets)
                 .is_err()
             {
                 self.unsent += Losses::lost(u64::try_from(entry.packets.len()).unwrap_or(u64::MAX));
@@ -201,6 +183,5 @@ impl<E> Shared<E> {
 pub(super) struct Settings {
     pub(super) waits: Waits,
     pub(super) scheduled_capacity: usize,
-    pub(super) event_capacity: usize,
     pub(super) notify: Option<Notify>,
 }

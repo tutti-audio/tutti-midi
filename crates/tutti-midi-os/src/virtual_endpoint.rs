@@ -413,7 +413,7 @@ impl Receiver {
     /// Cumulative, never reset on read.
     #[must_use]
     pub fn losses(&self) -> Losses {
-        self.input.arrivals.losses()
+        self.input.losses()
     }
 
     /// Whether the Endpoint is closed: it was closed, delivery failed, or the client is closed.

@@ -5,10 +5,11 @@ use std::time::Duration;
 
 use tutti_network_midi::Event;
 
+use super::super::Notify;
 use super::super::state::{Settings, Waits};
-use super::super::{Clock, Notify};
-use super::{EVENTS, Probe, SCHEDULED};
+use super::{Probe, SCHEDULED};
 use crate::NetworkLink;
+use tutti_midi_time::Clock;
 
 /// The most the test threads block in one read.
 pub(super) const MAX_WAIT: Duration = Duration::from_millis(100);
@@ -53,7 +54,6 @@ impl Rig {
                     min: MIN_WAIT,
                 },
                 scheduled_capacity: SCHEDULED,
-                event_capacity: EVENTS,
                 notify: Some(notify),
             },
         )

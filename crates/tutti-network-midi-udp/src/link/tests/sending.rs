@@ -5,7 +5,7 @@ use super::*;
 fn queued(count: u32) -> Locked<Probe> {
     let mut endpoint = Probe::new();
     endpoint.queue(count);
-    Locked::new(endpoint, SCHEDULED, EVENTS)
+    Locked::new(endpoint, SCHEDULED)
 }
 
 #[test]

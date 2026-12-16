@@ -102,7 +102,6 @@ fn a_thread_that_fails_reports_its_error_and_calls_the_hook() {
                 min: Duration::ZERO,
             },
             scheduled_capacity: SCHEDULED,
-            event_capacity: EVENTS,
             notify: Some(notify),
         },
     )
@@ -149,7 +148,6 @@ fn a_panic_of_the_hook_ends_the_link_as_panicked() {
                 min: MIN_WAIT,
             },
             scheduled_capacity: SCHEDULED,
-            event_capacity: EVENTS,
             notify: Some(Notify(Arc::new(|| panic!("the hook panics")))),
         },
     )
@@ -350,7 +348,6 @@ fn close_from_the_notify_hook_returns_and_closes_the_link() {
                     min: MIN_WAIT,
                 },
                 scheduled_capacity: SCHEDULED,
-                event_capacity: EVENTS,
                 notify: Some(notify),
             },
         )
