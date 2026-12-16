@@ -10,9 +10,7 @@ pub(crate) struct Status(Mutex<Ended>);
 
 impl Default for Status {
     fn default() -> Self {
-        let status = Self(Mutex::new(Ended::default()));
-        crate::warm::lock_once(&status.0);
-        status
+        Self(Mutex::new_initialised(Ended::default()))
     }
 }
 

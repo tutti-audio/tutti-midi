@@ -215,7 +215,6 @@ mod takes;
 #[cfg(test)]
 mod test_support;
 pub mod virtual_endpoint;
-mod warm;
 
 pub use backend::Backend;
 pub use builder::Builder;

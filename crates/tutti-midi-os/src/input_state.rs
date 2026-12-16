@@ -33,15 +33,13 @@ impl InputState {
     /// says; `status` is shared with the output half of a
     /// [`VirtualEndpoint`](crate::VirtualEndpoint).
     pub(crate) fn new(capacity: usize, status: Arc<Status>, takes: Takes) -> Self {
-        let state = Self {
+        Self {
             arrivals: ArrayQueue::new(capacity),
             lost: Tally::new(),
             status,
             takes,
-            last: Mutex::new(Instant::from_micros(0)),
-        };
-        crate::warm::lock_once(&state.last);
-        state
+            last: Mutex::new_initialised(Instant::from_micros(0)),
+        }
     }
 
     /// Queues `arrival` at an instant within `[the last queued, now]`; a packet the input does not
