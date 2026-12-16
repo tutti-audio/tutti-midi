@@ -3,9 +3,9 @@
 //! A backend is the connection to a MIDI system: a device library, a network transport, a virtual
 //! patch bay, an in-memory loopback for tests. [`Builder::custom`](crate::Builder::custom) takes a
 //! function that makes one, and the rest of the crate (the list of ports and its events, the
-//! queues, the counts of what was lost, the application's hook, closing and dropping) works on it
-//! as it does on the operating system's own backends, which are written against these same
-//! traits.
+//! queues, the counts of what was lost, the function set with
+//! [`Builder::notify`](crate::Builder::notify), closing and dropping) works on it as it does on the
+//! operating system's own backends, which are written against these same traits.
 //!
 //! A backend is four kinds of object, each a trait:
 //!
@@ -23,8 +23,8 @@
 //!   [`OutputInterface`], which sends and is `Send` and `Sync`, in a [`VirtualEndpointHandle`];
 //!   what arrives goes to the [`InputSink`] of the [`Publish`] request, which is `Send`.
 //!
-//! The backend reaches the client's shared state through [`Context`], and each handle through its
-//! sink, [`InputSink`] or [`OutputSink`].
+//! The backend reaches the client's shared state through [`Context`], and each input or output
+//! through its sink, [`InputSink`] or [`OutputSink`].
 //!
 //! # Threads and the web
 //!
@@ -42,41 +42,44 @@
 //!   [`Context::list`] (or, from several threads, [`Context::list_with`]); the crate compares it
 //!   with the last, queues [`Event::Present`](crate::Event::Present) and
 //!   [`Event::Gone`](crate::Event::Gone), queues [`Event::Ready`](crate::Event::Ready) after the
-//!   first, and calls the application's hook. A port that goes away ends the handles open on it
-//!   with [`Error::NotFound`](crate::Error::NotFound).
+//!   first, and calls the function set with [`Builder::notify`](crate::Builder::notify). A port
+//!   that goes away ends the inputs and outputs open on it with
+//!   [`Error::NotFound`](crate::Error::NotFound).
 //! - It checks a call before the backend sees it: that the client is open, that the first listing
 //!   is complete (a backend that never lists leaves every open at
-//!   [`Error::NotReady`](crate::Error::NotReady)), that the port is listed and allows the
-//!   direction. It refuses a packet the port's Protocol does not use (Type 0x4 on `Some(Midi1)`, Type 0x2 on
-//!   `Some(Midi2)`; M2-104 sections 3.2 and 3.3.1), a packet with no bytes where the backend reports
-//!   [`Capabilities::byte_stream`](crate::Capabilities::byte_stream) (section 6.2), and an empty
-//!   send, so `send` and `send_at` see only what the port can take.
-//! - It notes a handle as open on its port before the backend is asked to open it, so a port that
-//!   disappears while the backend connects ends the handle. If the client closes while the backend
-//!   opens, the open is refused as closed and the handle the backend made is released.
-//! - It owns the queues, bounded by [`Settings::event_capacity`], and counts what they refuse. It
-//!   keeps what [`Input`](crate::Input) promises: the instants of an input never run backward and
-//!   are never ahead of the clock (the sink clamps them), and an input is given no packet its port does not take (the sink counts it lost); a port whose
-//!   protocol is `None` takes all.
+//!   [`Error::NotReady`](crate::Error::NotReady)), that the port is listed and that it allows the
+//!   direction. It refuses a packet the port's Protocol does not use (message type 0x4 on
+//!   `Some(Midi1)`, 0x2 on `Some(Midi2)`; M2-104 sections 3.2 and 3.3.1), a packet with no bytes
+//!   where the backend reports [`Capabilities::byte_stream`](crate::Capabilities::byte_stream)
+//!   (section 6.2), and an empty send, so `send` and `send_at` see only what the port can take.
+//! - It records that the port is in use before the backend is asked to open it, so a port that
+//!   disappears while the backend connects ends the input or output. If the client closes while the
+//!   backend opens, the open fails with [`Error::Closed`](crate::Error::Closed) and the object the
+//!   backend made is released.
+//! - It owns the queues, which hold at most [`Settings::event_capacity`] items, and counts what
+//!   they refuse. It keeps what [`Input`](crate::Input) promises: the instants of an input never
+//!   go backward and are never later than the clock (the sink adjusts them to fit), and an input is
+//!   given no packet its port does not take (the sink counts it lost). A port whose protocol is
+//!   `None` takes every packet.
 //! - It takes nothing after a close: the sinks of a closed input, or of a closed client, discard
 //!   what is pushed, [`Context::list`], [`Context::notify`] and [`Context::fail`] do nothing, and
-//!   the application's hook is dropped.
+//!   the function set with `notify` is dropped.
 //! - It owns the clock. Every instant is [`Context::now`] or an instant of that clock.
-//! - It calls [`release`](InputInterface::release) of every handle still open and then
-//!   [`ClientInterface::close`], once, when the client closes, so the system's objects are let go
-//!   and nothing is delivered to a client that is closed. Both run under a guard: a panic of
-//!   either ends the client with [`Error::Panicked`](crate::Error::Panicked). Dropping an
+//! - When the client closes it calls [`release`](InputInterface::release) of every input and
+//!   output still open and then [`ClientInterface::close`], once, so the system's objects are
+//!   released and nothing is delivered to a client that is closed. A panic in either is caught and
+//!   ends the client with [`Error::Panicked`](crate::Error::Panicked). Dropping an
 //!   [`Input`](crate::Input), [`Output`](crate::Output) or
 //!   [`VirtualEndpoint`](crate::VirtualEndpoint) calls `release` too, so a backend sees one after
-//!   a `close`, or two. A [`VirtualEndpointInterface`] is the exception: it may not leave its thread,
-//!   so the client closing cannot release it, and only the drop or `close` of its
+//!   a `close`, or two. A [`VirtualEndpointInterface`] is the exception: it may not leave its
+//!   thread, so the client closing cannot release it, and only the drop or `close` of its
 //!   [`VirtualEndpoint`](crate::VirtualEndpoint) does. The [`OutputInterface`] given with it is
 //!   released at the client's close as any other.
-//! - It checks what a backend returns: an error only the crate gives is the backend's mistake, an
-//!   [`Error::Os`](crate::Error::Os) naming it, and so is a `WouldBlock` that says all or more of
-//!   the packets were taken. When `send` answers [`Error::Closed`](crate::Error::Closed) or
-//!   `send_at` answers `Disconnected`, the output reads closed, with `Closed` as its error unless
-//!   it has another.
+//! - It checks what a backend returns: an error that only this crate gives is the backend's
+//!   mistake and becomes an [`Error::Os`](crate::Error::Os) that says so, and so does a
+//!   `WouldBlock` that says all or more of the packets were taken. When `send` returns
+//!   [`Error::Closed`](crate::Error::Closed) or `send_at` returns `Disconnected`, the output is
+//!   closed, and its `error` returns `Closed` unless it already has another error.
 //!
 //! # What a backend must do
 //!
@@ -85,10 +88,11 @@
 //! - Deliver what an input receives with [`InputSink::push`], then [`InputSink::notify`] once for
 //!   the batch. Count what it could not deliver ([`InputSink::lose`], [`OutputSink::lose`]): a loss
 //!   is counted where it happens and is never silent.
-//! - Report a failure of a handle with the handle's sink `fail`, and of the whole system with
-//!   [`Context::fail`], and then go on reading closed. A failure is an error, never a panic.
-//! - Let go of every operating system object when a handle is closed, released or dropped, and
-//!   end every thread it started when [`ClientInterface::close`] is called.
+//! - Report a failure of an input or output with its sink's `fail`, and of the whole system with
+//!   [`Context::fail`]; each is then closed, so stop delivering to it. A failure is an error,
+//!   never a panic.
+//! - Release every operating system object when its input or output is closed, released or
+//!   dropped, and end every thread the backend started when [`ClientInterface::close`] is called.
 //! - Stay within the bounds the settings give: a wait ends within
 //!   [`Settings::close_timeout`] (or [`start_timeout`](Settings::start_timeout),
 //!   [`publish_timeout`](Settings::publish_timeout)) with [`Error::timed_out`](crate::Error::timed_out),
@@ -96,22 +100,24 @@
 //!
 //! # Errors
 //!
-//! A call that names a port that does not exist fails at the call with a named error. A backend
-//! returns the variant of [`Error`](crate::Error) that says what happened, and builds
+//! A call that names a port that does not exist fails at the call with
+//! [`Error::NotFound`](crate::Error::NotFound). A backend returns the variant of
+//! [`Error`](crate::Error) that says what happened, and builds
 //! [`Error::Os`](crate::Error::Os) for a failed call of its system with
 //! [`Error::os`](crate::Error::os), keeping the system's own error as the source. It never returns
 //! [`Error::NotReady`](crate::Error::NotReady), [`Error::WrongDirection`](crate::Error::WrongDirection),
 //! [`Error::NotInProtocol`](crate::Error::NotInProtocol),
 //! [`Error::NoByteStreamForm`](crate::Error::NoByteStreamForm) or
-//! [`Error::InvalidInput`](crate::Error::InvalidInput): the crate gives those, and reports one a
-//! backend returns as the backend's mistake. A port that goes missing after a successful call
-//! reads silence.
+//! [`Error::InvalidInput`](crate::Error::InvalidInput): only the crate gives those, and one a
+//! backend returns is reported as the backend's mistake. A port that goes missing after a
+//! successful call is not an error of the call: the input or output on it ends with
+//! [`Error::NotFound`](crate::Error::NotFound).
 //!
-//! # A hook that panics
+//! # A panic in the notify function
 //!
-//! The application's hook is called under a guard, and a panic of it ends what the call was for,
-//! with [`Error::Panicked`](crate::Error::Panicked), unless that has ended on another error, which
-//! stays.
+//! A panic in the function set with [`Builder::notify`](crate::Builder::notify) is caught. It ends
+//! what the call was for with [`Error::Panicked`](crate::Error::Panicked), unless that has already
+//! ended with another error, which stays.
 //!
 //! | Called by | Ends |
 //! |---|---|
@@ -122,18 +128,17 @@
 //!
 //! # What a backend must not do
 //!
-//! - Hold a lock of its own across a call of [`Context::list`], [`Context::notify`],
-//!   [`Context::fail`] or a sink's `notify` or `fail`: they call the application's hook, which
-//!   must be free to call the client. [`Context::list_with`] is the way to order the look and the
+//! - Hold a lock of its own while it calls [`Context::list`], [`Context::notify`],
+//!   [`Context::fail`] or a sink's `notify` or `fail`: they call the application's function, which
+//!   must be free to call the client. [`Context::list_with`] orders the look at the system and the
 //!   update without holding one; its `look` must not call the client.
-//! - Call the application's hook any other way, block in `send` or `send_at`, or block a
+//! - Call the application's function any other way, block in `send` or `send_at`, or block a
 //!   thread of the system's that delivers.
-//! - Keep an owning handle to the client's state past its own close: a [`Context`] or a sink
-//!   keeps the shared state alive, though not the hook, and the backend lets go of them when it
-//!   ends.
-//! - Start a thread except with [`Context::spawn`], which contains a panic, ends the client with
+//! - Keep a [`Context`] or a sink after the client has closed. They keep the shared state alive,
+//!   though not the function set with `notify`, so the backend drops them when it ends.
+//! - Start a thread except with [`Context::spawn`], which catches a panic, ends the client with
 //!   [`Error::Panicked`](crate::Error::Panicked) and gives the body a [`Stop`]. A panic in a method
-//!   of the traits is not contained: it unwinds into the caller, except in `close` and `release`.
+//!   of the traits is not caught: it unwinds into the caller, except in `close` and `release`.
 //!
 //! # Wrapping a backend
 //!

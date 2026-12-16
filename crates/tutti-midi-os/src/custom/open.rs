@@ -6,7 +6,7 @@ use crate::Port;
 /// What [`ClientInterface::open_input`](crate::custom::ClientInterface::open_input) is asked for:
 /// the listed port, and the sink that takes what it sends.
 ///
-/// `OpenInput` is `#[non_exhaustive]`: a later version of the crate may add what an open is told.
+/// `OpenInput` is `#[non_exhaustive]`, so a field can be added to it without breaking a backend.
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct OpenInput<'a> {

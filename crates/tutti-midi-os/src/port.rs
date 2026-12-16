@@ -11,9 +11,9 @@ use crate::{EndpointInfo, OsPortIdentity};
 ///
 /// An id is opaque and good for one run: do not interpret it or keep it between runs. It
 /// names the same port from the [`Event::Present`](crate::Event::Present) that reported it until
-/// the [`Event::Gone`](crate::Event::Gone) that does. A port the system gives to another device
-/// afterwards (ALSA reuses client numbers) is reported `Gone` and then `Present`, so an id
-/// never silently names another device. [`Port::identity`] is what survives a restart.
+/// the [`Event::Gone`](crate::Event::Gone) that does. If the system gives the id to another device
+/// afterwards (ALSA reuses client numbers), the port is reported `Gone` and then `Present`, so an
+/// id never names another device without a report. [`Port::identity`] is what survives a restart.
 ///
 /// `PortId` is `Send` and `Sync`.
 ///
@@ -59,9 +59,8 @@ impl From<&Port> for PortId {
 /// Which way MIDI flows through a port, from the host's side: `Input` is a port the host reads
 /// from, `Output` one it writes to.
 ///
-/// A Function Block's [`Direction`](tutti_ump::function_block::Direction) is the same flow
-/// from the device's side, so the two are opposite words for one fact: a port the host reads
-/// from belongs to a block that transmits.
+/// A Function Block's [`Direction`](tutti_ump::function_block::Direction) names the same flow from
+/// the device's side, so a port the host reads from belongs to a block that transmits.
 ///
 /// `PortDirection` is `Send` and `Sync`.
 ///
@@ -128,10 +127,10 @@ impl PortDirection {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct Port {
-    /// What to give [`Client::open_input`](crate::Client::open_input) and
-    /// [`Client::open_output`](crate::Client::open_output).
+    /// The port's id, which [`Client::open_input`](crate::Client::open_input) and
+    /// [`Client::open_output`](crate::Client::open_output) take.
     pub id: PortId,
-    /// What survives a restart.
+    /// The port's identity, which survives a restart.
     pub identity: OsPortIdentity,
     /// The name to show, as the operating system reports it.
     pub name: String,
@@ -141,16 +140,16 @@ pub struct Port {
     /// (Endpoint Info Notification, M2-104 section 7.1.2). `None` where it reports none.
     pub protocols: Option<Protocols>,
     /// The protocol in use, as the operating system reports it (Stream Configuration Notification,
-    /// M2-104 section 7.1.6). `None` is a protocol not agreed yet, as on Windows MIDI Services
-    /// before negotiation: the specification gives no default, and no backend makes one up.
+    /// M2-104 section 7.1.6). `None` means none is agreed yet, as on Windows MIDI Services before
+    /// negotiation: the specification gives no default, and no backend makes one up.
     ///
     /// A port in a Protocol takes and delivers the message types it uses (M2-104 sections 3.2 and
     /// 3.3.1): MIDI 1.0 every type but 0x4, MIDI 2.0 every type but 0x2.
     /// [`Output::send`](crate::Output::send) refuses others, and an input counts one it receives
-    /// lost. With `None` nothing is refused or dropped.
+    /// as lost. With `None` nothing is refused or dropped.
     pub protocol: Option<Protocol>,
-    /// What the operating system reports of the port's UMP Endpoint, unchecked. `None` for a
-    /// MIDI 1.0 port that has no Endpoint record.
+    /// What the operating system reports of the port's UMP Endpoint, as it reported it. `None` for
+    /// a MIDI 1.0 port that has no Endpoint record.
     pub endpoint: Option<EndpointInfo>,
 }
 
@@ -159,9 +158,9 @@ impl Port {
     /// [`endpoint`](Self::endpoint) record.
     ///
     /// Only a backend makes a `Port`. `identity` is what survives a restart (for a backend
-    /// outside this crate, [`OsPortIdentity::Other`]). Each fact the system reports is added with
+    /// outside this crate, [`OsPortIdentity::Other`]). Add what the system reports with
     /// [`with_protocols`](Self::with_protocols), [`with_protocol`](Self::with_protocol) and
-    /// [`with_endpoint`](Self::with_endpoint); one the system does not report is left out, never a
+    /// [`with_endpoint`](Self::with_endpoint); leave out what it does not report, rather than
     /// guess.
     ///
     /// # Examples

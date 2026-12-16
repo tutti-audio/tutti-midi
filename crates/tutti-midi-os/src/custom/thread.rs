@@ -9,12 +9,14 @@ use tutti_rt_lock::Mutex;
 use crate::Error;
 use crate::one_shot::OneShot;
 
-/// A signal the crate sets when the client closes or ends on an error, given to the body of every
-/// thread [`Context::spawn`](crate::custom::Context::spawn) starts.
+/// A flag that becomes set when the client closes or ends with an error.
 ///
-/// A thread that sleeps or waits with a bound waits on it ([`wait_timeout`](Self::wait_timeout)); a thread that
-/// polls a descriptor still needs the backend to wake it, but a thread that forgot to be woken
-/// does not hang the close: the join is bounded.
+/// [`Context::spawn`](crate::custom::Context::spawn) passes one to the body of every thread it
+/// starts. A thread that sleeps waits with [`wait_timeout`](Self::wait_timeout), which returns as
+/// soon as the flag is set. A thread blocked elsewhere (polling a descriptor, say) must be woken by
+/// [`ClientInterface::close`](crate::custom::ClientInterface::close). A thread that ignores the flag
+/// cannot hang the close: [`SpawnedThread::join`] gives up after
+/// [`Settings::close_timeout`](crate::custom::Settings::close_timeout).
 ///
 /// `Stop` is `Send` and `Sync`.
 #[derive(Clone, Debug)]
@@ -26,15 +28,16 @@ impl Stop {
         Self(signal)
     }
 
-    /// Waits until the client closes, for at most `timeout`; with `Duration::ZERO` it only looks.
-    /// Returns whether it did.
+    /// Waits until the flag is set, for at most `timeout`, and returns whether it is set. With
+    /// `Duration::ZERO` it only looks.
     #[must_use]
     pub fn wait_timeout(&self, timeout: Duration) -> bool {
         self.0.wait(timeout).is_some()
     }
 }
 
-/// A thread a backend started with [`Context::spawn`](crate::custom::Context::spawn), joined when it drops.
+/// A thread a backend started with [`Context::spawn`](crate::custom::Context::spawn). It is joined
+/// when this value is dropped, or earlier by [`join`](Self::join).
 ///
 /// `SpawnedThread` is `Send` and `Sync`.
 #[derive(Debug)]
@@ -55,7 +58,7 @@ impl SpawnedThread {
     }
 
     /// Waits for the thread to end, for at most [`Settings::close_timeout`](crate::custom::Settings::close_timeout). It does nothing the
-    /// second time, and does nothing when called from the thread itself (a hook that closes the
+    /// second time, and does nothing when called from the thread itself (a function set with `Builder::notify` that closes the
     /// client runs on the backend's thread), so a thread never waits for itself; a later call
     /// from another thread still waits.
     ///
@@ -82,7 +85,7 @@ impl SpawnedThread {
             return Ok(());
         };
         if self.ended.wait(self.bound).is_some() {
-            // A panic of the body was contained and recorded as the client's error.
+            // A panic of the body was caught and recorded as the client's error.
             let _ = handle.join();
             Ok(())
         } else {

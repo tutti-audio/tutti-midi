@@ -11,12 +11,13 @@ use crate::core::Owner;
 use crate::input_state::InputState;
 use crate::{Arrival, Error, Output};
 
-/// The sending half of a [`VirtualEndpoint`](crate::VirtualEndpoint): what [`VirtualEndpoint::send`](crate::VirtualEndpoint::send) and
-/// [`send_at`](crate::VirtualEndpoint::send_at) do, from any thread. It is the type of the same name in
-/// [`std::sync::mpsc`] by its shape: made by the endpoint, cloned freely, and `Send` and `Sync`.
+/// The sending half of a [`VirtualEndpoint`](crate::VirtualEndpoint): it does what
+/// [`VirtualEndpoint::send`](crate::VirtualEndpoint::send) and
+/// [`send_at`](crate::VirtualEndpoint::send_at) do, from any thread. Like
+/// [`std::sync::mpsc::Sender`] it is made by the endpoint, cloned freely, and `Send` and `Sync`.
 ///
-/// It keeps the Endpoint's output open: the Endpoint is removed when the [`VirtualEndpoint`](crate::VirtualEndpoint) is
-/// closed or dropped, and a send after that is [`Error::Closed`].
+/// The Endpoint is removed when the [`VirtualEndpoint`](crate::VirtualEndpoint) is closed or
+/// dropped, and a send after that is [`Error::Closed`].
 ///
 /// # Examples
 ///
@@ -85,15 +86,16 @@ impl Sender {
         self.output.is_closed()
     }
 
-    /// Why the Endpoint ended, if it ended on an error.
+    /// Why the Endpoint ended, if an error ended it.
     #[must_use]
     pub fn error(&self) -> Option<Error> {
         self.output.error()
     }
 }
 
-/// The receiving half of a [`VirtualEndpoint`](crate::VirtualEndpoint): what [`VirtualEndpoint::next_event`](crate::VirtualEndpoint::next_event) reads, from any
-/// thread. It is `Send` and `Sync` and can be cloned; the clones read one queue.
+/// The receiving half of a [`VirtualEndpoint`](crate::VirtualEndpoint): it reads what
+/// [`VirtualEndpoint::next_event`](crate::VirtualEndpoint::next_event) reads, from any thread. It is
+/// `Send` and `Sync` and can be cloned; the clones read one queue.
 ///
 /// # Examples
 ///
@@ -124,25 +126,27 @@ pub struct Receiver {
 
 impl Receiver {
     /// Removes and returns the oldest [`Arrival`] written to the Endpoint by another application, or
-    /// `None` if there is none. It never waits.
+    /// `None` if there is none. Like [`std::sync::mpsc::Receiver::try_recv`], it never waits.
     pub fn next_event(&self) -> Option<Arrival> {
         self.input.arrivals.pop()
     }
 
-    /// The arrivals lost: the queue was full, or the system's data was unreadable or invalid.
-    /// Cumulative, never reset on read. What arrives after the input is closed is not counted.
+    /// The arrivals lost: the queue was full, the system's data was unreadable or invalid, or the
+    /// Endpoint's protocol does not use the packet. The count is cumulative and is not reset by
+    /// reading it. What arrives after the Endpoint is closed is not counted.
     #[must_use]
     pub fn losses(&self) -> Losses {
         self.input.losses()
     }
 
     /// Whether the Endpoint is closed: it was closed, delivery failed, or the client is closed.
+    /// [`error`](Self::error) says why, if an error ended it.
     #[must_use]
     pub fn is_closed(&self) -> bool {
         self.input.status.is_closed() || self.owner.core.is_closed()
     }
 
-    /// Why the Endpoint ended, if it ended on an error.
+    /// Why the Endpoint ended, if an error ended it.
     #[must_use]
     pub fn error(&self) -> Option<Error> {
         self.input

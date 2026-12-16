@@ -6,11 +6,11 @@ use tutti_ump::midi1::device_inquiry::IdentityReply;
 use tutti_ump::reserved::MaybeReserved;
 use tutti_ump::stream::{ProductInstanceId, Protocol, UmpVersion};
 
-/// What the operating system reports of a UMP Endpoint (M2-104 section 7.1), unchecked.
+/// What the operating system reports of a UMP Endpoint (M2-104 section 7.1).
 ///
-/// The values are as the operating system gave them, with reserved values kept: reading them
-/// leniently, and deciding what to believe, is the application's. A field the backend does not
-/// have is `None` or empty.
+/// The values are copied from the operating system as it reported them, including values the
+/// specification reserves; this crate does not check them, so deciding what to believe is the
+/// application's. A field the backend cannot report is `None` or empty.
 ///
 /// `EndpointInfo` is `Send` and `Sync`.
 ///
@@ -45,7 +45,7 @@ pub struct EndpointInfo {
     pub rx_jr: bool,
     /// Whether it transmits JR Timestamps (section 7.1.2).
     pub tx_jr: bool,
-    /// The protocol in use, with a reserved value kept as read.
+    /// The protocol in use, with a reserved value as the system gave it.
     pub protocol: Option<MaybeReserved<Protocol>>,
     /// The Device Identity (section 7.1.3).
     pub identity: Option<IdentityReply>,
@@ -62,7 +62,7 @@ pub struct EndpointInfo {
 /// `FunctionBlockInfo` is `Send` and `Sync`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct FunctionBlockInfo {
-    /// The Function Block Info Notification, with reserved values kept.
+    /// The Function Block Info Notification, with reserved values as the system gave them.
     pub info: function_block::Info,
     /// The block's name.
     pub name: Option<String>,

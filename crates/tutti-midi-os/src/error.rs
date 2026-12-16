@@ -48,7 +48,9 @@ pub enum Error {
         /// The rule it broke: the range it takes.
         rule: String,
     },
-    /// This target has no backend, or the backend's cargo feature is off. The text names which.
+    /// The operation is not available here: the target has no backend, the backend's cargo
+    /// feature is off, the system cannot publish a virtual Endpoint, or the web has no threads.
+    /// The text says which.
     Unsupported(&'static str),
     /// The operating system's MIDI service is not there.
     Unavailable(Unavailable),
@@ -324,10 +326,22 @@ impl Error {
     }
 }
 
-/// The kind is the `std` word for the cause: `InvalidInput`, `Unsupported`, `NotFound`,
-/// `ResourceBusy`, `WouldBlock`, `PermissionDenied` for
-/// [`Error::PermissionDenied`], `NotConnected` for the handles that are closed or not ready, and `Other`
-/// for the rest. The error is kept as the source.
+/// Converts to the [`io::ErrorKind`] closest in meaning, and keeps the error as the source of the
+/// [`io::Error`]:
+///
+/// | `Error` | `io::ErrorKind` |
+/// |---|---|
+/// | `InvalidInput`, `WrongDirection`, `NotInProtocol`, `NoByteStreamForm`, `TooLong` | `InvalidInput` |
+/// | `Unsupported` | `Unsupported` |
+/// | `NotFound` | `NotFound` |
+/// | `ResourceBusy` | `ResourceBusy` |
+/// | `WouldBlock` | `WouldBlock` |
+/// | `PermissionDenied` | `PermissionDenied` |
+/// | `NotReady` | `NotConnected` |
+/// | `Closed` | `BrokenPipe` |
+/// | `TimedOut` | `TimedOut` |
+/// | `Thread` | the kind of the `io::Error` it holds |
+/// | `Unavailable`, `Panicked`, `Os` | `Other` |
 impl From<Error> for io::Error {
     fn from(error: Error) -> Self {
         let kind = match &error {

@@ -220,16 +220,13 @@ impl World {
     /// The table takes a report, as the thread has it do.
     fn apply(&mut self, report: Listing) {
         let replaced = report.replaced;
-        for event in self
-            .table
-            .update(report.ports, |handle| replaced.contains(&handle))
-        {
+        for event in self.table.update(report.ports, |id| replaced.contains(&id)) {
             match event {
                 Event::Present(port) => {
                     self.names.insert(port.id, port.name.clone());
                     self.events.push(("added", port.name));
                 }
-                Event::Gone(handle) => self.events.push(("removed", self.names[&handle].clone())),
+                Event::Gone(id) => self.events.push(("removed", self.names[&id].clone())),
                 Event::Ready => {}
             }
         }
@@ -394,7 +391,7 @@ fn a_number_taken_twice_between_looks_is_one_replacement() {
     assert_eq!(world.shape(), pair("One", "Three"));
 }
 
-/// A port made again on a client that lives is a new owner of its handle:
+/// A port made again on a client that lives is a new owner of its id:
 /// removed and added, which closes a port held on the old one.
 #[test]
 fn a_port_made_again_on_a_live_client_is_a_new_occupant() {
@@ -440,11 +437,11 @@ fn a_seeded_devices_queued_start_is_its_own() {
     assert_eq!(world.shape(), pair("One", "One"));
 }
 
-/// When a look_until_quiet does not quiet, the own start of a handle it lists first may
-/// not be read yet. The handle is start_unread: the first start read for it is its
+/// When a look_until_quiet does not quiet, the own start of an id it lists first may
+/// not be read yet. The id is start_unread: the first start read for it is its
 /// own, and the port start that follows its client's start is the same owner's.
 #[test]
-fn a_start_read_late_for_an_unconfirmed_handle_is_its_own() {
+fn a_start_read_late_for_an_unconfirmed_id_is_its_own() {
     let mut world = World::with("One", &[]);
     world.model.storm.set(true);
     world.wake(read_of(&[]), |m| {
@@ -473,7 +470,7 @@ fn a_start_read_late_for_an_unconfirmed_handle_is_its_own() {
 }
 
 /// A look_until_quiet that does not quiet (other clients keep announcing) says nothing
-/// about a handle already reported: its start was read, so a start read next is
+/// about an id already reported: its start was read, so a start read next is
 /// a new owner and is reported.
 #[test]
 fn a_settle_that_does_not_quiet_does_not_hide_a_replug() {
@@ -564,7 +561,7 @@ fn a_port_start_still_to_come_survives_other_wakes() {
 }
 
 /// An identical client takes the number and its port is listed before its
-/// `PORT_START` is posted: the client's start already replaced the handle, and
+/// `PORT_START` is posted: the client's start already replaced the id, and
 /// the port start after it is that owner's own.
 #[test]
 fn a_replug_listed_before_its_port_start_is_not_made_again() {
@@ -660,7 +657,7 @@ fn a_read_stops_at_its_cap() {
     assert!(at(MAX_ANNOUNCEMENTS_READ).full());
 }
 
-/// A look that did not quiet can list a new owner on a reported handle whose
+/// A look that did not quiet can list a new owner on a reported id whose
 /// client start is still unread; the wake that reads it is not a second
 /// replacement.
 #[test]
@@ -752,7 +749,7 @@ fn a_port_change_is_a_rename() {
 /// owner's port tells it, so a change read after it (the new owner's, or the old
 /// one's late) is no rename, and the start that follows is the owner's own.
 #[test]
-fn a_port_exit_read_for_an_undecided_handle_is_a_new_occupant() {
+fn a_port_exit_read_for_an_undecided_id_is_a_new_occupant() {
     let mut world = World::with("One", &[]);
     world.model.storm.set(true);
     world.wake(read_of(&[]), |m| {
@@ -772,10 +769,10 @@ fn a_port_exit_read_for_an_undecided_handle_is_a_new_occupant() {
     assert_eq!(world.shape(), pair("Two", "Two"));
 }
 
-/// A quiet look says the start of every listed client was read: a handle left
+/// A quiet look says the start of every listed client was read: an id left
 /// renamed_or_replaced by an earlier look is decided, and a replug is reported.
 #[test]
-fn a_quiet_look_decides_an_undecided_handle() {
+fn a_quiet_look_decides_an_undecided_id() {
     let mut world = World::with("One", &[]);
     world.model.storm.set(true);
     world.wake(read_of(&[]), |m| {

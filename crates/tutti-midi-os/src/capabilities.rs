@@ -5,8 +5,9 @@
 ///
 /// A [`custom`](crate::custom) backend reports its own through
 /// [`ClientInterface::capabilities`](crate::custom::ClientInterface::capabilities); the default is
-/// none of them. Each field is a plain fact about the backend, not about the machine: a backend
-/// that can publish a virtual Endpoint reports it even where the system refuses one at the moment.
+/// none of them. Each method says what the backend supports, not what the computer has at the
+/// moment: a backend that can publish a virtual Endpoint reports it even where the system refuses
+/// one right now.
 ///
 /// `Capabilities` is `Send` and `Sync`.
 ///

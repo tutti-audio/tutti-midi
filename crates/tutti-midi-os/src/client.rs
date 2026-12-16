@@ -23,26 +23,35 @@ use crate::{
 };
 use tutti_midi_time::Clock;
 
-/// The process's connection to the operating system's MIDI service: it lists the ports the
-/// system offers, reports ports that appear or vanish, opens ports for input and output, and
-/// publishes a virtual Endpoint where the system can.
+/// A connection to the operating system's MIDI service.
 ///
-/// [`Client::open`] makes one with the defaults of a [`Builder`]; use the builder to choose a
-/// setting. Opening returns at once. Where the system needs a thread to wait (ALSA's poll,
-/// Core MIDI's run loop, WinMM's list and timed sends), the client starts one, named
-/// `tutti-midi-os`, and owns it: [`close`](Self::close), and dropping the last of the client and
-/// its [`Input`], [`Output`] and [`VirtualEndpoint`] handles, stop it and join it. Nothing about the
-/// thread is in the API. Windows MIDI Services starts two for the start of its service (one that
-/// starts it, one that waits for it for [`Builder::start_timeout`]) and none after, since the
-/// system's threads deliver; Web MIDI needs none. Read what happens with [`next_event`](Self::next_event), which never
-/// waits; [`Builder::notify`] sets a hook that says an event may be waiting.
+/// A `Client` lists the MIDI ports, reports ports that appear or disappear, opens a port for
+/// input ([`Input`]) or output ([`Output`]), and publishes a virtual UMP Endpoint
+/// ([`VirtualEndpoint`]). Make one with [`Client::open`], or with a [`Builder`] to change a
+/// setting.
 ///
-/// Every handle keeps the client's shared state, so it outlives the `Client` value.
+/// Opening returns at once, and the first listing of ports is complete at [`Event::Ready`].
+/// [`next_event`](Self::next_event), [`ports`](Self::ports) and the sends never wait.
+/// [`Builder::notify`] sets a function that is called when an event may be waiting. Of the
+/// methods only [`close`](Self::close) and, on Core MIDI, [`publish`](Self::publish) can block,
+/// each for a bound the [`Builder`] sets.
 ///
-/// Dropping the last of them joins the client's thread, and the join waits for the thread to be out
-/// of what it is doing, which can be a call of the system's driver (WinMM's `midiOutShortMsg` may
-/// not return until the device has the message), or, on Windows MIDI Services, the start of the
-/// service, which Windows ends. The drop of a client is not for an audio thread either.
+/// Every [`Input`], [`Output`] and [`VirtualEndpoint`] opened from the client keeps the client's
+/// shared state, so it outlives the `Client` value.
+///
+/// # Threads
+///
+/// Where the system needs a thread to wait (ALSA's poll, Core MIDI's run loop, WinMM's list and
+/// timed sends), the client starts one, named `tutti-midi-os`, and owns it. Windows MIDI Services
+/// starts two while its service starts and none after, since the system's threads deliver; Web
+/// MIDI needs none. [`close`](Self::close), and dropping the last of the client and its handles,
+/// stop and join the thread. Core MIDI's thread is the exception: it runs for the rest of the
+/// process and is never joined.
+///
+/// Dropping the last of them waits for what the thread is doing, which can be a call of the
+/// system's driver (WinMM's `midiOutShortMsg` may not return until the device has the message) or,
+/// on Windows MIDI Services, the start of the service, which Windows ends. Do not drop it on a
+/// thread that must not block, such as an audio callback.
 ///
 /// # Thread safety
 ///
@@ -52,9 +61,9 @@ use tutti_midi_time::Clock;
 /// # Time
 ///
 /// A client's clock ([`now`](Self::now)) counts microseconds from the moment the client was
-/// opened: one client, one origin. [`Arrival::at`](crate::Arrival::at), the `at` of
-/// [`Output::send_at`] and `now` are instants of it. Instants of two clients, or of a client
-/// and a `tutti-network-midi-udp` link, do not compare.
+/// opened. [`Arrival::at`](crate::Arrival::at), the `at` of [`Output::send_at`] and `now` are
+/// instants of it. A client has one origin, so instants of two clients, or of a client and a
+/// `tutti-network-midi-udp` link, cannot be compared.
 ///
 /// # Examples
 ///
@@ -134,9 +143,9 @@ impl Client {
         })
     }
 
-    /// The ports the system offers, as the events have reported them so far: the list the thread
-    /// keeps, not a question to the system. It is the same fact [`next_event`](Self::next_event)
-    /// reports, and is empty until the first listing is complete ([`Event::Ready`]).
+    /// The ports the system offers now, as of the events you have read. This reads the client's own
+    /// list and does not ask the system. It is empty until the first listing is complete
+    /// ([`Event::Ready`]).
     ///
     /// # Examples
     ///
@@ -157,8 +166,9 @@ impl Client {
         self.owner.core.ports()
     }
 
-    /// Removes and returns the oldest [`Event`], or `None` if there is none. It never waits;
-    /// [`Builder::notify`] says when to call it again.
+    /// Removes and returns the oldest [`Event`], or `None` if there is none. Like
+    /// [`std::sync::mpsc::Receiver::try_recv`], it never waits; [`Builder::notify`] says when to
+    /// call it again.
     ///
     /// If events arrive faster than they are read, the excess is discarded and counted in
     /// [`losses`](Self::losses).
@@ -266,7 +276,8 @@ impl Client {
     /// # }
     /// let port = client.ports().into_iter().find(|port| port.direction.is_output()).unwrap();
     /// let output = client.open_output(&port)?;
-    /// // MIDI 1.0 Note On, channel 1, key 60, velocity 100 (M2-104 section 7.3).
+    /// // A MIDI 1.0 Channel Voice packet (message type 2) on group 0: Note On (status 0x9),
+    /// // channel 1, key 0x3C, velocity 0x64 (M2-104 section 7.3).
     /// output.send(&[Ump::masked([0x2090_3C64, 0, 0, 0])])?;
     /// # Ok(())
     /// # }
@@ -295,14 +306,18 @@ impl Client {
         ))
     }
 
-    /// Publishes a virtual UMP Endpoint other applications see as a port: they read what
-    /// [`VirtualEndpoint::send`] writes, and what they write arrives at [`VirtualEndpoint::next_event`].
-    /// `main` proves the call is on the main thread, which macOS 15 needs and every other
-    /// target takes for the same shape.
+    /// Publishes a virtual UMP Endpoint that other applications see as a port: they read what
+    /// [`VirtualEndpoint::send`] writes, and what they write arrives at
+    /// [`VirtualEndpoint::next_event`].
+    ///
+    /// `main` is a [`MainThreadMarker`], which exists only on the main thread; get it with
+    /// [`MainThreadMarker::new`]. macOS 15 needs the call on the main thread, and every other
+    /// target takes the argument for the same signature.
     ///
     /// The Endpoint is removed from the system when the [`VirtualEndpoint`] is closed or dropped. It
     /// is neither `Send` nor `Sync`: it stays on this thread, and its
-    /// [`sender`](VirtualEndpoint::sender) and [`receiver`](VirtualEndpoint::receiver) cross threads.
+    /// [`sender`](VirtualEndpoint::sender) and [`receiver`](VirtualEndpoint::receiver) cross
+    /// threads.
     ///
     /// On Core MIDI the call blocks, while the system refuses a step, for at most
     /// [`Builder::publish_timeout`](crate::Builder::publish_timeout).
@@ -310,7 +325,11 @@ impl Client {
     /// # Errors
     ///
     /// - [`Error::Closed`] if the client is closed.
-    /// - [`Error::Unsupported`] where the system has no virtual Endpoint: Windows, the web and macOS before 15.
+    /// - [`Error::Unsupported`] where the system has no virtual Endpoint (Windows, the web, macOS
+    ///   before 15), or the Endpoint is in a reserved protocol.
+    /// - [`Error::NotReady`] on Core MIDI if the process's Core MIDI client is not made.
+    /// - [`Error::TimedOut`] on Core MIDI if the system keeps refusing a step for
+    ///   [`Builder::publish_timeout`](crate::Builder::publish_timeout).
     /// - [`Error::Os`] for a call of the system that failed.
     ///
     /// # Examples
@@ -363,23 +382,34 @@ impl Client {
         self.owner.core.clock.now()
     }
 
-    /// The events lost because the queue was full before they were read: cumulative, never
-    /// reset on read.
+    /// The events lost because the queue was full before they were read. The count is cumulative
+    /// and is not reset by reading it.
     #[must_use]
     pub fn losses(&self) -> Losses {
         self.owner.core.event_losses()
     }
 
-    /// Whether the client is closed: [`close`](Self::close) was called, or the client ended on an
-    /// error ([`error`](Self::error)).
+    /// Whether the client is closed: [`close`](Self::close) was called, or the client ended with
+    /// an error ([`error`](Self::error)).
     #[must_use]
     pub fn is_closed(&self) -> bool {
         self.owner.core.is_closed()
     }
 
     /// The error that ended the client, if one did: the system's service stopped, access was
-    /// denied, the thread panicked. The [`Builder::notify`] hook is called when it happens, and
-    /// every handle then reads closed. The error is a clone: it keeps its source.
+    /// denied, the thread panicked. The [`Builder::notify`] function is called when it happens, and
+    /// every handle is then closed ([`is_closed`](Self::is_closed) returns `true`). The returned
+    /// error is a clone that keeps its source.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # let client = tutti_midi_os::Client::open()?;
+    /// if let Some(error) = client.error() {
+    ///     eprintln!("the MIDI service ended: {error}");
+    /// }
+    /// # Ok::<(), tutti_midi_os::Error>(())
+    /// ```
     #[must_use]
     pub fn error(&self) -> Option<Error> {
         self.owner.core.status.error()
@@ -392,9 +422,8 @@ impl Client {
         self.owner.backend
     }
 
-    /// What this client's backend can do. It is the backend's own report, which a backend that
-    /// learns of its system after it starts (Windows MIDI Services) may refine, so read it after
-    /// [`Event::Ready`].
+    /// What this client's backend can do, as the backend reports it. Windows MIDI Services learns
+    /// more about its system after it starts, so read this after [`Event::Ready`].
     #[must_use]
     pub fn capabilities(&self) -> Capabilities {
         self.owner.interface.capabilities()
@@ -435,15 +464,30 @@ impl Client {
         (&*self.owner.interface as &dyn Any).downcast_ref()
     }
 
-    /// Closes the client: its handles then report [`is_closed`](Input::is_closed) and refuse sends
-    /// with [`Error::Closed`], and it stops what delivers to the client and joins its thread, if it
-    /// has one. It waits for nothing the system owes, except a start of the system's service that
-    /// is still inside the system's call, which Windows ends. Packets an [`Output`] scheduled and
-    /// the system has not delivered are lost, so close the outputs first to have them delivered.
-    /// Closing a client that is closed does nothing, and called from the [`Builder::notify`] hook
-    /// it does not join the thread it runs on.
+    /// Closes the client and every handle opened from it, and joins the thread this crate started,
+    /// if any.
     ///
-    /// Dropping the last of the client and its handles does the same.
+    /// After `close`, [`Input::is_closed`], [`Output::is_closed`] and
+    /// [`VirtualEndpoint::is_closed`] return `true` and sends fail with [`Error::Closed`]. Packets
+    /// that [`Output::send_at`] scheduled and the system has not delivered are lost, so close each
+    /// output first to have them delivered.
+    ///
+    /// The join waits for what the thread is doing, which can be a call of the system's driver. On
+    /// Windows MIDI Services a start of the service that is already in progress cannot be
+    /// cancelled, and `close` waits until Windows ends it.
+    ///
+    /// Closing a closed client does nothing. Called from the [`Builder::notify`] function it does
+    /// not join the thread it is running on. Dropping the last of the client and its handles
+    /// closes it too.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # let client = tutti_midi_os::Client::open()?;
+    /// client.close();
+    /// assert!(client.is_closed());
+    /// # Ok::<(), tutti_midi_os::Error>(())
+    /// ```
     pub fn close(&self) {
         self.owner.end();
     }

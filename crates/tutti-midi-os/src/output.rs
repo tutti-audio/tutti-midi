@@ -15,35 +15,35 @@ use crate::output_state::OutputState;
 use crate::takes::Takes;
 use crate::{Error, PortId};
 
-/// A port opened for output: the packets sent here go to the port.
+/// A port opened for writing: the packets sent here go to the port.
 ///
 /// [`Client::open_output`](crate::Client::open_output) opens one. [`send`](Self::send) sends
-/// now and [`send_at`](Self::send_at) at a time of the client's clock; neither ever waits.
+/// now and [`send_at`](Self::send_at) at a time of the client's clock. Neither waits for the
+/// destination: a destination that is full is reported, not waited for.
 ///
 /// The Protocol a port is in decides what it takes (M2-104 sections 3.2 and 3.3.1): a MIDI 1.0
-/// port takes every message type but Type 0x4 (MIDI 2.0 Channel Voice), and a MIDI 2.0 port every
-/// type but Type 0x2 (MIDI 1.0 Channel Voice). This crate never translates between them, so
-/// [`send`](Self::send) refuses a packet the port does not take by name
-/// ([`Error::NotInProtocol`]) and [`send_at`](Self::send_at) counts it in
-/// [`unsent`](Self::unsent). A port whose Protocol is not agreed (`None`) refuses nothing. On a
-/// backend whose wire is a MIDI 1.0 byte stream (WinMM, Web MIDI; section 6.2) a packet that has no
-/// bytes there is refused too, by [`Error::NoByteStreamForm`].
+/// port takes every message type but 0x4 (MIDI 2.0 Channel Voice), and a MIDI 2.0 port every
+/// type but 0x2 (MIDI 1.0 Channel Voice). This crate never translates between them, so
+/// [`send`](Self::send) refuses a packet the port does not take with [`Error::NotInProtocol`]
+/// and [`send_at`](Self::send_at) counts it in [`unsent`](Self::unsent). A port whose Protocol is
+/// not agreed (`None`) refuses nothing. On a backend whose wire is a MIDI 1.0 byte stream (WinMM,
+/// Web MIDI; section 6.2) a packet that has no bytes there is refused too, with
+/// [`Error::NoByteStreamForm`].
 ///
 /// # Closing and dropping
 ///
-/// [`close`](Self::close) is the graceful end: it waits for the packets scheduled with
-/// [`send_at`](Self::send_at) to be delivered, for at most
-/// [`Builder::close_timeout`](crate::Builder::close_timeout), and ends with [`Error::TimedOut`] if
-/// some are still waiting at the bound. Dropping does not wait: the packets still scheduled are
-/// discarded. The count is not readable after a drop; call `close` to learn what was lost
-/// ([`Error::TimedOut`] carries it).
+/// [`close`](Self::close) waits for the packets scheduled with [`send_at`](Self::send_at) to be
+/// delivered, for at most [`Builder::close_timeout`](crate::Builder::close_timeout), and ends with
+/// [`Error::TimedOut`] if some are still waiting at the bound. Dropping does not wait: the packets
+/// still scheduled are discarded. The count is not readable after a drop; call `close` to learn
+/// what was lost ([`Error::TimedOut`] carries it).
 ///
-/// # Real-time use
+/// # Calling from an audio callback
 ///
-/// [`send`](Self::send) and [`send_at`](Self::send_at) take locks, and allocate: they copy the
-/// packets for the thread that sends them (WinMM), take the lock of the system's queue (ALSA), or
-/// call the system's API (Windows MIDI Services). They are not for an audio thread: hand the packets
-/// to a thread that is not one.
+/// [`send`](Self::send) and [`send_at`](Self::send_at) do not wait for the destination, but they
+/// may take a short lock and allocate: they copy the packets for the thread that sends them
+/// (WinMM), take the lock of the system's queue (ALSA), or call the system's API (Windows MIDI
+/// Services). Do not call them from an audio callback; hand the packets to another thread.
 ///
 /// # Thread safety
 ///
@@ -106,16 +106,16 @@ impl Output {
         &*self.backend
     }
 
-    /// The backend [`Builder::custom`](crate::Builder::custom) made this output as, as the type `T`
-    /// the backend returned from
-    /// [`open_output`](crate::custom::ClientInterface::open_output), or `None` for a built-in
-    /// backend or another type.
+    /// The backend's own object for this output, as the type `T`, or `None` for a built-in backend
+    /// or another type. A backend given to [`Builder::custom`](crate::Builder::custom) returns it
+    /// from [`open_output`](crate::custom::ClientInterface::open_output); see the example in the
+    /// [`custom`](crate::custom) module.
     #[must_use]
     pub fn as_custom<T: OutputInterface>(&self) -> Option<&T> {
         self.backend_as_any().downcast_ref()
     }
 
-    /// Sends `packets` now, in order. It never waits.
+    /// Sends `packets` now, in order. It does not wait for the destination.
     ///
     /// A destination that is full takes a prefix of whole messages: the call returns
     /// [`Error::WouldBlock`] with `taken` packets taken, and may be repeated for
@@ -171,18 +171,19 @@ impl Output {
             Ok(()) => Ok(()),
         };
         if matches!(sent, Err(Error::Closed)) {
-            // The system closed the port: it reads closed, with `Closed` as its error unless it has
-            // another.
+            // The system closed the port: the output is closed, and `error` returns `Closed` unless it
+            // already has another error.
             self.state.status.fail(Error::Closed);
         }
         sent
     }
 
     /// Sends `packets` at `at`, an instant of the client's clock ([`Client::now`](crate::Client::now));
-    /// an `at` already past sends them now. Where the system holds them by time (ALSA's queue,
-    /// Core MIDI, Windows MIDI Services) it does; where it takes no time on a send (WinMM) this
-    /// crate's thread holds them, at most
-    /// [`scheduled_capacity`](crate::Builder::scheduled_capacity) at once.
+    /// an `at` already past sends them now. ALSA's queue, Core MIDI, Windows MIDI Services and the
+    /// browser hold the packets until their time; WinMM sends at once, so this crate's thread holds
+    /// them. Where this crate counts the packets that wait, at most
+    /// [`scheduled_capacity`](crate::Builder::scheduled_capacity) wait at once.
+    /// Like [`send`](Self::send), it does not wait for the destination.
     ///
     /// A packet the port does not take is not scheduled and is counted in
     /// [`unsent`](Self::unsent); the call is otherwise accepted. A packet that cannot be sent
@@ -241,8 +242,8 @@ impl Output {
                 .map_err(|error| match error {
                     TrySendError::Full(()) => TrySendError::Full(packets.to_vec()),
                     TrySendError::Disconnected(()) => {
-                        // The output ended: it reads closed from now on, with `Closed` as its error
-                        // unless it has another.
+                        // The output ended: it is closed from now on, and `error` returns `Closed`
+                        // unless it already has another error.
                         self.state.status.fail(Error::Closed);
                         TrySendError::Disconnected(packets.to_vec())
                     }
@@ -260,7 +261,8 @@ impl Output {
         self.port
     }
 
-    /// The protocol the destination takes.
+    /// The protocol the port was in when the output was opened, as
+    /// [`Port::protocol`](crate::Port::protocol) reports it: `None` if none was agreed.
     #[must_use]
     pub fn protocol(&self) -> Option<Protocol> {
         self.protocol
@@ -274,21 +276,22 @@ impl Output {
     }
 
     /// The packets taken and then not sent: refused when their time came, cut inside a message,
-    /// or discarded at close. Cumulative, never reset on read.
+    /// refused because the port's protocol does not use them, or discarded at close. The count is
+    /// cumulative and is not reset by reading it.
     #[must_use]
     pub fn unsent(&self) -> Losses {
         self.state.unsent()
     }
 
     /// Whether the output is closed: it was closed, the port is gone, a send failed for good, or
-    /// the client is closed.
+    /// the client is closed. [`error`](Self::error) says why, if an error ended it.
     #[must_use]
     pub fn is_closed(&self) -> bool {
         self.state.status.is_closed() || self.owner.core.is_closed()
     }
 
-    /// Why the output ended, if it ended on an error. The
-    /// [`Builder::notify`](crate::Builder::notify) hook is called when it happens.
+    /// Why the output ended, if an error ended it. The
+    /// [`Builder::notify`](crate::Builder::notify) function is called when it happens.
     #[must_use]
     pub fn error(&self) -> Option<Error> {
         self.state
@@ -298,11 +301,10 @@ impl Output {
     }
 
     /// Waits for the packets scheduled with [`send_at`](Self::send_at) to be delivered, for at most
-    /// [`Builder::close_timeout`](crate::Builder::close_timeout), then releases the port. Calls
-    /// of this output that follow are refused as closed.
+    /// [`Builder::close_timeout`](crate::Builder::close_timeout), then releases the port.
     ///
-    /// Do not call it from the [`Builder::notify`](crate::Builder::notify) hook: the wait would
-    /// block the thread that calls the hook.
+    /// Do not call it from the [`Builder::notify`](crate::Builder::notify) function: the wait
+    /// would block the thread that calls the function.
     ///
     /// # Errors
     ///
@@ -320,15 +322,15 @@ impl Output {
         self.close_shared()
     }
 
-    /// [`close`](Self::close) for an output that other handles share: the output reads closed, and
+    /// [`close`](Self::close) for an output that other handles share: the output is closed, and
     /// the backend is asked to close, once whoever calls first.
     pub(crate) fn close_shared(&self) -> Result<(), Error> {
         self.state.status.close();
         self.owner.core.guarded_close(|| self.backend.close())
     }
 
-    /// Reads the output as closed and has the backend let go of its object now, for an output that
-    /// other handles share: a send of theirs is then refused as closed. It does not wait.
+    /// Closes the output and has the backend let go of its object now, for an output that other
+    /// handles share: a send of theirs is then refused as closed. It does not wait.
     pub(crate) fn release_shared(&self) {
         self.state.status.close();
         self.owner.core.guarded(|| self.backend.release());

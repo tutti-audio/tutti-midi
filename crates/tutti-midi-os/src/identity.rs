@@ -11,8 +11,8 @@ use core::fmt;
 /// identity from [`EndpointInfo::product_instance_id`](crate::EndpointInfo::product_instance_id)
 /// when the device reports one.
 ///
-/// With the `serde` feature the identity is written by variant name, so renaming a variant
-/// breaks saved files.
+/// With the `serde` feature the identity is written by variant name, so a saved file stops reading
+/// if a variant is renamed.
 ///
 /// `OsPortIdentity` is `Send` and `Sync`.
 ///
@@ -31,8 +31,8 @@ use core::fmt;
 pub enum OsPortIdentity {
     /// Core MIDI's `MIDIUniqueID`, persistent across restarts.
     CoreMidi(i32),
-    /// ALSA names only: a client number is a handle to the current connection, so the client
-    /// and port name stand in.
+    /// ALSA names only: a client number is good only for the current connection, so the client
+    /// and port name stand in. Another unit of the same name has the same identity.
     Alsa {
         /// The sequencer client's name.
         client: String,
@@ -51,8 +51,9 @@ pub enum OsPortIdentity {
     /// across sessions where the browser can (W3C Web MIDI API, `MIDIPort`, `id`). An input and
     /// an output have different ids.
     WebMidi(String),
-    /// A port of a backend outside this crate, by an identifier the backend gives: it must name one unit of the device and survive a restart, as the
-    /// identifiers of the variants above do.
+    /// A port of a backend outside this crate, named by an identifier that backend gives. It must
+    /// name one unit of the device and stay the same across restarts, as the identifiers of the
+    /// other variants do.
     Other(String),
 }
 
@@ -79,7 +80,7 @@ impl OsPortIdentity {
     }
 }
 
-/// What names a WinMM port: the best the driver gives.
+/// The name of a WinMM port, as well as the driver gives one.
 ///
 /// WinMM numbers ports by position in a list that shifts when a device comes or goes. A driver
 /// that reports a device interface path gives a name that survives a replug; one that does not

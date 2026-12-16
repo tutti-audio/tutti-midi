@@ -1,15 +1,17 @@
-//! [`Listing`]: the whole list of ports one look at the system found.
+//! [`Listing`]: a snapshot of the ports a backend's system offers.
 
 use std::collections::BTreeSet;
 
 use crate::{Port, PortId};
 
-/// The whole list of ports one look at the system found, and the ports whose owner changed.
+/// A snapshot of the ports the backend's system offers, as [`Context::list`](crate::custom::Context::list)
+/// takes it.
 ///
-/// [`Context::list`](crate::custom::Context::list) takes it. The client compares it with the list it keeps: a port that is new,
-/// or changed in its name, direction, protocol or endpoint, is reported
-/// [`Present`](crate::Event::Present); one that is no longer in the list, is reported
-/// [`Gone`](crate::Event::Gone), and ends the handles open on it with [`Error::NotFound`](crate::Error::NotFound).
+/// The client compares it with the previous snapshot. A port that is new, or whose name, direction,
+/// protocol or endpoint changed, is reported as [`Event::Present`](crate::Event::Present). A port
+/// that is no longer listed is reported as [`Event::Gone`](crate::Event::Gone), and any
+/// [`Input`](crate::Input) or [`Output`](crate::Output) open on it ends with
+/// [`Error::NotFound`](crate::Error::NotFound).
 ///
 /// `Listing` is `Send` and `Sync`.
 ///
@@ -40,9 +42,9 @@ impl Listing {
         }
     }
 
-    /// This listing with `ids` named as the ports whose owner changed though the listing shows
-    /// an identical one (ALSA reuses a client number): each is reported `Gone` and then
-    /// `Present`, so an id never silently names another device.
+    /// This listing, with `ids` marked as ports that now name a different device even though the
+    /// snapshot shows an identical port (ALSA reuses client numbers). Each is reported `Gone` and
+    /// then `Present`, so an id never names another device without a report.
     #[must_use]
     pub fn with_replaced(mut self, ids: impl IntoIterator<Item = PortId>) -> Self {
         self.replaced.extend(ids);
@@ -55,7 +57,7 @@ impl Listing {
         &self.ports
     }
 
-    /// The ids of the ports that have a new owner.
+    /// The ids of the ports that now name a different device.
     pub fn replaced(&self) -> impl Iterator<Item = PortId> + '_ {
         self.replaced.iter().copied()
     }

@@ -21,24 +21,25 @@ use crate::takes::Takes;
 use crate::virtual_endpoint::{Receiver, Sender};
 use crate::{Arrival, Error, Output, PortId};
 
-/// A virtual UMP Endpoint this process publishes: other applications see it as a port, read what
-/// [`send`](Self::send) writes to it, and write to it what arrives at
-/// [`next_event`](Self::next_event).
+/// A virtual UMP Endpoint that this process publishes, so that other applications see it as a
+/// MIDI port.
 ///
-/// [`Client::publish`](crate::Client::publish) makes one. It has the methods of an
-/// [`Input`](crate::Input) and an [`Output`] together: reading never waits,
-/// sending never waits, and the same counts are kept. Dropping it, or [`close`](Self::close),
-/// removes the Endpoint from the system.
+/// [`Client::publish`](crate::Client::publish) makes one. Packets other applications write to it
+/// are read with [`next_event`](Self::next_event), and packets passed to [`send`](Self::send) are
+/// read by them. It has the methods of an [`Input`](crate::Input) and an [`Output`] together:
+/// reading and sending do not wait, and the same counts are kept. Dropping it, or
+/// [`close`](Self::close), removes the Endpoint from the system.
 ///
 /// # Thread safety
 ///
 /// `VirtualEndpoint` is neither `Send` nor `Sync` on any target: it is a main-thread object (Apple
 /// documents Core MIDI's `MIDIUMPMutableEndpoint` as one). [`Client::publish`](crate::Client::publish),
 /// [`close`](Self::close) and the drop run on the thread that holds the
-/// [`MainThreadMarker`], and the endpoint never leaves it. Its packets do: [`sender`](Self::sender) gives
-/// a [`Sender`] and [`receiver`](Self::receiver) a [`Receiver`], which are `Send` and `Sync` and can be
-/// cloned, so the audio thread or any other sends and reads while the endpoint stays where it is. The
-/// names are those of [`std::sync::mpsc`]: a sending half and a receiving half of one endpoint.
+/// [`MainThreadMarker`], and the endpoint never leaves it. Its packets do: [`sender`](Self::sender)
+/// gives a [`Sender`] and [`receiver`](Self::receiver) a [`Receiver`], which are `Send` and `Sync`
+/// and can be cloned, so another thread can send and read while the endpoint stays where it is.
+/// Like [`std::sync::mpsc`], the endpoint has a sending half and a receiving half. [`Sender::send`]
+/// has the limits of [`Output::send`]: it may take a lock, so call it from a thread that may.
 ///
 /// ```compile_fail,E0277
 /// fn is_send<T: Send>() {}
@@ -166,10 +167,11 @@ impl VirtualEndpoint {
         })
     }
 
-    /// The backend's object of the Endpoint, as the type `T` a [`custom`](crate::custom) backend
-    /// made it as: the Endpoint object, else the half that sends. `None` for a built-in backend or
-    /// another type. The bound is `Any`, not an interface trait, because the two objects are of two
-    /// traits.
+    /// The backend's own object for the Endpoint, as the type `T`: the Endpoint object, else the
+    /// half that sends. `None` for a built-in backend or another type. A backend given to
+    /// [`Builder::custom`](crate::Builder::custom) returns them from
+    /// [`publish`](crate::custom::ClientInterface::publish). The bound is `Any`, not an interface
+    /// trait, because the two objects have two traits.
     #[must_use]
     pub fn as_custom<T: std::any::Any>(&self) -> Option<&T> {
         (&*self.release.backend as &dyn Any)
@@ -191,7 +193,8 @@ impl VirtualEndpoint {
     }
 
     /// Removes and returns the oldest [`Arrival`] written to the Endpoint by another
-    /// application, or `None` if there is none. It never waits.
+    /// application, or `None` if there is none. Like [`std::sync::mpsc::Receiver::try_recv`], it
+    /// never waits.
     pub fn next_event(&self) -> Option<Arrival> {
         self.receiver.next_event()
     }
@@ -237,8 +240,9 @@ impl VirtualEndpoint {
         self.protocol
     }
 
-    /// The arrivals lost: the queue was full, or the system's data was unreadable or invalid.
-    /// Cumulative, never reset on read. What arrives after the input is closed is not counted.
+    /// The arrivals lost: the queue was full, the system's data was unreadable or invalid, or the
+    /// Endpoint's protocol does not use the packet. The count is cumulative and is not reset by
+    /// reading it. What arrives after the Endpoint is closed is not counted.
     #[must_use]
     pub fn losses(&self) -> Losses {
         self.receiver.losses()
@@ -258,13 +262,14 @@ impl VirtualEndpoint {
     }
 
     /// Whether the Endpoint is closed: it was closed, delivery failed, or the client is closed.
+    /// [`error`](Self::error) says why, if an error ended it.
     #[must_use]
     pub fn is_closed(&self) -> bool {
         self.sender.is_closed()
     }
 
-    /// Why the Endpoint ended, if it ended on an error. The
-    /// [`Builder::notify`](crate::Builder::notify) hook is called when it happens.
+    /// Why the Endpoint ended, if an error ended it. The
+    /// [`Builder::notify`](crate::Builder::notify) function is called when it happens.
     #[must_use]
     pub fn error(&self) -> Option<Error> {
         self.sender.error()

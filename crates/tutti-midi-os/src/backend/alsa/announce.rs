@@ -4,14 +4,14 @@
 //! changes. The thread's announce client is subscribed to it. On an event the thread lists the ports
 //! again and reports the difference; a burst of events is one listing.
 //!
-//! What the events add is which handle the kernel gave to a *new* client. The kernel frees a
+//! What the events add is which id the kernel gave to a *new* client. The kernel frees a
 //! client number and posts every `PORT_EXIT` of the old owner under one lock before the number
 //! can be taken again (`seq_free_client1`, `snd_seq_delete_all_ports`), and posts the new
 //! owner's `CLIENT_START` before it can create a port or set a name (`snd_seq_open`). Only the
 //! old owner's `CLIENT_EXIT` can come late. So the announce client reads the queue again after each
 //! listing and lists again while it finds events ([`look_until_quiet`]): a quiet read proves every
-//! `CLIENT_START` queued before the listing has been read. A `CLIENT_START` read for a handle
-//! the announce client has already reported is then a new owner of that number, and the handle is
+//! `CLIENT_START` queued before the listing has been read. A `CLIENT_START` read for an id
+//! the announce client has already reported is then a new owner of that number, and the id is
 //! reported gone and present even when the new port is identical.
 //!
 //! A `PORT_START` is not so: the kernel makes a port visible (`snd_seq_insert_port`) before it
@@ -20,7 +20,7 @@
 //! for a port whose start was seen is a port made again on a live client: a new owner too.
 //!
 //! A client exit says nothing about the owner the listing shows, and a rename is an identity
-//! change the listing shows by itself. Both matter once, for a handle a look that did not quiet
+//! change the listing shows by itself. Both matter once, for an id a look that did not quiet
 //! lists under another identity: a rename of its owner (whose start was read) or a new
 //! owner (whose start is yet to come). The first announcement read for it tells
 //! ([`PortReports::change_of`]): a change is the rename and costs no start read; a port exit or a start
@@ -135,22 +135,22 @@ fn backoff(failures: u32) -> Duration {
 /// one already reported.
 #[derive(Debug, Default)]
 pub(super) struct PortReports {
-    /// The identity each reported handle was reported under.
+    /// The identity each reported id was reported under.
     known: BTreeMap<PortId, OsPortIdentity>,
-    /// The handles of the last look reported.
+    /// The ids of the last look reported.
     last: BTreeSet<PortId>,
     /// Ids first listed by a look whose look_until_quiet did not quiet, so their client's start may not
     /// have been read yet: the first start read for one confirms it and is no new owner. A
-    /// handle listed by a quiet look is not here, because the quiet read proves its client's
+    /// id listed by a quiet look is not here, because the quiet read proves its client's
     /// start has been read.
     start_unread: BTreeSet<PortId>,
-    /// PortReports handles a non-quiet look lists under another identity, and in `start_unread` for
+    /// PortReports ids a non-quiet look lists under another identity, and in `start_unread` for
     /// it: a rename of the owner (whose start was read) or a new owner (whose start is yet
-    /// to come). The first announcement read for the handle tells: a change is the rename, a port
+    /// to come). The first announcement read for the id tells: a change is the rename, a port
     /// exit or a client start the new owner.
     renamed_or_replaced: BTreeSet<PortId>,
     /// Ids whose own `PORT_START` may not have been read: the first one read for such a
-    /// handle is its own, not a port made again. The kernel makes a port visible
+    /// id is its own, not a port made again. The kernel makes a port visible
     /// (`snd_seq_insert_port`) before it posts the start, so even a quiet look can list a port
     /// whose start is yet to come.
     port_start_unread: BTreeSet<PortId>,
@@ -228,12 +228,12 @@ impl PortReports {
             return None;
         };
         self.unquiet = !looked.quiet;
-        let handles = present.iter().map(|port| port.id).collect();
+        let ids = present.iter().map(|port| port.id).collect();
         self.start_unread = Self::start_unread_after(
             BTreeSet::new(),
             &BTreeSet::new(),
             &BTreeSet::new(),
-            &handles,
+            &ids,
             &looked.events,
             looked.quiet,
         );
@@ -241,7 +241,7 @@ impl PortReports {
         // one still to come, for a port made in the instant between, would flap a port nobody has
         // opened yet.
         self.port_start_unread = BTreeSet::new();
-        self.last = handles;
+        self.last = ids;
         self.known = present
             .iter()
             .map(|port| (port.id, port.identity.clone()))
@@ -252,7 +252,7 @@ impl PortReports {
         })
     }
 
-    /// One wake: looks until quiet, then reports the look with the handles `first` and the later reads say
+    /// One wake: looks until quiet, then reports the look with the ids `first` and the later reads say
     /// have a new owner. `None` if no look succeeded.
     pub(super) fn next_report(
         &mut self,
@@ -273,26 +273,26 @@ impl PortReports {
         self.failures = 0;
         self.unquiet = !quiet;
         let fold = self.read_starts(&events);
-        let handles = present.iter().map(|port| port.id).collect();
+        let ids = present.iter().map(|port| port.id).collect();
         let changed = self.changed_in(&present);
         self.start_unread = Self::start_unread_after(
             fold.start_unread,
             &self.last,
             &changed,
-            &handles,
+            &ids,
             &events,
             quiet,
         );
         self.port_start_unread =
-            Self::port_start_unread_after(fold.port_start_unread, &self.last, &handles, &events);
+            Self::port_start_unread_after(fold.port_start_unread, &self.last, &ids, &events);
         self.renamed_or_replaced = Self::renamed_or_replaced_after(
             fold.renamed_or_replaced,
             &self.last,
             &changed,
-            &handles,
+            &ids,
             &events,
         );
-        self.last = handles;
+        self.last = ids;
         self.known = present
             .iter()
             .map(|port| (port.id, port.identity.clone()))
@@ -303,7 +303,7 @@ impl PortReports {
         })
     }
 
-    /// The handles whose client's start may still be unread after a look: none after a quiet one;
+    /// The ids whose client's start may still be unread after a look: none after a quiet one;
     /// after one that did not quiet, those listed first by it or listed under another identity
     /// that no start read in `events` names and whose first announcement in `events` is not a
     /// change (a change is a rename of the owner whose start was read; a rename not yet read
@@ -313,37 +313,37 @@ impl PortReports {
         kept: BTreeSet<PortId>,
         last: &BTreeSet<PortId>,
         changed: &BTreeSet<PortId>,
-        handles: &BTreeSet<PortId>,
+        ids: &BTreeSet<PortId>,
         events: &[Notification],
         quiet: bool,
     ) -> BTreeSet<PortId> {
         if quiet {
             return BTreeSet::new();
         }
-        let started = |handle: PortId| {
-            address_of(handle).is_some_and(|at| {
+        let started = |id: PortId| {
+            address_of(id).is_some_and(|at| {
                 events.iter().any(|&event| {
                     event == Notification::ClientStart(at.client())
                         || event == Notification::PortStart(at)
                 })
             })
         };
-        let listed_first = handles
+        let listed_first = ids
             .iter()
-            .filter(|&&handle| {
-                (!last.contains(&handle) || changed.contains(&handle))
-                    && !started(handle)
-                    && Self::change_of(handle, events) != Some(Change::Renamed)
+            .filter(|&&id| {
+                (!last.contains(&id) || changed.contains(&id))
+                    && !started(id)
+                    && Self::change_of(id, events) != Some(Change::Renamed)
             })
             .copied();
-        carried(kept, listed_first, handles)
+        carried(kept, listed_first, ids)
     }
 
-    /// What the first announcement in `events` about `handle`'s owner says, if it says: a
+    /// What the first announcement in `events` about `id`'s owner says, if it says: a
     /// change is a rename of the owner, and the exit of its port or the start of its client a
     /// replacement (the exit is posted before the number is free).
-    fn change_of(handle: PortId, events: &[Notification]) -> Option<Change> {
-        let at = address_of(handle)?;
+    fn change_of(id: PortId, events: &[Notification]) -> Option<Change> {
+        let at = address_of(id)?;
         events.iter().find_map(|&event| match event {
             Notification::ClientChange(client) if client == at.client() => Some(Change::Renamed),
             Notification::PortChange(address) if address == at => Some(Change::Renamed),
@@ -353,50 +353,48 @@ impl PortReports {
         })
     }
 
-    /// The handles in [`PortReports::renamed_or_replaced`] after a look: those that were and still are, and the
-    /// reported handles it lists under another identity whose `events` do not tell yet.
+    /// The ids in [`PortReports::renamed_or_replaced`] after a look: those that were and still are, and the
+    /// reported ids it lists under another identity whose `events` do not tell yet.
     fn renamed_or_replaced_after(
         kept: BTreeSet<PortId>,
         last: &BTreeSet<PortId>,
         changed: &BTreeSet<PortId>,
-        handles: &BTreeSet<PortId>,
+        ids: &BTreeSet<PortId>,
         events: &[Notification],
     ) -> BTreeSet<PortId> {
-        let listed = handles
+        let listed = ids
             .iter()
-            .filter(|&&handle| {
-                last.contains(&handle)
-                    && changed.contains(&handle)
-                    && Self::change_of(handle, events).is_none()
+            .filter(|&&id| {
+                last.contains(&id) && changed.contains(&id) && Self::change_of(id, events).is_none()
             })
             .copied();
-        carried(kept, listed, handles)
+        carried(kept, listed, ids)
     }
 
-    /// The handles whose own `PORT_START` may be unread after a look: those that were and still
+    /// The ids whose own `PORT_START` may be unread after a look: those that were and still
     /// are, and those listed first by it that no `PORT_START` read in `events` names.
     fn port_start_unread_after(
         kept: BTreeSet<PortId>,
         last: &BTreeSet<PortId>,
-        handles: &BTreeSet<PortId>,
+        ids: &BTreeSet<PortId>,
         events: &[Notification],
     ) -> BTreeSet<PortId> {
-        let started = |handle: PortId| {
-            address_of(handle).is_some_and(|at| events.contains(&Notification::PortStart(at)))
+        let started = |id: PortId| {
+            address_of(id).is_some_and(|at| events.contains(&Notification::PortStart(at)))
         };
-        let listed_first = handles
+        let listed_first = ids
             .iter()
-            .filter(|&&handle| !last.contains(&handle) && !started(handle))
+            .filter(|&&id| !last.contains(&id) && !started(id))
             .copied();
-        carried(kept, listed_first, handles)
+        carried(kept, listed_first, ids)
     }
 
-    /// What the starts in `events` say about the reported handles.
+    /// What the starts in `events` say about the reported ids.
     ///
-    /// A `CLIENT_START(N)` names a new owner of the number, so every reported handle on it has a
+    /// A `CLIENT_START(N)` names a new owner of the number, so every reported id on it has a
     /// new owner (unless it was start_unread, whose first start is its own), and the new
-    /// owner's own `PORT_START`s are yet to come. A `PORT_START` for a reported handle is that
-    /// owner's own when the handle is pending one, and otherwise a port made again on a client
+    /// owner's own `PORT_START`s are yet to come. A `PORT_START` for a reported id is that
+    /// owner's own when the id is pending one, and otherwise a port made again on a client
     /// that lives: a new owner too.
     fn read_starts(&self, events: &[Notification]) -> Starts {
         let mut fold = Starts {
@@ -408,33 +406,33 @@ impl PortReports {
         for &event in events {
             match event {
                 Notification::ClientStart(client) => {
-                    for &handle in self.last.iter().filter(|&&h| on_client(h, client)) {
-                        fold.renamed_or_replaced.remove(&handle);
-                        if !fold.start_unread.remove(&handle) {
-                            fold.replaced.insert(handle);
+                    for &id in self.last.iter().filter(|&&h| on_client(h, client)) {
+                        fold.renamed_or_replaced.remove(&id);
+                        if !fold.start_unread.remove(&id) {
+                            fold.replaced.insert(id);
                         }
-                        fold.port_start_unread.insert(handle);
+                        fold.port_start_unread.insert(id);
                     }
                 }
                 Notification::PortStart(at) => {
-                    let handle = id_of(at);
-                    if self.last.contains(&handle) {
-                        fold.start_unread.remove(&handle);
-                        if !fold.port_start_unread.remove(&handle) {
-                            fold.replaced.insert(handle);
+                    let id = id_of(at);
+                    if self.last.contains(&id) {
+                        fold.start_unread.remove(&id);
+                        if !fold.port_start_unread.remove(&id) {
+                            fold.replaced.insert(id);
                         }
                     }
                 }
                 Notification::PortChange(at) => {
-                    let handle = id_of(at);
-                    if fold.renamed_or_replaced.remove(&handle) {
-                        fold.start_unread.remove(&handle);
+                    let id = id_of(at);
+                    if fold.renamed_or_replaced.remove(&id) {
+                        fold.start_unread.remove(&id);
                     }
                 }
                 Notification::ClientChange(client) => {
-                    for &handle in self.last.iter().filter(|&&h| on_client(h, client)) {
-                        if fold.renamed_or_replaced.remove(&handle) {
-                            fold.start_unread.remove(&handle);
+                    for &id in self.last.iter().filter(|&&h| on_client(h, client)) {
+                        if fold.renamed_or_replaced.remove(&id) {
+                            fold.start_unread.remove(&id);
                         }
                     }
                 }
@@ -452,7 +450,7 @@ impl PortReports {
 
 /// What [`PortReports::read_starts`] found.
 struct Starts {
-    /// PortReports handles with a new owner.
+    /// PortReports ids with a new owner.
     replaced: BTreeSet<PortId>,
     start_unread: BTreeSet<PortId>,
     /// [`PortReports::renamed_or_replaced`] after the starts, changes and exits read.
@@ -460,7 +458,7 @@ struct Starts {
     port_start_unread: BTreeSet<PortId>,
 }
 
-/// What an announcement says about the owner of a handle that a look lists under another
+/// What an announcement says about the owner of an id that a look lists under another
 /// identity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Change {

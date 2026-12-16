@@ -15,6 +15,17 @@
 //! The device is the one the system gives Chrome: on Linux ALSA's `Midi Through` pair (its output
 //! comes back at its input), which needs `snd-seq` loaded. A case that needs it fails by name where it
 //! is missing. Nothing here plugs or unplugs a device, so the relist on `statechange` has not run.
+//!
+//! Checked in headless Chrome 154, against the `Midi Through` pair: the granted access and `Ready`,
+//! the listing and its facts, the capabilities, `open_input` and `open_output`, `send` and
+//! `send_at` (the order of the times), System Exclusive with and without the access's `sysex`, the
+//! removal of a listener and the closing of a port, watched through the calls the crate makes to the
+//! browser and the `connection` the ports end in (including the opens and closes that overlap). The
+//! refusal and missing-API paths of `open` run under node (`tests/web`, in CI). Not checked: the
+//! relist on `statechange`, a refusal by the user in a real browser (a stand-in rejects under node),
+//! an output whose port goes away, Firefox and Safari, and `Client::publish` (a `MainThreadMarker`
+//! cannot be made on `wasm32-unknown-unknown`). These cases are not in CI: they need a chromedriver
+//! and ALSA's `snd-seq`.
 #![cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 
 use wasm_bindgen_test::wasm_bindgen_test_configure;

@@ -4,12 +4,13 @@ use tutti_ump::{Instant, Ump};
 
 use crate::{Port, PortId};
 
-/// A change of the list of ports, read with [`Client::next_event`](crate::Client::next_event).
+/// A report about the list of ports, read with [`Client::next_event`](crate::Client::next_event).
 ///
-/// The list [`Client::ports`](crate::Client::ports) returns is updated before an event is
-/// queued, so the list and the events are one reading. The failure of the whole client is not an
-/// event: it is [`Client::error`](crate::Client::error), [`Client::is_closed`](crate::Client::is_closed)
-/// and a call of the [`Builder::notify`](crate::Builder::notify) hook.
+/// [`Client::ports`](crate::Client::ports) is updated before the event is queued, so a port
+/// reported by [`Event::Present`] is already in the list. The failure of the whole client is not an
+/// event: it is [`Client::error`](crate::Client::error),
+/// [`Client::is_closed`](crate::Client::is_closed) and a call of the
+/// [`Builder::notify`](crate::Builder::notify) function.
 ///
 /// `Event` is `Send` and `Sync`.
 ///
@@ -41,10 +42,10 @@ pub enum Event {
     /// The first listing is complete: every port present now was reported by a
     /// [`Present`](Self::Present) before this.
     Ready,
-    /// A port connected, or its name, direction, protocol or endpoint changed. Repeating an
-    /// unchanged one is harmless.
+    /// A port appeared, or a port already listed changed its name, direction, protocol or
+    /// endpoint. Reading the same port again unchanged is harmless.
     Present(Port),
-    /// The port was disconnected.
+    /// The port with this id disappeared.
     Gone(PortId),
 }
 
@@ -52,7 +53,7 @@ pub enum Event {
 ///
 /// `at` is an instant of the client's clock ([`Client::now`](crate::Client::now)): never after the
 /// time the packet was read, and never before the one ahead of it on the same input. Instants of
-/// two clients, or of a client and a network link, do not compare (see the crate's "Time"
+/// two clients, or of a client and a network link, cannot be compared (see the crate's "Time"
 /// section).
 ///
 /// `Arrival` is `Send` and `Sync`.

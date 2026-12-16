@@ -10,11 +10,12 @@ use tutti_ump::{Instant, Ump};
 use super::{OpenInput, OpenOutput, Publish, VirtualEndpointHandle, WasmNotSendSync};
 use crate::{Capabilities, Error};
 
-/// What every backend type is: `Any`, `Debug` and [`WasmNotSendSync`] (`Send` and `Sync` except on
-/// the web), so that a [`Client`](crate::Client) and its handles are `Send` and `Sync` as they
-/// document, where threads exist.
+/// The supertraits of every backend trait: `Any`, `Debug` and [`WasmNotSendSync`] (`Send` and
+/// `Sync` except on the web), so that a [`Client`](crate::Client) and its handles are `Send` and
+/// `Sync` where threads exist.
 ///
-/// Every type that is `Debug`, `'static` and [`WasmNotSendSync`] has it.
+/// Every `'static + Debug` type that is [`WasmNotSendSync`] implements it, so you never write the
+/// impl.
 pub trait CommonTraits: Any + Debug + WasmNotSendSync {}
 
 impl<T: Any + Debug + WasmNotSendSync> CommonTraits for T {}
@@ -27,9 +28,9 @@ impl<T: Any + Debug + WasmNotSendSync> CommonTraits for T {}
 /// once, so they take `&self`. See the [module](crate::custom) for what the client does for the
 /// backend and what the backend must do.
 ///
-/// Only [`open_input`](Self::open_input) and [`open_output`](Self::open_output) are required; what
-/// a later version of this crate adds is a method with a default, and each call takes a request
-/// struct that can gain what a later version needs.
+/// Only [`open_input`](Self::open_input) and [`open_output`](Self::open_output) are required; the
+/// other methods have defaults. A method takes a request struct, so this crate can add a method or
+/// a field to a request without breaking your backend.
 ///
 /// # Examples
 ///
@@ -39,11 +40,11 @@ pub trait ClientInterface: CommonTraits {
     ///
     /// The port is a listed port that allows input, in the protocol it is in: the client has
     /// checked that the client is open, that the first listing is complete, that the port is
-    /// listed and that it allows input, and has noted the handle as open on the port, so that a
+    /// listed and that it allows input, and has recorded that the port is in use, so that a
     /// [`Listing`](crate::custom::Listing) without the port while this call runs ends the input with
     /// [`Error::NotFound`] by itself. Delivery may start before this returns. After it returns, the
     /// client checks that it is still open; if a close came meanwhile, it calls
-    /// [`release`](InputInterface::release) of the handle and refuses the open with
+    /// [`release`](InputInterface::release) of the returned input and refuses the open with
     /// [`Error::Closed`].
     ///
     /// # Errors
@@ -96,10 +97,10 @@ pub trait ClientInterface: CommonTraits {
     /// [`Stop`](crate::custom::Stop) of every thread the backend started is set).
     ///
     /// It is called once, from the thread that closes the client, after every handle still open
-    /// has been let go by its own [`release`](InputInterface::release). It wakes the threads the
+    /// has been released by its own [`release`](InputInterface::release). It wakes the threads the
     /// backend started and waits for them ([`SpawnedThread::join`](crate::custom::SpawnedThread::join),
-    /// bounded by [`Settings::close_timeout`](crate::custom::Settings::close_timeout)), and for
-    /// nothing else the system owes. A panic of it is contained and ends the client with
+    /// which gives up after [`Settings::close_timeout`](crate::custom::Settings::close_timeout)),
+    /// and waits for nothing else. A panic in it is caught and ends the client with
     /// [`Error::Panicked`].
     ///
     /// # Errors
@@ -125,13 +126,13 @@ pub trait InputInterface: CommonTraits {
     /// # Errors
     ///
     /// [`Error::TimedOut`] at the bound ([`Error::timed_out`]), and [`Error::Os`] where the system
-    /// refuses to close it. A panic of it is contained and is [`Error::Panicked`].
+    /// refuses to close it. A panic in it is caught and becomes [`Error::Panicked`].
     fn close(&self) -> Result<(), Error>;
 
     /// Lets go of the system's object without waiting, because the client closes or the handle is
     /// dropped: the port is free for other applications and nothing is delivered to a client that
     /// is closed. It does nothing the second time, may come after [`close`](Self::close), and takes
-    /// no lock for a wait. A panic of it is contained and ends the client with [`Error::Panicked`].
+    /// no lock for a wait. A panic in it is caught and ends the client with [`Error::Panicked`].
     ///
     /// The default does nothing: a backend whose delivery stops with the handle needs no release.
     fn release(&self) {}
@@ -159,13 +160,12 @@ pub trait VirtualEndpointInterface: Any + Debug {
     /// # Errors
     ///
     /// [`Error::TimedOut`] at the bound ([`Error::timed_out`]), and [`Error::Os`] where the system
-    /// refuses. A panic of it is contained and is [`Error::Panicked`].
+    /// refuses. A panic in it is caught and becomes [`Error::Panicked`].
     fn close(&self) -> Result<(), Error>;
 
     /// Lets go of the system's object without waiting, because the
     /// [`VirtualEndpoint`](crate::VirtualEndpoint) is dropped. It does nothing the second time, and
-    /// may come after [`close`](Self::close). A panic of it is contained and ends the client with
-    /// [`Error::Panicked`].
+    /// may come after [`close`](Self::close). A panic in it is caught and ends the client with [`Error::Panicked`].
     ///
     /// The default does nothing: a backend whose Endpoint ends with the value needs no release.
     fn release(&self) {}
@@ -173,9 +173,9 @@ pub trait VirtualEndpointInterface: Any + Debug {
 
 /// A port opened for output: the backend's half of an [`Output`](crate::Output).
 ///
-/// The client has refused, before a call reaches this handle, a packet the port's Protocol does not
-/// use (or, for a backend that reports a byte stream, that has no bytes), an empty call, and any call on a closed output; `send` and `send_at` see only
-/// what the port can take.
+/// Before a call reaches this object the client has refused a packet the port's Protocol does not
+/// use (or, for a backend that reports a byte stream, that has no bytes), an empty call, and any
+/// call on a closed output; `send` and `send_at` see only what the port can take.
 pub trait OutputInterface: CommonTraits {
     /// Sends `packets` now, in order. It never waits.
     ///
@@ -190,23 +190,24 @@ pub trait OutputInterface: CommonTraits {
     /// # Errors
     ///
     /// [`Error::WouldBlock`] as above, [`Error::Closed`] if the system closed the port (the
-    /// output then reads closed, with [`Error::Closed`] as its error unless it has one), and
-    /// [`Error::Os`] for a failed call of the system.
+    /// output is then closed, and its `error` returns [`Error::Closed`] unless it already has
+    /// another), and [`Error::Os`] for a failed call of the system.
     fn send(&self, packets: &[Ump]) -> Result<(), Error>;
 
     /// Sends `packets` at `at`, an instant of the client's clock
     /// ([`Context::now`](crate::custom::Context::now)); one already past is sent now. All of them or
     /// none. It never waits.
     ///
-    /// The default holds nothing for later and refuses every call, so a backend that cannot send
-    /// by time reports it by name.
+    /// The default refuses every call with [`TrySendError::Full`], so
+    /// [`Output::send_at`](crate::Output::send_at) returns the packets unscheduled. Override it if
+    /// the backend can send at a time.
     ///
     /// # Errors
     ///
     /// [`TrySendError::Full`] if the call cannot be held whole (the backend's capacity is reached,
     /// or `at` is beyond what it schedules), and [`TrySendError::Disconnected`] if the output
-    /// has ended (the output then reads closed, with [`Error::Closed`] as its error unless it has
-    /// one). A failure of the system ends the output with
+    /// has ended (the output is then closed, and its `error` returns [`Error::Closed`] unless it
+    /// already has another). A failure of the system ends the output with
     /// [`OutputSink::fail`](crate::custom::OutputSink::fail), after the backend's own locks are
     /// let go, before this returns `Disconnected`.
     fn send_at(&self, at: Instant, packets: &[Ump]) -> Result<(), TrySendError<()>> {
@@ -231,8 +232,7 @@ pub trait OutputInterface: CommonTraits {
     /// [`Error::TimedOut`] if packets are still scheduled at the bound, carrying the packets
     /// given up on ([`Error::with_unsent`]), and [`Error::Os`] where the system cannot say how
     /// many it holds or refuses to close the port. The packets given up on are also counted with
-    /// [`OutputSink::lose`](crate::custom::OutputSink::lose). A panic of it is contained and is
-    /// [`Error::Panicked`].
+    /// [`OutputSink::lose`](crate::custom::OutputSink::lose). A panic in it is caught and becomes [`Error::Panicked`].
     fn close(&self) -> Result<(), Error>;
 
     /// Lets go of the system's object without waiting, because the client closes or the handle is

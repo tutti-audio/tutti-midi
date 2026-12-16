@@ -11,28 +11,30 @@ use crate::custom::InputInterface;
 use crate::input_state::InputState;
 use crate::{Arrival, Error, PortId};
 
-/// A port opened for input: the packets the port sends arrive here as [`Arrival`]s.
+/// A port opened for reading: the packets the port sends arrive here as [`Arrival`]s.
 ///
 /// [`Client::open_input`](crate::Client::open_input) opens one. The crate's thread, or the
-/// system's, queues what the port sends; [`next_event`](Self::next_event) takes it, oldest first, and never
-/// waits. [`Builder::notify`](crate::Builder::notify) says when something may be waiting. If
-/// arrivals come faster than they are read, the excess is discarded and counted in
+/// system's, queues what the port sends; [`next_event`](Self::next_event) takes it, oldest first,
+/// and never waits. [`Builder::notify`](crate::Builder::notify) says when something may be
+/// waiting. If arrivals come faster than they are read, the excess is discarded and counted in
 /// [`losses`](Self::losses).
 ///
-/// A MIDI 1.0 source arrives as MIDI 1.0 UMP (message types 0x1, 0x2 and 0x3; a byte stream is on
-/// Group 1). Nothing is converted to MIDI 2.0 here. The Protocol of the port
-/// ([`Port::protocol`](crate::Port::protocol)) decides what is delivered (M2-104 sections 3.2 and
-/// 3.3.1): on a MIDI 1.0 port a Type 0x4 packet, and on a MIDI 2.0 port a Type 0x2 packet, is not
-/// delivered but counted in [`losses`](Self::losses); on a port whose protocol is not agreed
-/// (`None`) everything the system sends is delivered. A backend whose wire is a MIDI 1.0 byte
-/// stream also counts lost what has no bytes there.
+/// A MIDI 1.0 byte stream arrives as MIDI 1.0 UMP: System (message type 0x1), MIDI 1.0 Channel
+/// Voice (0x2) and System Exclusive 7-bit (0x3) packets, all on Group 1, because a byte stream has
+/// no groups. Nothing is converted to MIDI 2.0.
+///
+/// The Protocol of the port ([`Port::protocol`](crate::Port::protocol)) decides what is delivered
+/// (M2-104 sections 3.2 and 3.3.1). On a MIDI 1.0 port a packet of message type 0x4 is not
+/// delivered but counted in [`losses`](Self::losses), and on a MIDI 2.0 port a packet of message
+/// type 0x2 is. If the port's protocol is `None` (not yet agreed), every packet is delivered. A
+/// backend whose wire is a MIDI 1.0 byte stream also counts as lost what has no bytes there.
 ///
 /// # Closing and dropping
 ///
 /// [`close`](Self::close) releases the port and returns the result of the release. Dropping the
-/// input does the same without a result, and never waits. The handle keeps the client's state, so
-/// it outlives the [`Client`](crate::Client) value; what delivers to the client stops when the last
-/// of them is gone.
+/// input does the same without a result, and never waits. An `Input` keeps the client's shared
+/// state, so it outlives the [`Client`](crate::Client) value; delivery stops when the last of
+/// them is gone.
 ///
 /// # Thread safety
 ///
@@ -82,16 +84,17 @@ impl Input {
         }
     }
 
-    /// The backend [`Builder::custom`](crate::Builder::custom) made this input as, as the type `T`
-    /// the backend returned from
-    /// [`open_input`](crate::custom::ClientInterface::open_input), or `None` for a built-in
-    /// backend or another type.
+    /// The backend's own object for this input, as the type `T`, or `None` for a built-in backend or
+    /// another type. A backend given to [`Builder::custom`](crate::Builder::custom) returns it from
+    /// [`open_input`](crate::custom::ClientInterface::open_input); see the example in the
+    /// [`custom`](crate::custom) module, which does the same for an output.
     #[must_use]
     pub fn as_custom<T: InputInterface>(&self) -> Option<&T> {
         (&*self.backend as &dyn Any).downcast_ref()
     }
 
-    /// Removes and returns the oldest [`Arrival`], or `None` if there is none. It never waits.
+    /// Removes and returns the oldest [`Arrival`], or `None` if there is none. Like
+    /// [`std::sync::mpsc::Receiver::try_recv`], it never waits.
     ///
     /// # Examples
     ///
@@ -119,22 +122,23 @@ impl Input {
         self.protocol
     }
 
-    /// The arrivals lost: the queue was full, or the system's data was unreadable or invalid.
-    /// Cumulative, never reset on read. What arrives after the input is closed is not counted.
+    /// The arrivals lost: the queue was full, the system's data was unreadable or invalid, or the
+    /// port's protocol does not use the packet. The count is cumulative and is not reset by reading
+    /// it. What arrives after the input is closed is not counted.
     #[must_use]
     pub fn losses(&self) -> Losses {
         self.state.losses()
     }
 
     /// Whether the input is closed: it was closed, the port is gone, delivery failed, or the
-    /// client is closed.
+    /// client is closed. [`error`](Self::error) says why, if an error ended it.
     #[must_use]
     pub fn is_closed(&self) -> bool {
         self.state.status.is_closed() || self.owner.core.is_closed()
     }
 
-    /// Why delivery stopped, if it stopped on an error. The
-    /// [`Builder::notify`](crate::Builder::notify) hook is called when it happens.
+    /// Why delivery stopped, if an error stopped it. The
+    /// [`Builder::notify`](crate::Builder::notify) function is called when it happens.
     #[must_use]
     pub fn error(&self) -> Option<Error> {
         self.state
@@ -151,8 +155,8 @@ impl Input {
     /// Windows MIDI Services waits for nothing. The arrivals that are queued are dropped with the
     /// input.
     ///
-    /// Do not call it from the [`Builder::notify`](crate::Builder::notify) hook: the release is
-    /// made by the thread that calls the hook, or, on WinMM, waits for it.
+    /// Do not call it from the [`Builder::notify`](crate::Builder::notify) function: the release is
+    /// made by the thread that calls the function, or, on WinMM, waits for it.
     ///
     /// # Errors
     ///
