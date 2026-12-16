@@ -124,10 +124,10 @@ fn an_empty_name_and_a_nul_are_refused() {
     );
 }
 
-/// On Linux a name of more than 63 bytes is refused (alsa-lib's limit), counted in bytes.
-#[cfg(target_os = "linux")]
+/// With the ALSA backend a name of more than 63 bytes is refused (alsa-lib's limit), counted in bytes.
+#[cfg(all(target_os = "linux", alsa_backend))]
 #[test]
-fn a_long_name_is_refused_on_linux() {
+fn a_long_name_is_refused_with_the_alsa_backend() {
     assert!(Builder::new().name(&"a".repeat(63)).settings().is_ok());
     assert_eq!(
         refused(Builder::new().name(&"a".repeat(64))),
