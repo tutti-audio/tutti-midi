@@ -578,6 +578,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e3e0adef53c21f888deb4fa59fc59f7eb17404926ee8a6f59f5df0fd7f9f3272"
 dependencies = [
  "bitflags",
+ "block2",
  "objc2",
 ]
 
@@ -1043,7 +1044,7 @@ dependencies = [
 [[package]]
 name = "tutti-alsa"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-midi-platform?rev=8f6d13dd7d979089099c94dceae0eed99e06a6e1#8f6d13dd7d979089099c94dceae0eed99e06a6e1"
+source = "git+https://github.com/tutti-audio/tutti-midi-platform?rev=36ca546d0902d86b926347d6819acfd189ded222#36ca546d0902d86b926347d6819acfd189ded222"
 dependencies = [
  "libc",
  "pkg-config",
@@ -1056,7 +1057,7 @@ dependencies = [
 [[package]]
 name = "tutti-core-midi"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-midi-platform?rev=8f6d13dd7d979089099c94dceae0eed99e06a6e1#8f6d13dd7d979089099c94dceae0eed99e06a6e1"
+source = "git+https://github.com/tutti-audio/tutti-midi-platform?rev=36ca546d0902d86b926347d6819acfd189ded222#36ca546d0902d86b926347d6819acfd189ded222"
 dependencies = [
  "block2",
  "core-foundation",
@@ -1115,7 +1116,7 @@ dependencies = [
 [[package]]
 name = "tutti-midi-services"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-midi-platform?rev=8f6d13dd7d979089099c94dceae0eed99e06a6e1#8f6d13dd7d979089099c94dceae0eed99e06a6e1"
+source = "git+https://github.com/tutti-audio/tutti-midi-platform?rev=36ca546d0902d86b926347d6819acfd189ded222#36ca546d0902d86b926347d6819acfd189ded222"
 dependencies = [
  "thiserror",
  "tutti-rt-gauge",
@@ -1313,7 +1314,7 @@ dependencies = [
 [[package]]
 name = "tutti-winmm"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-midi-platform?rev=8f6d13dd7d979089099c94dceae0eed99e06a6e1#8f6d13dd7d979089099c94dceae0eed99e06a6e1"
+source = "git+https://github.com/tutti-audio/tutti-midi-platform?rev=36ca546d0902d86b926347d6819acfd189ded222#36ca546d0902d86b926347d6819acfd189ded222"
 dependencies = [
  "loom",
  "thiserror",

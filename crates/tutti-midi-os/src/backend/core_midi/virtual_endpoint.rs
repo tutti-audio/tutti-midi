@@ -20,9 +20,9 @@ use tutti_core_midi::{
 };
 use tutti_rt_lock::Mutex;
 use tutti_ump::function_block::Info;
-use tutti_ump::midi1::U7;
 use tutti_ump::midi1::device_inquiry::{IdentityReply, SoftwareRevisionLevel};
 use tutti_ump::midi1::sysex::ManufacturerId;
+use tutti_ump::midi1::{U7, U14};
 use tutti_ump::tutti_units::Losses;
 use tutti_ump::{Instant, Ump};
 use web_time::Instant as Clock;
@@ -103,9 +103,7 @@ pub(super) fn publish(
     retry(bound, "Core MIDI to enable the Endpoint", || {
         created.set_enabled(true)
     })?;
-    let sender = retry(bound, "Core MIDI to give the Endpoint's source", || {
-        created.sender()
-    })?;
+    let sender = created.sender();
     // The ids are the Endpoint's own, read from its source and destination, not found in a listing.
     let source = retry(bound, "Core MIDI to give the Endpoint's source", || {
         created.source()
@@ -146,8 +144,8 @@ fn unidentified() -> IdentityReply {
     let zero = U7::MIN;
     IdentityReply {
         manufacturer: ManufacturerId::MIDI2_NON_COMMERCIAL,
-        family_code: [zero; 2],
-        family_member_code: [zero; 2],
+        family_code: U14::MIN,
+        family_member_code: U14::MIN,
         software_revision_level: SoftwareRevisionLevel::from([zero; 4]),
     }
 }

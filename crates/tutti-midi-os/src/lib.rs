@@ -93,6 +93,9 @@
 //! | Windows | Windows MIDI Services and WinMM, chosen at run time | no |
 //! | `wasm32-unknown-unknown` | Web MIDI | no |
 //!
+//! On macOS 15 and later the system discovers UMP Endpoints, Function Blocks and MIDI-CI devices itself
+//! and the backend reads what it found; it never sends UMP Stream discovery.
+//!
 //! Linux needs `libasound2-dev` and `pkg-config` to build. Without alsa-lib 1.2.13 or newer the
 //! crate still builds, and [`Client::open`] returns [`Error::Unsupported`], naming the reason.
 //! Windows MIDI Services needs Windows 11 25H2 (or the service installed) and, where the API is

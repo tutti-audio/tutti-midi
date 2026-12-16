@@ -44,6 +44,22 @@
 //! `Port::endpoint` come from the UMP Endpoint Core MIDI reports for it (macOS 15 and later); a
 //! field the system does not report is `None`.
 //!
+//! # UMP discovery
+//!
+//! From macOS 15 the system does the discovery of UMP Endpoints itself: it sends Endpoint
+//! Discovery and Function Block Discovery (M2-104 sections 7.1.1 and 7.1.8), runs MIDI-CI
+//! Discovery (`MIDICIDeviceManager`) and keeps the answers in a cache that the backend reads
+//! (`MIDIUMPEndpointManager`). The backend never sends UMP Stream discovery of its own on this
+//! system.
+//! The cache's four notifications (an Endpoint added, removed or updated, and a Function Block
+//! updated) are reported as the port changes they are: the list is read again, which reads each
+//! Endpoint's `EndpointInfo` again, and a port whose Endpoint changed is reported as
+//! [`Event::Present`](crate::Event::Present) again. The list is read again only for a source, a
+//! destination or a UMP Endpoint that was added, removed or changed, as the notification's payload
+//! says; a device's or an entity's own change does not. The notifications arrive on the thread that
+//! runs the client's loop (macOS 26.6; Apple names none), with the client's own notifications
+//! for the same change. Before macOS 15 only those arrive, and an Endpoint has no `EndpointInfo`.
+//!
 //! # Time
 //!
 //! An output that closes with packets still scheduled unschedules them with `MIDIFlushOutput`, which

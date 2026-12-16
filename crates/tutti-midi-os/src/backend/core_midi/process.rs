@@ -188,8 +188,13 @@ fn process_ready() -> &'static Process {
 }
 
 /// A notification of the client: one that changes the ports has the open client list them again.
+///
+/// That is a source, a destination or a UMP Endpoint added, removed or changed, as the payload says
+/// (`Notification::changes_endpoints`): the four notifications of the UMP Endpoint manager (macOS 15
+/// and later) arrive here with the client's own, and the listing they cause reads the Endpoint's
+/// `EndpointInfo` again, so a changed Endpoint or Function Block is reported as a changed port.
 fn notify(notification: Notification) {
-    if !notification.changes_devices() {
+    if !notification.changes_endpoints() {
         return;
     }
     let shared = process().sink.lock().as_ref().and_then(Weak::upgrade);

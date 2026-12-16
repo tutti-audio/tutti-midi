@@ -24,6 +24,9 @@ while let Some(event) = client.next_event() {
 | Windows | Windows MIDI Services and WinMM, chosen at run time | no |
 | `wasm32-unknown-unknown` | Web MIDI | no |
 
+On macOS 15 and later the system does Endpoint, Function Block and MIDI-CI discovery itself and the
+backend reads what it found; it never sends UMP Stream discovery.
+
 On every other target `Client::open` returns `Error::Unsupported`, so the same code compiles
 everywhere. The [API documentation](https://docs.rs/tutti-midi-os) has the rest: waiting for
 events, the backends, what a port carries, time, errors, features and how to plug in a backend of
