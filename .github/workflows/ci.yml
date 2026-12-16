@@ -89,6 +89,9 @@ jobs:
       - run: rustup show
       - run: rustup target add ${{ matrix.target }}
       - run: cargo clippy -p tutti-midi-os --all-targets --all-features --target ${{ matrix.target }} --locked
+      # The link's socket, mDNS and thread priority code differs by platform; wasm32 has no sockets.
+      - if: matrix.target != 'wasm32-unknown-unknown'
+        run: cargo clippy -p tutti-network-midi-udp --all-targets --all-features --target ${{ matrix.target }} --locked
 
   # `cfg(docsrs)` is how docs.rs builds the docs: it needs nightly (`feature(doc_cfg)`).
   docsrs:

@@ -1,10 +1,18 @@
 use super::*;
+use std::error::Error as _;
 use std::num::{NonZeroU16, NonZeroUsize};
+use tutti_network_midi::SessionConfig;
+use tutti_network_midi::authentication::{Admission, Credentials, Username};
+use tutti_network_midi::config::{
+    EventCapacity, IdleIntervalLimit, PendingTimeout, PingInterval, PingTimeout, RepeatDelay,
+    RepeatTimeout, RetransmitRequestDelay,
+};
+use tutti_network_midi::ump_data::{Fec, IdleInterval, RetransmitBuffer, RetransmitRequestLimit};
 use tutti_units::OutOfRange;
 
 const MS: fn(u64) -> Duration = Duration::from_millis;
 
-/// A session built by hand from the figures a [`Builder::new`] documents: the figures
+/// A session built by hand from the settings a [`Builder::new`] documents: the settings
 /// M2-124 gives (a 300 ms idle interval, section 7.2.1; a 300 ms repeat interval, section 6.2; a
 /// 10 ms Retransmit Request delay, section 7.2.3; error recovery off) and this crate's choices
 /// (a 2 s ping interval, a 6 s ping timeout, a 5 s repeat timeout, a 60 s pending timeout, a 2 s
@@ -28,28 +36,28 @@ fn documented_session() -> SessionConfig {
 }
 
 #[test]
-fn a_new_builder_holds_the_documented_defaults() {
+fn a_new_builder_has_the_documented_defaults() {
     let builder = Builder::new();
     assert_eq!(builder.session().unwrap(), documented_session());
     assert_eq!(builder.events().unwrap(), EventCapacity::new(4096).unwrap());
     assert_eq!(builder.max_sessions, 16);
     assert_eq!(builder.max_auth_failures, 5);
     assert_eq!(builder.auth_failure_delay, MS(100));
-    assert_eq!(builder.waits.longest, MS(100));
-    assert_eq!(builder.waits.shortest, MS(1));
+    assert_eq!(builder.waits.max, MS(100));
+    assert_eq!(builder.waits.min, MS(1));
     assert!(builder.socket.is_none());
 }
 
-/// A default that admits a Client or holds a secret would decide for the application.
+/// A default that admits a Client or has a secret would decide for the application.
 #[test]
-fn the_defaults_leave_admission_with_the_application_and_hold_no_secret() {
+fn the_defaults_leave_admission_with_the_application_and_have_no_secret() {
     let builder = Builder::new();
     assert_eq!(builder.admission().unwrap(), Admission::Invitation);
     assert_eq!(builder.credentials().unwrap(), Credentials::default());
 }
 
 #[test]
-fn each_session_method_sets_its_own_figure() {
+fn each_session_method_sets_its_own_setting() {
     let builder = Builder::new()
         .ping_interval(MS(1_100))
         .ping_timeout(MS(3_300))
@@ -96,7 +104,7 @@ fn none_turns_error_recovery_off_again() {
 }
 
 #[test]
-fn each_other_method_sets_its_own_figure() {
+fn each_other_method_sets_its_own_setting() {
     let builder = Builder::new()
         .event_capacity(7)
         .secret("1234")
@@ -104,8 +112,8 @@ fn each_other_method_sets_its_own_figure() {
         .max_sessions(3)
         .max_auth_failures(2)
         .auth_failure_delay(MS(250))
-        .longest_wait(MS(40))
-        .shortest_wait(MS(5));
+        .max_wait(MS(40))
+        .min_wait(MS(5));
     assert_eq!(builder.events().unwrap(), EventCapacity::new(7).unwrap());
     assert_eq!(
         builder.credentials().unwrap(),
@@ -118,10 +126,7 @@ fn each_other_method_sets_its_own_figure() {
     assert_eq!(builder.max_sessions, 3);
     assert_eq!(builder.max_auth_failures, 2);
     assert_eq!(builder.auth_failure_delay, MS(250));
-    assert_eq!(
-        (builder.waits.longest, builder.waits.shortest),
-        (MS(40), MS(5))
-    );
+    assert_eq!((builder.waits.max, builder.waits.min), (MS(40), MS(5)));
 }
 
 /// `admit_all`, `shared_secret` and `users` each replace the others: the last one called wins.
@@ -141,7 +146,7 @@ fn the_last_admission_called_wins() {
 }
 
 #[test]
-fn a_user_and_a_secret_are_both_held_by_a_client() {
+fn a_user_and_a_secret_are_both_kept_by_a_client() {
     let credentials = Builder::new()
         .secret("1234")
         .user("ada", "pw")
@@ -167,7 +172,11 @@ fn a_bad_username_fails_where_the_link_is_made_naming_its_setting() {
             Builder::new().user(&too_long, "pw"),
             "longer than 988 bytes",
         ),
-        ("user", Builder::new().user("", "pw"), "empty"),
+        (
+            "user",
+            Builder::new().user("", "pw"),
+            "shorter than 1 bytes",
+        ),
         ("user", Builder::new().user("a\0b", "pw"), "NUL"),
         (
             "users",
@@ -224,23 +233,23 @@ fn a_given_socket_is_the_links_own() {
 }
 
 #[test]
-fn a_zero_shortest_wait_is_refused_where_the_link_is_made() {
+fn a_zero_min_wait_is_refused_where_the_link_is_made() {
     let identity = identity("Studio", "HOST-1");
     let host = Builder::new()
-        .shortest_wait(Duration::ZERO)
+        .min_wait(Duration::ZERO)
         .host("127.0.0.1:0", identity)
         .unwrap_err();
     assert!(matches!(host, Error::InvalidInput { .. }));
     let client = Builder::new()
-        .shortest_wait(Duration::ZERO)
+        .min_wait(Duration::ZERO)
         .connect("127.0.0.1:9", identity)
         .unwrap_err();
     assert!(matches!(client, Error::InvalidInput { .. }));
 }
 
-/// Every figure a link needs that a setter takes unchecked: the setting and a builder that
+/// Every setting a link needs that a setter takes unchecked: the setting and a builder that
 /// breaks its type's range or its count of at least one.
-fn refused_figures() -> Vec<(&'static str, Builder)> {
+fn refused_settings() -> Vec<(&'static str, Builder)> {
     let hour_and_a_bit = Duration::from_secs(3_601);
     vec![
         (
@@ -281,11 +290,11 @@ fn refused_figures() -> Vec<(&'static str, Builder)> {
     ]
 }
 
-/// A figure outside its range is no panic and no clamp: the link is not made, and the error
+/// A setting outside its range is no panic and no clamp: the link is not made, and the error
 /// names the setting and the range and keeps the type's own error as its source.
 #[test]
-fn a_figure_out_of_range_fails_where_the_link_is_made_naming_its_setting() {
-    for (setting, builder) in refused_figures() {
+fn a_setting_out_of_range_fails_where_the_link_is_made_naming_its_setting() {
+    for (setting, builder) in refused_settings() {
         let error = builder
             .connect("127.0.0.1:9", identity("Laptop", "CLIENT-1"))
             .unwrap_err();
@@ -296,7 +305,7 @@ fn a_figure_out_of_range_fails_where_the_link_is_made_naming_its_setting() {
         );
         assert!(error.source().is_some(), "{setting} keeps its source");
     }
-    for (setting, builder) in refused_figures() {
+    for (setting, builder) in refused_settings() {
         let error = builder
             .host("127.0.0.1:0", identity("Studio", "HOST-1"))
             .unwrap_err();
@@ -307,7 +316,7 @@ fn a_figure_out_of_range_fails_where_the_link_is_made_naming_its_setting() {
 
 /// The Host's own counts and delay are checked where the Host is made.
 #[test]
-fn a_hosts_figure_out_of_range_fails_where_the_host_is_made_naming_its_setting() {
+fn a_hosts_setting_out_of_range_fails_where_the_host_is_made_naming_its_setting() {
     let hosts = [
         ("max_sessions", Builder::new().max_sessions(0)),
         ("max_auth_failures", Builder::new().max_auth_failures(0)),
@@ -352,7 +361,7 @@ fn the_error_of_a_timer_gives_its_range_and_its_source_is_the_types_own() {
     );
 }
 
-/// The figures reach the endpoint: an Invitation is repeated after the delay the builder was
+/// The settings reach the endpoint: an Invitation is repeated after the delay the builder was
 /// given, not the 300 ms default.
 #[test]
 fn a_repeat_delay_override_reaches_the_client() {
@@ -386,7 +395,7 @@ fn a_string_address_connects_and_hosts() {
 /// A host binds the first address of the list that binds.
 #[test]
 fn a_host_binds_the_first_resolved_address_that_binds() {
-    // 192.0.2.1 is TEST-NET-1: no interface holds it, so binding it fails.
+    // 192.0.2.1 is TEST-NET-1: no interface has it, so binding it fails.
     let unbindable: SocketAddr = "192.0.2.1:0".parse().unwrap();
     let loopback: SocketAddr = "127.0.0.1:0".parse().unwrap();
     let addrs = [unbindable, loopback];
@@ -458,7 +467,7 @@ fn connect_sends_the_invitation_before_it_returns() {
 /// The default Host binds the address it was given, and admits no one: it has no Session with a
 /// Client that has not been accepted.
 #[test]
-fn a_default_host_binds_its_address_and_holds_no_session() {
+fn a_default_host_binds_its_address_and_has_no_session() {
     let link = NetworkLink::host("127.0.0.1:0", identity("Studio", "HOST-1")).unwrap();
     assert!(link.local_addr().unwrap().ip().is_loopback());
     assert_eq!(link.with(|host, _| host.session_count()).unwrap(), 0);

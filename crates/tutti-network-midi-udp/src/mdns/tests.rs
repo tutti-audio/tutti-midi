@@ -139,7 +139,7 @@ fn a_host_publishes_each_address_it_is_given_or_every_address_of_the_machine() {
 
 /// Spec: m2-124/3.2#3
 #[test]
-fn the_srv_record_holds_the_port_the_host_listens_on() {
+fn the_srv_record_has_the_port_the_host_listens_on() {
     let info = service_info(&identity("Keys", "DEV-1"), "keys", &[], 5004).unwrap();
     assert_eq!(info.get_port(), 5004);
     assert_eq!(info.get_hostname(), "keys.local.");

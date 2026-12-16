@@ -2,7 +2,7 @@
 # crates that changed, checks each bump with cargo-semver-checks, and publishes
 # the crates in dependency order once that PR merges.
 #
-# Order: every crate here depends on `tutti-units` and the specification crates of tutti-midi-spec,
+# Order: the crates here depend on `tutti-units` and the specification crates of tutti-midi-spec,
 # git dependencies until those crates are published, and crates.io refuses a crate with a git
 # dependency. tutti-units (and tutti-rt, which it needs) and the specification crates are published
 # first; `tutti-midi-os` also needs the bindings of tutti-midi-platform (`tutti-alsa` and the others),

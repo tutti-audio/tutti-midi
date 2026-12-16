@@ -15,7 +15,7 @@ pub(super) struct Entry {
     pub(super) packets: Vec<Ump>,
 }
 
-/// The entries waiting for their time, earliest first, and how many UMP packets they hold in
+/// The entries waiting for their time, earliest first, and how many UMP packets they contain in
 /// all, which never passes the capacity.
 #[derive(Debug)]
 pub(super) struct Schedule {
@@ -79,6 +79,12 @@ impl Schedule {
         Some(entry)
     }
 
+    /// Removes every entry and returns how many UMP packets they contained.
+    pub(super) fn discard(&mut self) -> usize {
+        self.entries.clear();
+        std::mem::take(&mut self.packets)
+    }
+
     /// How many UMP packets are scheduled.
     pub(super) const fn len(&self) -> usize {
         self.packets
@@ -94,7 +100,11 @@ mod tests {
     }
 
     fn note(n: u32) -> Ump {
-        Ump::masked([0x4090_0000 | (n << 8), 0x8000_0000, 0, 0])
+        tutti_midi_testing::note_on(
+            tutti_ump::midi1::MidiChannel::new(0).unwrap(),
+            u8::try_from(n).unwrap(),
+            0xFFFF,
+        )
     }
 
     fn peer() -> Option<SocketAddr> {
@@ -135,7 +145,7 @@ mod tests {
     }
 
     #[test]
-    fn past_the_capacity_every_packet_of_the_call_comes_back_and_nothing_is_held() {
+    fn past_the_capacity_every_packet_of_the_call_comes_back_and_nothing_is_kept() {
         let mut scheduled = Schedule::new(3);
         scheduled.push(at(1), None, &[note(1), note(2)]).unwrap();
         let refused = scheduled
@@ -152,7 +162,7 @@ mod tests {
     }
 
     #[test]
-    fn a_zero_capacity_refuses_everything_and_an_empty_call_holds_nothing() {
+    fn a_zero_capacity_refuses_everything_and_an_empty_call_keeps_nothing() {
         let mut scheduled = Schedule::new(0);
         assert_eq!(scheduled.push(at(1), None, &[note(1)]), Err(vec![note(1)]));
         assert_eq!(scheduled.push(at(1), None, &[]), Ok(()));

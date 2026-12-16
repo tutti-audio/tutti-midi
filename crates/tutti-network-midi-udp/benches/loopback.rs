@@ -1,6 +1,6 @@
 //! Two `NetworkLink`s over loopback: the round-trip latency of one UMP and the UDP packets per
 //! second, at a realistic MIDI rate and at saturation. Run with
-//! `cargo bench -p tutti-network-midi-udp`; it prints the figures and asserts nothing.
+//! `cargo bench -p tutti-network-midi-udp`; it prints the settings and asserts nothing.
 //!
 //! The client sends a UMP, the host's thread echoes it, and the client reads it back. A round trip
 //! is timed from the `with` call that sends to `next_event` yielding the echo, so it includes the
@@ -15,9 +15,9 @@ use tutti_network_midi::{Client, EndpointIdentity, Event};
 use tutti_network_midi_udp::{NetworkLink, Role};
 use tutti_ump::Ump;
 
-#[path = "../tests/network/figures.rs"]
-mod figures;
-use figures::builder;
+#[path = "../tests/network/settings.rs"]
+mod settings;
+use settings::builder;
 
 /// A relay between a client and a host that counts every UDP packet it forwards: the client sends
 /// to the returned front address, and the host sees the UDP packets come from the returned back
@@ -54,7 +54,7 @@ fn identity(name: &str, id: &str) -> EndpointIdentity {
 }
 
 fn note_on(note: u8) -> Ump {
-    Ump::masked([0x4090_0000 | (u32::from(note) << 8), 0x8000_0000, 0, 0])
+    tutti_midi_testing::note_on(tutti_ump::midi1::MidiChannel::new(0).unwrap(), note, 0xFFFF)
 }
 
 /// The next UMP of `link`, skipping the other events; `None` once the Session closes.
@@ -126,7 +126,7 @@ impl Pair {
     }
 }
 
-struct Figures {
+struct Settings {
     median: Duration,
     p99: Duration,
     round_trips: usize,
@@ -134,7 +134,7 @@ struct Figures {
     seconds: f64,
 }
 
-impl Figures {
+impl Settings {
     fn print(&self, name: &str) {
         println!(
             "{name:<34} rtt median {:>9.1?}  p99 {:>9.1?}  {:>8.0} round trips/s  {:>8.0} udp_packets/s  ({} round trips, {:.2} s)",
@@ -148,9 +148,9 @@ impl Figures {
     }
 }
 
-fn figures(mut rtts: Vec<Duration>, udp_packets: u64, elapsed: Duration) -> Figures {
+fn settings(mut rtts: Vec<Duration>, udp_packets: u64, elapsed: Duration) -> Settings {
     rtts.sort_unstable();
-    Figures {
+    Settings {
         median: rtts[rtts.len() / 2],
         p99: rtts[rtts.len() * 99 / 100],
         round_trips: rtts.len(),
@@ -161,7 +161,7 @@ fn figures(mut rtts: Vec<Duration>, udp_packets: u64, elapsed: Duration) -> Figu
 
 /// One UMP in flight at a time, started every `period` (a busy MIDI stream is about a thousand
 /// messages a second), or back to back for `None`.
-fn ping_pong(period: Option<Duration>, run_for: Duration) -> Figures {
+fn ping_pong(period: Option<Duration>, run_for: Duration) -> Settings {
     let pair = Pair::new();
     for note in 0..200 {
         pair.send(note_on(note % 128));
@@ -185,11 +185,11 @@ fn ping_pong(period: Option<Duration>, run_for: Duration) -> Figures {
     let elapsed = start.elapsed();
     let udp_packets = pair.udp_packets() - before;
     pair.finish();
-    figures(rtts, udp_packets, elapsed)
+    settings(rtts, udp_packets, elapsed)
 }
 
 /// `window` UMPs in flight at once: each echo sends the next.
-fn pipelined(window: usize, run_for: Duration) -> Figures {
+fn pipelined(window: usize, run_for: Duration) -> Settings {
     let pair = Pair::new();
     for _ in 0..window {
         pair.send(note_on(60));
@@ -207,7 +207,7 @@ fn pipelined(window: usize, run_for: Duration) -> Figures {
     let elapsed = start.elapsed();
     let udp_packets = pair.udp_packets() - before;
     pair.finish();
-    figures(rtts, udp_packets, elapsed)
+    settings(rtts, udp_packets, elapsed)
 }
 
 /// What one `Transmit`'s `UDP packet: Vec<u8>` costs the endpoint: an allocation and a free of a

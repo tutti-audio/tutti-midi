@@ -1,4 +1,4 @@
-//! [`Role`]: the two ends of a Network MIDI 2.0 connection, a Client or a Host (M2-124 3), which a
+//! [`Role`]: the two ends of a Network MIDI 2.0 connection, a Client or a Host (M2-124 sections 2.1 and 2.2), which a
 //! link runs through the same calls.
 
 use std::net::SocketAddr;
@@ -9,17 +9,16 @@ use tutti_units::Losses;
 
 pub(crate) use sealed::Sealed;
 
-/// The two ends of a Network MIDI 2.0 connection that a [`NetworkLink`](crate::NetworkLink) can
-/// run: a [`Client`] or a [`Host`] (M2-124 3).
+/// Marks the two kinds of Network MIDI 2.0 device a [`NetworkLink`](crate::NetworkLink) can be: a
+/// [`Client`], which connects to one Host, and a [`Host`], which accepts many Clients (M2-124
+/// sections 2.1 and 2.2).
 ///
-/// The trait is sealed and has no items of its own: it exists so that `NetworkLink` can be
-/// generic over the two, and it cannot be implemented outside this crate. The link's methods
-/// ([`NetworkLink::send`](crate::NetworkLink::send), [`close`](crate::NetworkLink::close), and
-/// the rest) are how to drive it.
-pub trait Role: sealed::Sealed {}
+/// The trait is sealed: it cannot be implemented outside this crate, and it has no methods of its
+/// own. Use the methods of `NetworkLink<Client>` and `NetworkLink<Host>`.
+pub trait Role: sealed::Sealed + Send + 'static {}
 
-/// The private supertrait that keeps the roles to the crate's own, and holds what the link calls
-/// on an endpoint.
+/// The private supertrait that keeps the roles to the crate's own, and has what the link calls
+/// on a Client or a Host.
 mod sealed {
     use super::*;
 
@@ -29,7 +28,7 @@ mod sealed {
         /// Handles the passing of time up to `now`, for retransmissions and timeouts.
         fn on_timeout(&mut self, now: Instant);
         /// Queues `packets` for the peer: a Host's `peer`, or the Host of a Client, which has no
-        /// other and ignores `peer`. A Host given no `peer` refuses as if it held no Session.
+        /// other and ignores `peer`. A Host given no `peer` refuses as if it had no Session.
         ///
         /// # Errors
         ///
@@ -49,14 +48,26 @@ mod sealed {
         /// Returns the time at which [`on_timeout`](Self::on_timeout) next has work to do, if any.
         fn deadline(&self) -> Option<Instant>;
         /// Ends every Session with a Bye whose reason is Power Down (M2-124 6.16, Table 27): the one
-        /// of a Client, or one for each Session a Host holds, a pending Invitation included.
+        /// of a Client, or one for each Session a Host has, a pending Invitation included.
         fn power_down(&mut self, now: Instant);
-        /// Returns whether the endpoint holds no Session, no Invitation and no unanswered Bye: a
+        /// Returns whether the endpoint has no Session, no Invitation and no unanswered Bye: a
         /// closed link is done once this is true.
         fn is_idle(&self) -> bool;
-        /// Returns whether the endpoint holds a Session, an Invitation or an unanswered Bye with
+        /// Returns whether the endpoint has a Session, an Invitation or an unanswered Bye with
         /// `peer`.
         fn has_session_with(&self, peer: SocketAddr) -> bool;
+    }
+}
+
+/// The reason a Client's Bye gives: `ended` for a Session, and Invitation Canceled (0x80, Table
+/// 27) while its Invitation is pending. A Client is `PendingInvitation` for the whole exchange of
+/// an Invitation, authentication included; `AuthenticationRequired` is a Host's state. M2-124 section 6.4: "If the Client considers the
+/// Invitation failed, the Client shall terminate the Invitation with a Bye Command with reason
+/// 0x80 (Invitation Canceled)."
+pub(crate) fn bye_reason(client: &Client, ended: bye::Reason) -> bye::Reason {
+    match client.state() {
+        session::State::PendingInvitation => bye::Reason::InvitationCanceled,
+        _ => ended,
     }
 }
 
@@ -91,7 +102,8 @@ impl Sealed for Client {
         Client::deadline(self)
     }
     fn power_down(&mut self, now: Instant) {
-        Client::close(self, now, bye::Reason::PowerDown);
+        let reason = bye_reason(self, bye::Reason::PowerDown);
+        Client::close(self, now, reason);
     }
     fn is_idle(&self) -> bool {
         Client::state(self) == session::State::Idle

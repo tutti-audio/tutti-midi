@@ -11,12 +11,12 @@ The I/O half of the MIDI 2.0 crates for Rust: the transports that carry the mess
 | Crate | What it is |
 |---|---|
 | [`tutti-midi-os`](crates/tutti-midi-os) | The operating system's MIDI service as one safe handle: list the ports, open one for input or output, publish a virtual Endpoint, with `Ump` on every platform. It owns the thread each system needs and joins it. ALSA on Linux today; Core MIDI, Windows MIDI Services, WinMM and Web MIDI follow, and every other target refuses `Client::open` by name. |
-| [`tutti-network-midi-udp`](crates/tutti-network-midi-udp) | Network MIDI 2.0 over the operating system: the UDP socket and the thread that serves it, mDNS discovery and OS random nonces. Needs `std` and a network; not for `wasm32-unknown-unknown`. |
+| [`tutti-network-midi-udp`](crates/tutti-network-midi-udp) | Network MIDI 2.0 over the operating system: a link over a UDP socket that runs its own thread, mDNS publishing and discovery of Hosts, and random nonces from the operating system. Needs `std` and a network; not for `wasm32-unknown-unknown`. |
 
 ## Dependencies
 
 The crates are built on the specification crates of [tutti-midi-spec](https://github.com/tutti-audio/tutti-midi-spec) (`tutti-ump`, `tutti-network-midi`), on
-[tutti-units](https://github.com/tutti-audio/tutti-units) (`tutti-units`) and on [tutti-rt](https://github.com/tutti-audio/tutti-rt) (`tutti-rt-lock`, `tutti-rt-capped-vec`, `tutti-rt-main-thread`, `tutti-rt-panic`) and, for `tutti-midi-os`, the bindings of [tutti-midi-platform](https://github.com/tutti-audio/tutti-midi-platform) (`tutti-alsa`). Their types
+[tutti-units](https://github.com/tutti-audio/tutti-units) (`tutti-units`) and on [tutti-rt](https://github.com/tutti-audio/tutti-rt) (`tutti-rt-lock`, `tutti-rt-main-thread`, `tutti-rt-panic`) and, for `tutti-midi-os`, the bindings of [tutti-midi-platform](https://github.com/tutti-audio/tutti-midi-platform) (`tutti-alsa`). Their types
 appear in these crates' signatures, so use the same versions. All are git dependencies pinned by revision until they are on
 crates.io, and crates.io refuses a crate with a git dependency, so these crates are published after them (release-plz
 publishes in dependency order).

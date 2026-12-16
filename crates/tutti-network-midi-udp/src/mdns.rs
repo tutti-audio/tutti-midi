@@ -1,10 +1,7 @@
-//! Publishes and finds Network MIDI 2.0 Hosts on the local network with DNS-SD over mDNS
-//! (M2-124 4), so a Client does not need to be told a Host's address.
-//!
-//! An [`Advertisement`] makes your Host visible; a [`Browser`] reports the Hosts others advertise
-//! as [`HostEvent`]s, which [`Browser::next_event`] returns and a [`Builder::notify`] hook
-//! announces. What the records contain (service type, TXT keys, name and lifetime) is defined by
-//! `tutti-network-midi`; this module hands them to the `mdns-sd` crate and reads them back.
+//! Finds and announces Network MIDI 2.0 Hosts on the local network, so a Client does not need to
+//! be told a Host's address. It uses DNS-SD over mDNS (M2-124 section 4). An [`Advertisement`]
+//! makes your Host visible; a [`Browser`] reports the Hosts others have advertised as
+//! [`HostEvent`]s, which [`Browser::next_event`] returns and a [`Builder::notify`] hook announces.
 //!
 //! # Examples
 //!
@@ -21,10 +18,10 @@
 //! # Ok::<(), tutti_network_midi_udp::Error>(())
 //! ```
 
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, Ipv6Addr, SocketAddr, SocketAddrV6};
 use std::sync::Arc;
 
-use mdns_sd::{ResolvedService, ServiceDaemon, ServiceEvent, ServiceInfo};
+use mdns_sd::{ResolvedService, ScopedIp, ServiceDaemon, ServiceEvent, ServiceInfo};
 use tutti_network_midi::EndpointIdentity;
 use tutti_network_midi::discovery::{
     SERVICE_TYPE, TTL, local_hostname, read_txt, service_instance_name, txt_properties,
@@ -35,8 +32,9 @@ use tutti_rt_panic::{Fuse, Fused};
 use tutti_units::Losses;
 
 use crate::Error;
+use crate::link::Notify;
 use crate::queue::Queue;
-use crate::udp::Notify;
+use crate::thread::join_unless_current;
 
 /// The service record of the Host `identity`: the PTR, SRV and TXT records,
 /// and the A and AAAA records of `addresses`, or of every address of the
@@ -67,12 +65,11 @@ fn service_info(
     })
 }
 
-/// Makes a Host discoverable on the local network for as long as the value exists.
-///
-/// Dropping it withdraws the advertisement. The records follow M2-124 section 4: the PTR and SRV
-/// under [`SERVICE_TYPE`], the TXT keys of [`txt_properties`] and the A and AAAA records of the
-/// addresses given. Each record is valid for one minute, so if the program ends without dropping
-/// the advertisement other devices forget the Host within a minute.
+/// Announces a Network MIDI 2.0 Host on the local network until it is dropped. It publishes the
+/// Host's name, addresses and port so that a [`Browser`] on the network can find it (DNS-SD over
+/// mDNS, M2-124 section 4), under [`SERVICE_TYPE`] with the TXT keys of [`txt_properties`].
+/// Dropping it withdraws the announcement. Each record is valid for one minute, so if the program
+/// ends without dropping the advertisement other devices forget the Host within a minute.
 ///
 /// `Advertisement` is `Send` and `Sync`.
 pub struct Advertisement {
@@ -139,30 +136,35 @@ impl Drop for Advertisement {
 }
 
 /// A Host discovered on the network: who it is and where to reach it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct FoundHost {
     /// The mDNS name of the service. A later [`HostEvent::Removed`] carries the same name; use it
     /// to match them.
     pub fullname: String,
     /// The Host's Endpoint Name and Product Instance Id, read from its TXT record.
     pub identity: EndpointIdentity,
-    /// The socket addresses (IP address and port) to which you can send an Invitation, sorted.
+    /// The Host's socket addresses (IP address and port), sorted; connect to any of them with
+    /// [`NetworkLink::connect`](crate::NetworkLink::connect).
     pub addresses: Vec<SocketAddr>,
 }
 
-impl FoundHost {
-    /// Builds a `FoundHost` from a service the `mdns-sd` library has resolved.
+impl TryFrom<&ResolvedService> for FoundHost {
+    type Error = Error;
+
+    /// Reads a Host from a service the `mdns-sd` library has resolved. An IPv6 address keeps the
+    /// scope id (the interface index) that the library reports, so a link-local address such as
+    /// `fe80::1%3` reaches the interface it was found on.
     ///
     /// # Errors
     ///
     /// Returns [`Error::Discovery`] if a TXT key is missing or invalid and
     /// [`Error::NoAddress`] if the service lists no address.
-    pub fn from_service(service: &ResolvedService) -> Result<Self, Error> {
+    fn try_from(service: &ResolvedService) -> Result<Self, Error> {
         let identity = read_txt(|key| service.get_property_val(key).flatten())?;
         let mut addresses: Vec<SocketAddr> = service
             .get_addresses()
             .iter()
-            .map(|ip| SocketAddr::new(ip.to_ip_addr(), service.get_port()))
+            .map(|ip| socket_addr(ip, service.get_port()))
             .collect();
         if addresses.is_empty() {
             return Err(Error::NoAddress);
@@ -176,8 +178,25 @@ impl FoundHost {
     }
 }
 
+/// The socket address of `ip` at `port`. A link-local IPv6 address takes the scope id of the
+/// interface it was found on; any other address has none.
+fn socket_addr(ip: &ScopedIp, port: u16) -> SocketAddr {
+    match ip {
+        ScopedIp::V6(v6) if is_link_local(v6.addr()) => {
+            SocketAddr::V6(SocketAddrV6::new(*v6.addr(), port, 0, v6.scope_id().index))
+        }
+        other => SocketAddr::new(other.to_ip_addr(), port),
+    }
+}
+
+/// Whether `addr` is a unicast link-local address (`fe80::/10`), which only means something on one
+/// interface.
+fn is_link_local(addr: &Ipv6Addr) -> bool {
+    (0xfe80..=0xfebf).contains(&addr.segments()[0])
+}
+
 /// What a [`Browser`] found out about the Hosts on the network.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum HostEvent {
     /// A Host appeared, or its record changed.
     Found(FoundHost),
@@ -186,11 +205,13 @@ pub enum HostEvent {
         /// The service instance's full name, as in [`FoundHost::fullname`].
         fullname: String,
     },
-    /// A service of the Network MIDI 2.0 type whose records do not describe a Host.
+    /// A service of the Network MIDI 2.0 type was found, but its record does not describe a usable
+    /// Host.
     Refused {
         /// The service instance's full name.
         fullname: String,
-        /// What is wrong.
+        /// Why the record does not describe a usable Host, for example [`Error::NoAddress`] or
+        /// [`Error::Discovery`].
         error: Error,
     },
 }
@@ -205,11 +226,11 @@ const THREAD_NAME: &str = "tutti-network-midi-udp-mdns";
 /// How many times a dropped [`Browser`] asks a busy daemon to stop before it gives up joining.
 const SHUTDOWN_ATTEMPTS: usize = 100;
 
-/// Chooses the figures of a [`Browser`] before it exists, then starts it with
+/// Chooses the settings of a [`Browser`] before it exists, then starts it with
 /// [`browse`](Self::browse).
 ///
-/// In the shape of [`crate::Builder`]: [`new`](Self::new), one chained method per figure, then the
-/// finishing call. [`Browser::new`] uses the defaults.
+/// Like [`crate::Builder`] for links: [`new`](Self::new), setters, then [`browse`](Self::browse).
+/// [`Browser::new`] uses the defaults.
 ///
 /// # Examples
 ///
@@ -244,7 +265,7 @@ impl Default for Builder {
 }
 
 impl Builder {
-    /// Creates a builder with every figure at its default.
+    /// Creates a builder with every setting at its default.
     #[must_use]
     pub fn new() -> Self {
         Self {
@@ -268,7 +289,7 @@ impl Builder {
     /// when the thread ends ([`Browser::error`]). It tells the application to call
     /// [`Browser::next_event`] until it returns `None`.
     ///
-    /// The hook runs on the browser's thread, with no lock held, so it may call the browser. It
+    /// The hook runs on the browser's thread, with no lock taken, so it may call the browser. It
     /// must not block: wake a thread, signal a channel or set a flag in it. A panic in it ends
     /// the thread, which [`Browser::error`] reports as [`Error::Panicked`].
     ///
@@ -323,7 +344,7 @@ struct Shared {
 /// What the lock guards.
 struct State {
     /// The Host events not yet read, oldest first: a queue whose room was taken when the browser
-    /// was made. A Host event is never protected, so one that finds it full is dropped and counted.
+    /// was made. Every Host event ranks 0, so one that finds it full is dropped and counted.
     hosts: Queue<HostEvent>,
     /// What ended the thread.
     failed: Option<Error>,
@@ -334,10 +355,10 @@ struct State {
 impl Shared {
     /// Queues `host`, or counts it lost when the queue is full.
     fn push(&self, host: HostEvent) {
-        self.state.lock().hosts.push(host, |_| false);
+        self.state.lock().hosts.push(host, |_| 0);
     }
 
-    /// Calls the application's hook, if any. Never called with the lock held.
+    /// Calls the application's hook, if any. Never called with the lock taken.
     fn notify(&self) {
         if let Some(Notify(notify)) = &self.notify {
             notify();
@@ -375,14 +396,6 @@ fn spawn_pump(
                 let _ = Fuse::new().run(|| shared.notify());
             }
         })
-}
-
-/// Joins `thread`, unless this is the thread itself (a `Browser` dropped from inside its own
-/// hook), which cannot wait for its own end.
-fn join_unless_current(thread: std::thread::JoinHandle<()>) {
-    if thread.thread().id() != std::thread::current().id() {
-        let _ = thread.join();
-    }
 }
 
 /// The thread's body: queues the Host events of what `recv` yields and calls the hook after each,
@@ -448,16 +461,26 @@ impl Browser {
         self.shared.state.lock().hosts.pop()
     }
 
-    /// Returns how many events were discarded because the queue was full before you read them
-    /// ([`Builder::event_capacity`]).
+    /// Returns how many Host events were discarded because the queue was full when they arrived
+    /// ([`Builder::event_capacity`]). The count only grows.
     #[must_use]
     pub fn losses(&self) -> Losses {
         self.shared.state.lock().hosts.lost()
     }
 
-    /// Returns what ended the browser's thread, if it ended: [`Error::Mdns`] when the daemon
-    /// stopped, [`Error::Panicked`] when the thread or the hook panicked. The [`Builder::notify`]
-    /// hook is called when it happens.
+    /// Returns why the browser stopped looking for Hosts, or `None` while it runs:
+    /// [`Error::Mdns`] if the mDNS service stopped, [`Error::Panicked`] if the thread or the
+    /// [`Builder::notify`] hook panicked. The hook is called when it happens.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # fn demo(browser: tutti_network_midi_udp::mdns::Browser) {
+    /// if let Some(error) = browser.error() {
+    ///     eprintln!("{error}");
+    /// }
+    /// # }
+    /// ```
     #[must_use]
     pub fn error(&self) -> Option<Error> {
         self.shared.state.lock().failed.clone()
@@ -468,7 +491,7 @@ impl Browser {
 /// of them (a search starting or stopping, a service seen but not yet resolved).
 fn host_event(event: ServiceEvent) -> Option<HostEvent> {
     match event {
-        ServiceEvent::ServiceResolved(service) => Some(match FoundHost::from_service(&service) {
+        ServiceEvent::ServiceResolved(service) => Some(match FoundHost::try_from(&*service) {
             Ok(host) => HostEvent::Found(host),
             Err(error) => HostEvent::Refused {
                 fullname: service.get_fullname().to_owned(),

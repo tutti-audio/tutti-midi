@@ -3,13 +3,13 @@ name = "tutti-network-midi-udp"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Network MIDI 2.0 over UDP: a link that owns its socket thread for a Client or Host, mDNS discovery of Hosts, and random nonces from the operating system"
+description = "Network MIDI 2.0 over UDP: a link that owns its socket thread for a Client or Host, mDNS publishing and discovery of Hosts, and random nonces from the operating system"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
 keywords = ["midi", "midi2", "network", "udp", "mdns"]
 categories = ["multimedia::audio", "network-programming"]
-exclude = ["tests/", "benches/", "fuzz/"]
+exclude = ["tests/", "benches/"]
 
 [lints]
 workspace = true
@@ -25,7 +25,11 @@ tutti-rt-lock = { workspace = true }
 tutti-rt-panic = { workspace = true }
 tutti-ump = { workspace = true, default-features = false }
 
-# Prints its figures: run with `cargo bench -p tutti-network-midi-udp`.
+[dev-dependencies]
+if-addrs = { workspace = true }
+tutti-midi-testing = { workspace = true }
+
+# Prints its results: run with `cargo bench -p tutti-network-midi-udp`.
 [[bench]]
 name = "loopback"
 harness = false

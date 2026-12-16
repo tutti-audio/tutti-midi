@@ -9,7 +9,7 @@ use tutti_network_midi_udp::Error;
 use tutti_network_midi_udp::mdns::{Advertisement, FoundHost};
 use tutti_ump::unicode::BoundedTextError;
 
-use crate::sim::identity;
+use crate::fixtures::identity;
 
 #[test]
 fn advertising_an_identity_whose_instance_name_passes_63_octets_is_refused_before_any_daemon_starts()
@@ -61,7 +61,7 @@ fn a_resolved_service_is_a_host_with_its_identity_and_sorted_addresses() {
             txt(TXT_KEY_PRODUCT_INSTANCE_ID, b"DEV-1"),
         ],
     );
-    let host = FoundHost::from_service(&service).unwrap();
+    let host = FoundHost::try_from(&service).unwrap();
     assert_eq!(host.identity, identity("Keys", "DEV-1"));
     assert_eq!(
         host.addresses,
@@ -80,7 +80,7 @@ fn a_service_without_a_required_txt_key_is_refused_naming_the_key() {
         vec![txt(TXT_KEY_PRODUCT_INSTANCE_ID, b"DEV-1")],
     );
     assert!(matches!(
-        *discovery_cause(FoundHost::from_service(&service)),
+        *discovery_cause(FoundHost::try_from(&service)),
         discovery::Error::MissingKey(TXT_KEY_UMP_ENDPOINT_NAME)
     ));
 }
@@ -96,7 +96,7 @@ fn a_txt_value_that_is_not_utf8_is_refused_naming_the_key() {
         ],
     );
     assert!(matches!(
-        *discovery_cause(FoundHost::from_service(&service)),
+        *discovery_cause(FoundHost::try_from(&service)),
         discovery::Error::NotUtf8 {
             key: TXT_KEY_UMP_ENDPOINT_NAME,
             ..
@@ -115,7 +115,7 @@ fn txt_values_that_are_no_identity_are_refused_with_the_discovery_error() {
         ],
     );
     assert!(matches!(
-        *discovery_cause(FoundHost::from_service(&service)),
+        *discovery_cause(FoundHost::try_from(&service)),
         discovery::Error::Empty(TXT_KEY_UMP_ENDPOINT_NAME)
     ));
 }
@@ -130,7 +130,53 @@ fn a_service_with_no_address_is_no_host() {
         ],
     );
     assert!(matches!(
-        FoundHost::from_service(&service),
+        FoundHost::try_from(&service),
         Err(Error::NoAddress)
     ));
+}
+
+/// A link-local IPv6 address keeps the scope id of the interface it was found on, and a global one
+/// has none: an address sent to without it goes nowhere.
+#[test]
+fn an_ipv6_link_local_address_keeps_its_scope_id() {
+    use mdns_sd::ScopedIp;
+    use std::net::{IpAddr, Ipv6Addr, SocketAddr, SocketAddrV6};
+
+    let on_interface = |ip: Ipv6Addr, index: u32| {
+        ScopedIp::from(&if_addrs::Interface {
+            name: "eth0".to_owned(),
+            addr: if_addrs::IfAddr::V6(if_addrs::Ifv6Addr {
+                ip,
+                netmask: Ipv6Addr::UNSPECIFIED,
+                prefixlen: 64,
+                broadcast: None,
+            }),
+            index: Some(index),
+            oper_status: if_addrs::IfOperStatus::Up,
+            is_p2p: false,
+            #[cfg(windows)]
+            adapter_name: String::new(),
+        })
+    };
+    let link_local = Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 1);
+    let global = Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1);
+    let mut service = resolved(
+        &[],
+        vec![
+            txt(TXT_KEY_UMP_ENDPOINT_NAME, b"Keys"),
+            txt(TXT_KEY_PRODUCT_INSTANCE_ID, b"DEV-1"),
+        ],
+    );
+    service.addresses.insert(on_interface(link_local, 3));
+    service.addresses.insert(on_interface(global, 3));
+    let host = FoundHost::try_from(&service).unwrap();
+    assert!(
+        host.addresses
+            .contains(&SocketAddr::V6(SocketAddrV6::new(link_local, 5004, 0, 3)))
+    );
+    assert!(
+        host.addresses
+            .contains(&SocketAddr::new(IpAddr::V6(global), 5004))
+    );
+    assert_eq!(host.addresses.len(), 2);
 }

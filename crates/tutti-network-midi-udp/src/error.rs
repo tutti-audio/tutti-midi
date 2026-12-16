@@ -8,8 +8,8 @@ use tutti_network_midi::discovery::{self, HostnameError};
 use tutti_network_midi::session::SendError;
 use tutti_ump::unicode::BoundedTextError;
 
-/// Why a call of this crate failed: a setting was refused, the endpoint or the socket failed, the
-/// link's thread could not run, or mDNS discovery failed.
+/// The error of this crate: a setting was refused, a socket or thread failed, a link is closed, or
+/// mDNS discovery failed.
 ///
 /// One type serves the whole crate: [`Builder`](crate::Builder), [`NetworkLink`](crate::NetworkLink)
 /// and the [`mdns`](crate::mdns) module return it. It is [`Clone`], so
@@ -45,27 +45,31 @@ pub enum Error {
     InvalidInput {
         /// The setting's method name, or the name of the address argument.
         setting: &'static str,
-        /// The rule it broke: the range of its type, or what must hold.
+        /// The rule it broke: the range of its type, or what must be true.
         rule: String,
         /// The error of the range-checked type underneath, if there is one.
         source: Option<Arc<dyn StdError + Send + Sync>>,
     },
-    /// The endpoint refused the packets: no Session is Established.
+    /// The Client or Host has no Session in the Established state, so it did not send the packets.
+    /// The cause is a [`SendError`].
     Endpoint(SendError),
-    /// The socket failed: its binding, address, read, or a send of what the endpoint queued.
+    /// An operation on the UDP socket failed: binding it, getting its address, reading from it or
+    /// sending on it. The [`io::Error`] is the [`source`](StdError::source).
     Socket(Arc<io::Error>),
     /// The link is closed.
     Closed,
-    /// The link's thread could not be started.
+    /// The operating system could not start the link's thread. The [`io::Error`] is the
+    /// [`source`](StdError::source).
     Thread(Arc<io::Error>),
     /// The link's thread panicked. The link is closed.
     Panicked,
-    /// The mDNS library reported an error, for example it could not open a network socket. The
-    /// source says why.
+    /// The mDNS library failed, for example because it could not open a network socket;
+    /// [`source`](StdError::source) is its error.
     Mdns(mdns_sd::Error),
     /// The host name cannot be used in a DNS record, for example it is not ASCII.
     Hostname(HostnameError),
-    /// The TXT record is missing a key or has an invalid value, so it does not describe a Host.
+    /// A DNS-SD TXT record (the key and value text a Host publishes) lacks a required key or has an
+    /// invalid value, so it does not describe a Network MIDI 2.0 Host.
     Discovery(Arc<discovery::Error>),
     /// The Host's service instance name is longer than a DNS label allows (63 bytes).
     ServiceInstanceName(BoundedTextError),
@@ -77,14 +81,14 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidInput { setting, rule, .. } => write!(f, "{setting}: {rule}"),
-            Self::Endpoint(_) => f.write_str("the endpoint refused the packets"),
+            Self::Endpoint(_) => f.write_str("no session is established"),
             Self::Socket(_) => f.write_str("the socket failed"),
             Self::Closed => f.write_str("the link is closed"),
             Self::Thread(_) => f.write_str("the link's thread could not start"),
             Self::Panicked => f.write_str("the link's thread panicked"),
-            Self::Mdns(_) => f.write_str("the mDNS daemon failed"),
-            Self::Hostname(_) => f.write_str("the mDNS hostname is not publishable"),
-            Self::Discovery(_) => f.write_str("the TXT record is not a Host's identity"),
+            Self::Mdns(_) => f.write_str("mDNS failed"),
+            Self::Hostname(_) => f.write_str("the host name cannot be used in a DNS record"),
+            Self::Discovery(_) => f.write_str("the TXT record does not describe a Host"),
             Self::ServiceInstanceName(_) => {
                 f.write_str("the service instance name is not a DNS label")
             }
@@ -174,7 +178,8 @@ impl From<Error> for io::Error {
     /// Keeps the error as the [`io::Error`]'s source. The kind is the socket's or the thread's
     /// own for [`Error::Socket`] and [`Error::Thread`], `InvalidInput` for a refused setting, host
     /// name or instance name, `NotConnected` for [`Error::Endpoint`], `BrokenPipe` for
-    /// [`Error::Closed`], `InvalidData` for a record that is no Host, and `Other` for the rest.
+    /// [`Error::Closed`], `InvalidData` for a record that is no Host, and `Other` for [`Error::Panicked`] and
+    /// [`Error::Mdns`].
     fn from(error: Error) -> Self {
         let kind = match &error {
             Error::InvalidInput { .. } | Error::Hostname(_) | Error::ServiceInstanceName(_) => {

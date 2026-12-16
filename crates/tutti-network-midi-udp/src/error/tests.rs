@@ -36,8 +36,8 @@ fn a_refused_setting_names_the_setting_and_the_rule_and_keeps_its_source() {
     let with_source = Error::refused("fec", "1 to 3", io::Error::other("underneath"));
     assert_eq!(with_source.to_string(), "fec: 1 to 3");
     assert_eq!(with_source.source().unwrap().to_string(), "underneath");
-    let without = Error::invalid("shortest_wait", "must not be zero");
-    assert_eq!(without.to_string(), "shortest_wait: must not be zero");
+    let without = Error::invalid("min_wait", "must not be zero");
+    assert_eq!(without.to_string(), "min_wait: must not be zero");
     assert!(without.source().is_none());
 }
 
@@ -49,14 +49,14 @@ fn each_variant_displays_its_own_text() {
         [
             "fec: 1 to 3",
             "fec: 1 to 3",
-            "the endpoint refused the packets",
+            "no session is established",
             "the socket failed",
             "the link is closed",
             "the link's thread could not start",
             "the link's thread panicked",
-            "the mDNS daemon failed",
-            "the mDNS hostname is not publishable",
-            "the TXT record is not a Host's identity",
+            "mDNS failed",
+            "the host name cannot be used in a DNS record",
+            "the TXT record does not describe a Host",
             "the service instance name is not a DNS label",
             "the service has no address",
         ]
