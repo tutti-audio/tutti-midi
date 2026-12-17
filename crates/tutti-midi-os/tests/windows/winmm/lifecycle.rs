@@ -58,7 +58,7 @@ fn an_input_closes_and_opens_again() {
         .expect("a close");
 }
 
-/// The hook runs with no lock of the crate held: it may read the client's events itself.
+/// The hook runs with no lock of the crate taken: it may read the client's events itself.
 #[test]
 fn the_hook_may_read_the_events() {
     let _slot = slot();
@@ -141,7 +141,7 @@ fn handles_end_when_their_port_goes() {
 ///
 /// The hook is called by a listing only when the listing queued an event, so once a listing has
 /// reported every port of the pair no later one calls it. The test therefore lists a second pair
-/// after it arms the hook, which queues events whatever the first listing held.
+/// after it arms the hook, which queues events whatever the first listing had.
 #[test]
 fn a_thread_that_panics_releases_its_outputs() {
     let _slot = slot();

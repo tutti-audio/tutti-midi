@@ -137,7 +137,7 @@ impl Shared {
     /// Looks at winmm's ports and makes them the client's list, which calls the hook if it
     /// queued an event. The look and the update are one step ([`Context::list_with`]), so the
     /// thread's look and a retried open's are applied in the order they were made, and no lock of
-    /// this backend is held while the hook runs.
+    /// this backend is taken while the hook runs.
     pub(super) fn look(&self, context: &Context) {
         context.list_with(|| Listing::new(self.0.lister.lock().look()));
     }

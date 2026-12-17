@@ -242,7 +242,7 @@ impl Builder {
     /// with an error. Use it to wake the thread that calls `next_event` instead of polling.
     ///
     /// The function takes no argument, may run on any thread, and must not block: signal a channel
-    /// or wake a task. It is called with none of this crate's locks held, so it may call the
+    /// or wake a task. It is called with none of this crate's locks taken, so it may call the
     /// client. It runs at most once per batch of deliveries, and may run when there is nothing to
     /// read. It is not called for data you send, but it is called when a send fails for good (a
     /// [`send_at`](crate::Output::send_at) the system refuses).

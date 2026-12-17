@@ -392,7 +392,7 @@ fn a_number_taken_twice_between_looks_is_one_replacement() {
 }
 
 /// A port made again on a client that lives is a new owner of its id:
-/// removed and added, which closes a port held on the old one.
+/// removed and added, which closes a port kept open on the old one.
 #[test]
 fn a_port_made_again_on_a_live_client_is_a_new_occupant() {
     let mut world = World::with("One", &[]);
@@ -627,7 +627,7 @@ fn a_first_look_that_fails_is_retried() {
     assert!(world.reports.retry_after().is_none());
 }
 
-/// Announcements held while no look succeeds are bounded; past the bound they are
+/// Announcements kept while no look succeeds are bounded; past the bound they are
 /// dropped as an overrun drops them, and the next look is the truth.
 #[test]
 fn pending_announcements_are_bounded() {

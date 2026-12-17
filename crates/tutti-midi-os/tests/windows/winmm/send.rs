@@ -1,4 +1,4 @@
-//! What an output sends: every send is held by the crate's thread and written when it is due.
+//! What an output sends: every send is kept by the crate's thread and written when it is due.
 
 use std::sync::mpsc::TrySendError;
 use std::time::Duration;
@@ -170,7 +170,7 @@ fn a_full_schedule_refuses_whole_and_send_takes_the_prefix() {
     assert_eq!(
         w.output.scheduled(),
         2,
-        "nothing of the refused call is held"
+        "nothing of the refused call is kept"
     );
     // One place is left: a send of three packets takes one and says so.
     assert!(matches!(

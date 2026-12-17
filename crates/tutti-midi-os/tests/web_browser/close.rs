@@ -113,18 +113,18 @@ async fn an_input_closed_while_its_port_opens_leaves_the_port_closed() {
     spy.quiet().await;
     assert_eq!(spy.states(), ["closed"], "{:?}", spy.events());
     let events = spy.events();
-    let settled = events
+    let finished = events
         .iter()
-        .position(|event| event == "open settled")
-        .expect("the open settled");
+        .position(|event| event == "open finished")
+        .expect("the open finished");
     assert!(
-        events[settled..].iter().any(|event| event == "close call"),
-        "a close follows the open that settled: {events:?}"
+        events[finished..].iter().any(|event| event == "close call"),
+        "a close follows the open that finished: {events:?}"
     );
 }
 
 /// Every handle opened while the close of its port is going waits for it: the opens come after the close
-/// has settled, and all of the handles read.
+/// has finished, and all of the handles read.
 #[wasm_bindgen_test]
 async fn every_input_opened_during_a_close_waits_for_it() {
     let _device = Device::take().await;
@@ -140,10 +140,10 @@ async fn every_input_opened_during_a_close_waits_for_it() {
     input_reads(&second, &output, &signal, "the second").await;
     input_reads(&third, &output, &signal, "the third").await;
     let events = spy.events();
-    let settled = events
+    let finished = events
         .iter()
-        .position(|event| event == "close settled")
-        .expect("the close settled");
+        .position(|event| event == "close finished")
+        .expect("the close finished");
     let opens: Vec<usize> = events
         .iter()
         .enumerate()
@@ -152,7 +152,7 @@ async fn every_input_opened_during_a_close_waits_for_it() {
         .collect();
     assert_eq!(opens.len(), 3, "{events:?}");
     assert!(
-        opens[1..].iter().all(|at| *at > settled),
+        opens[1..].iter().all(|at| *at > finished),
         "both later opens follow the close: {events:?}"
     );
     second.close().expect("a close");

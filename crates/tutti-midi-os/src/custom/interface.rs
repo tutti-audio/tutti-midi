@@ -204,7 +204,7 @@ pub trait OutputInterface: CommonTraits {
     ///
     /// # Errors
     ///
-    /// [`TrySendError::Full`] if the call cannot be held whole (the backend's capacity is reached,
+    /// [`TrySendError::Full`] if the call cannot be taken whole (the backend's capacity is reached,
     /// or `at` is beyond what it schedules), and [`TrySendError::Disconnected`] if the output
     /// has ended (the output is then closed, and its `error` returns [`Error::Closed`] unless it
     /// already has another). A failure of the system ends the output with

@@ -323,7 +323,7 @@ fn a_closed_client_lists_and_notifies_nothing() {
     );
 }
 
-/// The application's hook is dropped when the client closes, though a `Context` is still held; and
+/// The application's hook is dropped when the client closes, though a `Context` is still alive; and
 /// when it ends on an error, after the one call of the hook that says so.
 #[test]
 fn the_hook_is_dropped_when_the_client_ends() {

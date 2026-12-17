@@ -52,7 +52,7 @@ fn a_closing_port_tells_every_opener_what_to_wait_for_until_it_settles() {
     );
     ports.opened("a");
     assert_eq!(ports.closed_when("a"), Some(7), "and the third");
-    ports.settled("a", close);
+    ports.finished("a", close);
     assert_eq!(ports.closed_when("a"), None);
 }
 
@@ -64,9 +64,9 @@ fn a_settled_close_leaves_the_later_close_of_the_port() {
     let second = ports.closing("a", 2);
     assert_ne!(first, second);
     assert_eq!(ports.closed_when("a"), Some(2));
-    ports.settled("a", first);
+    ports.finished("a", first);
     assert_eq!(ports.closed_when("a"), Some(2));
-    ports.settled("a", second);
+    ports.finished("a", second);
     assert_eq!(ports.closed_when("a"), None);
 }
 

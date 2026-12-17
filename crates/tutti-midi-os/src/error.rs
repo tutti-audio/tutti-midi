@@ -135,7 +135,7 @@ impl fmt::Display for Error {
             Self::WrongDirection { id, needed } => {
                 write!(f, "port {id} does not allow {needed}")
             }
-            Self::ResourceBusy => f.write_str("the port or client is held by another user"),
+            Self::ResourceBusy => f.write_str("the port or client is in use by another user"),
             Self::NotReady => f.write_str("the first listing of ports is not complete"),
             Self::WouldBlock { taken } => {
                 write!(f, "the destination is full after {taken} packets")

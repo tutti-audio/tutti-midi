@@ -18,7 +18,7 @@ thread_local! {
     static BUSY: Cell<bool> = const { Cell::new(false) };
 }
 
-/// The device, held by one case at a time: the runner starts every async case at once on the one
+/// The device, used by one case at a time: the runner starts every async case at once on the one
 /// page, and what a case sends to the pair comes back at the input of any other.
 pub(crate) struct Device;
 
@@ -66,7 +66,7 @@ impl Spy {
                     if (this instanceof MIDIInput) { ports.add(this); log.push(name + ' call'); }
                     const promise = original[name].apply(this, arguments);
                     if (this instanceof MIDIInput) {
-                        const note = () => log.push(name + ' settled');
+                        const note = () => log.push(name + ' finished');
                         settling.push(promise.then(note, note));
                     }
                     return promise;
@@ -80,7 +80,7 @@ impl Spy {
                 events: () => log.slice(),
                 states: () => [...ports].map((port) => port.connection),
                 // Waits until what the crate asked of the browser has all come to its end: the calls
-                // stop coming and every promise has settled.
+                // stop coming and every promise has finished.
                 quiet: async () => {
                     for (;;) {
                         const seen = log.length;

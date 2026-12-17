@@ -107,7 +107,7 @@ impl Core {
         }
     }
 
-    /// Calls the application's hook, if there still is one, with no lock of this crate held, and
+    /// Calls the application's hook, if there still is one, with no lock of this crate taken, and
     /// contains a panic of it. Returns whether the hook returned.
     pub(crate) fn call_hook(&self) -> bool {
         let hook = self.notify.lock().clone();
@@ -227,7 +227,7 @@ impl Core {
 
     /// Makes the listing `look` returns the list `ports` returns, and queues the events that say what
     /// changed, then `Ready` if this is the first complete listing. The look and the update are one
-    /// step under the table's lock. Calls the hook if any event was queued, with no lock held. It
+    /// step under the table's lock. Calls the hook if any event was queued, with no lock taken. It
     /// does nothing once the client has ended.
     pub(crate) fn list_with(&self, look: impl FnOnce() -> Listing) {
         if self.is_closed() {

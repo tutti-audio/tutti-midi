@@ -62,7 +62,7 @@ const MAX_ANNOUNCEMENTS_READ: usize = 4096;
 pub(super) struct Announcements {
     /// The announcements, in the order the kernel posted them.
     events: Vec<Notification>,
-    /// Whether the queue held any event at all, or a read failed: a failed read is not a quiet
+    /// Whether the queue had any event at all, or a read failed: a failed read is not a quiet
     /// one (an overrun, `-ENOSPC`, has lost announcements).
     any: bool,
 }
@@ -215,7 +215,7 @@ impl PortReports {
     }
 
     /// Takes the ports of a look as the ports there already were. The announcements read until a
-    /// quiet read are those of the ports it lists (their starts), so none is held for later. If
+    /// quiet read are those of the ports it lists (their starts), so none is kept for later. If
     /// no look succeeds, the first wake that has one reports the ports.
     pub(super) fn first_report(
         &mut self,

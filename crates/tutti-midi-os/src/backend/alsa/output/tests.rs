@@ -52,7 +52,7 @@ fn output_to_a_peer(
 
 const NOTE: Ump = Ump::masked([0x2090_3C64, 0, 0, 0]);
 
-/// Dropping an output does not wait, and counts the packets its queue still held as lost: the
+/// Dropping an output does not wait, and counts the packets its queue still had as lost: the
 /// queue goes with the client.
 #[test]
 fn a_dropped_output_counts_what_it_still_holds() {
@@ -76,7 +76,7 @@ fn a_close_that_gives_up_counts_what_it_still_holds() {
         output.close(),
         Err(Error::TimedOut { unsent, .. }) if unsent == Losses::lost(2)
     ));
-    // The framework's close lets go of the backend's half, which counts what the queue still held.
+    // The framework's close lets go of the backend's half, which counts what the queue still had.
     drop(output);
     assert_eq!(state.unsent(), Losses::lost(2));
 }

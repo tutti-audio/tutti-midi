@@ -29,7 +29,7 @@ impl<C> Default for OpenPorts<C> {
 
 impl<C: Clone> OpenPorts<C> {
     /// Notes that the port `key` was asked to close, and what says when it has. The port is closing
-    /// until [`settled`](Self::settled) is told the number this returns; a later close of the same port
+    /// until [`finished`](Self::finished) is told the number this returns; a later close of the same port
     /// replaces this one, and the browser does its closes in the order they were asked for.
     pub(super) fn closing(&mut self, key: &str, closed: C) -> u64 {
         self.counter += 1;
@@ -42,9 +42,9 @@ impl<C: Clone> OpenPorts<C> {
         self.closing.get(key).map(|(_, closed)| closed.clone())
     }
 
-    /// Notes that the close numbered `number` of the port `key` settled. A close that a later one
+    /// Notes that the close numbered `number` of the port `key` finished. A close that a later one
     /// replaced leaves the later one.
-    pub(super) fn settled(&mut self, key: &str, number: u64) {
+    pub(super) fn finished(&mut self, key: &str, number: u64) {
         if self
             .closing
             .get(key)

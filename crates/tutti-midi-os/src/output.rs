@@ -191,7 +191,7 @@ impl Output {
     ///
     /// # Errors
     ///
-    /// - [`TrySendError::Full`] with every packet of the call if it cannot be held whole: the
+    /// - [`TrySendError::Full`] with every packet of the call if it cannot be taken whole: the
     ///   scheduled capacity is reached, the system's pool has no room for all of it, the call is
     ///   larger than the system takes at once, or `at` is beyond the system's window. None is
     ///   scheduled.

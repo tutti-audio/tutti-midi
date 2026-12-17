@@ -63,7 +63,7 @@ fn an_input_outlives_the_client_value() {
     assert_eq!(arrival.ump, note_on());
 }
 
-/// The hook runs with no lock of the crate held: it may read the client's events itself.
+/// The hook runs with no lock of the crate taken: it may read the client's events itself.
 #[test]
 fn the_hook_may_read_the_events() {
     let _slot = slot();

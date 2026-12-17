@@ -70,7 +70,7 @@ fn close_port(open: &Rc<RefCell<OpenPorts<Promise>>>, port: &MidiInput, key: &st
     spawn_local(async move {
         // However the close came out, it is over.
         let _ = JsFuture::from(closed).await;
-        open.borrow_mut().settled(&key, number);
+        open.borrow_mut().finished(&key, number);
     });
 }
 

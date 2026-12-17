@@ -55,7 +55,7 @@ fn a_client_holds_a_sequencer_client_only_while_it_has_something_open() {
     assert_eq!(clients_named(&looker, &rig.name), before);
 }
 
-/// The hook runs with no lock of the crate held: it may read the client's events itself.
+/// The hook runs with no lock of the crate taken: it may read the client's events itself.
 #[test]
 fn the_hook_may_read_the_events() {
     let _slot = crate::support::slot();
