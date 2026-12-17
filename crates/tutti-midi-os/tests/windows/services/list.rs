@@ -1,4 +1,4 @@
-//! The list the watcher keeps, and the events that report it.
+//! The list the monitor keeps, and the events that report it.
 
 use std::collections::BTreeSet;
 

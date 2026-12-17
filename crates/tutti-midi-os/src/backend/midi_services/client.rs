@@ -1,9 +1,9 @@
-//! The session and the endpoint watcher.
+//! The session and the endpoint monitor.
 
 use std::sync::{Arc, OnceLock};
 
 use tutti_midi_services::{
-    EndpointDeviceWatcher, MidiEndpointDeviceInformationFilters, Operation, Session,
+    EndpointDeviceMonitor, MidiEndpointDeviceInformationFilters, Operation, Session,
     TimestampFrequency, ensure_service_available,
 };
 use tutti_rt_lock::Mutex;
@@ -23,7 +23,7 @@ use crate::{Capabilities, Error};
 /// The name of the threads this crate starts.
 const THREAD_NAME: &str = "tutti-midi-os";
 
-/// The Windows MIDI MidiServices backend: the session, the endpoint watcher and the two threads of the
+/// The Windows MIDI MidiServices backend: the session, the endpoint monitor and the two threads of the
 /// start.
 #[derive(Debug)]
 pub(crate) struct MidiServices {
@@ -53,7 +53,7 @@ impl ClientInterface for MidiServices {
             .with_sysex(true)
     }
 
-    /// Stops the watcher and ends the wait of a start, then waits for the threads. A start that is
+    /// Stops the monitor and ends the wait of a start, then waits for the threads. A start that is
     /// still inside the system's call is waited for: Windows ends it.
     fn close(&self) -> Result<(), Error> {
         self.shared.stop();
@@ -70,7 +70,7 @@ impl Drop for MidiServices {
 }
 
 /// What the client shares with its handles: the session once the service is started, and the
-/// watcher while the client is open.
+/// monitor while the client is open.
 #[derive(Clone, Debug)]
 pub(crate) struct Shared(Arc<Inner>);
 
@@ -78,7 +78,7 @@ pub(crate) struct Shared(Arc<Inner>);
 struct Inner {
     /// Set by the start thread, before the first listing is complete.
     started: OnceLock<Started>,
-    watcher: Mutex<Option<EndpointDeviceWatcher>>,
+    monitor: Mutex<Option<EndpointDeviceMonitor>>,
     /// What the start thread reports to the client's thread: that the service is started, or why
     /// it is not. The close reports `Closed` to end the wait.
     reported: OneShot<Result<(), Error>>,
@@ -98,12 +98,12 @@ impl Shared {
         self.0.started.get().ok_or(Error::NotReady)
     }
 
-    /// Called when the client closes: stops the watcher, so no change is delivered after it (a
+    /// Called when the client closes: stops the monitor, so no change is delivered after it (a
     /// change being handled finishes), and ends the wait of a start that has not reported.
     pub(super) fn stop(&self) {
         self.0.reported.set(Err(Error::Closed));
-        let watcher = self.0.watcher.lock().take();
-        drop(watcher);
+        let monitor = self.0.monitor.lock().take();
+        drop(monitor);
     }
 }
 
@@ -112,7 +112,7 @@ impl Shared {
 ///
 /// - The start thread (`tutti-midi-os start`) starts the service if it is stopped, which waits for
 ///   the Service Control Manager and cannot be cancelled, makes the session, and starts the endpoint
-///   watcher, which reports every endpoint present and then that the first pass is done: that is
+///   monitor, which reports every endpoint present and then that the first pass is done: that is
 ///   [`Event::Ready`](crate::Event::Ready).
 /// - The thread the client owns (`tutti-midi-os`) waits for the start for
 ///   [`Builder::start_timeout`](crate::Builder::start_timeout). A start that fails, or is not done
@@ -125,7 +125,7 @@ impl Shared {
 pub(crate) fn open(context: Context) -> Result<Arc<dyn ClientInterface>, Error> {
     let shared = Shared(Arc::new(Inner {
         started: OnceLock::new(),
-        watcher: Mutex::new(None),
+        monitor: Mutex::new(None),
         reported: OneShot::default(),
     }));
     let start = Start::new(web_time::Instant::now(), context.settings().start_timeout);
@@ -193,7 +193,7 @@ fn contained(start: impl FnOnce() -> Result<(), Error>) -> Result<(), Error> {
     }
 }
 
-/// The start itself: the service, the session and the watcher.
+/// The start itself: the service, the session and the monitor.
 fn start_service(context: &Context, shared: &Shared) -> Result<(), Error> {
     ensure_service_available().map_err(|error| map(Operation::EnsureServiceAvailable, error))?;
     let session = Session::create(&context.settings().name)
@@ -204,17 +204,17 @@ fn start_service(context: &Context, shared: &Shared) -> Result<(), Error> {
         frequency,
     });
     let mut listing = Listing::new(context.clone());
-    let watcher = EndpointDeviceWatcher::start(
+    let monitor = EndpointDeviceMonitor::start(
         MidiEndpointDeviceInformationFilters::AllStandardEndpoints,
         move |change| listing.deliver(change),
     )
     .map_err(|error| map(Operation::Start, error))?;
-    *shared.0.watcher.lock() = Some(watcher);
-    // A client that closed while the call was in progress let go of nothing: the watcher is let go
+    *shared.0.monitor.lock() = Some(monitor);
+    // A client that closed while the call was in progress let go of nothing: the monitor is let go
     // of here.
     if context.is_closed() {
-        let watcher = shared.0.watcher.lock().take();
-        drop(watcher);
+        let monitor = shared.0.monitor.lock().take();
+        drop(monitor);
     }
     Ok(())
 }

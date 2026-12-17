@@ -14,7 +14,7 @@
 //! - one client per output, kept under a lock by the output;
 //! - one client per published Endpoint, shared by the thread (reads) and the sender (sends).
 //!
-//! A new client announces itself to every watcher, so listing never opens a client of its own,
+//! A new client announces itself to every client subscribed to the announce port, so listing never opens a client of its own,
 //! and the listing skips every client this crate opened.
 //!
 //! # Thread

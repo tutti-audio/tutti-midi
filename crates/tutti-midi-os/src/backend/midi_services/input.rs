@@ -97,7 +97,7 @@ pub(super) fn open_input(shared: &Shared, port: &Port, sink: InputSink) -> Resul
     let device = {
         let handle = port.id;
         move |event: EndpointDeviceEvent| {
-            // The device went away: the watcher reports it too, and the first report ends the input.
+            // The device went away: the monitor reports it too, and the first report ends the input.
             if matches!(event, EndpointDeviceEvent::Disconnected) {
                 sink.fail(Error::NotFound(handle));
             }

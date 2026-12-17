@@ -1,4 +1,4 @@
-//! The client's list, kept from what the watcher reports.
+//! The client's list, kept from what the monitor reports.
 
 use std::collections::BTreeMap;
 use tutti_midi_services::{Endpoint, Error as Binding, Notification, Operation};
@@ -9,7 +9,7 @@ use crate::custom::Context;
 use crate::port_ids::PortIds;
 use crate::{Error, OsPortIdentity, Port, PortDirection, PortId, Unavailable};
 
-/// What a change of the watcher's comes to.
+/// What a change of the monitor's comes to.
 #[derive(Debug)]
 pub(super) enum Applied {
     /// The client's list is as it was.
@@ -20,8 +20,8 @@ pub(super) enum Applied {
     Ended(Error),
 }
 
-/// The ports of the endpoints the watcher has reported, and the ids they were given. The
-/// watcher's handler owns it and calls it one change at a time.
+/// The ports of the endpoints the monitor has reported, and the ids they were given. The
+/// monitor's handler owns it and calls it one change at a time.
 ///
 /// The service reports every endpoint present as added, then that the first pass is done. The
 /// list is given to the client at that point, so `Ready` comes after a `Present` for each, and
@@ -45,7 +45,7 @@ impl Listing {
         }
     }
 
-    /// One change the watcher reports. A change that could not be read, and the watcher stopping,
+    /// One change the monitor reports. A change that could not be read, and the monitor stopping,
     /// end the client, since its list is then out of date.
     pub(super) fn deliver(&mut self, change: Result<Notification, Binding>) {
         match self.apply(change) {
@@ -62,7 +62,7 @@ impl Listing {
     /// follows it, so `Ready` comes after a `Present` for each port present.
     pub(super) fn apply(&mut self, change: Result<Notification, Binding>) -> Applied {
         let listed = match change {
-            Err(Binding::WatcherStopped) => {
+            Err(Binding::MonitorStopped) => {
                 return Applied::Ended(Error::Unavailable(Unavailable::ServiceNotRunning));
             }
             Err(error) => return Applied::Ended(map(Operation::EventArguments, error)),

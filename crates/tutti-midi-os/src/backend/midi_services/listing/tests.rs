@@ -100,12 +100,12 @@ fn an_endpoint_that_comes_back_has_its_handle() {
     assert_eq!(back[0].id, again[0].id);
 }
 
-/// The watcher stopping ends the client, and so does a change that could not be read.
+/// The monitor stopping ends the client, and so does a change that could not be read.
 #[test]
 fn the_endpoint_monitor_stopping_ends_the_client() {
     let mut listing = listing();
     assert!(matches!(
-        listing.apply(Err(Binding::WatcherStopped)),
+        listing.apply(Err(Binding::MonitorStopped)),
         Applied::Ended(Error::Unavailable(Unavailable::ServiceNotRunning))
     ));
     assert!(matches!(

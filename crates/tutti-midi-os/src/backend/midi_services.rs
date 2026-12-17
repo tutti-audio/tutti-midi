@@ -4,7 +4,7 @@
 //! # Threads
 //!
 //! This backend starts two threads for the start of the service (see `client`), and none after it.
-//! The API calls back on threads of its own: the endpoint watcher's
+//! The API calls back on threads of its own: the endpoint monitor's
 //! change handler fills the client's list and events, and each connection's message handler fills
 //! its input's queue. Each handler runs one call at a time, and calls the
 //! [`notify`](crate::Builder::notify) hook after it queued something, with no lock of this
@@ -13,7 +13,7 @@
 //! # Session
 //!
 //! One session, made when the client opens, belongs to the client; every connection of its inputs
-//! and outputs is made from it. Closing the client stops the watcher; the session closes when the
+//! and outputs is made from it. Closing the client stops the monitor; the session closes when the
 //! last of the client, its handles and their handlers lets go of it.
 //!
 //! # Time
