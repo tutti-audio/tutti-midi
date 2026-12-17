@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use tutti_rt_gauge::Tally;
+use tutti_rt_metrics::SharedCounter;
 use tutti_ump::tutti_units::Losses;
 
 use crate::status::Status;
@@ -11,7 +11,7 @@ use crate::status::Status;
 /// closed.
 #[derive(Debug)]
 pub(crate) struct OutputState {
-    unsent: Tally<Losses>,
+    unsent: SharedCounter<Losses>,
     pub(crate) status: Arc<Status>,
 }
 
@@ -20,7 +20,7 @@ impl OutputState {
     /// [`VirtualEndpoint`](crate::VirtualEndpoint).
     pub(crate) fn new(status: Arc<Status>) -> Self {
         Self {
-            unsent: Tally::new(),
+            unsent: SharedCounter::new(),
             status,
         }
     }

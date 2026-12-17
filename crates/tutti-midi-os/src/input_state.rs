@@ -34,7 +34,7 @@ impl InputState {
             arrivals: LossyQueue::new(capacity),
             status,
             takes,
-            last: Mutex::new_initialised(Instant::from_micros(0)),
+            last: Mutex::new_initialized(Instant::from_micros(0)),
         }
     }
 

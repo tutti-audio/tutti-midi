@@ -10,7 +10,7 @@ pub(crate) struct Status(Mutex<Ended>);
 
 impl Default for Status {
     fn default() -> Self {
-        Self(Mutex::new_initialised(Ended::default()))
+        Self(Mutex::new_initialized(Ended::default()))
     }
 }
 

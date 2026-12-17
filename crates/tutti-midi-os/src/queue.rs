@@ -3,17 +3,17 @@
 //! It is a `crossbeam_queue::ArrayQueue`, which takes its room when it is made and whose `push`
 //! and `pop` never allocate and never wait: a push to a full queue gives the item back. The thread
 //! that delivers is this crate's input thread, not an audio thread. What the queue refuses is
-//! counted in a [`Tally`] beside it.
+//! counted in a [`SharedCounter`] beside it.
 
 use crossbeam_queue::ArrayQueue;
-use tutti_rt_gauge::Tally;
+use tutti_rt_metrics::SharedCounter;
 use tutti_ump::tutti_units::Losses;
 
 /// A bounded first-in first-out queue that counts the items it refused.
 #[derive(Debug)]
 pub(crate) struct LossyQueue<T> {
     queue: ArrayQueue<T>,
-    lost: Tally<Losses>,
+    lost: SharedCounter<Losses>,
 }
 
 impl<T> LossyQueue<T> {
@@ -21,7 +21,7 @@ impl<T> LossyQueue<T> {
     pub(crate) fn new(capacity: usize) -> Self {
         Self {
             queue: ArrayQueue::new(capacity),
-            lost: Tally::new(),
+            lost: SharedCounter::new(),
         }
     }
 

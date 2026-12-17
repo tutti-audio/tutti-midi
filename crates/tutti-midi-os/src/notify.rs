@@ -30,7 +30,10 @@ impl Notify {
     /// Calls the hook and contains a panic of it, for a caller that has no guard of its own.
     /// Returns whether the hook returned.
     pub(crate) fn call_contained(&self) -> bool {
-        !matches!(Fuse::new().run(|| self.call()), Fused::Panicked)
+        !matches!(
+            Fuse::new().run(|| self.call()),
+            Fused::Panicked(_) | Fused::Raced(_)
+        )
     }
 }
 

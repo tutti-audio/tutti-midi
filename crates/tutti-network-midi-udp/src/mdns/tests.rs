@@ -16,7 +16,7 @@ fn shared(capacity: usize) -> (Shared, Arc<AtomicUsize>) {
     (
         Shared {
             hosts: ArrayQueue::new(capacity),
-            hosts_lost: Tally::new(),
+            hosts_lost: SharedCounter::new(),
             state: Mutex::new(State {
                 failed: None,
                 closing: false,

@@ -28,8 +28,8 @@ use tutti_network_midi::discovery::{
 };
 
 use crossbeam_queue::ArrayQueue;
-use tutti_rt_gauge::Tally;
 use tutti_rt_lock::Mutex;
+use tutti_rt_metrics::SharedCounter;
 use tutti_rt_panic::{Fuse, Fused};
 use tutti_units::Losses;
 
@@ -315,7 +315,7 @@ impl Builder {
         let events = daemon.browse(SERVICE_TYPE)?;
         let shared = Arc::new(Shared {
             hosts: ArrayQueue::new(self.event_capacity),
-            hosts_lost: Tally::new(),
+            hosts_lost: SharedCounter::new(),
             state: Mutex::new(State {
                 failed: None,
                 closing: false,
@@ -343,7 +343,7 @@ struct Shared {
     /// was made. A Host event that finds it full is dropped and counted in `hosts_lost`.
     hosts: ArrayQueue<HostEvent>,
     /// The Host events dropped because `hosts` was full: cumulative, never reset on read.
-    hosts_lost: Tally<Losses>,
+    hosts_lost: SharedCounter<Losses>,
     state: Mutex<State>,
     notify: Option<Notify>,
 }
@@ -395,7 +395,7 @@ fn spawn_pump(
         .spawn(move || {
             let ended = match Fuse::new().run(|| pump(recv, &shared)) {
                 Fused::Ran(()) => Error::Mdns(mdns_sd::Error::DaemonShutdown),
-                Fused::Panicked | Fused::Skipped => Error::Panicked,
+                Fused::Panicked(_) | Fused::Raced(_) | Fused::Skipped => Error::Panicked,
             };
             if shared.end(ended) {
                 // The hook is the application's: a panic in it ends nothing more.

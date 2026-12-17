@@ -29,7 +29,7 @@ impl<E: Role> NetworkLink<E> {
                 let ended = match Fuse::new().run(|| serve(&shared)) {
                     Fused::Ran(Ok(())) => None,
                     Fused::Ran(Err(error)) => Some(Error::socket(error)),
-                    Fused::Panicked | Fused::Skipped => Some(Error::Panicked),
+                    Fused::Panicked(_) | Fused::Raced(_) | Fused::Skipped => Some(Error::Panicked),
                 };
                 let failed = ended.is_some();
                 {

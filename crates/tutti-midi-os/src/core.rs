@@ -76,7 +76,7 @@ impl Core {
             events: LossyQueue::new(settings.event_capacity),
             settings,
             // The hook's lock is taken by every thread that delivers.
-            notify: Mutex::new_initialised(notify),
+            notify: Mutex::new_initialized(notify),
             table: Mutex::new(PortTable::default()),
             status: Status::default(),
             open_handles: Mutex::new(Vec::new()),
@@ -149,7 +149,7 @@ impl Core {
     pub(crate) fn guarded<R>(&self, body: impl FnOnce() -> R) -> Option<R> {
         match Fuse::new().run(body) {
             Fused::Ran(value) => Some(value),
-            Fused::Panicked | Fused::Skipped => {
+            Fused::Panicked(_) | Fused::Raced(_) | Fused::Skipped => {
                 self.status.fail(Error::Panicked);
                 self.finish();
                 None
@@ -221,7 +221,7 @@ impl Core {
         match Fuse::new().run(body) {
             Fused::Ran(Ok(())) => {}
             Fused::Ran(Err(error)) => self.fail(error),
-            Fused::Panicked | Fused::Skipped => self.fail(Error::Panicked),
+            Fused::Panicked(_) | Fused::Raced(_) | Fused::Skipped => self.fail(Error::Panicked),
         }
     }
 
