@@ -6,6 +6,14 @@
 
 The I/O half of the MIDI 2.0 crates for Rust: the transports that carry the messages the specification crates define. The specification crates (the Universal MIDI Packet, System Exclusive, MPE, MIDI-CI, Profiles, Property Exchange Resources, MIDI files and the Network MIDI 2.0 wire format) are in [tutti-midi-spec](https://github.com/tutti-audio/tutti-midi-spec); these crates are built on them. A transport hands your application UMP packets and the time they arrived, and sends the packets you give it; what to do with them (which notes to end when a sender goes away, which device is which) is your application's.
 
+## Scope
+
+This repository holds MIDI policy and I/O: the transports that carry the messages the specifications define (the operating system's ports, a network link, the clock a transport counts in) and the choices over them. What an application does with a message is the application's.
+
+It does not hold the specifications' types and state machines, which are in [tutti-midi-spec](https://github.com/tutti-audio/tutti-midi-spec), or the bindings to each operating system's MIDI API, which are in [tutti-midi-platform](https://github.com/tutti-audio/tutti-midi-platform). It has no audio and no DSP.
+
+These crates are built on tutti-midi-spec, tutti-midi-platform (for `tutti-midi-os`), [tutti-rt](https://github.com/tutti-audio/tutti-rt) and [tutti-units](https://github.com/tutti-audio/tutti-units); an application sits above them.
+
 ## Crates
 
 | Crate | What it is |
