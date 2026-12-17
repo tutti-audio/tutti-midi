@@ -84,7 +84,7 @@ fn events_read_after_a_look_are_kept() {
 }
 
 #[test]
-fn a_sequencer_that_never_quiets_ends_the_settle() {
+fn a_sequencer_that_never_quiets_ends_the_relooking() {
     let looks = Cell::new(0);
     let looked = look_until_quiet(
         NOTHING,
@@ -94,7 +94,7 @@ fn a_sequencer_that_never_quiets_ends_the_settle() {
             Some(looks.get())
         },
     );
-    assert_eq!((looked.seen, looked.quiet), (Some(MAX_SETTLE + 1), false));
+    assert_eq!((looked.seen, looked.quiet), (Some(MAX_RELOOKS + 1), false));
 }
 
 /// A look that fails is not a look: the read is not taken for it, and the next
@@ -304,7 +304,7 @@ fn twice(
 /// unread. The device is removed once and added once, and the announcements read
 /// in the next round do not take "Two" away again.
 #[test]
-fn an_exit_read_after_the_look_that_shows_its_successor_is_not_held_against_it() {
+fn an_exit_read_after_the_look_that_shows_its_successor_is_not_counted_against_it() {
     let mut world = World::with("One", &[]);
     world.wake(read_of(&[]), |m| {
         m.stream.borrow_mut().extend(REPLUG);
@@ -473,7 +473,7 @@ fn a_start_read_late_for_an_unconfirmed_id_is_its_own() {
 /// about an id already reported: its start was read, so a start read next is
 /// a new owner and is reported.
 #[test]
-fn a_settle_that_does_not_quiet_does_not_hide_a_replug() {
+fn a_look_that_never_quiets_does_not_hide_a_replug() {
     let mut world = World::with("One", &[]);
     world.model.storm.set(true);
     world.wake(read_of(&[]), |_| {});

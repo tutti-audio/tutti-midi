@@ -70,7 +70,7 @@ fn a_session_runs_over_two_links_from_invitation_to_bye() {
 /// each role on its own socket and both under one identity.
 /// Spec: m2-124/9#1
 #[test]
-fn a_device_serves_a_client_and_is_a_client_of_another_host_on_two_ports() {
+fn a_device_is_a_host_of_one_client_and_a_client_of_another_host_on_two_ports() {
     let device = identity("Workbench", "DEV-1");
     let other_host = host(identity("Studio", "HOST-1"));
     let device_host = host(device);

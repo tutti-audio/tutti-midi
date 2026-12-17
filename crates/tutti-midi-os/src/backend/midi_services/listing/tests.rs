@@ -102,7 +102,7 @@ fn an_endpoint_that_comes_back_has_its_handle() {
 
 /// The watcher stopping ends the client, and so does a change that could not be read.
 #[test]
-fn the_watcher_stopping_ends_the_client() {
+fn the_endpoint_monitor_stopping_ends_the_client() {
     let mut listing = listing();
     assert!(matches!(
         listing.apply(Err(Binding::WatcherStopped)),

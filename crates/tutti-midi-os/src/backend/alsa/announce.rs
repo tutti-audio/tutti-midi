@@ -47,8 +47,8 @@ use super::read_failures::ReadFailures;
 use crate::custom::Listing;
 use crate::{Error, OsPortIdentity, Port, PortId};
 
-/// Looks a look_until_quiet takes before it reports the last one.
-const MAX_SETTLE: usize = 8;
+/// Looks `look_until_quiet` takes after the first before it reports the last one.
+const MAX_RELOOKS: usize = 8;
 
 /// Announcements kept while no look succeeds. Past it they are dropped as an overrun drops them,
 /// and the next look is the truth.
@@ -96,7 +96,7 @@ struct Looked<T> {
 ///
 /// A read that follows a look and finds nothing proves no event was queued before the look, so the
 /// look and the announcements read before it agree. A read that finds events looks again, up to
-/// [`MAX_SETTLE`] times: a sequencer that never quiets reports the last look, not quiet. A look
+/// [`MAX_RELOOKS`] times: a sequencer that never quiets reports the last look, not quiet. A look
 /// that fails (`None`: the listing was cut short) is not a look, and is retried the same way.
 fn look_until_quiet<T>(
     first: Announcements,
@@ -106,7 +106,7 @@ fn look_until_quiet<T>(
     let mut events = first.events;
     let mut seen = look();
     let mut quiet = false;
-    for _ in 0..MAX_SETTLE {
+    for _ in 0..MAX_RELOOKS {
         if seen.is_some() {
             let more = read_announcements();
             if !more.any {
