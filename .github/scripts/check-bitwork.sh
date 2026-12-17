@@ -64,7 +64,7 @@ if [ "${1:-}" = "--write" ]; then
 fi
 
 status=0
-declare -A allowed
+declare -A allowed=()
 if [ -f "$allow" ]; then
     while read -r file count reason; do
         case "$file" in '' | '#'*) continue ;; esac
@@ -76,7 +76,7 @@ if [ -f "$allow" ]; then
     done <"$allow"
 fi
 
-declare -A seen
+declare -A seen=()
 while IFS= read -r site; do
     [ -n "$site" ] || continue
     file=${site%%:*}
@@ -101,5 +101,7 @@ for file in "${!allowed[@]}"; do
         status=1
     fi
 done
-[ "$status" -eq 0 ] && echo "bitwork: ok (${#allowed[@]} allowed files)"
+if [ "$status" -eq 0 ]; then
+    echo "bitwork: ok (${#allowed[@]} allowed files)"
+fi
 exit "$status"
