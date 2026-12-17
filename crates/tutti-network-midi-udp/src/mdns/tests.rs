@@ -15,8 +15,9 @@ fn shared(capacity: usize) -> (Shared, Arc<AtomicUsize>) {
     let counted = Arc::clone(&calls);
     (
         Shared {
+            hosts: ArrayQueue::new(capacity),
+            hosts_lost: Tally::new(),
             state: Mutex::new(State {
-                hosts: Queue::new(capacity),
                 failed: None,
                 closing: false,
             }),
@@ -30,7 +31,7 @@ fn shared(capacity: usize) -> (Shared, Arc<AtomicUsize>) {
 
 /// What a pump leaves queued, as the full names of the removed Hosts.
 fn queued_names(shared: &Shared) -> Vec<String> {
-    std::iter::from_fn(|| shared.state.lock().hosts.pop())
+    std::iter::from_fn(|| shared.hosts.pop())
         .map(|event| match event {
             HostEvent::Removed { fullname } => fullname,
             other => panic!("not a removal: {other:?}"),
@@ -56,6 +57,7 @@ fn the_pump_queues_the_host_events_in_order_and_calls_the_hook_for_each() {
         ["Keys._midi2._udp.local.", "Synth._midi2._udp.local."]
     );
     assert_eq!(calls.load(Ordering::Relaxed), 2);
+    assert_eq!(shared.hosts_lost.get(), Losses::ZERO);
 }
 
 /// A full queue drops the event and counts it; the oldest events stay.
@@ -68,7 +70,19 @@ fn a_full_queue_drops_the_newest_event_and_counts_it() {
         queued_names(&shared),
         ["A._midi2._udp.local.", "B._midi2._udp.local."]
     );
-    assert_eq!(shared.state.lock().hosts.lost(), Losses::lost(2));
+    assert_eq!(shared.hosts_lost.get(), Losses::lost(2));
+}
+
+/// The room is taken when the queue is built and the queue never holds more than it.
+#[test]
+fn the_queue_holds_no_more_than_its_capacity() {
+    let (shared, _) = shared(4);
+    let names: Vec<String> = (0..100).map(|n| format!("Host{n}")).collect();
+    let mut events = names.iter().map(|name| removed(name));
+    pump(|| events.next(), &shared);
+    assert_eq!(shared.hosts.capacity(), 4);
+    assert_eq!(shared.hosts.len(), 4);
+    assert_eq!(shared.hosts_lost.get(), Losses::lost(96));
 }
 
 /// The thread's end is recorded and announced, unless the browser is being dropped.

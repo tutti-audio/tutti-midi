@@ -4,8 +4,6 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 
-use crossbeam_queue::ArrayQueue;
-use tutti_rt_gauge::Tally;
 use tutti_rt_lock::Mutex;
 use tutti_rt_panic::{Fuse, Fused};
 use tutti_ump::tutti_units::Losses;
@@ -14,7 +12,7 @@ use crate::custom::{ClientInterface, InputInterface, Listing, OutputInterface, S
 use crate::notify::Notify;
 use crate::one_shot::OneShot;
 use crate::port_table::PortTable;
-use crate::queue::push_or_lose;
+use crate::queue::LossyQueue;
 use crate::status::Status;
 use crate::{Backend, Error, Event, Port, PortDirection, PortId};
 use tutti_midi_time::Clock;
@@ -58,9 +56,8 @@ pub(crate) struct Core {
     /// The application's hook, dropped when the client ends: a backend's thread that still holds a
     /// `Context` keeps nothing of the application's alive.
     notify: Mutex<Option<Notify>>,
-    events: ArrayQueue<Event>,
-    /// The events lost because the queue was full.
-    events_lost: Tally<Losses>,
+    /// The events not yet read; one that finds the queue full is counted lost.
+    events: LossyQueue<Event>,
     table: Mutex<PortTable>,
     pub(crate) status: Status,
     /// The handles of the ports that handles are open on, and the state of each handle: a port
@@ -76,8 +73,7 @@ impl Core {
     pub(crate) fn new(clock: Clock, settings: Settings, notify: Option<Notify>) -> Self {
         Self {
             clock,
-            events: ArrayQueue::new(settings.event_capacity),
-            events_lost: Tally::new(),
+            events: LossyQueue::new(settings.event_capacity),
             settings,
             // The hook's lock is taken by every thread that delivers.
             notify: Mutex::new_initialised(notify),
@@ -251,7 +247,7 @@ impl Core {
                 if let Event::Gone(handle) = &event {
                     self.end_open_handles(*handle);
                 }
-                push_or_lose(&self.events, &self.events_lost, event);
+                self.events.push_or_lose(event);
             }
             queued
         };
@@ -272,7 +268,7 @@ impl Core {
 
     /// The events lost because the queue was full.
     pub(crate) fn event_losses(&self) -> Losses {
-        self.events_lost.get()
+        self.events.lost()
     }
 
     /// Ends the handles that are open on the port `handle`, which is gone.

@@ -161,7 +161,6 @@ mod error;
 mod link;
 pub mod mdns;
 mod nonce;
-mod queue;
 mod role;
 mod thread;
 

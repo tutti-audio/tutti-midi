@@ -27,13 +27,14 @@ use tutti_network_midi::discovery::{
     SERVICE_TYPE, TTL, local_hostname, read_txt, service_instance_name, txt_properties,
 };
 
+use crossbeam_queue::ArrayQueue;
+use tutti_rt_gauge::Tally;
 use tutti_rt_lock::Mutex;
 use tutti_rt_panic::{Fuse, Fused};
 use tutti_units::Losses;
 
 use crate::Error;
 use crate::link::Notify;
-use crate::queue::Queue;
 use crate::thread::join_unless_current;
 
 /// The service record of the Host `identity`: the PTR, SRV and TXT records,
@@ -313,8 +314,9 @@ impl Builder {
         let daemon = ServiceDaemon::new()?;
         let events = daemon.browse(SERVICE_TYPE)?;
         let shared = Arc::new(Shared {
+            hosts: ArrayQueue::new(self.event_capacity),
+            hosts_lost: Tally::new(),
             state: Mutex::new(State {
-                hosts: Queue::new(self.event_capacity),
                 failed: None,
                 closing: false,
             }),
@@ -337,15 +339,17 @@ impl Builder {
 
 /// What a [`Browser`] and its thread share.
 struct Shared {
+    /// The Host events not yet read, oldest first: a queue whose room was taken when the browser
+    /// was made. A Host event that finds it full is dropped and counted in `hosts_lost`.
+    hosts: ArrayQueue<HostEvent>,
+    /// The Host events dropped because `hosts` was full: cumulative, never reset on read.
+    hosts_lost: Tally<Losses>,
     state: Mutex<State>,
     notify: Option<Notify>,
 }
 
 /// What the lock guards.
 struct State {
-    /// The Host events not yet read, oldest first: a queue whose room was taken when the browser
-    /// was made. A Host event that finds it full is dropped and counted.
-    hosts: Queue<HostEvent>,
     /// What ended the thread.
     failed: Option<Error>,
     /// Set by `Drop`: the thread ends without recording an error or calling the hook.
@@ -355,7 +359,9 @@ struct State {
 impl Shared {
     /// Queues `host`, or counts it lost when the queue is full.
     fn push(&self, host: HostEvent) {
-        self.state.lock().hosts.push(host);
+        if self.hosts.push(host).is_err() {
+            self.hosts_lost.add(Losses::lost(1));
+        }
     }
 
     /// Calls the application's hook, if any. Never called with the lock taken.
@@ -458,14 +464,14 @@ impl Browser {
     /// Removes and returns the next [`HostEvent`] that has arrived, oldest first, or `None` if
     /// there is none. It never waits; [`Builder::notify`] says when to call it.
     pub fn next_event(&self) -> Option<HostEvent> {
-        self.shared.state.lock().hosts.pop()
+        self.shared.hosts.pop()
     }
 
     /// Returns how many Host events were discarded because the queue was full when they arrived
     /// ([`Builder::event_capacity`]). The count only grows.
     #[must_use]
     pub fn losses(&self) -> Losses {
-        self.shared.state.lock().hosts.lost()
+        self.shared.hosts_lost.get()
     }
 
     /// Returns why the browser stopped looking for Hosts, or `None` while it runs:

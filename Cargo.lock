@@ -1194,6 +1194,7 @@ dependencies = [
 name = "tutti-network-midi-udp"
 version = "0.1.0"
 dependencies = [
+ "crossbeam-queue",
  "getrandom",
  "if-addrs",
  "mdns-sd",
@@ -1201,6 +1202,7 @@ dependencies = [
  "tutti-midi-testing",
  "tutti-midi-time",
  "tutti-network-midi",
+ "tutti-rt-gauge",
  "tutti-rt-lock",
  "tutti-rt-panic",
  "tutti-ump",

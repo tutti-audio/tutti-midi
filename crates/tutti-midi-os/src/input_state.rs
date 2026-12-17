@@ -2,24 +2,21 @@
 
 use std::sync::Arc;
 
-use crossbeam_queue::ArrayQueue;
-use tutti_rt_gauge::Tally;
-
 use tutti_rt_lock::Mutex;
 use tutti_ump::Instant;
 use tutti_ump::tutti_units::Losses;
 
 use crate::Arrival;
-use crate::queue::push_or_lose;
+use crate::queue::LossyQueue;
 use crate::status::Status;
 use crate::takes::Takes;
 
 /// What an input and its backend share: the arrivals, and whether it is closed.
 #[derive(Debug)]
 pub(crate) struct InputState {
-    pub(crate) arrivals: ArrayQueue<Arrival>,
-    /// The arrivals lost: refused by a full queue, or that never reached it.
-    lost: Tally<Losses>,
+    /// The arrivals not yet read; the queue counts the ones it refused and the ones that never
+    /// reached it as lost.
+    pub(crate) arrivals: LossyQueue<Arrival>,
     pub(crate) status: Arc<Status>,
     /// What the input takes: a packet it does not take is counted lost.
     takes: Takes,
@@ -34,8 +31,7 @@ impl InputState {
     /// [`VirtualEndpoint`](crate::VirtualEndpoint).
     pub(crate) fn new(capacity: usize, status: Arc<Status>, takes: Takes) -> Self {
         Self {
-            arrivals: ArrayQueue::new(capacity),
-            lost: Tally::new(),
+            arrivals: LossyQueue::new(capacity),
             status,
             takes,
             last: Mutex::new_initialised(Instant::from_micros(0)),
@@ -52,16 +48,16 @@ impl InputState {
         let mut last = self.last.lock();
         let at = arrival.at.min(now).max(*last);
         *last = at;
-        push_or_lose(&self.arrivals, &self.lost, Arrival::new(arrival.ump, at));
+        self.arrivals.push_or_lose(Arrival::new(arrival.ump, at));
     }
 
     /// Counts `losses` of arrivals that never reached the queue.
     pub(crate) fn lose(&self, losses: Losses) {
-        self.lost.add(losses);
+        self.arrivals.lose(losses);
     }
 
     /// The arrivals lost so far: cumulative, never reset on read.
     pub(crate) fn losses(&self) -> Losses {
-        self.lost.get()
+        self.arrivals.lost()
     }
 }
