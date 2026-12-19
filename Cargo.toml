@@ -36,10 +36,10 @@ tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "23a70
 # The MIDI specification crates, pinned by revision of their repository until they are on crates.io.
 tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "222b0d495edbf96d679c797d221ade16cd0f2dab", version = "0.1.0", default-features = false }
 # The bindings to the operating systems' MIDI services, pinned by revision of their repository.
-tutti-alsa = { git = "https://github.com/tutti-audio/tutti-midi-platform", rev = "184db0682728f33a5f06b7a8108a7cb09d76e018", version = "0.1.0" }
-tutti-core-midi = { git = "https://github.com/tutti-audio/tutti-midi-platform", rev = "184db0682728f33a5f06b7a8108a7cb09d76e018", version = "0.1.0" }
-tutti-winmm = { git = "https://github.com/tutti-audio/tutti-midi-platform", rev = "184db0682728f33a5f06b7a8108a7cb09d76e018", version = "0.1.0" }
-tutti-midi-services = { git = "https://github.com/tutti-audio/tutti-midi-platform", rev = "184db0682728f33a5f06b7a8108a7cb09d76e018", version = "0.1.0" }
+tutti-alsa = { git = "https://github.com/tutti-audio/tutti-midi-platform", rev = "bb8cc57949f6b0f078cc10fa26dbef754e80e568", version = "0.1.0" }
+tutti-core-midi = { git = "https://github.com/tutti-audio/tutti-midi-platform", rev = "bb8cc57949f6b0f078cc10fa26dbef754e80e568", version = "0.1.0" }
+tutti-winmm = { git = "https://github.com/tutti-audio/tutti-midi-platform", rev = "bb8cc57949f6b0f078cc10fa26dbef754e80e568", version = "0.1.0" }
+tutti-midi-services = { git = "https://github.com/tutti-audio/tutti-midi-platform", rev = "bb8cc57949f6b0f078cc10fa26dbef754e80e568", version = "0.1.0" }
 tutti-network-midi = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "222b0d495edbf96d679c797d221ade16cd0f2dab", version = "0.1.0" }
 # Pinned to the revision of the tutti-rt repository the other tutti crates resolve to; not on crates.io yet. Every git dependency on one repository takes one revision, so no crate is built twice and a `SharedCounter<Losses>` is one type in every crate.
 tutti-rt-main-thread = { git = "https://github.com/tutti-audio/tutti-rt", rev = "4079d9f48b48cb993ae242cce4c9f31206f17c09", version = "0.1.0" }

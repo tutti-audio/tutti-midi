@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::sync::mpsc::TrySendError;
 use std::time::Duration;
 
+use tutti_ump::midi1::U7;
 use tutti_ump::tutti_units::Losses;
 use tutti_ump::{Instant, Ump};
 
@@ -35,6 +36,9 @@ pub(super) struct ThreadOutput {
     outgoing: Arc<Outgoing>,
     sink: OutputSink,
     writer: Writer,
+    /// The data bytes of the System Exclusive message the joiner completed, as the binding takes
+    /// them: sized for `sysex_capacity` at the open, so a send does not grow it.
+    sysex: Vec<U7>,
     sending: Sending,
     /// The packets of the System Exclusive message being joined.
     joined: u64,
@@ -112,7 +116,11 @@ impl ThreadOutput {
                 let packets = self.joined + 1;
                 self.joined = 0;
                 let framed = payload.bytes().len() + 2;
-                return match port.send_sysex(payload) {
+                // The payload is 7-bit by its type, so the mask changes no byte.
+                self.sysex.clear();
+                self.sysex
+                    .extend(payload.bytes().iter().copied().map(U7::masked));
+                return match port.send_sysex(&self.sysex) {
                     Ok(()) => Some(sysex_bound(framed)),
                     Err(_) => {
                         self.lose(Losses::lost(packets));
@@ -291,13 +299,15 @@ pub(super) fn open_output(
     }
     .map_err(|error| error::open(error, handle))?;
     let outgoing = Arc::new(Outgoing::new(context.settings().scheduled_capacity));
-    let writer = Writer::new(context.settings().sysex_capacity);
+    let sysex_capacity = context.settings().sysex_capacity;
+    let writer = Writer::new(sysex_capacity);
     let output = ThreadOutput {
         port: Some(opened),
         sending: Sending::new(Arc::clone(&outgoing)),
         outgoing: Arc::clone(&outgoing),
         sink,
         writer,
+        sysex: Vec::with_capacity(sysex_capacity),
         joined: 0,
         dropped_counted: Losses::ZERO,
         failure: None,

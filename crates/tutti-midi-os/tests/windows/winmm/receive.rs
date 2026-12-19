@@ -7,7 +7,7 @@ use tutti_midi_os::tutti_ump::midi1::channel_voice::{Message, NoteNumber};
 use tutti_midi_os::tutti_ump::midi1::system::{self, RealTime};
 use tutti_midi_os::tutti_ump::midi1::{MidiChannel, U7};
 use tutti_midi_os::tutti_ump::stream::Protocol;
-use tutti_midi_os::tutti_ump::sysex7::{self, Payload};
+use tutti_midi_os::tutti_ump::sysex7;
 
 use super::support::{payload, peer_output, wait_listed};
 use crate::support::{Pair, Rig, slot};
@@ -46,8 +46,8 @@ fn bytes_arrive_as_packets_in_order_with_times_that_do_not_run_backward() {
         .expect("a clock");
     // More than one of the driver's buffers, so the message continues from one to the next.
     let body = payload(9000);
-    peer.send_sysex(Payload::try_from(body.as_slice()).expect("seven-bit bytes"))
-        .expect("a sysex");
+    let data: Vec<U7> = body.iter().copied().map(u7).collect();
+    peer.send_sysex(&data).expect("a sysex");
 
     let mut arrivals = Vec::new();
     let mut assembler = sysex7::Assembler::boxed(16_384, 1).expect("an assembler");
