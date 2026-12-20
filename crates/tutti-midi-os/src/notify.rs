@@ -32,7 +32,7 @@ impl Notify {
     pub(crate) fn call_contained(&self) -> bool {
         !matches!(
             Fuse::new().run(|| self.call()),
-            Fused::Panicked(_) | Fused::Raced(_)
+            Fused::Panicked(_) | Fused::AlsoPanicked(_)
         )
     }
 }

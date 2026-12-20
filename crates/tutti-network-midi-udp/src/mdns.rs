@@ -395,7 +395,7 @@ fn spawn_pump(
         .spawn(move || {
             let ended = match Fuse::new().run(|| pump(recv, &shared)) {
                 Fused::Ran(()) => Error::Mdns(mdns_sd::Error::DaemonShutdown),
-                Fused::Panicked(_) | Fused::Raced(_) | Fused::Skipped => Error::Panicked,
+                Fused::Panicked(_) | Fused::AlsoPanicked(_) | Fused::Skipped => Error::Panicked,
             };
             if shared.end(ended) {
                 // The hook is the application's: a panic in it ends nothing more.

@@ -189,7 +189,7 @@ fn wait_for(context: &Context, shared: &Shared, start: Start) {
 fn contained(start: impl FnOnce() -> Result<(), Error>) -> Result<(), Error> {
     match Fuse::new().run(start) {
         Fused::Ran(result) => result,
-        Fused::Panicked(_) | Fused::Raced(_) | Fused::Skipped => Err(Error::Panicked),
+        Fused::Panicked(_) | Fused::AlsoPanicked(_) | Fused::Skipped => Err(Error::Panicked),
     }
 }
 

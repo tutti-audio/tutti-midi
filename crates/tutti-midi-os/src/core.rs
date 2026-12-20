@@ -149,7 +149,7 @@ impl Core {
     pub(crate) fn guarded<R>(&self, body: impl FnOnce() -> R) -> Option<R> {
         match Fuse::new().run(body) {
             Fused::Ran(value) => Some(value),
-            Fused::Panicked(_) | Fused::Raced(_) | Fused::Skipped => {
+            Fused::Panicked(_) | Fused::AlsoPanicked(_) | Fused::Skipped => {
                 self.status.fail(Error::Panicked);
                 self.finish();
                 None
@@ -221,7 +221,9 @@ impl Core {
         match Fuse::new().run(body) {
             Fused::Ran(Ok(())) => {}
             Fused::Ran(Err(error)) => self.fail(error),
-            Fused::Panicked(_) | Fused::Raced(_) | Fused::Skipped => self.fail(Error::Panicked),
+            Fused::Panicked(_) | Fused::AlsoPanicked(_) | Fused::Skipped => {
+                self.fail(Error::Panicked)
+            }
         }
     }
 
