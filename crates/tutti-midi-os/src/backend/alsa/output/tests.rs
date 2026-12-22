@@ -89,3 +89,29 @@ fn a_close_with_nothing_scheduled_is_at_once() {
     drop(output);
     assert_eq!(state.unsent(), Losses::ZERO);
 }
+
+/// A port that went away since the listing is `NotFound`, though the kernel refuses the
+/// subscription with a code it has for other refusals: here the client is there and its port is not.
+#[test]
+fn an_output_to_a_port_that_went_away_is_not_found() {
+    let name = format!("tmo-{}-gone-out", std::process::id());
+    let fixture = Fixture::new(&Builder::new().name(&name));
+    let (shared, _thread) = super::super::client::parts(&fixture.context).expect("a shared");
+    let device = Client::open(&format!("{name}-device"), UmpVersion::Midi1).expect("a peer");
+    let address = tutti_alsa::Address::new(device.id(), tutti_alsa::PortId::new(0).unwrap());
+    let port = Port {
+        id: PortId::from(u64::from(address)),
+        identity: OsPortIdentity::alsa(format!("{name}-device"), "port"),
+        name: "port".to_owned(),
+        direction: PortDirection::Output,
+        protocols: Some(Protocols::Midi1),
+        protocol: Some(Protocol::Midi1),
+        endpoint: None,
+    };
+    let (sink, _state) = fixture.output();
+    let refused = open_output(&shared, &fixture.context, &port, sink).expect_err("no such port");
+    assert!(
+        matches!(refused, Error::NotFound(id) if id == port.id),
+        "{refused:?}"
+    );
+}

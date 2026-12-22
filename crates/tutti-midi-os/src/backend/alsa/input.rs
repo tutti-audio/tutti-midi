@@ -214,14 +214,15 @@ pub(super) fn open_input(
     // The kernel stamps each event as it delivers it, so the time an event is given is when it
     // arrived, not when the thread got round to reading it.
     let queue = client.set_port_timestamping(local).map_err(os_error)?;
-    client
-        .connect_from(local, source)
-        .map_err(|error| super::error::subscription_error(error, port.id))?;
-    // The number may have been given to another client between the listing and the subscription.
+    let subscribed = client.connect_from(local, source);
+    // The port may have gone, or its number been given to another client, since the listing. The
+    // kernel refuses a port that is not there with `EINVAL`, as it does other calls, so the
+    // sequencer is asked before the refusal is read.
     if live_identity(&client, source).as_ref() != Some(&port.identity) {
         let _ = client.disconnect_from(local, source);
         return Err(Error::NotFound(port.id));
     }
+    subscribed.map_err(|error| super::error::subscription_error(error, port.id))?;
     let descriptors = descriptors_of(&client)?;
     let one_shot = Arc::new(OneShot::<()>::default());
     let seq = Arc::new(Mutex::new(SeqClient::new(

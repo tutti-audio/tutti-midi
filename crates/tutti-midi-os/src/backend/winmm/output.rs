@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use tutti_ump::byte_stream::{Wire, Writer};
 use tutti_ump::midi1::U7;
+use tutti_ump::midi1::data_format::system_exclusive;
 use tutti_ump::tutti_units::Losses;
 use tutti_ump::{Instant, Ump};
 
@@ -20,7 +21,6 @@ use super::sending::Sending;
 use super::sysex::sysex_bound;
 use crate::custom::{Context, OutputInterface, OutputSink};
 use crate::{Error, Port};
-use tutti_ump::Message;
 
 /// How often the thread looks at a System Exclusive message the driver has not returned.
 const LONG_POLL: Duration = Duration::from_millis(1);
@@ -40,8 +40,6 @@ pub(super) struct ThreadOutput {
     /// them: sized for `sysex_capacity` at the open, so a send does not grow it.
     sysex: Vec<U7>,
     sending: Sending,
-    /// The packets of the System Exclusive message being joined.
-    joined: u64,
     /// What the joiner has dropped, counted lost so far.
     dropped_counted: Losses,
     failure: Option<Error>,
@@ -108,43 +106,33 @@ impl ThreadOutput {
     /// counted lost, and the output goes on.
     fn send(&mut self, ump: Ump) -> Option<Duration> {
         let port = self.port.as_mut()?;
-        let is_sysex = matches!(ump.decode(), Ok(Message::SysEx7(..)));
+        let open_before = self.writer.open_packets();
+        let mut bound = None;
         let written = match self.writer.push(ump) {
             Wire::ChannelVoice(channel, message) => port.send_channel_voice(channel, &message),
             Wire::System(message) => port.send_system(&message),
             Wire::SysEx(payload) => {
-                let packets = self.joined + 1;
-                self.joined = 0;
-                let framed = payload.bytes().len() + 2;
+                bound = Some(sysex_bound(system_exclusive(payload.bytes()).len()));
                 self.sysex.clear();
                 self.sysex.extend(payload.data());
-                return match port.send_sysex(&self.sysex) {
-                    Ok(()) => Some(sysex_bound(framed)),
-                    Err(_) => {
-                        self.lose(Losses::lost(packets));
-                        None
-                    }
-                };
+                port.send_sysex(&self.sysex)
             }
-            Wire::Nothing => {
-                if is_sysex {
-                    self.joined += 1;
-                }
-                let dropped = self.writer.dropped();
-                let fresh = dropped.saturating_sub(self.dropped_counted);
-                if fresh != Losses::ZERO {
-                    // A message past `sysex_capacity` was taken and is not sent.
-                    self.lose(fresh);
-                    self.dropped_counted = dropped;
-                    self.joined = 0;
-                }
-                Ok(())
-            }
+            Wire::Nothing => Ok(()),
         };
+        // A message past `sysex_capacity`, or broken off, was taken and is not sent.
+        let dropped = self.writer.dropped();
+        let mut lost = dropped.saturating_sub(self.dropped_counted);
+        self.dropped_counted = dropped;
         if written.is_err() {
-            self.lose(Losses::lost(1));
+            // This packet, and the ones before it that the writer held for the same message.
+            let held = open_before.saturating_sub(self.writer.open_packets());
+            lost = Losses::lost(held as u64 + 1);
+            bound = None;
         }
-        None
+        if lost != Losses::ZERO {
+            self.lose(lost);
+        }
+        bound
     }
 
     /// Counts `losses` taken and not sent, here and in what `close` reports.
@@ -164,9 +152,8 @@ impl ThreadOutput {
     fn finish(&mut self) -> Poll {
         let waiting = self.outgoing.discard();
         let current = self.sending.abandon();
-        // The packets of a System Exclusive message that was being joined are taken and not sent.
-        let joined = usize::try_from(std::mem::take(&mut self.joined)).unwrap_or(usize::MAX);
-        let lost = waiting + current + joined;
+        // The packets of a System Exclusive message not whole yet are taken and not sent.
+        let lost = waiting + current + self.writer.open_packets();
         if lost > 0 {
             self.lose(Losses::lost(lost as u64));
         }
@@ -306,7 +293,6 @@ pub(super) fn open_output(
         sink,
         writer,
         sysex: Vec::with_capacity(sysex_capacity),
-        joined: 0,
         dropped_counted: Losses::ZERO,
         failure: None,
     };

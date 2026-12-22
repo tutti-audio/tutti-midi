@@ -108,3 +108,31 @@ fn a_read_with_room_is_not_buffered() {
     assert!(!input.read(MAX_READ_EVENTS), "nothing to deliver");
     assert!(!input.buffered);
 }
+
+/// A port that went away since the listing is `NotFound`, as for an output.
+#[test]
+fn an_input_from_a_port_that_went_away_is_not_found() {
+    let name = format!("tmo-{}-gone-in", std::process::id());
+    let fixture = Fixture::new(&Builder::new().name(&name));
+    let (shared, _thread) = super::super::client::parts(&fixture.context).expect("a shared");
+    let device_name = format!("{name}-device");
+    let device = Peer::open_legacy(&device_name).expect("a peer");
+    let port = Port {
+        id: PortId::from(u64::from(Address::new(
+            device.id(),
+            tutti_alsa::PortId::new(0).unwrap(),
+        ))),
+        identity: OsPortIdentity::alsa(device_name, "port"),
+        name: "port".to_owned(),
+        direction: PortDirection::Input,
+        protocols: Some(Protocols::Midi1),
+        protocol: Some(Protocol::Midi1),
+        endpoint: None,
+    };
+    let (sink, _state) = fixture.input();
+    let refused = open_input(&shared, &fixture.context, &port, sink).expect_err("no such port");
+    assert!(
+        matches!(refused, Error::NotFound(id) if id == port.id),
+        "{refused:?}"
+    );
+}

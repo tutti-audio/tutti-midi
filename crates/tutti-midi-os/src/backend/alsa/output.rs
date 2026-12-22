@@ -238,14 +238,15 @@ pub(super) fn open_output(
             PortType::MIDI_GENERIC | PortType::APPLICATION,
         )
         .map_err(os_error)?;
-    client
-        .connect_to(local, dest)
-        .map_err(|error| super::error::subscription_error(error, port.id))?;
-    // The number may have been given to another client between the listing and the subscription.
+    let subscribed = client.connect_to(local, dest);
+    // The port may have gone, or its number been given to another client, since the listing. The
+    // kernel refuses a port that is not there with `EINVAL`, as it does other calls, so the
+    // sequencer is asked before the refusal is read.
     if live_identity(&client, dest).as_ref() != Some(&port.identity) {
         let _ = client.disconnect_to(local, dest);
         return Err(Error::NotFound(port.id));
     }
+    subscribed.map_err(|error| super::error::subscription_error(error, port.id))?;
     // The queue that holds scheduled packets: a queue the client never created is refused a
     // scheduled send.
     let queue = client.start_queue().map_err(os_error)?;
