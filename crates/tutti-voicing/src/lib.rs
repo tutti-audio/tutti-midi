@@ -27,7 +27,7 @@
 //!   Tuning, General MIDI System On, Level 2 System On and Off), read by
 //!   [`Reader`](tutti_universal_sysex::universal::Reader) at the
 //!   instrument's edge; [`MasterGain`] is the gain they set. The MIDI Tuning Standard
-//!   rides the same door: the tuning programs ([`tuning::Capacity`]), RPN 3 and 4 and
+//!   rides the same door: the tuning programs ([`Capacity`]), RPN 3 and 4 and
 //!   Scale/Octave Tuning reach a voice as the key's tuning (`VoiceCommand::Start`'s `tune`,
 //!   [`VoiceCommand::Tune`]).
 //! - [`VoiceTable`]: the voices an instrument sounds ([`NoteVoice`]), in the slots
@@ -49,7 +49,6 @@ pub mod mpe;
 mod note_id;
 mod phase;
 mod table;
-pub mod tuning;
 mod voicing;
 
 pub use master::MasterGain;
@@ -59,6 +58,7 @@ pub use table::{NoteStart, NoteVoice, VoiceTable};
 pub use tutti_midi1::holds::{Holds, Release};
 pub use tutti_ump::controller_state::ControllerState;
 pub use tutti_ump::per_note::NoteControl;
+pub use tutti_universal_sysex::tuning::{Capacity, Count, NoSuchTuning};
 pub use voicing::{
     Glide, Mode, Order, Patch, Retrigger, Steal, VoiceAllocator, VoiceCommand, VoiceConfig,
     VoiceId, VoiceSpec,

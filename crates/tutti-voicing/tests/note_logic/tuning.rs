@@ -11,17 +11,15 @@ use tutti_midi1::channel_voice::NoteNumber;
 use tutti_midi1::control_change::ControllerNumber;
 use tutti_midi1::parameter_number::Rpn;
 use tutti_midi1::{MidiChannel, U7, U14};
-use tutti_test_support::range_contract::{RangeContract, check_range_contract};
 use tutti_ump::midi2::{ChannelVoice, ControlValue};
 use tutti_ump::{Group, Message};
 use tutti_units::{Losses, Seconds};
 use tutti_universal_sysex::tuning::{
-    FrequencyData, KeyChange, KeyChanges, KeyTable, Name, NonRealTime, Offsets, RealTime,
-    ScaleOctave, SingleNoteTuningChangeBank,
+    FrequencyData, KeyChange, KeyChanges, NonRealTime, Offsets, RealTime, ScaleOctave,
+    SingleNoteTuningChangeBank,
 };
 use tutti_universal_sysex::{Universal, gm, universal};
-use tutti_voicing::tuning::{Capacity, Count, NoSuchTuning};
-use tutti_voicing::{VoiceAllocator, VoiceCommand, VoiceConfig, VoiceId};
+use tutti_voicing::{Capacity, Count, VoiceAllocator, VoiceCommand, VoiceConfig, VoiceId};
 
 /// Whether a message is the form that moves sounding notes.
 #[derive(Clone, Copy)]
@@ -172,18 +170,6 @@ fn octave_bytes(of: &[(usize, i8)]) -> [U7; 12] {
 
 const SAMPLE: VoiceConfig = VoiceConfig::poly(NonZeroUsize::new(8).unwrap());
 
-/// RP-020: the initial tuning of the instrument is equal temperament: every
-/// key of every program starts at its own number, so a note is not retuned.
-#[test]
-fn every_program_starts_in_equal_temperament() {
-    let mut core = VoiceAllocator::new(SAMPLE);
-    assert_eq!(start_tune(&on(&mut core, 0, 61)), 0.0);
-    let table = core
-        .tuning(U7::new(0).unwrap(), U7::new(127).unwrap())
-        .unwrap();
-    assert_eq!(table, &KeyTable::equal_temperament());
-}
-
 /// MTS, Single Note Tuning Change (real time, `08 02`, no bank): bank 0 is the
 /// one without a bank byte. `3D 00 00` for key 60 is note 61's pitch: a
 /// semitone up. "No change" for another key leaves it where it was. A note
@@ -207,18 +193,6 @@ fn a_single_note_change_retunes_the_next_note_on_the_programs_channels() {
     assert_eq!(start_tune(&on(&mut core, 0, 60)), 1.0);
     assert_eq!(start_tune(&on(&mut core, 3, 62)), 0.0, "no change");
     assert_eq!(start_tune(&on(&mut core, 0, 61)), 0.0, "another key");
-}
-
-/// The fraction is a hundredth of a cent's worth of semitone: `45 40 00` is half
-/// a semitone (50 cents) above note 69's pitch.
-#[test]
-fn the_fraction_of_a_word_is_a_fraction_of_a_semitone() {
-    let mut core = VoiceAllocator::new(SAMPLE);
-    tell(
-        &mut core,
-        note_change(Timing::RealTime, None, 0, &[change(69, word(69, 0x2000))]),
-    );
-    assert_eq!(start_tune(&on(&mut core, 0, 69)), 0.5);
 }
 
 /// MTS: a sounding note affected by a real-time tuning message is re-tuned
@@ -347,87 +321,6 @@ fn a_program_or_bank_the_core_has_none_of_is_ignored_and_counted() {
     assert_eq!(core.losses(), Losses::refused(2));
 }
 
-/// The same refusal for what is stored: a Single Note Tuning Change or a dump
-/// for a program past the capacity changes nothing and is counted; a host's own
-/// `store_tuning` answers with the error instead.
-#[test]
-fn a_change_for_a_program_there_is_no_room_for_is_refused_and_counted() {
-    let mut core = VoiceAllocator::new(
-        VoiceConfig::poly(NonZeroUsize::new(4).unwrap())
-            .with_tuning_capacity(Capacity::new(count(1), count(4))),
-    );
-    let refused = |core: &mut VoiceAllocator, bank: Option<u8>, program: u8| {
-        let before = core.losses().refused;
-        tell(
-            core,
-            note_change(Timing::RealTime, bank, program, &[change(60, word(70, 0))]),
-        );
-        core.losses().refused - before
-    };
-    assert_eq!(refused(&mut core, Some(0), 4), 1);
-    assert_eq!(refused(&mut core, Some(1), 0), 1);
-    assert_eq!(refused(&mut core, None, 99), 1);
-    assert_eq!(refused(&mut core, Some(0), 3), 0, "the last one exists");
-    assert_eq!(
-        core.store_tuning(
-            U7::new(0).unwrap(),
-            U7::new(4).unwrap(),
-            KeyTable::equal_temperament()
-        ),
-        Err(NoSuchTuning {
-            bank: U7::new(0).unwrap(),
-            program: U7::new(4).unwrap()
-        })
-    );
-    assert_eq!(
-        core.losses(),
-        Losses::refused(3),
-        "the host's call is not counted"
-    );
-    assert!(
-        core.store_tuning(
-            U7::new(0).unwrap(),
-            U7::new(3).unwrap(),
-            KeyTable::equal_temperament()
-        )
-        .is_ok()
-    );
-}
-
-/// A tuning count is 1 to 128: `new` and `TryFrom` agree.
-#[test]
-fn a_tuning_count_is_one_to_128() {
-    check_range_contract(&RangeContract {
-        new: Count::new,
-        get: Count::get,
-        valid: &[1, 2, 127, 128],
-        invalid: &[0, 129, 255],
-    });
-    assert_eq!(Capacity::DEFAULT, Capacity::new(count(1), count(128)));
-}
-
-/// CA-021: Scale/Octave Tuning offsets the tuning from the currently
-/// selected preset; the offsets repeat every octave (key 61 and key 73 are both
-/// C#), and each message offsets from the original preset, not from the
-/// modified tuning: a second message replaces the first.
-#[test]
-fn scale_octave_offsets_repeat_every_octave_and_replace_the_last_message() {
-    let mut core = VoiceAllocator::new(SAMPLE);
-    tell(
-        &mut core,
-        octave(Timing::NonRealTime, 0b1, cents(&[(1, 30)])),
-    );
-    assert!((start_tune(&on(&mut core, 0, 61)) - 0.30).abs() < 1e-6);
-    assert!((start_tune(&on(&mut core, 0, 73)) - 0.30).abs() < 1e-6);
-    assert_eq!(start_tune(&on(&mut core, 0, 62)), 0.0);
-    tell(
-        &mut core,
-        octave(Timing::NonRealTime, 0b1, cents(&[(2, -64)])),
-    );
-    assert_eq!(start_tune(&on(&mut core, 0, 61)), 0.0, "not accumulated");
-    assert!((start_tune(&on(&mut core, 0, 62)) + 0.64).abs() < 1e-6);
-}
-
 /// CA-021: a message can update several MIDI channels at once, one bit
 /// a channel; the others keep theirs. Real time: notes already sounding are
 /// updated, on the named channels only.
@@ -465,90 +358,6 @@ fn non_real_time_scale_octave_leaves_the_sounding_notes() {
     );
     assert!(out.is_empty());
     assert!((start_tune(&on(&mut core, 0, 60)) - 0.10).abs() < 1e-6);
-}
-
-/// A key's tuning is its program's and its channel's offset, summed: key 60 up a
-/// semitone in the table and 20 cents by the octave offset.
-#[test]
-fn the_programs_tuning_and_the_channels_octave_offset_add() {
-    let mut core = VoiceAllocator::new(SAMPLE);
-    tell(
-        &mut core,
-        note_change(Timing::NonRealTime, Some(0), 0, &[change(60, word(61, 0))]),
-    );
-    tell(
-        &mut core,
-        octave(Timing::NonRealTime, 0b1, cents(&[(0, 20)])),
-    );
-    assert!((start_tune(&on(&mut core, 0, 60)) - 1.2).abs() < 1e-6);
-}
-
-/// `08 01`/`08 04`, the dumps, store all 128 keys, with "no change" words leaving
-/// what is stored, and sound at the next Note On, not now.
-#[test]
-fn a_key_dump_stores_the_table_and_no_change_keeps_a_key() {
-    let mut core = VoiceAllocator::new(SAMPLE);
-    tell(
-        &mut core,
-        note_change(Timing::NonRealTime, Some(0), 5, &[change(50, word(53, 0))]),
-    );
-    let mut words = [FrequencyData::NO_CHANGE; 128];
-    for k in 0..128u8 {
-        if k != 50 {
-            words[usize::from(k)] = word(k.saturating_sub(1), 0);
-        }
-    }
-    on(&mut core, 0, 70);
-    rpn(&mut core, 0, Rpn::TUNING_PROGRAM_SELECT, 5);
-    let out = tell(
-        &mut core,
-        non_real_time(NonRealTime::KeyBasedTuningDump {
-            bank: U7::new(0).unwrap(),
-            program: U7::new(5).unwrap(),
-            name: Name::new([U7::new(b'a').unwrap(); 16]),
-            table: KeyTable::new(words),
-        }),
-    );
-    assert!(out.is_empty(), "a dump is a setup message");
-    assert_eq!(start_tune(&on(&mut core, 0, 70)), -1.0);
-    assert_eq!(start_tune(&on(&mut core, 0, 50)), 3.0, "no change kept it");
-}
-
-/// The Scale/Octave Tuning Dump stores a program as equal temperament with the
-/// twelve offsets; a channel that plays it hears them.
-#[test]
-fn an_octave_dump_stores_equal_temperament_plus_the_offsets() {
-    let mut core = VoiceAllocator::new(SAMPLE);
-    tell(
-        &mut core,
-        non_real_time(NonRealTime::ScaleOctaveTuningDump1Byte {
-            bank: U7::new(0).unwrap(),
-            program: U7::new(2).unwrap(),
-            name: Name::new([U7::new(b'x').unwrap(); 16]),
-            offsets: Offsets(octave_bytes(&[(9, -20)])),
-        }),
-    );
-    rpn(&mut core, 0, Rpn::TUNING_PROGRAM_SELECT, 2);
-    // A is class 9: key 69 is 20 cents flat, to the word's resolution.
-    assert!((start_tune(&on(&mut core, 0, 69)) + 0.20).abs() < 1e-3);
-    assert_eq!(start_tune(&on(&mut core, 0, 70)), 0.0);
-}
-
-/// A Bulk Tuning Dump Request is parsed and answered with nothing: an instrument
-/// has no output to reply on.
-#[test]
-fn a_dump_request_does_nothing_here() {
-    let mut core = VoiceAllocator::new(SAMPLE);
-    on(&mut core, 0, 60);
-    let out = tell(
-        &mut core,
-        non_real_time(NonRealTime::BulkTuningDumpRequestBank {
-            bank: U7::new(0).unwrap(),
-            program: U7::new(0).unwrap(),
-        }),
-    );
-    assert!(out.is_empty());
-    assert_eq!(core.losses(), Losses::ZERO);
 }
 
 /// The percussion channel is key-based: its keys are sounds, not pitches, so
@@ -741,22 +550,4 @@ fn rpn_3_and_4_read_only_the_top_seven_bits() {
         select(&mut core, Rpn::TUNING_PROGRAM_SELECT, 0, 0);
         select(&mut core, Rpn::TUNING_BANK_SELECT, 0, 0);
     }
-}
-
-/// MTS, Bulk Tuning Dump Reply (`08 01`): the form with no bank stores the table
-/// as bank 0's.
-#[test]
-fn a_bulk_dump_reply_stores_its_table_in_bank_0() {
-    let mut core = VoiceAllocator::new(SAMPLE);
-    let mut table = KeyTable::equal_temperament();
-    table.set(NoteNumber::new(60).unwrap(), word(61, 0));
-    tell(
-        &mut core,
-        non_real_time(NonRealTime::BulkDumpReply {
-            program: U7::new(3).unwrap(),
-            name: Name::new([U7::new(b'b').unwrap(); 16]),
-            table,
-        }),
-    );
-    assert_eq!(core.tuning(U7::MIN, U7::new(3).unwrap()), Some(&table));
 }

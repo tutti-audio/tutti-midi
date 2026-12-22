@@ -22,9 +22,9 @@ use tutti_universal_sysex::tuning::{
     ScaleOctave, SingleNoteTuningChangeBank,
 };
 use tutti_universal_sysex::{Addressed, Universal, device_control, gm, universal};
-use tutti_voicing::tuning::{Capacity, Count};
 use tutti_voicing::{
-    Mode, Order, Patch, Steal, VoiceAllocator, VoiceCommand, VoiceConfig, VoiceId, VoiceSpec,
+    Capacity, Count, Mode, Order, Patch, Steal, VoiceAllocator, VoiceCommand, VoiceConfig, VoiceId,
+    VoiceSpec,
 };
 
 use super::support::{ALL, OWN};

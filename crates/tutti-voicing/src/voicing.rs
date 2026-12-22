@@ -54,43 +54,29 @@
 use alloc::vec::Vec;
 use core::num::{NonZeroU16, NonZeroUsize};
 
-use tutti_midi_set::Set;
 use tutti_midi1::MidiChannel;
 use tutti_midi1::U7;
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_midi1::control_change::{ControllerNumber, Stop};
 use tutti_midi1::gm2;
 use tutti_midi1::parameter_number::{DataEntry, Rpn};
-use tutti_music::PitchClass;
 use tutti_ump::controller_state::{Changed, ControllerState};
 use tutti_ump::function_block::GroupsSpanned;
 use tutti_ump::midi2::{Attribute, BendValue, ChannelVoice, ControlValue, Velocity};
 use tutti_ump::{Address, Group, Message, Ump};
-use tutti_units::{Amplitude, Bipolar, Cents, Losses, Normalized, RoundFrom, Seconds, Semitones};
+use tutti_units::{Amplitude, Bipolar, Losses, Normalized, RoundFrom, Seconds, Semitones};
 use tutti_universal_sysex::tuning::{
-    KeyChanges, KeyTable, NonRealTime as TuningSetup, RealTime as TuningNow,
+    Capacity, Changed as Stored, KeyTable, NoSuchTuning, NonRealTime as TuningSetup,
+    RealTime as TuningNow, Store,
 };
 use tutti_universal_sysex::{Addressed, Recipient, Universal, device_control, gm, universal};
 
 use crate::master::MasterGain;
-use crate::tuning::{Capacity, NoSuchTuning, Tunings};
 use crate::{Holds, NoteControl, NoteId, Phase};
 use tutti_ump::per_note::{MAX_EVENTS as NOTE_EVENTS, NOTE_CONTROLS, NoteEvent, PerNoteState};
 use tutti_universal_sysex::device_control::master::Master;
 
 const CHANNELS: usize = 16;
-
-/// The offsets of a Scale/Octave message, C to B, as `offset` reads each class.
-fn octave_offsets(offset: impl Fn(PitchClass) -> Cents) -> [Semitones; 12] {
-    PitchClass::ALL.map(|class| offset(class).to_semitones())
-}
-
-/// Whether a tuning message moves the notes that sound.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Timing {
-    RealTime,
-    NonRealTime,
-}
 
 /// The most voices one note may start. A patch that asks for more is cut short.
 const MAX_SPECS: usize = 32;
@@ -569,7 +555,7 @@ pub struct VoiceAllocator {
     /// The device's own volume, balance and tuning (Universal Device Control).
     master: Master,
     /// The MIDI Tuning Standard's programs and the channels' octave offsets.
-    tuning: Tunings,
+    tuning: Store,
     next: u64,
     strike: u64,
     keys_down: [KeyStack; CHANNELS],
@@ -643,7 +629,7 @@ impl VoiceAllocator {
             sustain: [false; CHANNELS],
             channels: [ControllerState::new(rules.bend_range); CHANNELS],
             master: Master::new(),
-            tuning: Tunings::new(rules.tuning),
+            tuning: Store::new(rules.tuning),
             next: 1,
             strike: 0,
             keys_down: [KeyStack::NONE; CHANNELS],
@@ -663,7 +649,7 @@ impl VoiceAllocator {
         self.per_note.clear();
         self.channels = [ControllerState::new(self.rules.bend_range); CHANNELS];
         self.master = Master::new();
-        self.tuning.clear_octave();
+        self.tuning.clear_offsets();
     }
 
     /// Forgets every note, pedal and key that is down, and keeps the channels'
@@ -904,10 +890,10 @@ impl VoiceAllocator {
                 self.general_midi(mode);
             }
             Universal::NonRealTime(universal::NonRealTime::MidiTuningStandard(message)) => {
-                self.tuning_setup(message);
+                self.tuning_setup(&message);
             }
             Universal::RealTime(universal::RealTime::MidiTuningStandard(message)) => {
-                self.tuning_now(message);
+                self.tuning_now(&message);
             }
             // The inquiry's, and every message an instrument does not read.
             _ => {}
@@ -937,122 +923,21 @@ impl VoiceAllocator {
 
     /// A Non-Real Time MIDI Tuning Standard message: it stores tunings and
     /// moves no sounding note (see [`universal`](Self::universal)).
-    fn tuning_setup(&mut self, message: TuningSetup) {
-        match message {
-            // Replying needs an output an instrument does not have.
-            TuningSetup::BulkTuningDumpRequest { .. }
-            | TuningSetup::BulkTuningDumpRequestBank { .. } => {}
-            TuningSetup::BulkDumpReply { program, table, .. } => {
-                self.dump(U7::MIN, program, &table);
-            }
-            TuningSetup::KeyBasedTuningDump {
-                bank,
-                program,
-                table,
-                ..
-            } => self.dump(bank, program, &table),
-            TuningSetup::ScaleOctaveTuningDump1Byte {
-                bank,
-                program,
-                offsets,
-                ..
-            } => self.octave_dump(bank, program, octave_offsets(|c| offsets.offset(c))),
-            TuningSetup::ScaleOctaveTuningDump2Byte {
-                bank,
-                program,
-                offsets,
-                ..
-            } => self.octave_dump(bank, program, octave_offsets(|c| offsets.offset(c))),
-            TuningSetup::SingleNoteTuningChangeWithBank(change) => {
-                self.change_notes(
-                    change.bank,
-                    change.program,
-                    &change.changes,
-                    Timing::NonRealTime,
-                );
-            }
-            TuningSetup::ScaleOctaveTuning1Byte(tuning) => self.octave_tuning(
-                &tuning.channels,
-                octave_offsets(|c| tuning.offsets.offset(c)),
-                Timing::NonRealTime,
-            ),
-            TuningSetup::ScaleOctaveTuning2Byte(tuning) => self.octave_tuning(
-                &tuning.channels,
-                octave_offsets(|c| tuning.offsets.offset(c)),
-                Timing::NonRealTime,
-            ),
-        }
+    fn tuning_setup(&mut self, message: &TuningSetup) {
+        self.tuning.apply_non_real_time(message);
     }
 
-    /// A Real Time MIDI Tuning Standard message: sounding notes follow it.
-    fn tuning_now(&mut self, message: TuningNow) {
-        match message {
-            // The form with no bank byte is for bank 0.
-            TuningNow::NoteChange { program, changes } => {
-                self.change_notes(U7::MIN, program, &changes, Timing::RealTime);
+    /// A Real Time MIDI Tuning Standard message: what it stores, the sounding
+    /// notes it reaches follow.
+    fn tuning_now(&mut self, message: &TuningNow) {
+        match self.tuning.apply_real_time(message) {
+            Some(Stored::Program { bank, program }) => {
+                self.retune_notes(|_, c| c.tuning_bank() == bank && c.tuning_program() == program);
             }
-            TuningNow::SingleNoteTuningChangeWithBank(change) => {
-                self.change_notes(
-                    change.bank,
-                    change.program,
-                    &change.changes,
-                    Timing::RealTime,
-                );
+            Some(Stored::Channels(channels)) => {
+                self.retune_notes(|n, _| channels.contains(n.channel));
             }
-            TuningNow::ScaleOctaveTuning1Byte(tuning) => self.octave_tuning(
-                &tuning.channels,
-                octave_offsets(|c| tuning.offsets.offset(c)),
-                Timing::RealTime,
-            ),
-            TuningNow::ScaleOctaveTuning2Byte(tuning) => self.octave_tuning(
-                &tuning.channels,
-                octave_offsets(|c| tuning.offsets.offset(c)),
-                Timing::RealTime,
-            ),
-        }
-    }
-
-    /// A dump stores its 128 words; a "no change" word leaves the key as it was.
-    fn dump(&mut self, bank: U7, program: U7, table: &KeyTable) {
-        if let Some(stored) = self.tuning.table_mut(bank, program) {
-            for (key, &word) in (0..).map_while(NoteNumber::new).zip(table.words()) {
-                stored.set(key, word);
-            }
-        }
-    }
-
-    fn octave_dump(&mut self, bank: U7, program: U7, offsets: [Semitones; 12]) {
-        if let Some(stored) = self.tuning.table_mut(bank, program) {
-            *stored = Tunings::octave_table(offsets);
-        }
-    }
-
-    /// Scale/Octave Tuning replaces the offsets of each channel it names.
-    fn octave_tuning(
-        &mut self,
-        channels: &Set<MidiChannel>,
-        offsets: [Semitones; 12],
-        timing: Timing,
-    ) {
-        for channel in channels.iter() {
-            self.tuning.set_octave(channel.index(), offsets);
-        }
-        if timing == Timing::RealTime {
-            self.retune_notes(|n, _| channels.contains(n.channel));
-        }
-    }
-
-    /// A Single Note Tuning Change: the table's keys take their words, and a
-    /// real-time change re-tunes the notes sounding on the program.
-    fn change_notes(&mut self, bank: U7, program: U7, changes: &KeyChanges, timing: Timing) {
-        let Some(stored) = self.tuning.table_mut(bank, program) else {
-            return;
-        };
-        for change in changes.as_slice() {
-            stored.set(change.key, change.frequency);
-        }
-        if timing == Timing::RealTime {
-            self.retune_notes(|_, c| c.tuning_bank() == bank && c.tuning_program() == program);
+            None => {}
         }
     }
 
@@ -1081,12 +966,8 @@ impl VoiceAllocator {
             return Semitones::new(0.0);
         }
         let state = &self.channels[channel.index()];
-        self.tuning.offset(
-            state.tuning_bank(),
-            state.tuning_program(),
-            channel.index(),
-            key,
-        )
+        self.tuning
+            .offset(state.tuning_bank(), state.tuning_program(), channel, key)
     }
 
     /// Stores `table` as tuning program `program` of `bank`, replacing what it
@@ -1104,10 +985,7 @@ impl VoiceAllocator {
         program: U7,
         table: KeyTable,
     ) -> Result<(), NoSuchTuning> {
-        self.tuning
-            .store(bank, program, table)
-            .then_some(())
-            .ok_or(NoSuchTuning { bank, program })
+        self.tuning.set_table(bank, program, table)
     }
 
     /// The table of tuning program `program` of `bank`, if the core has it.
@@ -1160,7 +1038,7 @@ impl VoiceAllocator {
         self.forget_notes();
         self.per_note.clear();
         self.channels = [ControllerState::new(range); CHANNELS];
-        self.tuning.clear_octave();
+        self.tuning.clear_offsets();
         self.master.reset_to_general_midi();
         self.retune_all();
     }
@@ -1191,13 +1069,16 @@ impl VoiceAllocator {
             Rpn::TUNING_PROGRAM_SELECT | Rpn::TUNING_BANK_SELECT => {
                 let chosen = data.msb();
                 let state = &mut self.channels[channel.index()];
-                if rpn == Rpn::TUNING_PROGRAM_SELECT && self.tuning.has_program(chosen) {
+                if rpn == Rpn::TUNING_PROGRAM_SELECT {
+                    if !self.tuning.select_program(chosen) {
+                        return;
+                    }
                     state.set_tuning_program(chosen);
-                } else if rpn == Rpn::TUNING_BANK_SELECT && self.tuning.has_bank(chosen) {
-                    state.set_tuning_bank(chosen);
                 } else {
-                    self.tuning.refuse();
-                    return;
+                    if !self.tuning.select_bank(chosen) {
+                        return;
+                    }
+                    state.set_tuning_bank(chosen);
                 }
                 self.retune_notes(|n, _| n.channel == channel);
             }
