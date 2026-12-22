@@ -72,10 +72,11 @@ use tutti_universal_sysex::tuning::{
 };
 use tutti_universal_sysex::{Addressed, Recipient, Universal, device_control, gm, universal};
 
-use crate::master::{Master, MasterGain};
+use crate::master::MasterGain;
 use crate::tuning::{Capacity, NoSuchTuning, Tunings};
 use crate::{Holds, NoteControl, NoteId, Phase};
 use tutti_ump::per_note::{MAX_EVENTS as NOTE_EVENTS, NOTE_CONTROLS, NoteEvent, PerNoteState};
+use tutti_universal_sysex::device_control::master::Master;
 
 const CHANNELS: usize = 16;
 
@@ -1129,7 +1130,7 @@ impl VoiceAllocator {
     /// message says otherwise.
     #[must_use]
     pub fn master_gain(&self) -> MasterGain {
-        self.master.gain()
+        MasterGain::of(&self.master)
     }
 
     /// Tells the instrument where every channel's pitch stands now.
