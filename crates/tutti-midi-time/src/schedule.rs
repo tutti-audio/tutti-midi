@@ -4,12 +4,12 @@ use std::collections::VecDeque;
 
 use tutti_ump::{Instant, Ump};
 
-/// UMP packets that go out together at `at`, with the tag they were scheduled with.
+/// UMP packets that go out together at `due_at`, with the tag they were scheduled with.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Entry<P> {
     /// When they are sent.
-    pub at: Instant,
+    pub due_at: Instant,
     /// What the caller scheduled them with: for example the address they go to.
     pub tag: P,
     /// The packets.
@@ -70,11 +70,11 @@ impl<P> Schedule<P> {
         if self.capacity - self.packets < packets.len() {
             return Err(packets.to_vec());
         }
-        let place = self.entries.partition_point(|entry| entry.at <= at);
+        let place = self.entries.partition_point(|entry| entry.due_at <= at);
         self.entries.insert(
             place,
             Entry {
-                at,
+                due_at: at,
                 tag,
                 packets: packets.to_vec(),
             },
@@ -86,7 +86,7 @@ impl<P> Schedule<P> {
     /// The time of the earliest entry.
     #[must_use]
     pub fn next_due(&self) -> Option<Instant> {
-        self.entries.front().map(|entry| entry.at)
+        self.entries.front().map(|entry| entry.due_at)
     }
 
     /// Removes and returns the earliest entry if its time is `now` or past.
