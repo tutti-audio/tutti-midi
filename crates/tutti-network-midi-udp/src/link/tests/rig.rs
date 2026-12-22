@@ -44,7 +44,7 @@ impl Rig {
                 .push(std::thread::current().name().map(str::to_owned));
             let _ = wake.send(());
         }));
-        let link = NetworkLink::over(
+        let link = NetworkLink::with_socket(
             UdpSocket::bind("127.0.0.1:0").unwrap(),
             Clock::new(),
             endpoint,
@@ -98,7 +98,7 @@ impl Drop for ReleaseSession<'_> {
 }
 
 /// Waits, with the hang guard, until `done` is true, yielding between looks.
-pub(super) fn until(mut done: impl FnMut() -> bool) {
+pub(super) fn wait_until(mut done: impl FnMut() -> bool) {
     let end = web_time::Instant::now() + HANG_GUARD;
     while !done() {
         assert!(

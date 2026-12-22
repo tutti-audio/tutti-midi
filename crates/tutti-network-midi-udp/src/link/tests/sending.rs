@@ -76,20 +76,23 @@ fn a_socket_error_is_returned_and_ends_the_sending_of_the_rest() {
 
 #[test]
 fn a_deadline_is_earlier_than_none_and_than_a_later_one_but_not_than_an_equal_or_earlier_one() {
-    let at = |micros| Some(Instant::from_micros(micros));
-    assert!(moved_earlier(None, at(5)), "none to some");
-    assert!(moved_earlier(at(5), at(4)));
-    assert!(!moved_earlier(at(5), at(5)));
-    assert!(!moved_earlier(at(5), at(6)));
-    assert!(!moved_earlier(at(5), None), "a deadline that went away");
-    assert!(!moved_earlier(None, None));
+    let due_at = |micros| Some(Instant::from_micros(micros));
+    assert!(has_moved_earlier(None, due_at(5)), "none to some");
+    assert!(has_moved_earlier(due_at(5), due_at(4)));
+    assert!(!has_moved_earlier(due_at(5), due_at(5)));
+    assert!(!has_moved_earlier(due_at(5), due_at(6)));
+    assert!(
+        !has_moved_earlier(due_at(5), None),
+        "a deadline that went away"
+    );
+    assert!(!has_moved_earlier(None, None));
 }
 
 /// A call wakes the thread when it sets a deadline earlier than the one it waits for, a
 /// deadline where there was none included, and in no other case.
 #[test]
 fn a_call_wakes_the_thread_only_when_the_deadline_moves_earlier() {
-    let link = unrun();
+    let link = unstarted_link();
     let set = |after: Option<Duration>| {
         link.with(|probe, now| probe.due = after.map(|after| now + after))
             .unwrap();
@@ -107,7 +110,7 @@ fn a_call_wakes_the_thread_only_when_the_deadline_moves_earlier() {
 /// Closing wakes the thread once, and a second close is no second wake.
 #[test]
 fn close_wakes_the_thread_once() {
-    let link = unrun();
+    let link = unstarted_link();
     link.close();
     assert_eq!(wakes(&link), 1);
     link.close();
@@ -137,7 +140,7 @@ fn a_send_the_socket_cannot_make_is_a_socket_error() {
         )
     };
     let clock = Clock::new();
-    let link = NetworkLink::over(
+    let link = NetworkLink::with_socket(
         UdpSocket::bind("127.0.0.1:0").unwrap(),
         clock,
         new_client(clock.now()),
@@ -208,7 +211,7 @@ fn a_send_with_no_session_is_an_endpoint_error() {
 /// A `send_at` that sets the earliest time wakes the thread, and a later one does not.
 #[test]
 fn send_at_wakes_the_thread_only_when_it_is_the_earliest_time() {
-    let link = unrun();
+    let link = unstarted_link();
     let hour = Duration::from_secs(3600);
     let now = link.now();
     link.schedule_send(now + 2 * hour, None, &[note(1)])
@@ -255,7 +258,7 @@ fn udp_packets_queued_by_concurrent_calls_are_sent_in_the_order_they_were_queued
     const CALLS: u32 = 16;
     let receiver = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     let mut endpoint = Probe::new();
-    endpoint.to = receiver.local_addr().unwrap();
+    endpoint.destination = receiver.local_addr().unwrap();
     let rig = Rig::new(endpoint, MAX_WAIT);
     let link = Arc::new(rig.link);
     let senders: Vec<_> = (0..THREADS)

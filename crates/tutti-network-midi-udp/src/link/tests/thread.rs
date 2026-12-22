@@ -110,7 +110,7 @@ fn a_thread_that_fails_reports_its_error_and_calls_the_hook() {
     let notify = Notify(Arc::new(move || {
         let _ = wake.send(());
     }));
-    let link = NetworkLink::over(
+    let link = NetworkLink::with_socket(
         UdpSocket::bind("127.0.0.1:0").unwrap(),
         Clock::new(),
         Probe::new(),
@@ -144,7 +144,7 @@ fn a_panic_of_the_thread_is_contained_and_reported_as_panicked() {
             probe.due = Some(now);
         })
         .unwrap();
-    until(|| rig.link.error().is_some());
+    wait_until(|| rig.link.error().is_some());
     assert!(matches!(rig.link.error(), Some(Error::Panicked)));
     assert!(matches!(rig.link.error(), Some(Error::Panicked)));
     assert!(rig.link.is_closed());
@@ -156,7 +156,7 @@ fn a_panic_of_the_thread_is_contained_and_reported_as_panicked() {
 /// A panic in the application's hook is contained too: the thread ends the link as `Panicked`.
 #[test]
 fn a_panic_of_the_hook_ends_the_link_as_panicked() {
-    let link = NetworkLink::over(
+    let link = NetworkLink::with_socket(
         UdpSocket::bind("127.0.0.1:0").unwrap(),
         Clock::new(),
         Probe::new(),
@@ -172,7 +172,7 @@ fn a_panic_of_the_hook_ends_the_link_as_panicked() {
     .start()
     .unwrap();
     link.with(|probe, now| probe.due = Some(now)).unwrap();
-    until(|| link.error().is_some());
+    wait_until(|| link.error().is_some());
     assert!(matches!(link.error(), Some(Error::Panicked)));
     link.close();
 }
@@ -198,7 +198,7 @@ fn a_closed_link_hears_its_peer_until_the_session_ends() {
         // `close` waits for the Session to end, so it runs beside the test.
         let _release = ReleaseSession(&rig);
         let closer = scope.spawn(|| rig.link.close());
-        until(|| rig.link.is_closed());
+        wait_until(|| rig.link.is_closed());
         peer.send_to(b"x", to).unwrap();
         assert_eq!(rig.wait_for(session_reset_peer), peer.local_addr().unwrap());
         assert!(!closer.is_finished(), "a Session is still open");
@@ -223,7 +223,7 @@ fn a_second_close_waits_for_the_thread_the_first_is_joining() {
         let _release = ReleaseSession(&rig);
         let first = scope.spawn(|| rig.link.close());
         // The first call has taken the thread to join it.
-        until(|| {
+        wait_until(|| {
             rig.link
                 .thread
                 .try_lock()
@@ -290,7 +290,7 @@ fn close_from_the_notify_hook_returns_and_closes_the_link() {
     let mut echo = Probe::new();
     echo.echoes = true;
     let link = Arc::new(
-        NetworkLink::over(
+        NetworkLink::with_socket(
             UdpSocket::bind("127.0.0.1:0").unwrap(),
             Clock::new(),
             echo,

@@ -22,8 +22,8 @@ use authentication::Admit;
 use session::{checked, non_zero};
 use tutti_midi_time::Clock;
 
-const fn ms(millis: u64) -> Duration {
-    Duration::from_millis(millis)
+const fn millis(count: u64) -> Duration {
+    Duration::from_millis(count)
 }
 
 /// Chooses the settings of a [`NetworkLink`] before it exists, then makes it with
@@ -131,13 +131,13 @@ impl Builder {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            ping_interval: ms(2_000),
-            ping_timeout: ms(6_000),
+            ping_interval: millis(2_000),
+            ping_timeout: millis(6_000),
             repeat_delay: RepeatDelay::MIN_RECOMMENDED.get(),
-            repeat_timeout: ms(5_000),
-            pending_timeout: ms(60_000),
+            repeat_timeout: millis(5_000),
+            pending_timeout: millis(60_000),
             idle_interval: IdleInterval::MAX.get(),
-            idle_interval_limit: ms(2_000),
+            idle_interval_limit: millis(2_000),
             retransmit_request_delay: RetransmitRequestDelay::EXAMPLE.get(),
             out_of_order_window: 256,
             outstanding_pings: 8,
@@ -152,8 +152,8 @@ impl Builder {
             max_auth_failures: 5,
             auth_failure_delay: AuthFailureDelay::EXAMPLE.get(),
             waits: Waits {
-                max: ms(100),
-                min: ms(1),
+                max: millis(100),
+                min: millis(1),
             },
             scheduled_capacity: 1024,
             notify: None,
@@ -300,7 +300,7 @@ impl Builder {
             events,
             clock.now(),
         );
-        let link = NetworkLink::over(socket, clock, client, settings);
+        let link = NetworkLink::with_socket(socket, clock, client, settings);
         link.with(|client, now| client.connect(now))?;
         link.start()
     }
@@ -370,7 +370,7 @@ impl Builder {
             auth_throttle,
         );
         let host = Host::new(config, OsNonceSource);
-        NetworkLink::over(socket, Clock::new(), host, settings).start()
+        NetworkLink::with_socket(socket, Clock::new(), host, settings).start()
     }
 
     /// The settings the link takes besides its endpoint and socket.

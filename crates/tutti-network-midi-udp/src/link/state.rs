@@ -144,7 +144,7 @@ pub(super) const fn is_per_destination(kind: io::ErrorKind) -> bool {
 /// Whether the thread, which waits for the deadline it read before a call, must read it again:
 /// the call set a deadline that falls due before the one it waits for. A deadline where there
 /// was none is earlier.
-pub(super) fn moved_earlier(before: Option<Instant>, after: Option<Instant>) -> bool {
+pub(super) fn has_moved_earlier(before: Option<Instant>, after: Option<Instant>) -> bool {
     match (before, after) {
         (_, None) => false,
         (None, Some(_)) => true,

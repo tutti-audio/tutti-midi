@@ -25,7 +25,7 @@ mod state;
 
 pub use builder::Builder;
 pub(crate) use notify::Notify;
-use state::{Locked, Settings, Shared, moved_earlier};
+use state::{Locked, Settings, Shared, has_moved_earlier};
 pub use tutti_network_midi::Arrival;
 
 /// One end of a Network MIDI 2.0 connection over a UDP socket.
@@ -419,7 +419,7 @@ impl<E: Role> NetworkLink<E> {
     /// Creates a link over `socket`, which is the one source address the peer sees: a Host's
     /// listening port or a Client's own. `clock` is the link's origin. No thread runs until
     /// [`start`](Self::start).
-    fn over(socket: UdpSocket, clock: Clock, endpoint: E, settings: Settings) -> Self {
+    fn with_socket(socket: UdpSocket, clock: Clock, endpoint: E, settings: Settings) -> Self {
         let shared = Arc::new(Shared {
             socket,
             clock,
@@ -450,7 +450,7 @@ impl<E: Role> NetworkLink<E> {
             .scheduled
             .push(at, peer, packets)
             .map_err(TrySendError::Full)?;
-        let earlier = moved_earlier(before, locked.due());
+        let earlier = has_moved_earlier(before, locked.due());
         drop(locked);
         if earlier {
             self.shared.wake_thread();
@@ -499,7 +499,7 @@ impl<E: Role> NetworkLink<E> {
                 .send_to(&t.udp_packet, t.destination)
                 .map(drop)
         });
-        let earlier = moved_earlier(before, locked.due());
+        let earlier = has_moved_earlier(before, locked.due());
         drop(locked);
         if earlier {
             self.shared.wake_thread();

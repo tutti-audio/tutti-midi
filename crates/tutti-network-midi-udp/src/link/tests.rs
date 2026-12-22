@@ -29,7 +29,7 @@ pub(super) fn note_on(note: u8) -> Ump {
 #[derive(Debug)]
 pub(super) struct Probe {
     /// Where the UDP packets it queues go.
-    pub(super) to: SocketAddr,
+    pub(super) destination: SocketAddr,
     /// The number the next queued UDP packet carries, big endian.
     next: u32,
     queued: VecDeque<Transmit>,
@@ -58,7 +58,7 @@ pub(super) const RING: &str = "127.0.0.1:9";
 impl Probe {
     pub(super) fn new() -> Self {
         Self {
-            to: SocketAddr::from(([127, 0, 0, 1], 9)),
+            destination: SocketAddr::from(([127, 0, 0, 1], 9)),
             next: 0,
             queued: VecDeque::new(),
             events: VecDeque::new(),
@@ -73,11 +73,11 @@ impl Probe {
         }
     }
 
-    /// Queues `count` numbered UDP packets for [`to`](Self::to).
+    /// Queues `count` numbered UDP packets for [`destination`](Self::destination).
     pub(super) fn queue(&mut self, count: u32) {
         for _ in 0..count {
             self.queued.push_back(Transmit {
-                destination: self.to,
+                destination: self.destination,
                 udp_packet: self.next.to_be_bytes().to_vec(),
             });
             self.next += 1;
@@ -154,10 +154,10 @@ pub(super) const SCHEDULED: usize = 8;
 
 /// A link over a loopback socket with no thread, so what `wake_thread` sends stays in the
 /// socket's queue for the test to count.
-fn unrun() -> NetworkLink<Probe> {
+fn unstarted_link() -> NetworkLink<Probe> {
     let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
     socket.set_nonblocking(true).unwrap();
-    NetworkLink::over(socket, Clock::new(), Probe::new(), settings(None))
+    NetworkLink::with_socket(socket, Clock::new(), Probe::new(), settings(None))
 }
 
 /// The waits of the links the tests make.
@@ -191,6 +191,6 @@ fn note(n: u32) -> Ump {
     note_on(u8::try_from(n).unwrap())
 }
 
-fn at(micros: u64) -> Instant {
+fn instant(micros: u64) -> Instant {
     Instant::from_micros(micros)
 }
