@@ -48,7 +48,6 @@
 extern crate alloc;
 
 mod channel;
-mod controller;
 mod holds;
 mod master;
 pub mod mpe;
@@ -60,7 +59,6 @@ pub mod tuning;
 mod voicing;
 
 pub use channel::{ChannelState, DEFAULT_MODULATION_RANGE};
-pub use controller::{Controller, Effect, Stop};
 pub use holds::{Holds, Release};
 pub use master::MasterGain;
 pub use note_id::NoteId;

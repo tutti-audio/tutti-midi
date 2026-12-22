@@ -58,7 +58,7 @@ use tutti_midi_set::Set;
 use tutti_midi1::MidiChannel;
 use tutti_midi1::U7;
 use tutti_midi1::channel_voice::NoteNumber;
-use tutti_midi1::control_change::{ChannelState as ResetState, ControllerNumber, StateValue};
+use tutti_midi1::control_change::{ChannelState as ResetState, ControllerNumber, StateValue, Stop};
 use tutti_midi1::parameter_number::{DataEntry, Rpn};
 use tutti_music::PitchClass;
 use tutti_ump::function_block::GroupsSpanned;
@@ -74,7 +74,7 @@ use crate::channel::{Bend, ChannelState};
 use crate::master::{Master, MasterGain};
 use crate::per_note::{MAX_EVENTS as NOTE_EVENTS, NOTE_CONTROLS};
 use crate::tuning::{Capacity, NoSuchTuning, Tunings};
-use crate::{Controller, Effect, Holds, NoteControl, NoteEvent, NoteId, PerNoteState, Phase, Stop};
+use crate::{Holds, NoteControl, NoteEvent, NoteId, PerNoteState, Phase};
 
 const CHANNELS: usize = 16;
 
@@ -1215,7 +1215,7 @@ impl VoiceAllocator {
         let ch = channel.index();
         match controller {
             ControllerNumber::LEGATO_FOOTSWITCH => {
-                let down = Controller::pedal(value);
+                let down = value.is_on();
                 self.channels[ch].legato = down;
                 // The keys of a legato channel are only a stack while the
                 // channel is monophonic.
@@ -1675,46 +1675,50 @@ impl VoiceAllocator {
         );
     }
 
-    /// A pedal or a panic on `channel`: that channel's alone. A zone's
-    /// Manager Channel messages that M1-100 section 2.3.1 makes zone-wide
-    /// arrive here already sent on each channel of the zone: whatever
-    /// receives MPE expands them before it steps this.
-    fn effect(&mut self, channel: MidiChannel, effect: Effect) {
-        let covers = move |c: MidiChannel| c == channel;
-        let on_channel = move |n: &Note| covers(n.channel);
-        match effect {
-            Effect::Sustain(down) => {
-                self.each_channel(covers, |s, c| s.sustain[c.index()] = down);
-                if !down {
-                    self.each_note(on_channel, |n| n.holds.sustain_up().is_now());
-                }
-            }
-            Effect::Sostenuto(down) if self.rules.sostenuto => {
-                if down {
-                    self.each_note(on_channel, |n| {
-                        n.holds.sostenuto_down();
-                        false
-                    });
-                } else {
-                    self.each_note(on_channel, |n| n.holds.sostenuto_up().is_now());
-                }
-            }
-            Effect::Sostenuto(_) => {}
+    /// Damper Pedal on `channel`: the pedals and panics below are that channel's alone. A
+    /// zone's Manager Channel messages that M1-100 section 2.3.1 makes zone-wide arrive here
+    /// already sent on each channel of the zone: whatever receives MPE expands them before
+    /// it steps this.
+    fn damper(&mut self, channel: MidiChannel, down: bool) {
+        self.sustain[channel.index()] = down;
+        if !down {
+            self.each_note(|n| n.channel == channel, |n| n.holds.sustain_up().is_now());
+        }
+    }
+
+    fn sostenuto(&mut self, channel: MidiChannel, down: bool) {
+        if !self.rules.sostenuto {
+            return;
+        }
+        if down {
+            self.each_note(
+                |n| n.channel == channel,
+                |n| {
+                    n.holds.sostenuto_down();
+                    false
+                },
+            );
+        } else {
+            self.each_note(
+                |n| n.channel == channel,
+                |n| n.holds.sostenuto_up().is_now(),
+            );
+        }
+    }
+
+    /// The controllers that end `channel`'s notes ([`ControllerNumber::stop`]).
+    fn stop(&mut self, channel: MidiChannel, stop: Stop) {
+        self.keys_down[channel.index()] = KeyStack::NONE;
+        match stop {
             // All Notes Off releases, and a pedal still holds what it holds.
-            Effect::Stop(Stop::Release) => {
-                self.each_channel(covers, |s, c| s.keys_down[c.index()] = KeyStack::NONE);
-                let pedals = self.sustain;
-                self.each_note(on_channel, |n| {
-                    n.holds
-                        .key_up(pedals[usize::from(n.channel.get())])
-                        .is_now()
-                });
+            Stop::Release => {
+                let pedal = self.sustain[channel.index()];
+                self.each_note(|n| n.channel == channel, |n| n.holds.key_up(pedal).is_now());
             }
-            Effect::Stop(Stop::Cut) => {
-                self.each_channel(covers, |s, c| s.keys_down[c.index()] = KeyStack::NONE);
+            Stop::Cut => {
                 let mut i = 0;
                 while i < self.notes.len() {
-                    if covers(self.notes[i].channel) {
+                    if self.notes[i].channel == channel {
                         let id = self.notes[i].id;
                         self.push(VoiceCommand::Cut(id));
                         let gone = self.notes.remove(i).note;
@@ -1724,38 +1728,37 @@ impl VoiceAllocator {
                     }
                 }
             }
-            // Reset All Controllers (RP-015): each state of
-            // [`tutti_ump::ChannelState::RESET_ALL_CONTROLLERS`] takes its `reset_value`
-            // through the path a message setting it takes, so the pedals go
-            // up, the wheel centres and the controllers return; the
-            // sensitivity, the tuning and the parameters stay. Polyphonic
-            // pressure for all notes resets to 0 (RP-015): the per-note state
-            // sets each stored Polyphonic Pressure of the channel to 0 (M2-104
-            // Appendix B.2 leaves the new per-note controllers alone, and Poly
-            // Pressure is not one of them). The parameter numbers go null in
-            // the translator, which keeps the selection.
-            Effect::ResetControllers => {
-                for state in ResetState::RESET_ALL_CONTROLLERS {
-                    match state.reset_value() {
-                        Some(StateValue::Controller { controller, value }) => {
-                            self.control_change(channel, controller, ControlValue::from(value));
-                        }
-                        Some(StateValue::ChannelPressure(value)) => {
-                            self.pressure(channel, ControlValue::from(value));
-                        }
-                        Some(StateValue::PitchBend(value)) => {
-                            self.wheel(channel, BendValue::from(value));
-                        }
-                        None => {}
-                    }
+        }
+    }
+
+    /// Reset All Controllers (RP-015): each state of
+    /// [`tutti_ump::ChannelState::RESET_ALL_CONTROLLERS`] takes its `reset_value`
+    /// through the path a message setting it takes, so the pedals go
+    /// up, the wheel centres and the controllers return; the
+    /// sensitivity, the tuning and the parameters stay. Polyphonic
+    /// pressure for all notes resets to 0 (RP-015): the per-note state
+    /// sets each stored Polyphonic Pressure of the channel to 0 (M2-104
+    /// Appendix B.2 leaves the new per-note controllers alone, and Poly
+    /// Pressure is not one of them). The parameter numbers go null in
+    /// the translator, which keeps the selection.
+    fn reset_all_controllers(&mut self, channel: MidiChannel) {
+        for state in ResetState::RESET_ALL_CONTROLLERS {
+            match state.reset_value() {
+                Some(StateValue::Controller { controller, value }) => {
+                    self.control_change(channel, controller, ControlValue::from(value));
                 }
-                self.each_channel(covers, |s, c| {
-                    s.keys_down[c.index()] = KeyStack::NONE;
-                    let events = s.per_note.reset_pressure(Self::address(c));
-                    s.events.extend_from_slice(events);
-                });
+                Some(StateValue::ChannelPressure(value)) => {
+                    self.pressure(channel, ControlValue::from(value));
+                }
+                Some(StateValue::PitchBend(value)) => {
+                    self.wheel(channel, BendValue::from(value));
+                }
+                None => {}
             }
         }
+        self.keys_down[channel.index()] = KeyStack::NONE;
+        let events = self.per_note.reset_pressure(Self::address(channel));
+        self.events.extend_from_slice(events);
     }
 
     /// What a Control Change does to `channel`: [`step`](Self::step)'s and a
@@ -1767,9 +1770,14 @@ impl VoiceAllocator {
         value: ControlValue,
     ) {
         let value = value.to_u7();
-        match Controller::effect(controller, value) {
-            Some(effect) => self.effect(channel, effect),
-            None => self.controller(channel, controller, value),
+        match controller {
+            ControllerNumber::DAMPER_PEDAL => self.damper(channel, value.is_on()),
+            ControllerNumber::SOSTENUTO => self.sostenuto(channel, value.is_on()),
+            ControllerNumber::RESET_ALL_CONTROLLERS => self.reset_all_controllers(channel),
+            _ => match controller.stop() {
+                Some(stop) => self.stop(channel, stop),
+                None => self.controller(channel, controller, value),
+            },
         }
     }
 
@@ -1780,19 +1788,6 @@ impl VoiceAllocator {
     fn wheel(&mut self, channel: MidiChannel, bend: BendValue) {
         let position = Bipolar::round_from(bend);
         self.bend(channel, |b| b.position = position);
-    }
-
-    /// Runs `f` for each channel `covers` names.
-    fn each_channel(
-        &mut self,
-        covers: impl Fn(MidiChannel) -> bool,
-        mut f: impl FnMut(&mut Self, MidiChannel),
-    ) {
-        for channel in MidiChannel::all() {
-            if covers(channel) {
-                f(self, channel);
-            }
-        }
     }
 
     /// Where `channel`'s pitch stands: its own wheel, and the device's master

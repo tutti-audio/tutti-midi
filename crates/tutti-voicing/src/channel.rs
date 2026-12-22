@@ -22,8 +22,6 @@ use tutti_midi1::{U7, U14};
 use tutti_ump::midi2::{BendValue, ChannelVoice, ControlValue};
 use tutti_units::{Bipolar, Cents, Normalized, Pan, RoundFrom, Seconds, Semitones};
 
-use crate::Controller;
-
 /// What a full Modulation Wheel spans until RPN 5 says otherwise: General MIDI
 /// 2 section 3.4.4, default 00H/40H (+/-50 cents) (MSB semitones, LSB
 /// 100/128 cent: 64 of them).
@@ -148,7 +146,7 @@ impl ChannelState {
             PAN_LSB => self.pan = with_lsb(self.pan, value),
             ControllerNumber::EXPRESSION => self.expression = with_msb(value),
             EXPRESSION_LSB => self.expression = with_lsb(self.expression, value),
-            ControllerNumber::PORTAMENTO_ON_OFF => self.portamento = Controller::pedal(value),
+            ControllerNumber::PORTAMENTO_ON_OFF => self.portamento = value.is_on(),
             ControllerNumber::PORTAMENTO_TIME => self.portamento_time = with_msb(value),
             PORTAMENTO_TIME_LSB => {
                 self.portamento_time = with_lsb(self.portamento_time, value);
