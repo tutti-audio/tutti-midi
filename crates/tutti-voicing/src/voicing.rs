@@ -849,14 +849,15 @@ impl VoiceAllocator {
     /// - **Master Fine and Coarse Tuning** (CA-025) move every channel's pitch:
     ///   a [`VoiceCommand::Retune`] for each channel but the percussion one
     ///   ([`VoiceConfig::percussion`]).
-    /// - **General MIDI System On and Off** (M1 p.52, GM2 section 4.9): all
+    /// - **General MIDI System On, Level 2 System On and System Off** (M1 p.52,
+    ///   GM2 section 4.9): all
     ///   currently sounding notes mute immediately ([`VoiceCommand::Cut`] for each),
     ///   and the device returns to its initial status: each channel's
     ///   controllers back to their defaults ([`ChannelState::new`], which is
     ///   RP-015's reset and more: volume 100, pan centre, no registered
     ///   parameter kept), the pedals up, the keys that are down forgotten, and the master
     ///   tuning, volume and balance sent to all devices back to their defaults. On
-    ///   is General MIDI System Level 1's status, a wheel that spans 2 semitones
+    ///   is General MIDI's initial status, a wheel that spans 2 semitones
     ///   (RP-003); Off is the instrument's own initialized mode, the
     ///   [`VoiceConfig::bend_range`] it was built with. A [`VoiceCommand::Retune`] follows for
     ///   every channel.
@@ -1126,9 +1127,10 @@ impl VoiceAllocator {
     /// General MIDI System On or Off (see [`universal`](Self::universal)).
     fn general_midi(&mut self, mode: gm::Mode) {
         let range = match mode {
-            gm::Mode::SystemOn => GENERAL_MIDI_BEND_RANGE,
+            // GM2 section 4.9.1: Level 2's initial status, whose Pitch Bend
+            // range is Level 1's.
+            gm::Mode::SystemOn | gm::Mode::Level2SystemOn => GENERAL_MIDI_BEND_RANGE,
             gm::Mode::SystemOff => self.rules.bend_range,
-            gm::Mode::Level2SystemOn => return,
         };
         for i in 0..self.notes.len() {
             let id = self.notes[i].id;

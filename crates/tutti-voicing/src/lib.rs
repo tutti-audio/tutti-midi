@@ -24,7 +24,7 @@
 //!   logic's and reach the instrument as a [`Glide`] on a [`VoiceCommand`].
 //! - [`VoiceAllocator::universal`]: the Universal System Exclusive messages an
 //!   instrument reads (Master Volume and Balance, Master Fine and Coarse
-//!   Tuning, General MIDI System On and Off), read by
+//!   Tuning, General MIDI System On, Level 2 System On and Off), read by
 //!   [`Reader`](tutti_universal_sysex::universal::Reader) at the
 //!   instrument's edge; [`MasterGain`] is the gain they set. The MIDI Tuning Standard
 //!   rides the same door: the tuning programs ([`tuning::Capacity`]), RPN 3 and 4 and

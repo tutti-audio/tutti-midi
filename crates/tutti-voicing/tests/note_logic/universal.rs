@@ -1,6 +1,7 @@
 //! The Universal System Exclusive messages the note logic reads: Master Volume
 //! and Balance (M1 p.57), Master Fine and Coarse Tuning (CA-025) and General
-//! MIDI System On and Off (M1 p.52, RP-003, RP-015, GM2 section 4).
+//! MIDI System On, Level 2 System On and Off (M1 p.52, RP-003, RP-015, GM2
+//! section 4).
 
 use std::num::NonZeroUsize;
 
@@ -260,4 +261,30 @@ fn the_identity_messages_change_nothing() {
     ));
     assert!(say(&mut core, ALL, identity_request).is_empty());
     assert_eq!((core.channels().to_vec(), gain(&core)), before);
+}
+
+/// GM2 section 4.9.1: General MIDI 2 System On (Universal Non-Real Time `09
+/// 03`) returns the device to its initial status, whose bend range is General
+/// MIDI's 2 semitones.
+#[test]
+fn general_midi_2_on_returns_every_channel_to_its_defaults() {
+    let mut core = VoiceAllocator::new(
+        VoiceConfig::poly(NonZeroUsize::new(4).unwrap()).with_bend_range(Semitones::new(12.0)),
+    );
+    dirty(&mut core, 24);
+    let started = step(&mut core, 0, note_on(60));
+    let Some(VoiceCommand::Start { id, .. }) = started.first().copied() else {
+        panic!("{started:?}");
+    };
+    let on = say(&mut core, ALL, general_midi(gm::Mode::Level2SystemOn));
+    assert!(
+        on.contains(&VoiceCommand::Cut(id)),
+        "the note is cut: {on:?}"
+    );
+    assert_eq!(
+        core.channel(MidiChannel::new(0).unwrap()).volume(),
+        Normalized::clamped(100.0 * 128.0 / 16383.0)
+    );
+    let bend = step(&mut core, 0, ChannelVoice::PitchBend(BendValue::MAX));
+    assert!((retunes(&bend)[0].1 - 2.0).abs() < 1e-3);
 }
