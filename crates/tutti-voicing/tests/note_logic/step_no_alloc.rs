@@ -55,16 +55,16 @@ fn step_is_allocation_free_in_every_mode() {
     for mode in [Mode::Poly, Mode::Mono, Mode::Legato] {
         let mut core = VoiceAllocator::new(rules(mode));
         let mut voices: Vec<(VoiceId, Amplitude)> = Vec::with_capacity(4096);
-        let ch = |n| MidiChannel::new(n).unwrap();
-        let cc = |n: u8, v: u32| ChannelVoice::ControlChange {
+        let channel = |n| MidiChannel::new(n).unwrap();
+        let control_change = |n: u8, v: u32| ChannelVoice::ControlChange {
             controller: ControllerNumber::new(n).unwrap(),
             value: ControlValue::new(v << 25),
         };
         assert_no_alloc(|| {
             for round in 0..300u32 {
                 let k = 40 + (round * 7 % 30) as u8;
-                let c = ch((round % 3) as u8);
-                let msgs = [
+                let c = channel((round % 3) as u8);
+                let messages = [
                     ChannelVoice::NoteOn {
                         note: NoteNumber::new(k).unwrap(),
                         velocity: Velocity::CENTER,
@@ -118,20 +118,20 @@ fn step_is_allocation_free_in_every_mode() {
                         velocity: Velocity::CENTER,
                         attribute: Attribute::Pitch7_9(Pitch::from_q7_9(60 << 9)),
                     },
-                    cc(64, round % 2 * 127),
-                    cc(66, round % 3 / 2 * 127),
+                    control_change(64, round % 2 * 127),
+                    control_change(66, round % 3 / 2 * 127),
                     // The channel's controllers, its portamento and legato
                     // switches, a Portamento Control, the channel's registered
                     // parameters and pressure.
-                    cc(1, round % 128),
-                    cc(33, round % 128),
-                    cc(5, round % 128),
-                    cc(7, round % 128),
-                    cc(10, round % 128),
-                    cc(11, round % 128),
-                    cc(65, round % 2 * 127),
-                    cc(68, round % 3 / 2 * 127),
-                    cc(84, k.into()),
+                    control_change(1, round % 128),
+                    control_change(33, round % 128),
+                    control_change(5, round % 128),
+                    control_change(7, round % 128),
+                    control_change(10, round % 128),
+                    control_change(11, round % 128),
+                    control_change(65, round % 2 * 127),
+                    control_change(68, round % 3 / 2 * 127),
+                    control_change(84, k.into()),
                     ChannelVoice::ChannelPressure(ControlValue::new(
                         round.wrapping_mul(0x0101_0101),
                     )),
@@ -148,19 +148,19 @@ fn step_is_allocation_free_in_every_mode() {
                         velocity: Velocity::CENTER,
                         attribute: Attribute::NoAttributeData,
                     },
-                    cc([120, 121, 123, 124][(round % 4) as usize], 0),
+                    control_change([120, 121, 123, 124][(round % 4) as usize], 0),
                 ];
                 if round % 97 == 96 {
                     // `reset` clears the per-note state in place.
                     core.reset();
                 }
-                for &m in &msgs {
+                for &m in &messages {
                     // The instrument's side, without allocating: the views
                     // are rebuilt from what the commands left.
-                    for cmd in core.step(c, m, &Grouped, |id| {
+                    for command in core.step(c, m, &Grouped, |id| {
                         voices.iter().find(|v| v.0 == id).map(|v| v.1)
                     }) {
-                        match *cmd {
+                        match *command {
                             VoiceCommand::Start { id, steal, .. } => {
                                 voices.retain(|v| Some(v.0) != steal);
                                 voices.push((id, Amplitude::clamped(0.5)));
@@ -183,7 +183,7 @@ fn universal_is_allocation_free() {
         VoiceConfig::poly(NonZeroUsize::new(6).unwrap())
             .with_percussion(MidiChannel::new(9).unwrap()),
     );
-    let on = |k: u8| ChannelVoice::NoteOn {
+    let note_on = |k: u8| ChannelVoice::NoteOn {
         note: NoteNumber::new(k).unwrap(),
         velocity: Velocity::CENTER,
         attribute: Attribute::NoAttributeData,
@@ -194,21 +194,22 @@ fn universal_is_allocation_free() {
                 let level = |_: VoiceId| Some(Amplitude::UNITY);
                 std::hint::black_box(core.step(
                     MidiChannel::new(0).unwrap(),
-                    on(k),
+                    note_on(k),
                     &Grouped,
                     level,
                 ));
             }
-            let control = |m| Universal::RealTime(universal::RealTime::DeviceControl(m));
+            let device_control_message =
+                |m| Universal::RealTime(universal::RealTime::DeviceControl(m));
             for message in [
-                control(device_control::Message::MasterVolume(U14::masked(round))),
-                control(device_control::Message::MasterBalance(U14::masked(
+                device_control_message(device_control::Message::MasterVolume(U14::masked(round))),
+                device_control_message(device_control::Message::MasterBalance(U14::masked(
                     round * 3,
                 ))),
-                control(device_control::Message::MasterFineTuning(U14::masked(
+                device_control_message(device_control::Message::MasterFineTuning(U14::masked(
                     round * 7,
                 ))),
-                control(device_control::Message::MasterCoarseTuning(
+                device_control_message(device_control::Message::MasterCoarseTuning(
                     U7::new((round % 128) as u8).unwrap(),
                 )),
                 Universal::NonRealTime(universal::NonRealTime::GeneralInformation(
@@ -244,7 +245,7 @@ fn mts_is_allocation_free() {
                     Count::new(8).unwrap(),
                 )),
         );
-        let on = |k: u8| ChannelVoice::NoteOn {
+        let note_on = |k: u8| ChannelVoice::NoteOn {
             note: NoteNumber::new(k).unwrap(),
             velocity: Velocity::CENTER,
             attribute: Attribute::NoAttributeData,
@@ -255,7 +256,7 @@ fn mts_is_allocation_free() {
         };
         let name = Name::new([U7::new(b'm').unwrap(); 16]);
         let mut table = KeyTable::equal_temperament();
-        table.set(NoteNumber::new(44).unwrap(), word(50 << 14 | 77));
+        table.set(NoteNumber::new(44).unwrap(), frequency_data(50 << 14 | 77));
         assert_no_alloc(|| {
             for round in 0..200u32 {
                 let r = round as u8;
@@ -263,7 +264,7 @@ fn mts_is_allocation_free() {
                 for k in 0..(round % 20) as u8 {
                     let change = KeyChange {
                         key: NoteNumber::new(40 + k).unwrap(),
-                        frequency: word(((40 + u32::from(k)) << 14) | round),
+                        frequency: frequency_data(((40 + u32::from(k)) << 14) | round),
                     };
                     changes.push_within_capacity(change).expect("room");
                 }
@@ -274,7 +275,7 @@ fn mts_is_allocation_free() {
                 let channel = MidiChannel::new((round % 3) as u8).unwrap();
                 for k in 40..46 {
                     let level = |_: VoiceId| Some(Amplitude::UNITY);
-                    std::hint::black_box(core.step(channel, on(k), &Grouped, level));
+                    std::hint::black_box(core.step(channel, note_on(k), &Grouped, level));
                 }
                 for (rpn, v) in [
                     (Rpn::TUNING_PROGRAM_SELECT, r % 10),
@@ -363,7 +364,7 @@ fn mts_is_allocation_free() {
 
 /// The frequency data word `raw`: a semitone in the top 7 bits and a 14-bit
 /// fraction.
-fn word(raw: u32) -> FrequencyData {
+fn frequency_data(raw: u32) -> FrequencyData {
     FrequencyData::from_parts(
         U7::masked((raw >> 14) as u8),
         U14::masked((raw & 0x3FFF) as u16),

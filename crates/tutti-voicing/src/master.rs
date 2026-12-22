@@ -34,7 +34,7 @@ impl MasterGain {
     };
 
     /// The gain `master`'s volumes and balances make of both sides.
-    pub(crate) fn of(master: &Master) -> Self {
+    pub(crate) fn from_master(master: &Master) -> Self {
         let volume = master.volume_gain().get();
         let side = |balanced: fn(U14) -> f64| {
             let balance = master.balances().into_iter().map(balanced);

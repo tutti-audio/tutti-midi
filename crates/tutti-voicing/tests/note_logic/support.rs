@@ -17,42 +17,42 @@ pub(crate) const OWN: Recipient = Recipient::Device(DeviceId::DEFAULT);
 pub(crate) const ALL: Recipient = Recipient::AllCall;
 
 /// `message` as `core` hears it, addressed to `to`.
-pub(crate) fn say(
+pub(crate) fn apply_universal(
     core: &mut VoiceAllocator,
-    to: Recipient,
+    recipient: Recipient,
     message: Universal,
 ) -> Vec<VoiceCommand> {
     core.apply_universal(Addressed {
-        device_id: to,
+        device_id: recipient,
         message,
     })
     .to_vec()
 }
 
-fn control(message: device_control::Message) -> Universal {
+fn device_control_message(message: device_control::Message) -> Universal {
     Universal::RealTime(universal::RealTime::DeviceControl(message))
 }
 
 pub(crate) fn volume(value: u16) -> Universal {
-    control(device_control::Message::MasterVolume(
+    device_control_message(device_control::Message::MasterVolume(
         U14::new(value).unwrap(),
     ))
 }
 
 pub(crate) fn balance(value: u16) -> Universal {
-    control(device_control::Message::MasterBalance(
+    device_control_message(device_control::Message::MasterBalance(
         U14::new(value).unwrap(),
     ))
 }
 
-pub(crate) fn fine(value: u16) -> Universal {
-    control(device_control::Message::MasterFineTuning(
+pub(crate) fn fine_tuning(value: u16) -> Universal {
+    device_control_message(device_control::Message::MasterFineTuning(
         U14::new(value).unwrap(),
     ))
 }
 
-pub(crate) fn coarse(value: u8) -> Universal {
-    control(device_control::Message::MasterCoarseTuning(
+pub(crate) fn coarse_tuning(value: u8) -> Universal {
+    device_control_message(device_control::Message::MasterCoarseTuning(
         U7::new(value).unwrap(),
     ))
 }

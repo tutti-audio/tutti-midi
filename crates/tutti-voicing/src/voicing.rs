@@ -623,7 +623,7 @@ struct Retired {
 
 impl Retired {
     /// The per-note note `voice` sounds.
-    fn of(voice: &Note) -> Self {
+    fn from_note(voice: &Note) -> Self {
         Self {
             channel: voice.channel,
             key: voice.key,
@@ -788,7 +788,7 @@ impl VoiceAllocator {
                 controller: rpn,
                 value,
             };
-            self.registered(channel, rpn, value, message);
+            self.apply_registered_controller(channel, rpn, value, message);
         }
         &self.out
     }
@@ -892,17 +892,17 @@ impl VoiceAllocator {
                 self.note_off(channel, note, velocity, patch, levels);
             }
             ChannelVoice::ControlChange { controller, value } => {
-                self.control_change(channel, controller, value);
+                self.apply_control_change(channel, controller, value);
             }
-            ChannelVoice::ChannelPressure(pressure) => self.pressure(channel, pressure),
-            ChannelVoice::PitchBend(bend) => self.wheel(channel, bend),
+            ChannelVoice::ChannelPressure(pressure) => self.apply_pressure(channel, pressure),
+            ChannelVoice::PitchBend(bend) => self.apply_wheel(channel, bend),
             // The channel's registered parameters: the pitch bend sensitivity
             // (RPN 0), the Channel Fine and Coarse Tuning (RP-022: RPN 1 and 2) and
             // the Modulation Depth Range (CA-026: RPN 5). The data is the MIDI
             // 1.0 pair zero-extended (M2-115 section 4.1): `MSB << 7 | LSB` in
             // the top 14 bits.
             ChannelVoice::RegisteredController { controller, value } => {
-                self.registered(channel, controller, value, message);
+                self.apply_registered_controller(channel, controller, value, message);
             }
             // RPN 0/7 is `PerNoteState`'s, a relative change of it too.
             ChannelVoice::RelativeRegisteredController {
@@ -921,7 +921,7 @@ impl VoiceAllocator {
             // to add to, and the message is ignored.
             ChannelVoice::RelativeRegisteredController { controller, data } => {
                 if let Some(value) = self.channels[channel.index()].relative(controller, data) {
-                    self.registered(channel, controller, value, message);
+                    self.apply_registered_controller(channel, controller, value, message);
                 }
             }
             // The per-note controllers, Per-Note Management and RPN 0/7 are
@@ -980,16 +980,16 @@ impl VoiceAllocator {
         self.retired.clear();
         match heard.message {
             Universal::RealTime(universal::RealTime::DeviceControl(message)) => {
-                self.device_control(heard.device_id, message);
+                self.apply_device_control(heard.device_id, message);
             }
             Universal::NonRealTime(universal::NonRealTime::GeneralMidi(mode)) => {
-                self.general_midi(mode);
+                self.apply_general_midi(mode);
             }
             Universal::NonRealTime(universal::NonRealTime::MidiTuningStandard(message)) => {
-                self.tuning_setup(&message);
+                self.apply_tuning_setup(&message);
             }
             Universal::RealTime(universal::RealTime::MidiTuningStandard(message)) => {
-                self.tuning_now(&message);
+                self.apply_real_time_tuning(&message);
             }
             // The inquiry's, and every message an instrument does not read.
             _ => {}
@@ -998,11 +998,13 @@ impl VoiceAllocator {
     }
 
     /// Master Volume, Balance and Tuning.
-    fn device_control(&mut self, to: Recipient, message: device_control::Message) {
+    fn apply_device_control(&mut self, recipient: Recipient, message: device_control::Message) {
         match message {
-            device_control::Message::MasterVolume(volume) => self.master.set_volume(to, volume),
+            device_control::Message::MasterVolume(volume) => {
+                self.master.set_volume(recipient, volume)
+            }
             device_control::Message::MasterBalance(balance) => {
-                self.master.set_balance(to, balance);
+                self.master.set_balance(recipient, balance);
             }
             device_control::Message::MasterFineTuning(fine) => {
                 self.master.set_fine(fine);
@@ -1019,13 +1021,13 @@ impl VoiceAllocator {
 
     /// A Non-Real Time MIDI Tuning Standard message: it stores tunings and
     /// moves no sounding note (see [`apply_universal`](Self::apply_universal)).
-    fn tuning_setup(&mut self, message: &TuningSetup) {
+    fn apply_tuning_setup(&mut self, message: &TuningSetup) {
         self.tuning.apply_non_real_time(message);
     }
 
     /// A Real Time MIDI Tuning Standard message: what it stores, the sounding
     /// notes it reaches follow.
-    fn tuning_now(&mut self, message: &TuningNow) {
+    fn apply_real_time_tuning(&mut self, message: &TuningNow) {
         match self.tuning.apply_real_time(message) {
             Some(Stored::Program { bank, program }) => {
                 self.retune_notes(|_, c| c.tuning_bank() == bank && c.tuning_program() == program);
@@ -1126,7 +1128,7 @@ impl VoiceAllocator {
     /// message says otherwise.
     #[must_use]
     pub fn master_gain(&self) -> MasterGain {
-        MasterGain::of(&self.master)
+        MasterGain::from_master(&self.master)
     }
 
     /// Tells the instrument where every channel's pitch stands now.
@@ -1142,7 +1144,7 @@ impl VoiceAllocator {
     }
 
     /// General MIDI System On or Off (see [`apply_universal`](Self::apply_universal)).
-    fn general_midi(&mut self, mode: gm::Mode) {
+    fn apply_general_midi(&mut self, mode: gm::Mode) {
         let range = match mode {
             // GM2 section 4.9.1: Level 2's initial status, whose Pitch Bend
             // range is Level 1's.
@@ -1164,7 +1166,7 @@ impl VoiceAllocator {
 
     /// Carries out a Registered Controller's data word on `channel`; `message`
     /// is what a parameter that is the per-note state's is read from.
-    fn registered(
+    fn apply_registered_controller(
         &mut self,
         channel: MidiChannel,
         rpn: Rpn,
@@ -1213,7 +1215,7 @@ impl VoiceAllocator {
     /// what it keeps ([`ControllerState::control`]); any other is the
     /// instrument's own. The Legato Footswitch (CC 68, M1 p.14: 40 to 7F is
     /// Legato) also changes how notes are placed.
-    fn controller(&mut self, channel: MidiChannel, controller: ControllerNumber, value: U7) {
+    fn apply_controller(&mut self, channel: MidiChannel, controller: ControllerNumber, value: U7) {
         let ch = channel.index();
         self.channels[ch].control(controller, value);
         // The keys of a legato channel are only a stack while the channel is
@@ -1405,7 +1407,7 @@ impl VoiceAllocator {
         for i in 0..self.notes.len() {
             let n = &mut self.notes[i];
             if n.channel == channel && n.key == from && !n.released {
-                let old = Retired::of(n);
+                let old = Retired::from_note(n);
                 n.key = key;
                 n.tune = tune;
                 n.strike = strike;
@@ -1433,7 +1435,7 @@ impl VoiceAllocator {
         let retired = &mut self.retired;
         self.notes.retain(|n| {
             let alive = levels(n.id).is_some();
-            let gone = Retired::of(n);
+            let gone = Retired::from_note(n);
             if !alive && retired.len() < retired.capacity() && !retired.contains(&gone) {
                 retired.push(gone);
             }
@@ -1557,7 +1559,7 @@ impl VoiceAllocator {
                     let from = source.ptc.or(portamento.then_some(self.notes[i].key));
                     let glide = self.glide(channel, from, key);
                     let tune = self.tune_of(channel, key);
-                    let moved = Retired::of(&self.notes[i]);
+                    let moved = Retired::from_note(&self.notes[i]);
                     self.notes[i].key = key;
                     self.notes[i].tune = tune;
                     self.notes[i].strike = strike;
@@ -1596,7 +1598,7 @@ impl VoiceAllocator {
         if let Some(v) = steal
             && let Ok(i) = self.notes.binary_search_by_key(&v, |n| n.id)
         {
-            let gone = Retired::of(&self.notes.remove(i));
+            let gone = Retired::from_note(&self.notes.remove(i));
             self.retire(gone);
         }
         let id = VoiceId(self.next);
@@ -1707,7 +1709,7 @@ impl VoiceAllocator {
     /// zone's Manager Channel messages that M1-100 section 2.3.1 makes zone-wide arrive here
     /// already sent on each channel of the zone: whatever receives MPE expands them before
     /// it steps this.
-    fn damper(&mut self, channel: MidiChannel, down: bool) {
+    fn set_damper(&mut self, channel: MidiChannel, down: bool) {
         let was = core::mem::replace(&mut self.sustain[channel.index()], down);
         if !down {
             self.each_note(|n| n.channel == channel, |n| n.holds.sustain_up().is_now());
@@ -1723,7 +1725,7 @@ impl VoiceAllocator {
         }
     }
 
-    fn sostenuto(&mut self, channel: MidiChannel, down: bool) {
+    fn set_sostenuto(&mut self, channel: MidiChannel, down: bool) {
         // The pedal acts on the change, so a value that repeats it latches no
         // later note.
         if !self.rules.sostenuto || !self.sostenuto[channel.index()].turn(down) {
@@ -1760,7 +1762,7 @@ impl VoiceAllocator {
                     if self.notes[i].channel == channel {
                         let id = self.notes[i].id;
                         self.push(VoiceCommand::Cut(id));
-                        let gone = Retired::of(&self.notes.remove(i));
+                        let gone = Retired::from_note(&self.notes.remove(i));
                         self.retire(gone);
                     } else {
                         i += 1;
@@ -1778,8 +1780,8 @@ impl VoiceAllocator {
     /// Pressure is not one of them). The parameter numbers go null in the
     /// translator, which keeps the selection.
     fn reset_all_controllers(&mut self, channel: MidiChannel) {
-        self.damper(channel, false);
-        self.sostenuto(channel, false);
+        self.set_damper(channel, false);
+        self.set_sostenuto(channel, false);
         self.channels[channel.index()].reset_all_controllers();
         self.retune(channel);
         self.keys_down[channel.index()] = KeyStack::NONE;
@@ -1789,7 +1791,7 @@ impl VoiceAllocator {
 
     /// What a Control Change does to `channel`: [`step`](Self::step)'s and a
     /// Reset All Controllers's one path.
-    fn control_change(
+    fn apply_control_change(
         &mut self,
         channel: MidiChannel,
         controller: ControllerNumber,
@@ -1797,24 +1799,24 @@ impl VoiceAllocator {
     ) {
         let value = value.to_u7();
         match controller {
-            ControllerNumber::DAMPER_PEDAL => self.damper(channel, value.is_on()),
-            ControllerNumber::SOSTENUTO => self.sostenuto(channel, value.is_on()),
+            ControllerNumber::DAMPER_PEDAL => self.set_damper(channel, value.is_on()),
+            ControllerNumber::SOSTENUTO => self.set_sostenuto(channel, value.is_on()),
             ControllerNumber::RESET_ALL_CONTROLLERS => self.reset_all_controllers(channel),
             _ => match controller.stop() {
                 Some(stop) => {
                     self.stop(channel, stop);
                     self.set_mode(channel, controller, value);
                 }
-                None => self.controller(channel, controller, value),
+                None => self.apply_controller(channel, controller, value),
             },
         }
     }
 
-    fn pressure(&mut self, channel: MidiChannel, pressure: ControlValue) {
+    fn apply_pressure(&mut self, channel: MidiChannel, pressure: ControlValue) {
         self.channels[channel.index()].set_pressure(Normalized::round_from(pressure));
     }
 
-    fn wheel(&mut self, channel: MidiChannel, bend: BendValue) {
+    fn apply_wheel(&mut self, channel: MidiChannel, bend: BendValue) {
         self.channels[channel.index()].set_wheel(Bipolar::round_from(bend));
         self.retune(channel);
     }
@@ -1840,12 +1842,16 @@ impl VoiceAllocator {
         self.each_note(which, |_| true);
     }
 
-    /// For each unreleased note `which` picks, `f` says whether its holds are
+    /// For each unreleased note `which` picks, `is_let_go` says whether its holds are
     /// gone; if so it is released and the instrument is told.
-    fn each_note(&mut self, which: impl Fn(&Note) -> bool, mut f: impl FnMut(&mut Note) -> bool) {
+    fn each_note(
+        &mut self,
+        which: impl Fn(&Note) -> bool,
+        mut is_let_go: impl FnMut(&mut Note) -> bool,
+    ) {
         for i in 0..self.notes.len() {
             let n = &mut self.notes[i];
-            if !n.released && which(n) && f(n) {
+            if !n.released && which(n) && is_let_go(n) {
                 n.released = true;
                 let (id, velocity) = (n.id, n.off_velocity);
                 self.push(VoiceCommand::Release { id, velocity });
@@ -1866,10 +1872,10 @@ mod tests {
     use tutti_units::Normalized;
     use tutti_universal_sysex::tuning::{FrequencyData, KeyChange, KeyChanges};
 
-    /// A Stream stream from a fixed seed, for the random message tests.
-    struct Stream(u64);
+    /// SplitMix64 from a fixed seed, for the random message tests.
+    struct SplitMix64(u64);
 
-    impl Stream {
+    impl SplitMix64 {
         fn new(seed: u64) -> Self {
             Self(seed)
         }
@@ -1961,12 +1967,12 @@ mod tests {
         id: VoiceId,
         level: Amplitude,
     }
-    fn id(n: u64) -> VoiceId {
+    fn voice_id(n: u64) -> VoiceId {
         VoiceId::new(n)
     }
     fn release(n: u64) -> VoiceCommand {
         VoiceCommand::Release {
-            id: id(n),
+            id: voice_id(n),
             velocity: Velocity::CENTER,
         }
     }
@@ -1978,16 +1984,21 @@ mod tests {
                 voices: vec![],
             }
         }
-        fn send<P: Patch>(&mut self, c: u8, m: ChannelVoice, p: &P) -> Vec<VoiceCommand> {
+        fn send<P: Patch>(
+            &mut self,
+            channel: u8,
+            message: ChannelVoice,
+            patch: &P,
+        ) -> Vec<VoiceCommand> {
             let voices = &self.voices;
-            let cmds = self
+            let commands = self
                 .core
-                .step(MidiChannel::new(c).unwrap(), m, p, |id| {
+                .step(MidiChannel::new(channel).unwrap(), message, patch, |id| {
                     voices.iter().find(|v| v.id == id).map(|v| v.level)
                 })
                 .to_vec();
-            for cmd in &cmds {
-                match *cmd {
+            for command in &commands {
+                match *command {
                     VoiceCommand::Start { id, steal, .. } => {
                         self.voices.retain(|v| Some(v.id) != steal);
                         self.voices.push(Sounding {
@@ -1999,42 +2010,47 @@ mod tests {
                     _ => {}
                 }
             }
-            cmds
+            commands
         }
-        fn on(&mut self, c: u8, k: u8) -> Vec<VoiceCommand> {
-            self.on_with(c, k, &One)
+        fn note_on(&mut self, channel: u8, key: u8) -> Vec<VoiceCommand> {
+            self.note_on_with(channel, key, &One)
         }
-        fn on_with<P: Patch>(&mut self, c: u8, k: u8, p: &P) -> Vec<VoiceCommand> {
+        fn note_on_with<P: Patch>(&mut self, channel: u8, key: u8, patch: &P) -> Vec<VoiceCommand> {
             self.send(
-                c,
+                channel,
                 ChannelVoice::NoteOn {
-                    note: NoteNumber::new(k).unwrap(),
+                    note: NoteNumber::new(key).unwrap(),
                     velocity: Velocity::CENTER,
                     attribute: Attribute::NoAttributeData,
                 },
-                p,
+                patch,
             )
         }
-        fn off(&mut self, c: u8, k: u8) -> Vec<VoiceCommand> {
-            self.off_with(c, k, &One)
+        fn note_off(&mut self, channel: u8, key: u8) -> Vec<VoiceCommand> {
+            self.note_off_with(channel, key, &One)
         }
-        fn off_with<P: Patch>(&mut self, c: u8, k: u8, p: &P) -> Vec<VoiceCommand> {
+        fn note_off_with<P: Patch>(
+            &mut self,
+            channel: u8,
+            key: u8,
+            patch: &P,
+        ) -> Vec<VoiceCommand> {
             self.send(
-                c,
+                channel,
                 ChannelVoice::NoteOff {
-                    note: NoteNumber::new(k).unwrap(),
+                    note: NoteNumber::new(key).unwrap(),
                     velocity: Velocity::CENTER,
                     attribute: Attribute::NoAttributeData,
                 },
-                p,
+                patch,
             )
         }
-        fn cc(&mut self, c: u8, n: u8, v: u8) -> Vec<VoiceCommand> {
+        fn control_change(&mut self, channel: u8, number: u8, value: u8) -> Vec<VoiceCommand> {
             self.send(
-                c,
+                channel,
                 ChannelVoice::ControlChange {
-                    controller: ControllerNumber::new(n).unwrap(),
-                    value: ControlValue::new(u32::from(v) << 25),
+                    controller: ControllerNumber::new(number).unwrap(),
+                    value: ControlValue::new(u32::from(value) << 25),
                 },
                 &One,
             )
@@ -2114,10 +2130,10 @@ mod tests {
     fn a_voice_the_instrument_dropped_frees_its_slot() {
         let mut s = Sim::new(POLY);
         for k in 60..64 {
-            s.on(0, k);
+            s.note_on(0, k);
         }
-        s.end(id(1));
-        let c = s.on(0, 70);
+        s.end(voice_id(1));
+        let c = s.note_on(0, 70);
         assert!(
             matches!(c[0], VoiceCommand::Start { steal: None, .. }),
             "{c:?}"
@@ -2128,11 +2144,11 @@ mod tests {
     fn the_oldest_gives_way_when_full() {
         let mut s = Sim::new(POLY);
         for k in 60..64 {
-            s.on(0, k);
+            s.note_on(0, k);
         }
-        let c = s.on(0, 64);
+        let c = s.note_on(0, 64);
         assert_eq!(c.len(), 1);
-        assert!(matches!(c[0], VoiceCommand::Start { steal: Some(v), .. } if v == id(1)));
+        assert!(matches!(c[0], VoiceCommand::Start { steal: Some(v), .. } if v == voice_id(1)));
     }
 
     /// A patch that starts `.0` voices for every note.
@@ -2172,10 +2188,10 @@ mod tests {
                 .collect()
         };
         let mut s = Sim::new(rules);
-        let started = tags(&s.on_with(0, 60, &Layers(40)));
+        let started = tags(&s.note_on_with(0, 60, &Layers(40)));
         assert_eq!(started, (0..32).collect::<Vec<_>>());
         let mut s = Sim::new(rules);
-        let started = tags(&s.on_with(0, 60, &Layers(32)));
+        let started = tags(&s.note_on_with(0, 60, &Layers(32)));
         assert_eq!(started.len(), 32);
     }
 
@@ -2183,12 +2199,12 @@ mod tests {
     fn a_released_voice_gives_way_before_a_sounding_one() {
         let mut s = Sim::new(POLY);
         for k in 60..64 {
-            s.on(0, k);
+            s.note_on(0, k);
         }
-        s.off(0, 63);
-        let c = s.on(0, 64);
+        s.note_off(0, 63);
+        let c = s.note_on(0, 64);
         assert!(
-            matches!(c[0], VoiceCommand::Start { steal: Some(v), .. } if v == id(4)),
+            matches!(c[0], VoiceCommand::Start { steal: Some(v), .. } if v == voice_id(4)),
             "{c:?}"
         );
     }
@@ -2197,9 +2213,9 @@ mod tests {
     fn never_drops_the_note_and_disturbs_nothing() {
         let mut s = Sim::new(POLY.with_steal(Steal::Never));
         for k in 60..64 {
-            s.on(0, k);
+            s.note_on(0, k);
         }
-        assert!(s.on(0, 64).is_empty());
+        assert!(s.note_on(0, 64).is_empty());
         assert_eq!(s.voices.len(), 4);
     }
 
@@ -2213,35 +2229,35 @@ mod tests {
         ] {
             let mut s = Sim::new(POLY.with_steal(Steal::By(order)));
             for k in 60..64 {
-                s.on(0, k);
+                s.note_on(0, k);
             }
-            let c = s.on(0, 70);
+            let c = s.note_on(0, 70);
             assert!(
-                matches!(c[0], VoiceCommand::Start { steal: Some(v), .. } if v == id(want)),
+                matches!(c[0], VoiceCommand::Start { steal: Some(v), .. } if v == voice_id(want)),
                 "{order:?} {c:?}"
             );
         }
         // Quietest: the voice with the lowest level; among released ones too.
         let mut s = Sim::new(POLY.with_steal(Steal::By(Order::Quietest)));
         for k in 60..64 {
-            s.on(0, k);
+            s.note_on(0, k);
         }
         s.voices[2].level = Amplitude::new(0.1).unwrap();
-        let c = s.on(0, 70);
+        let c = s.note_on(0, 70);
         assert!(
-            matches!(c[0], VoiceCommand::Start { steal: Some(v), .. } if v == id(3)),
+            matches!(c[0], VoiceCommand::Start { steal: Some(v), .. } if v == voice_id(3)),
             "{c:?}"
         );
         let mut s = Sim::new(POLY);
         for k in 60..64 {
-            s.on(0, k);
+            s.note_on(0, k);
         }
-        s.off(0, 60);
-        s.off(0, 62);
+        s.note_off(0, 60);
+        s.note_off(0, 62);
         s.voices[2].level = Amplitude::new(0.1).unwrap();
-        let c = s.on(0, 70);
+        let c = s.note_on(0, 70);
         assert!(
-            matches!(c[0], VoiceCommand::Start { steal: Some(v), .. } if v == id(3)),
+            matches!(c[0], VoiceCommand::Start { steal: Some(v), .. } if v == voice_id(3)),
             "the quieter of the released ones: {c:?}"
         );
     }
@@ -2251,9 +2267,9 @@ mod tests {
     #[test]
     fn a_strike_does_not_steal_its_own_voices() {
         let mut s = Sim::new(POLY.with_polyphony(NonZeroUsize::new(3).unwrap()));
-        s.on(0, 60);
-        s.on(0, 62);
-        let c = s.on_with(0, 64, &Pair { group: 0, scope: 0 });
+        s.note_on(0, 60);
+        s.note_on(0, 62);
+        let c = s.note_on_with(0, 64, &Pair { group: 0, scope: 0 });
         let starts: Vec<_> = c
             .iter()
             .filter_map(|x| match x {
@@ -2261,9 +2277,9 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(starts, [None, Some(id(1))], "{c:?}");
+        assert_eq!(starts, [None, Some(voice_id(1))], "{c:?}");
         assert!(
-            s.voices.iter().any(|v| v.id == id(4)),
+            s.voices.iter().any(|v| v.id == voice_id(4)),
             "the first layer lives"
         );
     }
@@ -2273,25 +2289,25 @@ mod tests {
     #[test]
     fn replace_releases_the_earlier_strike_and_layer_keeps_it() {
         let mut s = Sim::new(POLY);
-        s.on(0, 60);
-        let c = s.on(0, 60);
+        s.note_on(0, 60);
+        let c = s.note_on(0, 60);
         assert_eq!(c[0], release(1));
         assert!(matches!(c[1], VoiceCommand::Start { steal: None, .. }));
         let mut s = Sim::new(POLY.with_retrigger(Retrigger::Layer));
-        s.on(0, 60);
-        let c = s.on(0, 60);
+        s.note_on(0, 60);
+        let c = s.note_on(0, 60);
         assert_eq!(c.len(), 1);
         assert!(matches!(c[0], VoiceCommand::Start { .. }));
         // A note-off then ends both layers.
-        assert_eq!(s.off(0, 60), [release(1), release(2)]);
+        assert_eq!(s.note_off(0, 60), [release(1), release(2)]);
     }
 
     #[test]
     fn a_note_is_as_many_voices_as_the_patch_says() {
         let mut s = Sim::new(POLY);
-        let c = s.on_with(0, 60, &Pair { group: 0, scope: 0 });
+        let c = s.note_on_with(0, 60, &Pair { group: 0, scope: 0 });
         assert_eq!(c.len(), 2);
-        assert_eq!(s.off(0, 60).len(), 2);
+        assert_eq!(s.note_off(0, 60).len(), 2);
     }
 
     // ---- exclusive groups (SF2 2.04 section 8.1.2, generator 57) --------
@@ -2307,17 +2323,17 @@ mod tests {
     #[test]
     fn an_exclusive_group_ends_its_scopes_others_on_any_channel() {
         let mut s = Sim::new(EXCLUSIVE);
-        s.on_with(1, 60, &Grouped { scope: 5 });
-        let c = s.on_with(0, 62, &Grouped { scope: 5 });
-        assert_eq!(c[0], VoiceCommand::Damp(id(1)), "{c:?}");
+        s.note_on_with(1, 60, &Grouped { scope: 5 });
+        let c = s.note_on_with(0, 62, &Grouped { scope: 5 });
+        assert_eq!(c[0], VoiceCommand::Damp(voice_id(1)), "{c:?}");
     }
 
     /// The same group number in another preset is another group.
     #[test]
     fn a_group_number_means_nothing_across_scopes() {
         let mut s = Sim::new(EXCLUSIVE);
-        s.on_with(0, 60, &Grouped { scope: 5 });
-        let c = s.on_with(0, 62, &Grouped { scope: 6 });
+        s.note_on_with(0, 60, &Grouped { scope: 5 });
+        let c = s.note_on_with(0, 62, &Grouped { scope: 6 });
         assert!(
             !c.iter().any(|x| matches!(x, VoiceCommand::Damp(_))),
             "{c:?}"
@@ -2330,13 +2346,13 @@ mod tests {
     fn the_voices_of_one_strike_do_not_end_each_other() {
         let mut s = Sim::new(EXCLUSIVE);
         let pair = Pair { group: 7, scope: 5 };
-        let c = s.on_with(0, 60, &pair);
+        let c = s.note_on_with(0, 60, &pair);
         assert!(
             !c.iter().any(|x| matches!(x, VoiceCommand::Damp(_))),
             "{c:?}"
         );
         assert_eq!(s.voices.len(), 2);
-        let c = s.on_with(0, 62, &pair);
+        let c = s.note_on_with(0, 62, &pair);
         let damps: Vec<_> = c
             .iter()
             .filter(|x| matches!(x, VoiceCommand::Damp(_)))
@@ -2345,7 +2361,7 @@ mod tests {
         // A damp is a release, not a cut: all four voices still exist.
         assert_eq!(s.voices.len(), 4);
         // Told once: a third strike damps only the second's pair.
-        let c = s.on_with(0, 64, &pair);
+        let c = s.note_on_with(0, 64, &pair);
         let damps: Vec<_> = c
             .iter()
             .filter(|x| matches!(x, VoiceCommand::Damp(_)))
@@ -2359,34 +2375,37 @@ mod tests {
     #[test]
     fn the_pedal_holds_until_it_comes_up() {
         let mut s = Sim::new(POLY);
-        s.cc(0, 64, 127);
-        s.on(0, 60);
-        assert!(s.off(0, 60).is_empty());
-        assert_eq!(s.core.phase(id(1)), Some(Phase::Pedal));
-        assert_eq!(s.cc(0, 64, 0), [release(1)]);
+        s.control_change(0, 64, 127);
+        s.note_on(0, 60);
+        assert!(s.note_off(0, 60).is_empty());
+        assert_eq!(s.core.phase(voice_id(1)), Some(Phase::Pedal));
+        assert_eq!(s.control_change(0, 64, 0), [release(1)]);
         // Another channel's pedal holds nothing.
         let mut s = Sim::new(POLY);
-        s.cc(1, 64, 127);
-        s.on(0, 60);
-        assert_eq!(s.off(0, 60), [release(1)]);
+        s.control_change(1, 64, 127);
+        s.note_on(0, 60);
+        assert_eq!(s.note_off(0, 60), [release(1)]);
     }
 
     /// All Notes Off respects the pedal; All Sound Off does not.
     #[test]
     fn all_notes_off_respects_the_pedal_and_all_sound_off_does_not() {
         let mut s = Sim::new(POLY);
-        s.cc(0, 64, 127);
-        s.on(0, 60);
-        s.on(0, 62);
-        s.off(0, 62);
-        assert!(s.cc(0, 123, 0).is_empty(), "the pedal keeps it");
+        s.control_change(0, 64, 127);
+        s.note_on(0, 60);
+        s.note_on(0, 62);
+        s.note_off(0, 62);
+        assert!(s.control_change(0, 123, 0).is_empty(), "the pedal keeps it");
         assert_eq!(
-            s.cc(0, 120, 0),
-            [VoiceCommand::Cut(id(1)), VoiceCommand::Cut(id(2))]
+            s.control_change(0, 120, 0),
+            [
+                VoiceCommand::Cut(voice_id(1)),
+                VoiceCommand::Cut(voice_id(2))
+            ]
         );
         let mut s = Sim::new(POLY);
-        s.on(0, 60);
-        assert_eq!(s.cc(0, 123, 0), [release(1)]);
+        s.note_on(0, 60);
+        assert_eq!(s.control_change(0, 123, 0), [release(1)]);
     }
 
     /// The mode messages, CC 124 to 127, also do All Notes Off (MIDI 1.0
@@ -2395,12 +2414,15 @@ mod tests {
     fn the_mode_messages_also_release_what_a_pedal_keeps() {
         for n in 124..=127 {
             let mut s = Sim::new(POLY);
-            s.on(0, 60);
-            assert_eq!(s.cc(0, n, 0), [release(1)], "CC {n}");
+            s.note_on(0, 60);
+            assert_eq!(s.control_change(0, n, 0), [release(1)], "CC {n}");
             let mut s = Sim::new(POLY);
-            s.cc(0, 64, 127);
-            s.on(0, 60);
-            assert!(s.cc(0, n, 0).is_empty(), "CC {n} with the pedal down");
+            s.control_change(0, 64, 127);
+            s.note_on(0, 60);
+            assert!(
+                s.control_change(0, n, 0).is_empty(),
+                "CC {n} with the pedal down"
+            );
         }
     }
 
@@ -2408,11 +2430,11 @@ mod tests {
     #[test]
     fn reset_all_controllers_lifts_the_pedal() {
         let mut s = Sim::new(POLY);
-        s.cc(0, 64, 127);
-        s.on(0, 60);
-        s.off(0, 60);
+        s.control_change(0, 64, 127);
+        s.note_on(0, 60);
+        s.note_off(0, 60);
         assert_eq!(
-            s.cc(0, 121, 0),
+            s.control_change(0, 121, 0),
             [
                 release(1),
                 VoiceCommand::Retune {
@@ -2421,29 +2443,29 @@ mod tests {
                 }
             ]
         );
-        s.on(0, 62);
-        assert_eq!(s.off(0, 62), [release(2)], "the pedal is up now");
+        s.note_on(0, 62);
+        assert_eq!(s.note_off(0, 62), [release(2)], "the pedal is up now");
         // The sostenuto pedal goes up too: a note it holds is released.
-        s.on(0, 64);
-        s.cc(0, 66, 127);
-        assert_eq!(s.off(0, 64), []);
-        let reset = s.cc(0, 121, 0);
+        s.note_on(0, 64);
+        s.control_change(0, 66, 127);
+        assert_eq!(s.note_off(0, 64), []);
+        let reset = s.control_change(0, 121, 0);
         assert!(reset.contains(&release(3)), "{reset:?}");
     }
 
     #[test]
     fn sostenuto_holds_what_sounds_when_it_goes_down() {
         let mut s = Sim::new(POLY);
-        s.on(0, 60);
-        s.cc(0, 66, 127);
-        s.on(0, 62);
-        assert!(s.off(0, 60).is_empty());
-        assert_eq!(s.off(0, 62), [release(2)], "struck after the pedal");
-        assert_eq!(s.cc(0, 66, 0), [release(1)]);
+        s.note_on(0, 60);
+        s.control_change(0, 66, 127);
+        s.note_on(0, 62);
+        assert!(s.note_off(0, 60).is_empty());
+        assert_eq!(s.note_off(0, 62), [release(2)], "struck after the pedal");
+        assert_eq!(s.control_change(0, 66, 0), [release(1)]);
         let mut s = Sim::new(POLY.with_sostenuto(false));
-        s.on(0, 60);
-        s.cc(0, 66, 127);
-        assert_eq!(s.off(0, 60), [release(1)]);
+        s.note_on(0, 60);
+        s.control_change(0, 66, 127);
+        assert_eq!(s.note_off(0, 60), [release(1)]);
     }
 
     /// GM2 section 3.3.7: with re-damper, the damper pressed after the Note
@@ -2454,22 +2476,25 @@ mod tests {
     #[test]
     fn a_damper_pressed_after_the_release_catches_the_voice_with_redamper() {
         let mut s = Sim::new(POLY.with_redamper(true));
-        s.on(0, 60);
-        assert_eq!(s.off(0, 60), [release(1)]);
-        assert_eq!(s.cc(0, 64, 127), [VoiceCommand::Recapture(id(1))]);
-        assert_eq!(s.cc(0, 64, 127), [], "already down");
-        assert_eq!(s.cc(0, 64, 0), [release(1)]);
+        s.note_on(0, 60);
+        assert_eq!(s.note_off(0, 60), [release(1)]);
+        assert_eq!(
+            s.control_change(0, 64, 127),
+            [VoiceCommand::Recapture(voice_id(1))]
+        );
+        assert_eq!(s.control_change(0, 64, 127), [], "already down");
+        assert_eq!(s.control_change(0, 64, 0), [release(1)]);
 
         let mut plain = Sim::new(POLY);
-        plain.on(0, 60);
-        plain.off(0, 60);
-        assert_eq!(plain.cc(0, 64, 127), []);
+        plain.note_on(0, 60);
+        plain.note_off(0, 60);
+        assert_eq!(plain.control_change(0, 64, 127), []);
 
         let drums = MidiChannel::new(9).unwrap();
         let mut s = Sim::new(POLY.with_redamper(true).with_percussion(drums));
-        s.on(9, 38);
-        s.off(9, 38);
-        assert_eq!(s.cc(9, 64, 127), []);
+        s.note_on(9, 38);
+        s.note_off(9, 38);
+        assert_eq!(s.control_change(9, 64, 127), []);
     }
 
     /// GM2 section 3.3.9: a note the damper keeps has had its Note Off, so a
@@ -2479,11 +2504,11 @@ mod tests {
     #[test]
     fn sostenuto_does_not_latch_a_note_the_damper_keeps() {
         let mut s = Sim::new(POLY);
-        s.on(0, 60);
-        s.cc(0, 64, 127);
-        assert!(s.off(0, 60).is_empty());
-        s.cc(0, 66, 127);
-        assert_eq!(s.cc(0, 64, 0), [release(1)]);
+        s.note_on(0, 60);
+        s.control_change(0, 64, 127);
+        assert!(s.note_off(0, 60).is_empty());
+        s.control_change(0, 66, 127);
+        assert_eq!(s.control_change(0, 64, 0), [release(1)]);
     }
 
     /// GM2 section 3.3.9: the latch is on the change from off to on, so a
@@ -2493,11 +2518,11 @@ mod tests {
     #[test]
     fn a_repeated_sostenuto_value_latches_no_later_note() {
         let mut s = Sim::new(POLY);
-        s.on(0, 60);
-        s.cc(0, 66, 127);
-        s.on(0, 62);
-        s.cc(0, 66, 100);
-        assert_eq!(s.off(0, 62), [release(2)]);
+        s.note_on(0, 60);
+        s.control_change(0, 66, 127);
+        s.note_on(0, 62);
+        s.control_change(0, 66, 100);
+        assert_eq!(s.note_off(0, 62), [release(2)]);
     }
 
     /// The release carries the note-off's velocity, also when a pedal lets it
@@ -2506,8 +2531,8 @@ mod tests {
     #[test]
     fn a_release_carries_its_velocity() {
         let mut s = Sim::new(POLY);
-        s.on(0, 60);
-        let off = |s: &mut Sim, k, velocity| {
+        s.note_on(0, 60);
+        let note_off = |s: &mut Sim, k, velocity| {
             s.send(
                 0,
                 ChannelVoice::NoteOff {
@@ -2519,26 +2544,26 @@ mod tests {
             )
         };
         assert_eq!(
-            off(&mut s, 60, Velocity::new(0x1234)),
+            note_off(&mut s, 60, Velocity::new(0x1234)),
             [VoiceCommand::Release {
-                id: id(1),
+                id: voice_id(1),
                 velocity: Velocity::new(0x1234)
             }]
         );
         let mut s = Sim::new(POLY);
-        s.cc(0, 64, 127);
-        s.on(0, 60);
-        off(&mut s, 60, Velocity::new(0x4321));
+        s.control_change(0, 64, 127);
+        s.note_on(0, 60);
+        note_off(&mut s, 60, Velocity::new(0x4321));
         assert_eq!(
-            s.cc(0, 64, 0),
+            s.control_change(0, 64, 0),
             [VoiceCommand::Release {
-                id: id(1),
+                id: voice_id(1),
                 velocity: Velocity::new(0x4321)
             }]
         );
         let mut s = Sim::new(POLY);
-        s.on(0, 60);
-        assert_eq!(s.cc(0, 123, 0), [release(1)]);
+        s.note_on(0, 60);
+        assert_eq!(s.control_change(0, 123, 0), [release(1)]);
     }
 
     // ---- velocity zero ---------------------------------------------------
@@ -2549,7 +2574,7 @@ mod tests {
     #[test]
     fn velocity_zero_is_an_off_in_midi1_and_an_on_in_midi2() {
         let mut s = Sim::new(POLY);
-        s.on(0, 60);
+        s.note_on(0, 60);
         let one = ChannelVoice::try_from(Midi1::NoteOn {
             note: NoteNumber::new(60).unwrap(),
             velocity: U7::MIN,
@@ -2575,31 +2600,31 @@ mod tests {
     #[test]
     fn mono_is_one_voice_for_each_channel() {
         let mut s = Sim::new(MONO);
-        s.on(0, 60);
-        let other = s.on(1, 64);
+        s.note_on(0, 60);
+        let other = s.note_on(1, 64);
         assert!(
             matches!(other[..], [VoiceCommand::Start { steal: None, .. }]),
             "{other:?}"
         );
-        let again = s.on(0, 62);
+        let again = s.note_on(0, 62);
         assert!(
-            matches!(again[..], [VoiceCommand::Start { steal: Some(v), .. }] if v == id(1)),
+            matches!(again[..], [VoiceCommand::Start { steal: Some(v), .. }] if v == voice_id(1)),
             "taken over in place, no release before: {again:?}"
         );
         // Channel 0's old key is gone from its stack: its note-off is nothing.
-        assert!(s.off(0, 60).is_empty());
-        assert_eq!(s.off(1, 64), [release(2)]);
+        assert!(s.note_off(0, 60).is_empty());
+        assert_eq!(s.note_off(1, 64), [release(2)]);
     }
 
     /// A released tail is the channel's voice too: the next note cuts it.
     #[test]
     fn mono_takes_over_a_released_tail() {
         let mut s = Sim::new(MONO);
-        s.on(0, 60);
-        s.off(0, 60);
-        let c = s.on(0, 62);
+        s.note_on(0, 60);
+        s.note_off(0, 60);
+        let c = s.note_on(0, 62);
         assert!(
-            matches!(c[..], [VoiceCommand::Start { steal: Some(v), .. }] if v == id(1)),
+            matches!(c[..], [VoiceCommand::Start { steal: Some(v), .. }] if v == voice_id(1)),
             "{c:?}"
         );
     }
@@ -2621,10 +2646,10 @@ mod tests {
     fn two_layer_mono_takes_over_layer_by_layer() {
         let p = Pair { group: 0, scope: 0 };
         let mut s = Sim::new(MONO);
-        let first = s.on_with(0, 60, &p);
+        let first = s.note_on_with(0, 60, &p);
         assert_eq!(starts(&first), [(1, None, 0), (2, None, 1)], "{first:?}");
         assert_eq!(first.len(), 2);
-        let second = s.on_with(0, 62, &p);
+        let second = s.note_on_with(0, 62, &p);
         assert_eq!(
             starts(&second),
             [(3, Some(1), 0), (4, Some(2), 1)],
@@ -2644,22 +2669,22 @@ mod tests {
     fn two_layer_legato_moves_each_layer_once() {
         let p = Pair { group: 0, scope: 0 };
         let mut s = Sim::new(LEGATO);
-        let first = s.on_with(0, 60, &p);
+        let first = s.note_on_with(0, 60, &p);
         assert_eq!(starts(&first), [(1, None, 0), (2, None, 1)], "{first:?}");
         assert_eq!(first.len(), 2, "no retarget of the fresh voices");
-        let second = s.on_with(0, 62, &p);
+        let second = s.note_on_with(0, 62, &p);
         assert_eq!(
             second,
             [
                 VoiceCommand::Retarget {
-                    id: id(1),
+                    id: voice_id(1),
                     key: NoteNumber::new(62).unwrap(),
                     tune: Semitones::new(0.0),
                     velocity: Velocity::CENTER,
                     glide: None,
                 },
                 VoiceCommand::Retarget {
-                    id: id(2),
+                    id: voice_id(2),
                     key: NoteNumber::new(62).unwrap(),
                     tune: Semitones::new(0.0),
                     velocity: Velocity::CENTER,
@@ -2696,14 +2721,14 @@ mod tests {
             }
         }
         let mut s = Sim::new(LEGATO);
-        let a = s.on_with(0, 60, &Lower);
+        let a = s.note_on_with(0, 60, &Lower);
         assert_eq!(a.len(), 2);
-        let b = s.on_with(0, 62, &Lower);
+        let b = s.note_on_with(0, 62, &Lower);
         assert_eq!(
             b,
             [
                 VoiceCommand::Retarget {
-                    id: id(1),
+                    id: voice_id(1),
                     key: NoteNumber::new(62).unwrap(),
                     tune: Semitones::new(0.0),
                     velocity: Velocity::CENTER,
@@ -2742,8 +2767,8 @@ mod tests {
             }
         }
         let mut s = Sim::new(MONO);
-        s.on_with(0, 60, &Upper);
-        let c = s.on_with(0, 62, &Upper);
+        s.note_on_with(0, 60, &Upper);
+        let c = s.note_on_with(0, 62, &Upper);
         assert_eq!(starts(&c), [(3, Some(2), 1)], "{c:?}");
         assert!(c.contains(&release(1)), "{c:?}");
     }
@@ -2754,16 +2779,16 @@ mod tests {
     #[test]
     fn mono_returns_to_the_most_recent_key_that_is_down() {
         let mut s = Sim::new(MONO);
-        s.on(0, 60);
-        s.on(0, 64);
-        let back = s.off(0, 64);
+        s.note_on(0, 60);
+        s.note_on(0, 64);
+        let back = s.note_off(0, 64);
         assert_eq!(back.len(), 1, "{back:?}");
         assert!(
-            matches!(back[0], VoiceCommand::Start { key: k, steal: Some(v), .. } if k == NoteNumber::new(60).unwrap() && v == id(2)),
+            matches!(back[0], VoiceCommand::Start { key: k, steal: Some(v), .. } if k == NoteNumber::new(60).unwrap() && v == voice_id(2)),
             "{back:?}"
         );
         // 60 is the last one down: letting it go releases.
-        assert_eq!(s.off(0, 60), [release(3)]);
+        assert_eq!(s.note_off(0, 60), [release(3)]);
     }
 
     /// Legato returns by moving the voice, with that key's own velocity.
@@ -2779,18 +2804,18 @@ mod tests {
             },
             &One,
         );
-        s.on(0, 64);
+        s.note_on(0, 64);
         assert_eq!(
-            s.off(0, 64),
+            s.note_off(0, 64),
             [VoiceCommand::Retarget {
-                id: id(1),
+                id: voice_id(1),
                 key: NoteNumber::new(60).unwrap(),
                 tune: Semitones::new(0.0),
                 velocity: Velocity::new(0x3000),
                 glide: None,
             }]
         );
-        assert_eq!(s.off(0, 60), [release(1)]);
+        assert_eq!(s.note_off(0, 60), [release(1)]);
     }
 
     /// A key down under the sounding one is let go with no sound change, and
@@ -2798,20 +2823,20 @@ mod tests {
     #[test]
     fn a_key_under_the_top_is_let_go_silently() {
         let mut s = Sim::new(LEGATO);
-        s.on(0, 60);
-        s.on(0, 64);
-        assert!(s.off(0, 60).is_empty());
-        assert_eq!(s.off(0, 64), [release(1)]);
+        s.note_on(0, 60);
+        s.note_on(0, 64);
+        assert!(s.note_off(0, 60).is_empty());
+        assert_eq!(s.note_off(0, 64), [release(1)]);
     }
 
     /// With the pedal down the last release holds.
     #[test]
     fn mono_obeys_the_pedal_when_the_last_key_goes() {
         let mut s = Sim::new(MONO);
-        s.cc(0, 64, 127);
-        s.on(0, 60);
-        assert!(s.off(0, 60).is_empty());
-        assert_eq!(s.cc(0, 64, 0), [release(1)]);
+        s.control_change(0, 64, 127);
+        s.note_on(0, 60);
+        assert!(s.note_off(0, 60).is_empty());
+        assert_eq!(s.control_change(0, 64, 0), [release(1)]);
     }
 
     /// CC 120, 121 and 123 to 127 forget the keys that are down, as does `reset`.
@@ -2819,24 +2844,27 @@ mod tests {
     fn the_panics_and_reset_forget_the_keys_that_are_down() {
         for n in [120, 121, 123, 124, 125, 126, 127] {
             let mut s = Sim::new(MONO);
-            s.on(0, 60);
-            s.on(0, 64);
-            s.cc(0, n, 0);
-            s.on(0, 67);
+            s.note_on(0, 60);
+            s.note_on(0, 64);
+            s.control_change(0, n, 0);
+            s.note_on(0, 67);
             // 60 and 64 are forgotten: 67 alone, so its release releases.
-            let c = s.off(0, 67);
+            let c = s.note_off(0, 67);
             assert!(
                 matches!(c[..], [VoiceCommand::Release { .. }]),
                 "CC {n}: {c:?}"
             );
         }
         let mut s = Sim::new(MONO);
-        s.on(0, 60);
-        s.on(0, 64);
+        s.note_on(0, 60);
+        s.note_on(0, 64);
         s.core.reset();
         s.voices.clear();
-        s.on(0, 67);
-        assert!(matches!(s.off(0, 67)[..], [VoiceCommand::Release { .. }]));
+        s.note_on(0, 67);
+        assert!(matches!(
+            s.note_off(0, 67)[..],
+            [VoiceCommand::Release { .. }]
+        ));
     }
 
     /// The stack holds `DOWN_KEYS`; past that the oldest is forgotten.
@@ -2844,19 +2872,22 @@ mod tests {
     fn the_key_stack_forgets_its_oldest() {
         let mut s = Sim::new(MONO);
         for k in 40..40 + DOWN_KEYS as u8 + 1 {
-            s.on(0, k);
+            s.note_on(0, k);
         }
         // Letting go down the stack returns each time, until the oldest kept.
         let top = 40 + DOWN_KEYS as u8;
         for k in (41 + 1..=top).rev() {
-            let c = s.off(0, k);
+            let c = s.note_off(0, k);
             assert!(
                 matches!(c[..], [VoiceCommand::Start { key: back, .. }] if back == NoteNumber::new(k - 1).unwrap()),
                 "{k}: {c:?}"
             );
         }
         // 41 is the oldest kept (40 was dropped): releasing it releases.
-        assert!(matches!(s.off(0, 41)[..], [VoiceCommand::Release { .. }]));
+        assert!(matches!(
+            s.note_off(0, 41)[..],
+            [VoiceCommand::Release { .. }]
+        ));
     }
 
     /// A note the core released (Replace) is kept open by nothing: `holds` agrees
@@ -2864,11 +2895,11 @@ mod tests {
     #[test]
     fn nothing_keeps_a_replaced_note_open() {
         let mut s = Sim::new(POLY);
-        s.on(0, 60);
-        s.on(0, 60);
-        assert_eq!(s.core.phase(id(1)), Some(Phase::Releasing));
-        assert_eq!(s.core.holds(id(1)), None);
-        assert!(s.core.holds(id(2)).is_some_and(|h| h.is_key_down()));
+        s.note_on(0, 60);
+        s.note_on(0, 60);
+        assert_eq!(s.core.phase(voice_id(1)), Some(Phase::Releasing));
+        assert_eq!(s.core.holds(voice_id(1)), None);
+        assert!(s.core.holds(voice_id(2)).is_some_and(|h| h.is_key_down()));
     }
 
     /// A voice the instrument ended (a sampler's, at its sample's end) is not
@@ -2878,10 +2909,10 @@ mod tests {
         // The sounding voice: legato moved voice 1, mono started voice 2.
         for (rules, sounding) in [(LEGATO, 1), (MONO, 2)] {
             let mut s = Sim::new(rules);
-            s.on(0, 60);
-            s.on(0, 64);
-            s.end(id(sounding));
-            let c = s.off(0, 64);
+            s.note_on(0, 60);
+            s.note_on(0, 64);
+            s.end(voice_id(sounding));
+            let c = s.note_off(0, 64);
             assert!(
                 matches!(c[..], [VoiceCommand::Start { key: k, steal: None, .. }] if k == NoteNumber::new(60).unwrap()),
                 "{:?}: {c:?}",
@@ -2898,14 +2929,14 @@ mod tests {
     #[test]
     fn a_damped_voice_counts_as_released_and_is_told_once() {
         let mut s = Sim::new(EXCLUSIVE.with_polyphony(NonZeroUsize::new(2).unwrap()));
-        s.on_with(0, 60, &Grouped { scope: 5 });
-        let c = s.on_with(0, 62, &Grouped { scope: 5 });
-        assert_eq!(c[0], VoiceCommand::Damp(id(1)), "{c:?}");
+        s.note_on_with(0, 60, &Grouped { scope: 5 });
+        let c = s.note_on_with(0, 62, &Grouped { scope: 5 });
+        assert_eq!(c[0], VoiceCommand::Damp(voice_id(1)), "{c:?}");
         assert!(
-            s.off(0, 60).is_empty(),
+            s.note_off(0, 60).is_empty(),
             "a damped voice has nothing left to release"
         );
-        let c = s.on_with(0, 64, &Grouped { scope: 5 });
+        let c = s.note_on_with(0, 64, &Grouped { scope: 5 });
         assert_eq!(
             c.iter()
                 .filter(|x| matches!(x, VoiceCommand::Damp(_)))
@@ -2916,16 +2947,17 @@ mod tests {
         // Full pool (2): the third strike took the first voice's slot (a
         // released one goes first), so the second is damped and the third is
         // down; a fourth takes the second, never the third, which is down.
-        let c = s.on_with(0, 65, &One);
+        let c = s.note_on_with(0, 65, &One);
         assert!(
             c.iter().any(
-                |x| matches!(x, VoiceCommand::Start { steal: Some(v), .. } if *v == id(1) || *v == id(2))
+                |x| matches!(x, VoiceCommand::Start { steal: Some(v), .. } if *v == voice_id(1) || *v == voice_id(2))
             ),
             "a released voice gives way: {c:?}"
         );
         assert!(
-            !c.iter()
-                .any(|x| matches!(x, VoiceCommand::Start { steal: Some(v), .. } if *v == id(3))),
+            !c.iter().any(
+                |x| matches!(x, VoiceCommand::Start { steal: Some(v), .. } if *v == voice_id(3))
+            ),
             "the voice that is down stays: {c:?}"
         );
     }
@@ -2935,13 +2967,14 @@ mod tests {
     #[test]
     fn a_mono_takeover_still_ends_its_exclusive_class() {
         let mut s = Sim::new(MONO.with_exclusive_groups(true));
-        s.on(0, 60);
-        s.on_with(1, 62, &Grouped { scope: 5 });
-        let c = s.on_with(0, 64, &Grouped { scope: 5 });
-        assert!(c.contains(&VoiceCommand::Damp(id(2))), "{c:?}");
+        s.note_on(0, 60);
+        s.note_on_with(1, 62, &Grouped { scope: 5 });
+        let c = s.note_on_with(0, 64, &Grouped { scope: 5 });
+        assert!(c.contains(&VoiceCommand::Damp(voice_id(2))), "{c:?}");
         assert!(
-            c.iter()
-                .any(|x| matches!(x, VoiceCommand::Start { steal: Some(v), .. } if *v == id(1))),
+            c.iter().any(
+                |x| matches!(x, VoiceCommand::Start { steal: Some(v), .. } if *v == voice_id(1))
+            ),
             "the takeover itself is not cut: {c:?}"
         );
     }
@@ -2972,13 +3005,13 @@ mod tests {
     fn forgetting_the_notes_keeps_the_bends() {
         let mut s = Sim::new(POLY);
         s.send(2, bend(u32::MAX), &One);
-        s.on(2, 60);
+        s.note_on(2, 60);
         s.core.forget_notes();
         assert_eq!(
             s.core.channel_pitch(MidiChannel::new(2).unwrap()),
             Semitones::new(2.0)
         );
-        assert!(s.core.holds(id(1)).is_none());
+        assert!(s.core.holds(voice_id(1)).is_none());
         s.core.reset();
         assert_eq!(
             s.core.channel_pitch(MidiChannel::new(2).unwrap()),
@@ -3108,7 +3141,7 @@ mod tests {
         let mut s = Sim::new(POLY);
         s.send(0, rpn0(12.0), &One);
         s.send(0, bend(u32::MAX), &One);
-        assert_eq!(retunes(&s.cc(0, 121, 0)), [(0, 0.0)]);
+        assert_eq!(retunes(&s.control_change(0, 121, 0)), [(0, 0.0)]);
         let again = s.send(0, bend(u32::MAX), &One);
         assert_eq!(retunes(&again)[0].1, 12.0);
     }
@@ -3124,7 +3157,7 @@ mod tests {
         assert_eq!(retunes(&c), [(2, -1.0)]);
         let c = s.send(0, rpn0(12.0), &One);
         assert_eq!(retunes(&c), [(0, 12.0)]);
-        assert_eq!(retunes(&s.cc(1, 121, 0)), [(1, 0.0)]);
+        assert_eq!(retunes(&s.control_change(1, 121, 0)), [(1, 0.0)]);
     }
 
     /// `reset` returns the wheels and the sensitivities to the rules' own.
@@ -3146,13 +3179,13 @@ mod tests {
     #[test]
     fn a_pedal_holds_its_own_channels_notes_only() {
         let mut s = Sim::new(POLY);
-        s.on(1, 60);
-        s.on(2, 64);
-        s.cc(0, 64, 127);
-        assert_eq!(s.off(1, 60), [release(1)]);
-        s.cc(1, 64, 127);
+        s.note_on(1, 60);
+        s.note_on(2, 64);
+        s.control_change(0, 64, 127);
+        assert_eq!(s.note_off(1, 60), [release(1)]);
+        s.control_change(1, 64, 127);
         assert!(
-            s.off(2, 64).len() == 1,
+            s.note_off(2, 64).len() == 1,
             "channel 1's pedal is not channel 2's"
         );
     }
@@ -3161,24 +3194,24 @@ mod tests {
     #[test]
     fn all_notes_off_releases_its_own_channels_notes_only() {
         let mut s = Sim::new(POLY);
-        s.on(1, 60);
-        s.on(2, 64);
-        s.on(3, 67);
-        assert_eq!(s.cc(2, 123, 0), [release(2)]);
-        assert_eq!(s.cc(0, 123, 0), []);
+        s.note_on(1, 60);
+        s.note_on(2, 64);
+        s.note_on(3, 67);
+        assert_eq!(s.control_change(2, 123, 0), [release(2)]);
+        assert_eq!(s.control_change(0, 123, 0), []);
     }
 
     /// Reset All Controllers puts its own channel's pedal up and no other's.
     #[test]
     fn reset_all_controllers_lifts_its_own_channels_pedal_only() {
         let mut s = Sim::new(POLY);
-        s.on(1, 60);
-        s.on(2, 62);
-        s.cc(1, 64, 127);
-        s.cc(2, 64, 127);
-        s.off(1, 60);
-        s.off(2, 62);
-        let c = s.cc(1, 121, 0);
+        s.note_on(1, 60);
+        s.note_on(2, 62);
+        s.control_change(1, 64, 127);
+        s.control_change(2, 64, 127);
+        s.note_off(1, 60);
+        s.note_off(2, 62);
+        let c = s.control_change(1, 121, 0);
         assert!(c.contains(&release(1)), "{c:?}");
         assert!(!c.contains(&release(2)), "{c:?}");
     }
@@ -3192,17 +3225,20 @@ mod tests {
     fn a_voice_that_ended_is_forgotten_when_the_next_note_starts() {
         let mut s = Sim::new(POLY);
         for k in 60..64 {
-            s.on(0, k);
+            s.note_on(0, k);
         }
-        s.off(0, 60);
-        s.end(id(1));
+        s.note_off(0, 60);
+        s.end(voice_id(1));
         // A pedal lifting still names nothing it should not: 1 is already released.
-        let c = s.on(0, 64);
+        let c = s.note_on(0, 64);
         assert!(
             matches!(c[0], VoiceCommand::Start { steal: None, .. }),
             "{c:?}"
         );
-        assert!(s.off(0, 60).is_empty(), "nothing left of the ended voice");
+        assert!(
+            s.note_off(0, 60).is_empty(),
+            "nothing left of the ended voice"
+        );
     }
 
     /// The core allocates nothing after `new`: its tables never outgrow their
@@ -3216,15 +3252,15 @@ mod tests {
             s.core.retired.capacity(),
         );
         for i in 0..200u8 {
-            s.on(i % 2, 40 + i % 30);
+            s.note_on(i % 2, 40 + i % 30);
             if i % 3 == 0 {
-                s.off(i % 2, 40 + (i + 5) % 30);
+                s.note_off(i % 2, 40 + (i + 5) % 30);
             }
             if i % 7 == 0 {
-                s.cc(i % 2, 123, 0);
+                s.control_change(i % 2, 123, 0);
             }
             if i % 11 == 0 {
-                s.cc(i % 2, 64, 127 * (i % 2));
+                s.control_change(i % 2, 64, 127 * (i % 2));
             }
         }
         assert_eq!(
@@ -3248,7 +3284,7 @@ mod tests {
             if i == 150 {
                 s.core.reset();
             }
-            s.on(0, 60);
+            s.note_on(0, 60);
             let newest = s.core.notes.iter().max_by_key(|n| n.id).unwrap().note;
             assert!(newest > NoteId::MAX_CHANNEL_NOTE);
             assert!(!seen.contains(&newest), "strike {i}");
@@ -3261,8 +3297,14 @@ mod tests {
     /// 60.0 as a Registered Per-Note Controller #3 word (Q7.25).
     const PITCH_60: u32 = 60 << 25;
 
-    fn pnc(s: &mut Sim, c: u8, k: u8, controller: RegisteredPerNoteController, value: u32) {
-        let cmds = s.send(
+    fn per_note_controller(
+        s: &mut Sim,
+        c: u8,
+        k: u8,
+        controller: RegisteredPerNoteController,
+        value: u32,
+    ) {
+        let commands = s.send(
             c,
             ChannelVoice::RegisteredPerNoteController {
                 note: NoteNumber::new(k).unwrap(),
@@ -3272,7 +3314,8 @@ mod tests {
             &One,
         );
         assert!(
-            cmds.iter()
+            commands
+                .iter()
                 .all(|c| matches!(c, VoiceCommand::Control { .. }))
         );
     }
@@ -3307,22 +3350,22 @@ mod tests {
     #[test]
     fn mono_and_poly_mode_on_switch_the_channels_mode() {
         let mut s = Sim::new(POLY);
-        s.cc(0, 126, 1);
-        s.on(0, 60);
-        s.on(0, 62);
+        s.control_change(0, 126, 1);
+        s.note_on(0, 60);
+        s.note_on(0, 62);
         assert_eq!(s.core.notes.len(), 1, "one note on a Mono channel");
-        s.on(1, 60);
-        s.on(1, 62);
+        s.note_on(1, 60);
+        s.note_on(1, 62);
         assert_eq!(s.core.notes.len(), 3, "another channel is still Poly");
-        s.cc(0, 127, 0);
+        s.control_change(0, 127, 0);
         s.core.forget_notes();
-        s.on(0, 60);
-        s.on(0, 62);
+        s.note_on(0, 60);
+        s.note_on(0, 62);
         assert_eq!(s.core.notes.len(), 2, "Poly again");
         s.core.forget_notes();
-        s.cc(0, 126, 4);
-        s.on(0, 60);
-        s.on(0, 62);
+        s.control_change(0, 126, 4);
+        s.note_on(0, 60);
+        s.note_on(0, 62);
         assert_eq!(s.core.notes.len(), 2);
     }
 
@@ -3331,7 +3374,7 @@ mod tests {
     #[test]
     fn a_channels_mode_is_chased_and_reset() {
         let mut a = Sim::new(POLY);
-        a.cc(0, 126, 1);
+        a.control_change(0, 126, 1);
         let mut messages = Vec::new();
         a.core.chase(Group::MIN, |u| messages.push(u));
         let mut b = Sim::new(POLY);
@@ -3341,12 +3384,12 @@ mod tests {
             };
             b.send(address.channel.get(), voice, &One);
         }
-        b.on(0, 60);
-        b.on(0, 62);
+        b.note_on(0, 60);
+        b.note_on(0, 62);
         assert_eq!(b.core.notes.len(), 1);
         b.core.reset();
-        b.on(0, 60);
-        b.on(0, 62);
+        b.note_on(0, 60);
+        b.note_on(0, 62);
         assert_eq!(b.core.notes.len(), 2);
     }
 
@@ -3358,7 +3401,7 @@ mod tests {
     fn a_data_step_moves_the_parameter_it_names() {
         let channel = MidiChannel::MIN;
         let mut s = Sim::new(POLY);
-        s.cc(0, 96, 0);
+        s.control_change(0, 96, 0);
         s.core
             .step_parameter(channel, Rpn::PITCH_BEND_SENSITIVITY, DataStep::Increment);
         s.send(0, ChannelVoice::PitchBend(BendValue::MAX), &One);
@@ -3419,7 +3462,7 @@ mod tests {
         };
         let mut s = Sim::new(POLY);
         s.core.store_tuning(U7::MIN, U7::MIN, table(60.5)).unwrap();
-        s.on(0, 60);
+        s.note_on(0, 60);
         // A quarter of the word above centre, of 48 semitones: +24.
         let c = per_note_bend(&mut s, 0, 60, 0xC000_0000);
         assert!((pitches(&c)[0] - 84.5).abs() < 1e-6, "{c:?}");
@@ -3454,25 +3497,25 @@ mod tests {
     fn a_pitch_sent_before_its_note_on_is_what_the_note_starts_with() {
         let mut s = Sim::new(POLY);
         management(&mut s, 0, 0, PerNoteManagement::DetachAndReset);
-        pnc(
+        per_note_controller(
             &mut s,
             0,
             0,
             RegisteredPerNoteController::Pitch7_25,
             PITCH_60,
         );
-        let c = s.on(0, 0);
+        let c = s.note_on(0, 0);
         assert!(matches!(c[0], VoiceCommand::Start { .. }), "{c:?}");
         assert_eq!(
             c[1..],
             [VoiceCommand::Control {
-                id: id(1),
+                id: voice_id(1),
                 control: NoteControl::Pitch(Pitch::from_q7_25(PITCH_60)),
             }]
         );
     }
 
-    fn told(c: &[VoiceCommand]) -> Vec<VoiceId> {
+    fn controlled_voices(c: &[VoiceCommand]) -> Vec<VoiceId> {
         c.iter()
             .filter_map(|c| match c {
                 VoiceCommand::Control { id, .. } => Some(*id),
@@ -3486,15 +3529,19 @@ mod tests {
     #[test]
     fn every_voice_of_a_strike_takes_the_per_note_value() {
         let mut s = Sim::new(POLY);
-        pnc(
+        per_note_controller(
             &mut s,
             0,
             5,
             RegisteredPerNoteController::Pitch7_25,
             PITCH_60,
         );
-        let c = s.on_with(0, 5, &Pair { group: 0, scope: 0 });
-        assert_eq!(told(&c), vec![id(1), id(2)], "{c:?}");
+        let c = s.note_on_with(0, 5, &Pair { group: 0, scope: 0 });
+        assert_eq!(
+            controlled_voices(&c),
+            vec![voice_id(1), voice_id(2)],
+            "{c:?}"
+        );
     }
 
     /// A Registered Per-Note Controller number Appendix A reserves (M2-104
@@ -3511,15 +3558,15 @@ mod tests {
             }
         };
         let mut s = Sim::new(POLY);
-        let c = s.on(0, 5);
+        let c = s.note_on(0, 5);
         assert!(matches!(c[0], VoiceCommand::Start { .. }), "{c:?}");
         for number in [0u8, 4, 9, 13, 69, 80, 96, 255] {
             let c = s.send(0, reserved(number), &One);
-            assert_eq!(told(&c), vec![], "{number}: {c:?}");
+            assert_eq!(controlled_voices(&c), vec![], "{number}: {c:?}");
         }
-        s.off(0, 5);
-        let c = s.on(0, 5);
-        assert_eq!(told(&c), vec![], "{c:?}");
+        s.note_off(0, 5);
+        let c = s.note_on(0, 5);
+        assert_eq!(controlled_voices(&c), vec![], "{c:?}");
     }
 
     /// M2-104 section 7.4.5: only a Detach makes previous notes on the
@@ -3530,14 +3577,22 @@ mod tests {
     #[test]
     fn a_tail_follows_a_per_note_value_until_a_detach() {
         let mut s = Sim::new(POLY);
-        s.on(0, 5);
-        s.on(0, 5);
-        assert!(s.core.phase(id(1)).is_some_and(|p| p == Phase::Releasing));
+        s.note_on(0, 5);
+        s.note_on(0, 5);
+        assert!(
+            s.core
+                .phase(voice_id(1))
+                .is_some_and(|p| p == Phase::Releasing)
+        );
         let c = per_note_bend(&mut s, 0, 5, 0xC000_0000);
-        assert_eq!(told(&c), vec![id(1), id(2)], "{c:?}");
+        assert_eq!(
+            controlled_voices(&c),
+            vec![voice_id(1), voice_id(2)],
+            "{c:?}"
+        );
         management(&mut s, 0, 5, PerNoteManagement::Detach);
         let c = per_note_bend(&mut s, 0, 5, 0x4000_0000);
-        assert_eq!(told(&c), vec![], "{c:?}");
+        assert_eq!(controlled_voices(&c), vec![], "{c:?}");
     }
 
     /// A voice the instrument freed has ended its note, and the number's room
@@ -3547,15 +3602,15 @@ mod tests {
     #[test]
     fn freed_voices_leave_room_for_a_tail_that_still_sounds() {
         let mut s = Sim::new(POLY);
-        s.on(0, 5);
+        s.note_on(0, 5);
         for n in 2..=(LIVE_NOTES as u64 + 2) {
-            s.on(0, 5);
-            s.end(id(n));
+            s.note_on(0, 5);
+            s.end(voice_id(n));
         }
-        s.on(0, 5);
+        s.note_on(0, 5);
         let c = per_note_bend(&mut s, 0, 5, 0xC000_0000);
-        let told = told(&c);
-        assert!(told.contains(&id(1)), "{told:?}");
+        let told = controlled_voices(&c);
+        assert!(told.contains(&voice_id(1)), "{told:?}");
     }
 
     /// `reset` is a fresh start, and what a Note Number was told goes with the
@@ -3564,7 +3619,7 @@ mod tests {
     #[test]
     fn reset_forgets_the_per_note_values_and_forgetting_the_notes_keeps_them() {
         let mut s = Sim::new(POLY);
-        pnc(
+        per_note_controller(
             &mut s,
             0,
             5,
@@ -3572,14 +3627,14 @@ mod tests {
             PITCH_60,
         );
         s.core.forget_notes();
-        let c = s.on(0, 5);
+        let c = s.note_on(0, 5);
         assert!(
             matches!(c.last(), Some(VoiceCommand::Control { .. })),
             "{c:?}"
         );
         s.core.reset();
         s.voices.clear();
-        let c = s.on(0, 5);
+        let c = s.note_on(0, 5);
         assert!(
             !c.iter().any(|c| matches!(c, VoiceCommand::Control { .. })),
             "{c:?}"
@@ -3595,29 +3650,29 @@ mod tests {
     #[test]
     fn after_a_detach_the_next_pitch_is_for_the_next_note_alone() {
         let mut s = Sim::new(POLY);
-        s.on(0, 5);
+        s.note_on(0, 5);
         assert_eq!(management(&mut s, 0, 5, PerNoteManagement::Detach), vec![]);
         // No voice responds: the value is only stored.
-        pnc(
+        per_note_controller(
             &mut s,
             0,
             5,
             RegisteredPerNoteController::Pitch7_25,
             PITCH_60,
         );
-        let c = s.on(0, 5);
+        let c = s.note_on(0, 5);
         let pitch = NoteControl::Pitch(Pitch::from_q7_25(PITCH_60));
         assert_eq!(
             c.last(),
             Some(&VoiceCommand::Control {
-                id: id(2),
+                id: voice_id(2),
                 control: pitch
             })
         );
         // Later changes reach voice 2 and not voice 1.
         let c = per_note_bend(&mut s, 0, 5, 0xC000_0000);
         assert!(
-            matches!(c[..], [VoiceCommand::Control { id: v, .. }] if v == id(2)),
+            matches!(c[..], [VoiceCommand::Control { id: v, .. }] if v == voice_id(2)),
             "{c:?}"
         );
     }
@@ -3630,13 +3685,13 @@ mod tests {
     #[test]
     fn detach_and_reset_together_freeze_the_note_and_default_the_next() {
         let mut s = Sim::new(POLY);
-        s.on(0, 5);
+        s.note_on(0, 5);
         per_note_bend(&mut s, 0, 5, 0xC000_0000);
         assert_eq!(
             management(&mut s, 0, 5, PerNoteManagement::DetachAndReset),
             vec![]
         );
-        let c = s.on(0, 5);
+        let c = s.note_on(0, 5);
         assert!(
             c.iter().any(|c| matches!(c, VoiceCommand::Start { .. }))
                 && !c.iter().any(|c| matches!(c, VoiceCommand::Control { .. })),
@@ -3651,13 +3706,13 @@ mod tests {
     #[test]
     fn a_reset_returns_the_playing_note_and_the_next_one_to_defaults() {
         let mut s = Sim::new(POLY);
-        pnc(&mut s, 0, 5, RegisteredPerNoteController::Volume, 1 << 30);
-        s.on(0, 5);
+        per_note_controller(&mut s, 0, 5, RegisteredPerNoteController::Volume, 1 << 30);
+        s.note_on(0, 5);
         assert_eq!(
             management(&mut s, 0, 5, PerNoteManagement::Reset),
-            vec![VoiceCommand::ResetControls(id(1))]
+            vec![VoiceCommand::ResetControls(voice_id(1))]
         );
-        let c = s.on(0, 5);
+        let c = s.note_on(0, 5);
         assert!(
             !c.iter().any(|c| matches!(c, VoiceCommand::Control { .. })),
             "{c:?}"
@@ -3669,15 +3724,15 @@ mod tests {
     #[test]
     fn reset_all_controllers_leaves_per_note_controllers() {
         let mut s = Sim::new(POLY);
-        pnc(
+        per_note_controller(
             &mut s,
             0,
             5,
             RegisteredPerNoteController::Pitch7_25,
             PITCH_60,
         );
-        s.cc(0, 121, 0);
-        let c = s.on(0, 5);
+        s.control_change(0, 121, 0);
+        let c = s.note_on(0, 5);
         assert!(
             matches!(c.last(), Some(VoiceCommand::Control { .. })),
             "{c:?}"
@@ -3698,7 +3753,7 @@ mod tests {
     #[test]
     fn a_relative_per_note_sensitivity_moves_the_bent_voice() {
         let mut s = Sim::new(POLY);
-        s.on(0, 60);
+        s.note_on(0, 60);
         s.send(
             0,
             ChannelVoice::PerNotePitchBend {
@@ -3729,19 +3784,19 @@ mod tests {
     #[test]
     fn the_legato_footswitch_makes_a_channel_legato_until_it_is_up() {
         let mut s = Sim::new(POLY);
-        s.cc(0, 68, 0x40);
-        s.on(0, 60);
-        let c = s.on(0, 62);
+        s.control_change(0, 68, 0x40);
+        s.note_on(0, 60);
+        let c = s.note_on(0, 62);
         assert!(
-            matches!(c[..], [VoiceCommand::Retarget { id: v, .. }] if v == id(1)),
+            matches!(c[..], [VoiceCommand::Retarget { id: v, .. }] if v == voice_id(1)),
             "{c:?}"
         );
         // Another channel is still polyphonic.
-        s.on(1, 60);
-        assert!(matches!(s.on(1, 62)[..], [VoiceCommand::Start { .. }]));
+        s.note_on(1, 60);
+        assert!(matches!(s.note_on(1, 62)[..], [VoiceCommand::Start { .. }]));
         // Up: poly again, and the first note's key sounds as the voice's.
-        s.cc(0, 68, 0x3F);
-        assert!(matches!(s.on(0, 64)[..], [VoiceCommand::Start { .. }]));
+        s.control_change(0, 68, 0x3F);
+        assert!(matches!(s.note_on(0, 64)[..], [VoiceCommand::Start { .. }]));
     }
 
     /// M1 p.16, Example 2: `B0 54 3C` (PTC from #60), `90 40 40` (Note-On #64)
@@ -3751,17 +3806,17 @@ mod tests {
     #[test]
     fn a_portamento_control_glides_the_next_note_only() {
         let mut s = Sim::new(POLY);
-        assert_eq!(s.cc(0, 84, 60), []);
-        let c = s.on(0, 64);
+        assert_eq!(s.control_change(0, 84, 60), []);
+        let c = s.note_on(0, 64);
         let glide = glide_of(&c).expect("the note glides");
         assert_eq!(glide.from, NoteNumber::new(60).unwrap());
         // 400 cents at CC 5 = 0, the fastest rate of GM2 section 3.3.3's
         // figure (1,000 cent/msec): 0.4 ms.
         assert_eq!(glide.time, Seconds::new(0.0004), "{glide:?}");
-        assert_eq!(glide_of(&s.on(0, 65)), None);
+        assert_eq!(glide_of(&s.note_on(0, 65)), None);
         // Another channel's note is not the one it is for.
-        s.cc(0, 84, 60);
-        assert_eq!(glide_of(&s.on(1, 64)), None);
+        s.control_change(0, 84, 60);
+        assert_eq!(glide_of(&s.note_on(1, 64)), None);
     }
 
     /// M1 p.16, Example 1: #60 on; `B0 54 3C` changes nothing in the
@@ -3772,16 +3827,16 @@ mod tests {
     #[test]
     fn a_portamento_control_from_a_sounding_key_retunes_that_voice() {
         let mut s = Sim::new(POLY);
-        s.on(0, 60);
-        assert_eq!(s.cc(0, 84, 60), []);
-        let c = s.on(0, 64);
+        s.note_on(0, 60);
+        assert_eq!(s.control_change(0, 84, 60), []);
+        let c = s.note_on(0, 64);
         assert!(
             matches!(&c[..], [VoiceCommand::Retarget { id: v, key, glide: Some(g), .. }]
-                if *v == id(1) && *key == NoteNumber::new(64).unwrap() && g.from == NoteNumber::new(60).unwrap()),
+                if *v == voice_id(1) && *key == NoteNumber::new(64).unwrap() && g.from == NoteNumber::new(60).unwrap()),
             "{c:?}"
         );
-        assert_eq!(s.off(0, 60), []);
-        assert_eq!(s.off(0, 64), [release(1)]);
+        assert_eq!(s.note_off(0, 60), []);
+        assert_eq!(s.note_off(0, 64), [release(1)]);
     }
 
     /// M1 p.16: in Mono mode, or with the Legato Footswitch on, a new overlapped
@@ -3791,9 +3846,9 @@ mod tests {
     #[test]
     fn a_legato_move_with_a_portamento_control_leaves_that_key() {
         let mut s = Sim::new(LEGATO);
-        s.on(0, 60);
-        s.cc(0, 84, 55);
-        let c = s.on(0, 64);
+        s.note_on(0, 60);
+        s.control_change(0, 84, 55);
+        let c = s.note_on(0, 64);
         assert!(
             matches!(&c[..], [VoiceCommand::Retarget { glide: Some(g), .. }] if g.from == NoteNumber::new(55).unwrap()),
             "{c:?}"
@@ -3808,17 +3863,17 @@ mod tests {
     #[test]
     fn portamento_on_glides_from_the_previous_key_at_the_time_cc_5_sets() {
         let mut s = Sim::new(POLY);
-        s.on(0, 60);
-        assert_eq!(glide_of(&s.on(0, 61)), None, "off by default");
-        s.cc(0, 65, 63);
-        assert_eq!(glide_of(&s.on(0, 62)), None, "63 is still off");
-        s.cc(0, 65, 64);
-        s.cc(0, 5, 127);
-        let g = glide_of(&s.on(0, 63)).expect("on");
+        s.note_on(0, 60);
+        assert_eq!(glide_of(&s.note_on(0, 61)), None, "off by default");
+        s.control_change(0, 65, 63);
+        assert_eq!(glide_of(&s.note_on(0, 62)), None, "63 is still off");
+        s.control_change(0, 65, 64);
+        s.control_change(0, 5, 127);
+        let g = glide_of(&s.note_on(0, 63)).expect("on");
         assert_eq!(g.from, NoteNumber::new(62).unwrap());
         assert!((g.time.get() - 10.0).abs() < 1e-3, "{g:?}");
-        s.cc(0, 5, 0);
-        let g = glide_of(&s.on(0, 75)).expect("on");
+        s.control_change(0, 5, 0);
+        let g = glide_of(&s.note_on(0, 75)).expect("on");
         assert_eq!(g.from, NoteNumber::new(63).unwrap());
         assert_eq!(g.time, Seconds::new(0.0012), "{g:?}");
     }
@@ -3868,7 +3923,7 @@ mod tests {
                 },
                 &One,
             );
-            let glide = glide_of(&s.on(0, 64)).expect("the note glides");
+            let glide = glide_of(&s.note_on(0, 64)).expect("the note glides");
             assert_eq!(glide.from, NoteNumber::new(60).unwrap(), "{below:#x}");
         }
     }
@@ -3882,16 +3937,16 @@ mod tests {
     fn reset_all_controllers_follows_rp_015_on_its_channel() {
         let mut s = Sim::new(POLY);
         for c in [0, 1] {
-            s.cc(c, 1, 100);
-            s.cc(c, 7, 50);
-            s.cc(c, 10, 20);
-            s.cc(c, 11, 30);
-            s.cc(c, 65, 127);
+            s.control_change(c, 1, 100);
+            s.control_change(c, 7, 50);
+            s.control_change(c, 10, 20);
+            s.control_change(c, 11, 30);
+            s.control_change(c, 65, 127);
             s.send(c, ChannelVoice::ChannelPressure(ControlValue::MAX), &One);
             s.send(c, registered(5, 1 << 25), &One);
             s.send(c, registered(2, 66 << 25), &One);
         }
-        s.cc(0, 121, 0);
+        s.control_change(0, 121, 0);
         let ch = s.core.channel(MidiChannel::new(0).unwrap());
         let position = |cc: u8| Normalized::clamped(f64::from(cc) * 128.0 / 16383.0);
         assert_eq!(ch.expression(), position(127));
@@ -3901,7 +3956,7 @@ mod tests {
         assert_eq!(ch.volume(), position(50));
         assert_eq!(ch.pan(), {
             let mut probe = Sim::new(POLY);
-            probe.cc(0, 10, 20);
+            probe.control_change(0, 10, 20);
             probe.core.channel(MidiChannel::new(0).unwrap()).pan()
         });
         assert_eq!(ch.modulation_range(), tutti_units::Cents::new(100.0));
@@ -3927,8 +3982,8 @@ mod tests {
     fn reset_all_controllers_returns_every_listed_state_and_keeps_the_rest() {
         let mut s = Sim::new(POLY);
         let fresh = *s.core.channel(MidiChannel::new(0).unwrap());
-        s.cc(0, 7, 90);
-        s.cc(0, 10, 30);
+        s.control_change(0, 7, 90);
+        s.control_change(0, 10, 30);
         let volume_and_pan = |s: &Sim| {
             let c = s.core.channel(MidiChannel::new(0).unwrap());
             (c.volume(), c.pan())
@@ -3948,17 +4003,17 @@ mod tests {
             };
             s.send(0, disturbed, &One);
         }
-        s.on(0, 60);
-        assert_eq!(s.off(0, 60), [], "the pedal holds it");
+        s.note_on(0, 60);
+        assert_eq!(s.note_off(0, 60), [], "the pedal holds it");
         assert_ne!(*s.core.channel(MidiChannel::new(0).unwrap()), fresh);
-        let reset = s.cc(0, 121, 0);
+        let reset = s.control_change(0, 121, 0);
         assert!(reset.contains(&release(1)), "the pedal went up: {reset:?}");
         // The same notes and Volume and Pan, nothing disturbed.
         let mut untouched = Sim::new(POLY);
-        untouched.cc(0, 7, 90);
-        untouched.cc(0, 10, 30);
-        untouched.on(0, 60);
-        untouched.off(0, 60);
+        untouched.control_change(0, 7, 90);
+        untouched.control_change(0, 10, 30);
+        untouched.note_on(0, 60);
+        untouched.note_off(0, 60);
         assert_eq!(
             s.core.channel(MidiChannel::new(0).unwrap()),
             untouched.core.channel(MidiChannel::new(0).unwrap())
@@ -3979,9 +4034,9 @@ mod tests {
             },
             &One,
         );
-        pnc(&mut s, 0, 60, RegisteredPerNoteController::Volume, 1 << 30);
-        s.on(0, 60);
-        let c = s.cc(0, 121, 0);
+        per_note_controller(&mut s, 0, 60, RegisteredPerNoteController::Volume, 1 << 30);
+        s.note_on(0, 60);
+        let c = s.control_change(0, 121, 0);
         assert!(
             c.iter().any(|x| matches!(
                 x,
@@ -4010,8 +4065,8 @@ mod tests {
     #[test]
     fn the_modulation_depth_range_scales_the_wheel() {
         let mut s = Sim::new(POLY);
-        s.cc(0, 1, 127);
-        s.cc(0, 33, 127);
+        s.control_change(0, 1, 127);
+        s.control_change(0, 33, 127);
         let depth = |s: &Sim| {
             s.core
                 .channel(MidiChannel::new(0).unwrap())
@@ -4048,7 +4103,7 @@ mod tests {
     // ---- random streams ------------------------------------------------
 
     /// A draw in `0..n` from the stream.
-    fn below(rng: &mut Stream, n: u64) -> u64 {
+    fn random_below(rng: &mut SplitMix64, n: u64) -> u64 {
         rng.next_u64() % n
     }
 
@@ -4064,7 +4119,7 @@ mod tests {
     #[test]
     fn random_streams_keep_their_invariants() {
         for stream in 0..400u64 {
-            let mut rng = Stream::new(
+            let mut rng = SplitMix64::new(
                 0x9E37_79B9_7F4A_7C15 ^ (stream + 1).wrapping_mul(0xD1B5_4A32_D192_ED03),
             );
             let mode = [Mode::Poly, Mode::Mono, Mode::Legato][(stream % 3) as usize];
@@ -4090,7 +4145,7 @@ mod tests {
             // What the keys are, in the order they went down.
             let mut order: [Vec<u8>; 2] = [vec![], vec![]];
             let mut pedal = [false; 2];
-            let mut sost = [false; 2];
+            let mut sostenuto_down = [false; 2];
             // Each channel's Mono or Poly flag, which the Mode messages move.
             let mut mono = [mode != Mode::Poly; 2];
             // Voices a pedal kept from when the channel was Poly: a Mono
@@ -4098,43 +4153,44 @@ mod tests {
             let mut from_poly: [Vec<VoiceId>; 2] = [vec![], vec![]];
             let pair = Pair { group: 0, scope: 0 };
             for _ in 0..80 {
-                let c = below(&mut rng, 2) as u8;
-                let cu = usize::from(c);
+                let c = random_below(&mut rng, 2) as u8;
+                let channel_index = usize::from(c);
                 // More distinct keys than the key stack holds.
-                let k = 40 + below(&mut rng, 24) as u8;
+                let k = 40 + random_below(&mut rng, 24) as u8;
                 let before: Vec<VoiceId> = s.voices.iter().map(|v| v.id).collect();
                 let full = s.voices.len() >= 6;
-                let op = below(&mut rng, 16);
-                let note_msg = op <= 8;
-                let cmds = match op {
+                let choice = random_below(&mut rng, 16);
+                let is_note_message = choice <= 8;
+                let commands = match choice {
                     0..=4 => {
-                        order[cu].retain(|&x| x != k);
-                        order[cu].push(k);
+                        order[channel_index].retain(|&x| x != k);
+                        order[channel_index].push(k);
                         if layers {
-                            s.on_with(c, k, &pair)
+                            s.note_on_with(c, k, &pair)
                         } else {
-                            s.on(c, k)
+                            s.note_on(c, k)
                         }
                     }
                     5..=8 => {
-                        order[cu].retain(|&x| x != k);
+                        order[channel_index].retain(|&x| x != k);
                         if layers {
-                            s.off_with(c, k, &pair)
+                            s.note_off_with(c, k, &pair)
                         } else {
-                            s.off(c, k)
+                            s.note_off(c, k)
                         }
                     }
                     9 => {
-                        pedal[cu] = !pedal[cu];
-                        s.cc(c, 64, if pedal[cu] { 127 } else { 0 })
+                        pedal[channel_index] = !pedal[channel_index];
+                        s.control_change(c, 64, if pedal[channel_index] { 127 } else { 0 })
                     }
                     10 => {
-                        order[cu].clear();
-                        let number = [120, 123, 124, 125, 126, 127][below(&mut rng, 6) as usize];
+                        order[channel_index].clear();
+                        let number =
+                            [120, 123, 124, 125, 126, 127][random_below(&mut rng, 6) as usize];
                         match number {
                             126 => {
-                                if !mono[cu] {
-                                    from_poly[cu] = s
+                                if !mono[channel_index] {
+                                    from_poly[channel_index] = s
                                         .core
                                         .notes
                                         .iter()
@@ -4142,28 +4198,36 @@ mod tests {
                                         .map(|n| n.id)
                                         .collect();
                                 }
-                                mono[cu] = true;
+                                mono[channel_index] = true;
                             }
-                            127 => mono[cu] = false,
+                            127 => mono[channel_index] = false,
                             _ => {}
                         }
-                        s.cc(c, number, u8::from(number == 126))
+                        s.control_change(c, number, u8::from(number == 126))
                     }
                     11 => {
-                        order[cu].clear();
-                        pedal[cu] = false;
-                        sost[cu] = false;
-                        s.cc(c, 121, 0)
+                        order[channel_index].clear();
+                        pedal[channel_index] = false;
+                        sostenuto_down[channel_index] = false;
+                        s.control_change(c, 121, 0)
                     }
                     12 => {
-                        sost[cu] = !sost[cu];
-                        s.cc(c, 66, if sost[cu] { 127 } else { 0 })
+                        sostenuto_down[channel_index] = !sostenuto_down[channel_index];
+                        s.control_change(
+                            c,
+                            66,
+                            if sostenuto_down[channel_index] {
+                                127
+                            } else {
+                                0
+                            },
+                        )
                     }
                     _ => {
                         // The instrument ends a voice by itself (a sample ran
                         // out): the core is told at the next note message.
                         if !s.voices.is_empty() {
-                            let at = below(&mut rng, s.voices.len() as u64) as usize;
+                            let at = random_below(&mut rng, s.voices.len() as u64) as usize;
                             let gone = s.voices[at].id;
                             s.end(gone);
                         }
@@ -4175,11 +4239,11 @@ mod tests {
                     "stream {stream}: {} voices",
                     s.voices.len()
                 );
-                if note_msg {
+                if is_note_message {
                     // Every command names a voice the instrument has, or one
                     // this very message starts.
-                    for cmd in &cmds {
-                        let named = match *cmd {
+                    for command in &commands {
+                        let named = match *command {
                             VoiceCommand::Release { id, .. }
                             | VoiceCommand::Cut(id)
                             | VoiceCommand::Damp(id)
@@ -4193,8 +4257,8 @@ mod tests {
                         };
                         if let Some(v) = named {
                             assert!(
-                                before.contains(&v) || starts_in(&cmds, v),
-                                "stream {stream}: {cmd:?} names a voice the instrument lacks"
+                                before.contains(&v) || starts_in(&commands, v),
+                                "stream {stream}: {command:?} names a voice the instrument lacks"
                             );
                         }
                     }
@@ -4207,43 +4271,45 @@ mod tests {
                         "stream {stream}: the core holds a voice the instrument ended"
                     );
                 }
-                if steal == Steal::Never && full && !mono[cu] && op <= 4 {
+                if steal == Steal::Never && full && !mono[channel_index] && choice <= 4 {
                     assert!(
                         before.iter().all(|b| s.voices.iter().any(|v| v.id == *b)),
-                        "stream {stream}: Never disturbed a voice: {cmds:?}"
+                        "stream {stream}: Never disturbed a voice: {commands:?}"
                     );
                 }
                 {
-                    for chan in (0..2u8).filter(|&chan| mono[usize::from(chan)]) {
+                    for channel_number in
+                        (0..2u8).filter(|&channel_number| mono[usize::from(channel_number)])
+                    {
                         // The stack is the keys that are down, the
                         // newest DOWN_KEYS of them, in order.
-                        let stack = &s.core.keys_down[usize::from(chan)];
+                        let stack = &s.core.keys_down[usize::from(channel_number)];
                         let keys: Vec<u8> =
                             stack.keys[..stack.len].iter().map(|k| k.0.get()).collect();
-                        let o = &order[usize::from(chan)];
+                        let o = &order[usize::from(channel_number)];
                         assert_eq!(
                             keys,
                             o[o.len().saturating_sub(DOWN_KEYS)..],
-                            "stream {stream}: channel {chan}'s stack"
+                            "stream {stream}: channel {channel_number}'s stack"
                         );
                         let unreleased: Vec<&Note> = s
                             .core
                             .notes
                             .iter()
-                            .filter(|n| n.channel.get() == chan && !n.released)
-                            .filter(|n| !from_poly[usize::from(chan)].contains(&n.id))
+                            .filter(|n| n.channel.get() == channel_number && !n.released)
+                            .filter(|n| !from_poly[usize::from(channel_number)].contains(&n.id))
                             .collect();
                         let layers_n = if layers { 2 } else { 1 };
                         for tag in 0..layers_n {
                             assert!(
                                 unreleased.iter().filter(|n| n.tag == tag).count() <= 1,
-                                "stream {stream}: two unreleased voices of layer {tag} on channel {chan}"
+                                "stream {stream}: two unreleased voices of layer {tag} on channel {channel_number}"
                             );
                         }
                         if let Some((top, _)) = stack.top() {
                             assert!(
                                 unreleased.iter().all(|n| n.key == top),
-                                "stream {stream}: channel {chan} sounds {:?}, the stack's top is {top:?}",
+                                "stream {stream}: channel {channel_number} sounds {:?}, the stack's top is {top:?}",
                                 unreleased.iter().map(|n| n.key).collect::<Vec<_>>()
                             );
                         }
@@ -4253,19 +4319,19 @@ mod tests {
             // Let everything go.
             for c in 0..2u8 {
                 if pedal[usize::from(c)] {
-                    s.cc(c, 64, 0);
+                    s.control_change(c, 64, 0);
                 }
-                if sost[usize::from(c)] {
-                    s.cc(c, 66, 0);
+                if sostenuto_down[usize::from(c)] {
+                    s.control_change(c, 66, 0);
                 }
                 // A mono channel that returned to a key that is down needs the keys
                 // let go again to reach the last.
                 for _ in 0..2 {
                     for k in 40..64u8 {
                         if layers {
-                            s.off_with(c, k, &pair);
+                            s.note_off_with(c, k, &pair);
                         } else {
-                            s.off(c, k);
+                            s.note_off(c, k);
                         }
                     }
                 }
@@ -4284,32 +4350,32 @@ mod tests {
     #[test]
     fn random_bend_streams_match_the_model() {
         for stream in 0..200u64 {
-            let mut rng = Stream::new(
+            let mut rng = SplitMix64::new(
                 0xA5A5_1234_5678_9ABC ^ (stream + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15),
             );
             let mut s = Sim::new(POLY);
             let mut pos = [0.0f64; 16];
             let mut range = [2.0f64; 16];
             for _ in 0..40 {
-                let c = below(&mut rng, 16) as u8;
-                let cu = usize::from(c);
-                let (cmds, bent) = match below(&mut rng, 4) {
+                let c = random_below(&mut rng, 16) as u8;
+                let channel_index = usize::from(c);
+                let (commands, bent) = match random_below(&mut rng, 4) {
                     0 | 1 => {
-                        let raw = (below(&mut rng, 1 << 32)) as u32;
-                        pos[cu] = (f64::from(raw) - 2147483648.0) / 2147483648.0;
+                        let raw = (random_below(&mut rng, 1 << 32)) as u32;
+                        pos[channel_index] = (f64::from(raw) - 2147483648.0) / 2147483648.0;
                         (s.send(c, bend(raw), &One), true)
                     }
                     2 => {
-                        let r = below(&mut rng, 24) as f32;
-                        range[cu] = f64::from(r);
+                        let r = random_below(&mut rng, 24) as f32;
+                        range[channel_index] = f64::from(r);
                         (s.send(c, rpn0(r), &One), true)
                     }
                     _ => {
-                        pos[cu] = 0.0;
-                        (s.cc(c, 121, 0), true)
+                        pos[channel_index] = 0.0;
+                        (s.control_change(c, 121, 0), true)
                     }
                 };
-                for (ch, got) in retunes(&cmds) {
+                for (ch, got) in retunes(&commands) {
                     let chu = usize::from(ch);
                     let want = pos[chu] * range[chu];
                     assert!(
@@ -4319,7 +4385,7 @@ mod tests {
                 }
                 if bent {
                     assert!(
-                        retunes(&cmds).iter().any(|r| r.0 == c),
+                        retunes(&commands).iter().any(|r| r.0 == c),
                         "stream {stream}: a message on channel {c} did not retune it"
                     );
                 }
@@ -4327,8 +4393,9 @@ mod tests {
         }
     }
 
-    fn starts_in(cmds: &[VoiceCommand], v: VoiceId) -> bool {
-        cmds.iter()
+    fn starts_in(commands: &[VoiceCommand], v: VoiceId) -> bool {
+        commands
+            .iter()
             .any(|c| matches!(c, VoiceCommand::Start { id, .. } if *id == v))
     }
     // ---- the chase ------------------------------------------------------
@@ -4355,7 +4422,7 @@ mod tests {
             (3, 7, 12),
             (15, 42, 99),
         ] {
-            a.cc(c, n, v);
+            a.control_change(c, n, v);
         }
         let registered = |index: u8, value: u32| ChannelVoice::RegisteredController {
             controller: Rpn::new(U7::MIN, U7::new(index).unwrap()),
@@ -4400,10 +4467,10 @@ mod tests {
         }
         assert_eq!(b.core.channels(), a.core.channels());
         // The pedal too: lifting it releases a note that only it holds.
-        let struck = b.on(0, 60);
-        assert!(starts_in(&struck, id(1)));
-        b.off(0, 60);
-        let up = b.cc(0, 64, 0);
+        let struck = b.note_on(0, 60);
+        assert!(starts_in(&struck, voice_id(1)));
+        b.note_off(0, 60);
+        let up = b.control_change(0, 64, 0);
         assert!(
             up.contains(&release(1)),
             "the chased pedal kept the note: {up:?}"

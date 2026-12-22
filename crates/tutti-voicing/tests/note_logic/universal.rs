@@ -5,7 +5,10 @@
 
 use std::num::NonZeroUsize;
 
-use crate::support::{ALL, OWN, balance, coarse, fine, general_midi, note_on, say, step, volume};
+use crate::support::{
+    ALL, OWN, apply_universal, balance, coarse_tuning, fine_tuning, general_midi, note_on, step,
+    volume,
+};
 use tutti_midi1::MidiChannel;
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_midi1::control_change::ControllerNumber;
@@ -15,7 +18,7 @@ use tutti_units::{Normalized, Semitones};
 use tutti_universal_sysex::{Universal, general_information, gm, universal};
 use tutti_voicing::{VoiceAllocator, VoiceCommand, VoiceConfig};
 
-fn cc(n: u8, value7: u32) -> ChannelVoice {
+fn control_change(n: u8, value7: u32) -> ChannelVoice {
     ChannelVoice::ControlChange {
         controller: ControllerNumber::new(n).unwrap(),
         value: ControlValue::new(value7 << 25),
@@ -38,13 +41,13 @@ fn retunes(commands: &[VoiceCommand]) -> Vec<(u8, f64)> {
 #[test]
 fn master_fine_tuning_is_a_hundred_over_8192_cents_a_step() {
     let mut core = VoiceAllocator::new(VoiceConfig::poly(NonZeroUsize::new(4).unwrap()));
-    let all = say(&mut core, ALL, fine(0));
+    let all = apply_universal(&mut core, ALL, fine_tuning(0));
     let r = retunes(&all);
     assert_eq!(r.len(), 16, "every channel");
     assert!(r.iter().all(|&(_, b)| b == -1.0), "-100 cents");
-    let r = retunes(&say(&mut core, ALL, fine(0x3FFF)));
+    let r = retunes(&apply_universal(&mut core, ALL, fine_tuning(0x3FFF)));
     assert_eq!(r[0].1, 8191.0 / 8192.0);
-    let r = retunes(&say(&mut core, ALL, fine(0x2000)));
+    let r = retunes(&apply_universal(&mut core, ALL, fine_tuning(0x2000)));
     assert!(r.iter().all(|&(_, b)| b == 0.0), "A440");
 }
 
@@ -54,7 +57,7 @@ fn master_fine_tuning_is_a_hundred_over_8192_cents_a_step() {
 fn master_coarse_tuning_is_a_semitone_a_step() {
     let mut core = VoiceAllocator::new(VoiceConfig::poly(NonZeroUsize::new(4).unwrap()));
     for (msb, semitones) in [(0x00, -64.0), (0x40, 0.0), (0x4C, 12.0), (0x7F, 63.0)] {
-        let r = retunes(&say(&mut core, ALL, coarse(msb)));
+        let r = retunes(&apply_universal(&mut core, ALL, coarse_tuning(msb)));
         assert!(r.iter().all(|&(_, b)| b == semitones), "{msb:#x}: {r:?}");
     }
 }
@@ -73,10 +76,10 @@ fn the_master_tuning_sums_with_the_channels_own_tuning_and_wheel() {
             value: ControlValue::new(67 << 25),
         },
     );
-    let r = retunes(&say(&mut core, ALL, coarse(0x42)));
-    let on = |ch: u8| r.iter().find(|&&(c, _)| c == ch).unwrap().1;
-    assert_eq!(on(0), 5.0, "+2 master and +3 channel");
-    assert_eq!(on(1), 2.0);
+    let r = retunes(&apply_universal(&mut core, ALL, coarse_tuning(0x42)));
+    let bend_of = |ch: u8| r.iter().find(|&&(c, _)| c == ch).unwrap().1;
+    assert_eq!(bend_of(0), 5.0, "+2 master and +3 channel");
+    assert_eq!(bend_of(1), 2.0);
     // A full wheel up on channel 1 spans the default 2 semitones.
     let bend = step(&mut core, 1, ChannelVoice::PitchBend(BendValue::MAX));
     assert!((retunes(&bend)[0].1 - 4.0).abs() < 1e-3);
@@ -90,7 +93,7 @@ fn the_percussion_channel_is_not_retuned() {
         VoiceConfig::poly(NonZeroUsize::new(4).unwrap())
             .with_percussion(MidiChannel::new(9).unwrap()),
     );
-    let r = retunes(&say(&mut core, ALL, coarse(0x4C)));
+    let r = retunes(&apply_universal(&mut core, ALL, coarse_tuning(0x4C)));
     assert_eq!(r.len(), 15);
     assert!(r.iter().all(|&(c, b)| c != 9 && b == 12.0));
     let bend = step(&mut core, 9, ChannelVoice::PitchBend(BendValue::MAX));
@@ -108,11 +111,11 @@ fn gain(core: &VoiceAllocator) -> (f64, f64) {
 fn master_volume_is_the_square_of_the_value() {
     let mut core = VoiceAllocator::new(VoiceConfig::poly(NonZeroUsize::new(4).unwrap()));
     assert_eq!(gain(&core), (1.0, 1.0));
-    assert!(say(&mut core, ALL, volume(0x2000)).is_empty());
+    assert!(apply_universal(&mut core, ALL, volume(0x2000)).is_empty());
     let (l, r) = gain(&core);
     let expected = (8192.0_f64 / 16383.0).powi(2);
     assert!((l - expected).abs() < 1e-15 && (r - expected).abs() < 1e-15);
-    say(&mut core, ALL, volume(0));
+    apply_universal(&mut core, ALL, volume(0));
     assert_eq!(gain(&core), (0.0, 0.0));
 }
 
@@ -121,12 +124,12 @@ fn master_volume_is_the_square_of_the_value() {
 #[test]
 fn the_own_and_all_call_volumes_are_kept_apart_and_multiply() {
     let mut core = VoiceAllocator::new(VoiceConfig::poly(NonZeroUsize::new(4).unwrap()));
-    say(&mut core, OWN, volume(0x2000));
-    say(&mut core, ALL, volume(0x2000));
+    apply_universal(&mut core, OWN, volume(0x2000));
+    apply_universal(&mut core, ALL, volume(0x2000));
     let quarter = (8192.0_f64 / 16383.0).powi(2);
     assert!((gain(&core).0 - quarter * quarter).abs() < 1e-15);
     // Bringing the all-call back up leaves the own level where it was.
-    say(&mut core, ALL, volume(0x3FFF));
+    apply_universal(&mut core, ALL, volume(0x3FFF));
     assert!((gain(&core).0 - quarter).abs() < 1e-15);
 }
 
@@ -136,25 +139,25 @@ fn the_own_and_all_call_volumes_are_kept_apart_and_multiply() {
 #[test]
 fn master_balance_attenuates_the_side_it_turns_from() {
     let mut core = VoiceAllocator::new(VoiceConfig::poly(NonZeroUsize::new(4).unwrap()));
-    say(&mut core, ALL, balance(0x2000));
+    apply_universal(&mut core, ALL, balance(0x2000));
     assert_eq!(gain(&core), (1.0, 1.0));
-    say(&mut core, ALL, balance(0));
+    apply_universal(&mut core, ALL, balance(0));
     assert_eq!(gain(&core), (1.0, 0.0));
-    say(&mut core, ALL, balance(0x3FFF));
+    apply_universal(&mut core, ALL, balance(0x3FFF));
     assert_eq!(gain(&core), (0.0, 1.0));
-    say(&mut core, ALL, balance(0x1000));
+    apply_universal(&mut core, ALL, balance(0x1000));
     assert_eq!(gain(&core), (1.0, 0.5));
     // Two knobs, both a quarter of the way left: the right side halves twice.
-    say(&mut core, OWN, balance(0x1000));
+    apply_universal(&mut core, OWN, balance(0x1000));
     assert_eq!(gain(&core), (1.0, 0.25));
 }
 
-fn dirty(core: &mut VoiceAllocator, bend_range: u32) {
-    step(core, 0, cc(7, 20));
-    step(core, 0, cc(11, 50));
-    step(core, 0, cc(1, 90));
-    step(core, 0, cc(10, 0));
-    step(core, 0, cc(64, 127));
+fn change_settings(core: &mut VoiceAllocator, bend_range: u32) {
+    step(core, 0, control_change(7, 20));
+    step(core, 0, control_change(11, 50));
+    step(core, 0, control_change(1, 90));
+    step(core, 0, control_change(10, 0));
+    step(core, 0, control_change(64, 127));
     step(core, 0, ChannelVoice::PitchBend(BendValue::MAX));
     step(
         core,
@@ -176,13 +179,13 @@ fn general_midi_on_mutes_and_returns_every_channel_to_its_defaults() {
     let mut core = VoiceAllocator::new(
         VoiceConfig::poly(NonZeroUsize::new(4).unwrap()).with_bend_range(Semitones::new(12.0)),
     );
-    dirty(&mut core, 24);
+    change_settings(&mut core, 24);
     let started = step(&mut core, 0, note_on(60));
     let Some(VoiceCommand::Start { id, .. }) = started.first().copied() else {
         panic!("{started:?}");
     };
     step(&mut core, 5, note_on(62));
-    let on = say(&mut core, ALL, general_midi(gm::Mode::SystemOn));
+    let on = apply_universal(&mut core, ALL, general_midi(gm::Mode::SystemOn));
     assert_eq!(
         on.iter()
             .filter(|c| matches!(c, VoiceCommand::Cut(_)))
@@ -228,8 +231,8 @@ fn general_midi_off_returns_to_the_instruments_own_status() {
     let mut core = VoiceAllocator::new(
         VoiceConfig::poly(NonZeroUsize::new(4).unwrap()).with_bend_range(Semitones::new(12.0)),
     );
-    dirty(&mut core, 24);
-    say(&mut core, ALL, general_midi(gm::Mode::SystemOff));
+    change_settings(&mut core, 24);
+    apply_universal(&mut core, ALL, general_midi(gm::Mode::SystemOff));
     let bend = step(&mut core, 0, ChannelVoice::PitchBend(BendValue::MAX));
     assert!((retunes(&bend)[0].1 - 12.0).abs() < 1e-3);
 }
@@ -240,10 +243,10 @@ fn general_midi_off_returns_to_the_instruments_own_status() {
 #[test]
 fn general_midi_resets_the_master_but_not_the_own_knob() {
     let mut core = VoiceAllocator::new(VoiceConfig::poly(NonZeroUsize::new(4).unwrap()));
-    say(&mut core, ALL, coarse(0x4C));
-    say(&mut core, ALL, volume(0));
-    say(&mut core, OWN, volume(0x2000));
-    let on = say(&mut core, ALL, general_midi(gm::Mode::SystemOn));
+    apply_universal(&mut core, ALL, coarse_tuning(0x4C));
+    apply_universal(&mut core, ALL, volume(0));
+    apply_universal(&mut core, OWN, volume(0x2000));
+    let on = apply_universal(&mut core, ALL, general_midi(gm::Mode::SystemOn));
     assert!(retunes(&on).iter().all(|&(_, b)| b == 0.0), "A440 again");
     let quarter = (8192.0_f64 / 16383.0).powi(2);
     assert!((gain(&core).0 - quarter).abs() < 1e-15);
@@ -259,7 +262,7 @@ fn the_identity_messages_change_nothing() {
     let identity_request = Universal::NonRealTime(universal::NonRealTime::GeneralInformation(
         general_information::Message::IdentityRequest,
     ));
-    assert!(say(&mut core, ALL, identity_request).is_empty());
+    assert!(apply_universal(&mut core, ALL, identity_request).is_empty());
     assert_eq!((core.channels().to_vec(), gain(&core)), before);
 }
 
@@ -271,12 +274,12 @@ fn general_midi_2_on_returns_every_channel_to_its_defaults() {
     let mut core = VoiceAllocator::new(
         VoiceConfig::poly(NonZeroUsize::new(4).unwrap()).with_bend_range(Semitones::new(12.0)),
     );
-    dirty(&mut core, 24);
+    change_settings(&mut core, 24);
     let started = step(&mut core, 0, note_on(60));
     let Some(VoiceCommand::Start { id, .. }) = started.first().copied() else {
         panic!("{started:?}");
     };
-    let on = say(&mut core, ALL, general_midi(gm::Mode::Level2SystemOn));
+    let on = apply_universal(&mut core, ALL, general_midi(gm::Mode::Level2SystemOn));
     assert!(
         on.contains(&VoiceCommand::Cut(id)),
         "the note is cut: {on:?}"
