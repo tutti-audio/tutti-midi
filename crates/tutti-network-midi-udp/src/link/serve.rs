@@ -96,9 +96,9 @@ pub(super) fn serve<E: Role>(shared: &Shared<E>) -> io::Result<()> {
         ..
     } = shared;
     let local = socket.local_addr()?;
-    // Room for the largest UDP packet: a longer one is cut and its trailing commands refused,
-    // never read past the buffer.
-    let mut buffer = vec![0; 2 * MAX_PACKET_SIZE];
+    // Room for any UDP packet: Windows fails the read of one that the buffer cannot hold, which
+    // would let any sender end the link.
+    let mut buffer = vec![0; usize::from(u16::MAX)];
     loop {
         let wait = {
             let locked = shared.lock();
@@ -120,7 +120,9 @@ pub(super) fn serve<E: Role>(shared: &Shared<E>) -> io::Result<()> {
         if let Some((len, from)) = received
             && !(len == 0 && from.port() == local.port())
         {
-            locked.endpoint.on_udp_packet(from, &buffer[..len], now);
+            // One past the largest is cut, and its trailing commands refused.
+            let read = len.min(2 * MAX_PACKET_SIZE);
+            locked.endpoint.on_udp_packet(from, &buffer[..read], now);
             arrived = true;
         }
         let fired = locked.turn(now);

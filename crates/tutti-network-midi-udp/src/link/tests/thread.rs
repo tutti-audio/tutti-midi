@@ -25,6 +25,24 @@ fn a_zero_length_udp_packet_from_another_port_reaches_the_endpoint_but_the_wakes
     assert_eq!(rig.wait_for(session_reset_peer), other_addr);
 }
 
+/// A UDP packet far past the largest Network MIDI 2.0 allows (M2-124 section 5.1.1), which any
+/// sender can send, reaches the endpoint and does not end the link. Windows refuses to read one into
+/// a buffer that cannot hold it.
+#[test]
+fn a_udp_packet_past_the_largest_does_not_end_the_link() {
+    let mut echo = Probe::new();
+    echo.echoes = true;
+    let rig = Rig::new(echo, MAX_WAIT);
+    let to = rig.link.local_addr().unwrap();
+    let other = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let other_addr = other.local_addr().unwrap();
+    for udp_packet in [&[0; 8192][..], b"x"] {
+        other.send_to(udp_packet, to).unwrap();
+        assert_eq!(rig.wait_for(session_reset_peer), other_addr);
+    }
+    assert!(!rig.link.is_closed());
+}
+
 /// A deadline set while the thread waits a minute for a UDP packet wakes it: the thread turns at
 /// the deadline, not at the end of the minute, so the event arrives within the hang guard. The
 /// echo of a first UDP packet is what the test waits for before it sets the deadline, so the
