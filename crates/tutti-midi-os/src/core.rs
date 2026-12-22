@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 
 use tutti_rt_lock::Mutex;
-use tutti_rt_panic::{Fuse, Fused};
+use tutti_rt_panic::catch;
 use tutti_ump::tutti_units::Losses;
 
 use crate::custom::{ClientInterface, InputInterface, Listing, OutputInterface, Settings};
@@ -147,9 +147,9 @@ impl Core {
     /// Runs `body`, which belongs to a backend, and contains a panic of it: the client ends with
     /// [`Error::Panicked`] and `None` comes back.
     pub(crate) fn guarded<R>(&self, body: impl FnOnce() -> R) -> Option<R> {
-        match Fuse::new().run(body) {
-            Fused::Ran(value) => Some(value),
-            Fused::Panicked(_) | Fused::AlsoPanicked(_) | Fused::Skipped => {
+        match catch(body) {
+            Ok(value) => Some(value),
+            Err(_) => {
                 self.status.fail(Error::Panicked);
                 self.finish();
                 None
@@ -218,12 +218,10 @@ impl Core {
     /// a failure or a panic ends the client.
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub(crate) fn run_thread(&self, body: impl FnOnce() -> Result<(), Error>) {
-        match Fuse::new().run(body) {
-            Fused::Ran(Ok(())) => {}
-            Fused::Ran(Err(error)) => self.fail(error),
-            Fused::Panicked(_) | Fused::AlsoPanicked(_) | Fused::Skipped => {
-                self.fail(Error::Panicked)
-            }
+        match catch(body) {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => self.fail(error),
+            Err(_) => self.fail(Error::Panicked),
         }
     }
 

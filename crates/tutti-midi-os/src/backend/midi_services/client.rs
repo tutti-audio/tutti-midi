@@ -7,7 +7,7 @@ use tutti_midi_services::{
     TimestampFrequency, ensure_service_available,
 };
 use tutti_rt_lock::Mutex;
-use tutti_rt_panic::{Fuse, Fused};
+use tutti_rt_panic::catch;
 
 use super::error::map;
 use super::input::open_input;
@@ -185,10 +185,7 @@ fn wait_for(context: &Context, shared: &Shared, start: Start) {
 /// Runs the start, which a panic does not take down unseen: it is reported as [`Error::Panicked`] at
 /// once, not left for the bound to end as a time out.
 fn contained(start: impl FnOnce() -> Result<(), Error>) -> Result<(), Error> {
-    match Fuse::new().run(start) {
-        Fused::Ran(result) => result,
-        Fused::Panicked(_) | Fused::AlsoPanicked(_) | Fused::Skipped => Err(Error::Panicked),
-    }
+    catch(start).unwrap_or(Err(Error::Panicked))
 }
 
 /// The start itself: the service, the session and the monitor.

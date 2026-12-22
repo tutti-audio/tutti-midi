@@ -5,7 +5,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 use thread_priority::{ThreadPriority, set_current_thread_priority};
 use tutti_network_midi::udp_payload::MAX_PACKET_SIZE;
-use tutti_rt_panic::{Fuse, Fused};
+use tutti_rt_panic::catch;
 
 use super::NetworkLink;
 use super::state::Shared;
@@ -16,7 +16,7 @@ const THREAD_NAME: &str = "tutti-network-midi-udp";
 
 impl<E: Role> NetworkLink<E> {
     /// Starts the link's thread: it raises its own priority (best effort), then runs [`serve`]
-    /// under a [`Fuse`], so a panic ends the thread as [`Error::Panicked`] and no further.
+    /// under [`catch`], so a panic ends the thread as [`Error::Panicked`] and no further.
     pub(super) fn start(self) -> Result<Self, Error> {
         let shared = Arc::clone(&self.shared);
         let handle = std::thread::Builder::new()
@@ -26,12 +26,10 @@ impl<E: Role> NetworkLink<E> {
                 // The socket thread is the input path: a refusal (no permission to raise) leaves
                 // it at normal priority.
                 let _ = set_current_thread_priority(ThreadPriority::Max);
-                let ended = match Fuse::new().run(|| serve(&shared)) {
-                    Fused::Ran(Ok(())) => None,
-                    Fused::Ran(Err(error)) => Some(Error::socket(error)),
-                    Fused::Panicked(_) | Fused::AlsoPanicked(_) | Fused::Skipped => {
-                        Some(Error::Panicked)
-                    }
+                let ended = match catch(|| serve(&shared)) {
+                    Ok(Ok(())) => None,
+                    Ok(Err(error)) => Some(Error::socket(error)),
+                    Err(_) => Some(Error::Panicked),
                 };
                 let failed = ended.is_some();
                 {
@@ -44,7 +42,7 @@ impl<E: Role> NetworkLink<E> {
                 }
                 if failed {
                     // The hook is the application's: a panic in it ends nothing more.
-                    let _ = Fuse::new().run(|| shared.notify());
+                    let _ = catch(|| shared.notify());
                 }
             })
             .map_err(Error::thread)?;

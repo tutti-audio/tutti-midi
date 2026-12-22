@@ -129,7 +129,7 @@ impl Sealed for Host {
         Host::deadline(self)
     }
     fn power_down(&mut self, now: Instant) {
-        Host::stop_inviting(self);
+        Host::stop_inviting(self, now);
         let peers: Vec<SocketAddr> = Host::sessions(self).collect();
         for peer in peers {
             Host::close(self, now, peer, bye::Reason::PowerDown);

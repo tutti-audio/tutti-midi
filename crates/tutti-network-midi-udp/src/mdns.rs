@@ -30,7 +30,7 @@ use tutti_network_midi::discovery::{
 use crossbeam_queue::ArrayQueue;
 use tutti_rt_lock::Mutex;
 use tutti_rt_metrics::SharedCounter;
-use tutti_rt_panic::{Fuse, Fused};
+use tutti_rt_panic::catch;
 use tutti_units::Losses;
 
 use crate::Error;
@@ -387,13 +387,13 @@ fn spawn_pump(
     std::thread::Builder::new()
         .name(THREAD_NAME.to_owned())
         .spawn(move || {
-            let ended = match Fuse::new().run(|| pump(recv, &shared)) {
-                Fused::Ran(()) => Error::Mdns(mdns_sd::Error::DaemonShutdown),
-                Fused::Panicked(_) | Fused::AlsoPanicked(_) | Fused::Skipped => Error::Panicked,
+            let ended = match catch(|| pump(recv, &shared)) {
+                Ok(()) => Error::Mdns(mdns_sd::Error::DaemonShutdown),
+                Err(_) => Error::Panicked,
             };
             if shared.end(ended) {
                 // The hook is the application's: a panic in it ends nothing more.
-                let _ = Fuse::new().run(|| shared.notify());
+                let _ = catch(|| shared.notify());
             }
         })
 }

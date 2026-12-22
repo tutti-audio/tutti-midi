@@ -3,7 +3,7 @@
 use std::fmt;
 use std::sync::Arc;
 
-use tutti_rt_panic::{Fuse, Fused};
+use tutti_rt_panic::catch;
 
 use crate::custom::WasmNotSendSync;
 
@@ -30,10 +30,7 @@ impl Notify {
     /// Calls the hook and contains a panic of it, for a caller that has no guard of its own.
     /// Returns whether the hook returned.
     pub(crate) fn call_contained(&self) -> bool {
-        !matches!(
-            Fuse::new().run(|| self.call()),
-            Fused::Panicked(_) | Fused::AlsoPanicked(_)
-        )
+        catch(|| self.call()).is_ok()
     }
 }
 
