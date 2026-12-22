@@ -35,6 +35,10 @@ fn a_host_that_is_not_read_keeps_its_sessions_life_before_data_past_its_cap() {
     assert!(matches!(&arrivals[1].event, Event::Ump { packet, .. } if *packet == note_on(61)));
     assert!(matches!(arrivals[2].event, Event::Closed { .. }));
     assert_eq!(arrivals.len(), 3);
-    assert!(arrivals.windows(2).all(|pair| pair[0].at <= pair[1].at));
-    assert!(arrivals[2].at <= host.now());
+    assert!(
+        arrivals
+            .windows(2)
+            .all(|pair| pair[0].queued_at <= pair[1].queued_at)
+    );
+    assert!(arrivals[2].queued_at <= host.now());
 }

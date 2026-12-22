@@ -77,7 +77,7 @@ impl Probe {
     pub(super) fn queue(&mut self, count: u32) {
         for _ in 0..count {
             self.queued.push_back(Transmit {
-                to: self.to,
+                destination: self.to,
                 udp_packet: self.next.to_be_bytes().to_vec(),
             });
             self.next += 1;

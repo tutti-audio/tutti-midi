@@ -493,7 +493,12 @@ impl<E: Role> NetworkLink<E> {
         let before = locked.due();
         let now = self.shared.clock.now();
         let result = f(&mut locked.endpoint, now);
-        let sent = locked.send_all(|t| self.shared.socket.send_to(&t.udp_packet, t.to).map(drop));
+        let sent = locked.send_all(|t| {
+            self.shared
+                .socket
+                .send_to(&t.udp_packet, t.destination)
+                .map(drop)
+        });
         let earlier = moved_earlier(before, locked.due());
         drop(locked);
         if earlier {
@@ -522,7 +527,7 @@ impl<E: Role> NetworkLink<E> {
     /// # use tutti_network_midi_udp::NetworkLink;
     /// # fn demo(link: NetworkLink<tutti_network_midi::Host>) {
     /// while let Some(arrival) = link.next_event() {
-    ///     println!("{:?} at {} us", arrival.event, arrival.at.as_micros());
+    ///     println!("{:?} at {} us", arrival.event, arrival.queued_at.as_micros());
     /// }
     /// # }
     /// ```
@@ -626,7 +631,12 @@ impl<E: Role> NetworkLink<E> {
             let now = self.shared.clock.now();
             locked.endpoint.power_down(now);
             // Nobody is left to tell of a Bye that cannot be sent.
-            let _ = locked.send_all(|t| self.shared.socket.send_to(&t.udp_packet, t.to).map(drop));
+            let _ = locked.send_all(|t| {
+                self.shared
+                    .socket
+                    .send_to(&t.udp_packet, t.destination)
+                    .map(drop)
+            });
         }
         if abandon {
             locked.abandoned = true;

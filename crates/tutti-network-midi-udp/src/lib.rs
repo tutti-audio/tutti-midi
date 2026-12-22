@@ -151,7 +151,7 @@
 //! A [`Client`](tutti_network_midi::Client) and a [`Host`](tutti_network_midi::Host) never read a
 //! clock: they take the current time as a [`tutti_ump::Instant`], a count of microseconds from an
 //! origin. A [`NetworkLink`] picks its origin when it is made and converts the system clock to that
-//! count, so [`NetworkLink::now`], [`Arrival::at`] and the `at` of
+//! count, so [`NetworkLink::now`], [`Arrival::queued_at`] and the `at` of
 //! [`send_at`](NetworkLink::send_at) share it (the first example uses `link.now() + duration`).
 //! Instants of two links do not compare.
 

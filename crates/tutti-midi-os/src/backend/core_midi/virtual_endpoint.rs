@@ -86,7 +86,7 @@ pub(super) fn publish(
         Vec::new()
     } else {
         retry(bound, "Core MIDI to register the Function Blocks", || {
-            created.register_function_blocks(&blocks, endpoint.static_function_blocks())
+            created.register_function_blocks(&blocks, endpoint.has_static_function_blocks())
         })?
     };
     retry(bound, "Core MIDI to enable the Endpoint", || {

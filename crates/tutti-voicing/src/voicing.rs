@@ -827,11 +827,12 @@ impl VoiceAllocator {
     /// What holds `id` open or whether it is released, if the core knows it.
     #[must_use]
     pub fn phase(&self, id: VoiceId) -> Option<Phase> {
-        self.note(id).map(|n| match (n.released, n.holds.key()) {
-            (true, _) => Phase::Releasing,
-            (false, true) => Phase::Key,
-            (false, false) => Phase::Pedal,
-        })
+        self.note(id)
+            .map(|n| match (n.released, n.holds.is_key_down()) {
+                (true, _) => Phase::Releasing,
+                (false, true) => Phase::Key,
+                (false, false) => Phase::Pedal,
+            })
     }
 
     fn note(&self, id: VoiceId) -> Option<&Note> {
@@ -1255,7 +1256,7 @@ impl VoiceAllocator {
     /// off, and turning it off returns the voice assignment mode to what it
     /// was).
     fn mode(&self, channel: MidiChannel) -> Mode {
-        if self.channels[channel.index()].legato() {
+        if self.channels[channel.index()].is_legato_on() {
             Mode::Legato
         } else {
             self.base_mode(channel)
@@ -1269,7 +1270,7 @@ impl VoiceAllocator {
         let state = &mut self.channels[channel.index()];
         let source = GlideSource {
             ptc: state.take_portamento_control(),
-            previous: state.last_key().filter(|_| state.portamento()),
+            previous: state.last_key().filter(|_| state.is_portamento_on()),
         };
         state.set_last_key(key);
         source
@@ -1532,7 +1533,7 @@ impl VoiceAllocator {
             .iter()
             .any(|n| n.channel == channel && !n.released);
         let legato = self.mode(channel) == Mode::Legato && (was_down || returning) && sounding;
-        let portamento = self.channels[ch].portamento();
+        let portamento = self.channels[ch].is_portamento_on();
         let (specs, count) = Self::specs(patch, channel, key, velocity);
         let strike = self.strike;
         for &spec in &specs[..count] {
@@ -1684,7 +1685,7 @@ impl VoiceAllocator {
                     // on; it is a return, not a Portamento Control's note.
                     let source = GlideSource {
                         ptc: None,
-                        previous: self.channels[ch].portamento().then_some(key),
+                        previous: self.channels[ch].is_portamento_on().then_some(key),
                     };
                     self.channels[ch].set_last_key(back);
                     self.play_mono(channel, back, v, patch, levels, source, true);
@@ -2867,7 +2868,7 @@ mod tests {
         s.on(0, 60);
         assert_eq!(s.core.phase(id(1)), Some(Phase::Releasing));
         assert_eq!(s.core.holds(id(1)), None);
-        assert!(s.core.holds(id(2)).is_some_and(|h| h.key()));
+        assert!(s.core.holds(id(2)).is_some_and(|h| h.is_key_down()));
     }
 
     /// A voice the instrument ended (a sampler's, at its sample's end) is not
@@ -3896,7 +3897,7 @@ mod tests {
         assert_eq!(ch.expression(), position(127));
         assert_eq!(ch.modulation(), Normalized::MIN);
         assert_eq!(ch.pressure(), Normalized::MIN);
-        assert!(!ch.portamento());
+        assert!(!ch.is_portamento_on());
         assert_eq!(ch.volume(), position(50));
         assert_eq!(ch.pan(), {
             let mut probe = Sim::new(POLY);
@@ -3913,7 +3914,7 @@ mod tests {
         assert_eq!(other.modulation(), position(100));
         assert_eq!(other.expression(), position(30));
         assert_eq!(other.pressure(), Normalized::MAX);
-        assert!(other.portamento());
+        assert!(other.is_portamento_on());
     }
 
     /// RP-015: **Reset All Controllers returns every state of

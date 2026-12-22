@@ -157,7 +157,8 @@ fn a_host_sends_from_the_port_it_listens_on() {
     );
     laptop.connect(now);
     let invitation = laptop.next_transmit().unwrap();
-    peer.send_to(&invitation.udp_packet, invitation.to).unwrap();
+    peer.send_to(&invitation.udp_packet, invitation.destination)
+        .unwrap();
     let mut reply = [0u8; 2048];
     let (len, source) = peer.recv_from(&mut reply).unwrap();
     assert_eq!(source, host.local_addr().unwrap());
@@ -231,8 +232,8 @@ fn the_events_of_a_link_carry_times_of_its_clock_that_never_go_backwards() {
     let mut times = Vec::new();
     loop {
         while let Some(arrival) = client.next_event() {
-            assert!(arrival.at <= client.now());
-            times.push(arrival.at);
+            assert!(arrival.queued_at <= client.now());
+            times.push(arrival.queued_at);
             if matches!(arrival.event, Event::Established { .. }) {
                 assert!(times.windows(2).all(|pair| pair[0] <= pair[1]), "{times:?}");
                 return;
