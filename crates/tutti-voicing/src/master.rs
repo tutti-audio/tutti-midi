@@ -10,7 +10,7 @@
 //!
 //! M1 p.57: a device internally tracks three volume and two balance
 //! scalars: the volume received on its own ID, the one received on the All
-//! Call ID, and the channels' (CC 7 and 11, [`ChannelState`](crate::ChannelState)),
+//! Call ID, and the channels' (CC 7 and 11, [`ControllerState`](crate::ControllerState)),
 //! and for balance the first two. So each is kept separately and the gain is
 //! their product, so all devices can be brought down together without
 //! forgetting their individual levels. The own-ID scalars start at full volume

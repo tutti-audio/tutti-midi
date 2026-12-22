@@ -1,5 +1,4 @@
 # Files outside tutti-ump allowed MIDI bit work: `path count reason`.
 # The count only goes down (check-bitwork.sh); a file that reaches 0 loses its row.
-crates/tutti-voicing/src/channel.rs 3 rounds a channel's state, kept as real quantities, back to the data of its registered parameters
 crates/tutti-voicing/src/mpe.rs 1 rounds a bend range up to whole semitones for Pitch Bend Sensitivity
 crates/tutti-voicing/src/per_note.rs 2 adds a fractional bend in semitones to a Q7.25 pitch and rounds to the word

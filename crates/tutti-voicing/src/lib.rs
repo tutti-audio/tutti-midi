@@ -17,7 +17,7 @@
 //! - [`VoiceConfig`]: the declared differences ([`Mode`], [`Retrigger`], [`Steal`],
 //!   the polyphony).
 //! - [`Patch`]: what a note becomes.
-//! - [`ChannelState`]: what a channel has been told apart from its notes (the
+//! - [`ControllerState`]: what a channel has been told apart from its notes (the
 //!   14-bit controllers, pressure, the wheel and tuning, the Modulation Depth
 //!   Range, the portamento and legato switches), one for each channel, read
 //!   from [`VoiceAllocator::channel`]. Legato and Portamento Control are the note
@@ -47,7 +47,6 @@
 
 extern crate alloc;
 
-mod channel;
 mod master;
 pub mod mpe;
 mod note_id;
@@ -57,13 +56,13 @@ mod table;
 pub mod tuning;
 mod voicing;
 
-pub use channel::ChannelState;
 pub use master::MasterGain;
 pub use note_id::NoteId;
 pub use per_note::{LIVE_NOTES, NOTE_CONTROLS, NoteControl, NoteEvent, PerNoteState};
 pub use phase::Phase;
 pub use table::{NoteStart, NoteVoice, VoiceTable};
 pub use tutti_midi1::holds::{Holds, Release};
+pub use tutti_ump::controller_state::ControllerState;
 pub use voicing::{
     Glide, Mode, Order, Patch, Retrigger, Steal, VoiceAllocator, VoiceCommand, VoiceConfig,
     VoiceId, VoiceSpec,
