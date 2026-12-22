@@ -9,3 +9,4 @@
 - `mdns::FoundHost` keeps the scope id of an IPv6 link-local address, and is built with `TryFrom<&ResolvedService>`.
 - `Builder::max_wait` and `Builder::min_wait`; `Role` carries `Send` and `'static`; `tutti_units` is re-exported. The defaults of the repeat delay, the idle interval and the Retransmit Request delay are `RepeatDelay::MIN_RECOMMENDED` (M2-124 section 6.2), `IdleInterval::MAX` (section 7.2.1) and `RetransmitRequestDelay::EXAMPLE` (section 7.2.3).
 - The module `udp` is `link`.
+- A link that is closing gives every UDP packet to its endpoint: `tutti_network_midi::Host::stop_inviting` keeps a Host from opening a Session, and `Client::close` gives Invitation Canceled for a pending Invitation, where the link had rules of its own.

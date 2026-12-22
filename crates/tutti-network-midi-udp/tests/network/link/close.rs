@@ -204,6 +204,50 @@ fn a_bye_is_repeated_until_its_bye_reply_arrives_and_then_close_returns() {
     joined(closer);
 }
 
+/// A Host that is closing starts no Session, and still answers what a device answers without one: a
+/// stranger's Ping and Bye (M2-124 sections 8 and 6.16).
+/// Spec: m2-124/6.16#1
+#[test]
+fn a_closing_host_answers_a_stranger_s_ping_and_bye_and_not_its_invitation() {
+    // Table 8: two words, the first of them the Endpoint name, then the Product Instance Id.
+    const INVITATION: &[u8] = b"MIDI\x01\x02\x01\x00A\x00\x00\x00B\x00\x00\x00";
+    const PING: &[u8] = b"MIDI\x20\x01\x00\x00\x00\x00\x00\x07";
+    const BYE: &[u8] = b"MIDI\xF0\x00\x00\x00";
+    let socket = || {
+        let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        socket.set_read_timeout(Some(HANG_GUARD)).unwrap();
+        socket
+    };
+    // The first command of the next UDP packet (M2-124 Table 5), after the 4-byte signature.
+    let command = |socket: &std::net::UdpSocket| {
+        let mut buffer = [0u8; 2048];
+        let (len, _) = socket.recv_from(&mut buffer).expect("a UDP packet");
+        assert!(len >= 8 && &buffer[..4] == b"MIDI");
+        buffer[4]
+    };
+    let host = builder()
+        .admit_all()
+        .repeat_timeout(Duration::from_secs(3600))
+        .host("127.0.0.1:0", identity("Studio", "HOST-1"))
+        .unwrap();
+    let to = host.local_addr().unwrap();
+    let (peer, stranger) = (socket(), socket());
+    peer.send_to(INVITATION, to).unwrap();
+    assert_eq!(command(&peer), 0x10, "an open Host accepts the Invitation");
+
+    // `close` waits for the peer's Bye Reply, so it runs on a thread of the test.
+    let closer = std::thread::spawn(move || host.close());
+    while command(&peer) != 0xF0 {}
+    // Loopback keeps the order: an answer to the Invitation would come first.
+    for udp_packet in [INVITATION, PING, BYE] {
+        stranger.send_to(udp_packet, to).unwrap();
+    }
+    assert_eq!(command(&stranger), 0x21, "the Ping Reply");
+    assert_eq!(command(&stranger), 0xF1, "the Bye Reply");
+    peer.send_to(b"MIDI\xF1\x00\x00\x00", to).unwrap();
+    joined(closer);
+}
+
 /// A Bye nobody answers is repeated until the repeat timeout, and then `close` returns.
 /// Spec: m2-124/6.16#1, m2-124/6.2#2
 #[test]

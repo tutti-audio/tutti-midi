@@ -4,7 +4,7 @@ use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 use thread_priority::{ThreadPriority, set_current_thread_priority};
-use tutti_network_midi::udp_payload::{CommandCode, MAX_PACKET_SIZE};
+use tutti_network_midi::udp_payload::MAX_PACKET_SIZE;
 use tutti_rt_panic::{Fuse, Fused};
 
 use super::NetworkLink;
@@ -107,10 +107,7 @@ pub(super) fn serve<E: Role>(shared: &Shared<E>) -> io::Result<()> {
             }
             locked
                 .due()
-                .and_then(|at| clock.to_os(at))
-                .map_or(waits.max, |at| {
-                    at.saturating_duration_since(web_time::Instant::now())
-                })
+                .map_or(waits.max, |at| at.saturating_duration_since(clock.now()))
                 .min(waits.max)
                 .max(waits.min)
         };
@@ -122,9 +119,6 @@ pub(super) fn serve<E: Role>(shared: &Shared<E>) -> io::Result<()> {
         let mut arrived = false;
         if let Some((len, from)) = received
             && !(len == 0 && from.port() == local.port())
-            && (!locked.closed
-                || locked.endpoint.has_session_with(from)
-                || only_byes_and_pings(&buffer[..len]))
         {
             locked.endpoint.on_udp_packet(from, &buffer[..len], now);
             arrived = true;
@@ -138,34 +132,6 @@ pub(super) fn serve<E: Role>(shared: &Shared<E>) -> io::Result<()> {
         }
         sent?;
     }
-}
-
-/// Whether `udp_packet` contains nothing but Bye and Ping Commands, the two M2-124 has every device
-/// answer in any state: a Bye gets its Bye Reply "if there is no Pending or Established Session"
-/// (section 6.16) and a Host answers a Ping from any Client (section 8). A closed link feeds
-/// these to its endpoint though it has no Session with the sender; it takes no other UDP packet
-/// from such a sender, so a closing link starts no Session.
-pub(super) fn only_byes_and_pings(udp_packet: &[u8]) -> bool {
-    let Some(mut commands) = udp_packet.strip_prefix(b"MIDI") else {
-        return false;
-    };
-    if commands.is_empty() {
-        return false;
-    }
-    while let [code, words, ..] = commands {
-        if !matches!(
-            CommandCode::new(*code),
-            Some(CommandCode::Bye | CommandCode::Ping)
-        ) {
-            return false;
-        }
-        // A Command Packet is a header word and as many payload words as its second byte says.
-        let Some(rest) = commands.get(4 * (1 + usize::from(*words))..) else {
-            return false;
-        };
-        commands = rest;
-    }
-    commands.is_empty()
 }
 
 /// The result of one read of the socket, for the thread: the UDP packet, or `None` where there is none to

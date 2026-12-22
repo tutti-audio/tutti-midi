@@ -1,7 +1,7 @@
 use super::rig::*;
 use std::sync::mpsc::channel;
 
-use super::super::serve::{only_byes_and_pings, read_result};
+use super::super::serve::read_result;
 use super::*;
 
 /// A zero-length UDP packet from another port reaches the endpoint; the link's own wake-up, which
@@ -166,13 +166,11 @@ fn a_link_whose_thread_runs_reports_no_error() {
     assert!(rig.link.error().is_none());
 }
 
-/// A closed link takes no UDP packet from a peer it has no Session with, and takes those of the
-/// peer it has one with: the thread keeps running to hear the Bye Reply, and `close` returns only
-/// once the endpoint has no Session.
+/// A closed link still gives its endpoint what arrives: the thread keeps running to hear the Bye
+/// Reply, and `close` returns only once the endpoint has no Session.
 #[test]
-fn a_closed_link_hears_only_the_peer_it_has_a_session_with() {
+fn a_closed_link_hears_its_peer_until_the_session_ends() {
     let peer = UdpSocket::bind("127.0.0.1:0").unwrap();
-    let stranger = UdpSocket::bind("127.0.0.1:0").unwrap();
     let mut endpoint = Probe::new();
     endpoint.echoes = true;
     endpoint.session = Some(peer.local_addr().unwrap());
@@ -183,9 +181,6 @@ fn a_closed_link_hears_only_the_peer_it_has_a_session_with() {
         let _release = ReleaseSession(&rig);
         let closer = scope.spawn(|| rig.link.close());
         until(|| rig.link.is_closed());
-        // The stranger's UDP packet is sent first, and loopback keeps the order: were it fed to
-        // the endpoint, its event would come first.
-        stranger.send_to(b"x", to).unwrap();
         peer.send_to(b"x", to).unwrap();
         assert_eq!(rig.wait_for(session_reset_peer), peer.local_addr().unwrap());
         assert!(!closer.is_finished(), "a Session is still open");
@@ -236,48 +231,6 @@ fn a_second_close_waits_for_the_thread_the_first_is_joining() {
     });
 }
 
-/// A closed link feeds a Bye or a Ping from a sender it has no Session with to its endpoint, which
-/// answers them (M2-124 6.16, 8), and drops every other UDP packet from that sender.
-#[test]
-fn a_closed_link_hears_a_bye_and_a_ping_from_a_stranger_but_not_an_invitation() {
-    const INVITATION: &[u8] = b"MIDI\x01\x00\x00\x00";
-    const BYE: &[u8] = b"MIDI\xF0\x00\x00\x00";
-    const PING: &[u8] = b"MIDI\x20\x01\x00\x00\x00\x00\x00\x01";
-    let peer = UdpSocket::bind("127.0.0.1:0").unwrap();
-    let stranger = UdpSocket::bind("127.0.0.1:0").unwrap();
-    let mut endpoint = Probe::new();
-    endpoint.echoes = true;
-    endpoint.session = Some(peer.local_addr().unwrap());
-    let rig = Rig::new(endpoint, MAX_WAIT);
-    let to = rig.link.local_addr().unwrap();
-    std::thread::scope(|scope| {
-        let _release = ReleaseSession(&rig);
-        let closer = scope.spawn(|| rig.link.close());
-        until(|| rig.link.is_closed());
-        // Loopback keeps the order of one socket's UDP packets.
-        for udp_packet in [INVITATION, BYE, [BYE, &PING[4..]].concat().as_slice(), PING] {
-            stranger.send_to(udp_packet, to).unwrap();
-        }
-        // A Bye and a Ping in one UDP packet with an Invitation is dropped whole.
-        stranger
-            .send_to(&[BYE, &INVITATION[4..]].concat(), to)
-            .unwrap();
-        peer.send_to(b"x", to).unwrap();
-        let mut heard = 0;
-        loop {
-            let from = rig.wait_for(session_reset_peer);
-            if from == peer.local_addr().unwrap() {
-                break;
-            }
-            assert_eq!(from, stranger.local_addr().unwrap());
-            heard += 1;
-        }
-        assert_eq!(heard, 3, "the Bye, the Bye with a Ping and the Ping");
-        rig.link.shared.lock().endpoint.session = None;
-        closer.join().unwrap();
-    });
-}
-
 /// The reads that end a wait with no UDP packet: a timeout, a signal, and a reset that reports an
 /// earlier send. Anything else ends the thread.
 #[test]
@@ -298,25 +251,6 @@ fn a_read_that_is_cut_short_or_timed_out_gives_no_packet_and_any_other_error_end
     }
     let from = SocketAddr::from(([127, 0, 0, 1], 9));
     assert!(matches!(read_result(Ok((3, from))), Ok(Some((3, f))) if f == from));
-}
-
-#[test]
-fn only_a_udp_packet_of_byes_and_pings_is_fed_to_a_closed_link_s_endpoint() {
-    let bye = [0xF0, 0, 0, 0];
-    let ping = [0x20, 1, 0, 0, 0, 0, 0, 7];
-    let invitation = [0x01, 0, 0, 0];
-    let packet = |commands: &[&[u8]]| [b"MIDI".as_slice(), &commands.concat()].concat();
-    assert!(only_byes_and_pings(&packet(&[&bye])));
-    assert!(only_byes_and_pings(&packet(&[&ping, &bye, &ping])));
-    assert!(!only_byes_and_pings(&packet(&[&bye, &invitation])));
-    assert!(!only_byes_and_pings(&packet(&[&invitation])));
-    assert!(!only_byes_and_pings(b"MIDI"), "no Command");
-    assert!(!only_byes_and_pings(b"x"), "no signature");
-    assert!(
-        !only_byes_and_pings(b"MIDI\x20\x02\x00\x00"),
-        "a Command cut short"
-    );
-    assert!(!only_byes_and_pings(&[]));
 }
 
 /// `close` called from the `notify` hook, which runs on the link's thread, returns at once: the

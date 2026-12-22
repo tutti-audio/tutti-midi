@@ -13,7 +13,6 @@ use tutti_network_midi::Event;
 
 use tutti_midi_time::Clock;
 
-use crate::role::bye_reason;
 use crate::thread::join_unless_current;
 use crate::{Error, Role};
 use tutti_network_midi::{Client, EndpointIdentity, Host, bye, session};
@@ -245,8 +244,7 @@ impl NetworkLink<Client> {
     /// send.
     pub fn close_session(&self) -> Result<(), Error> {
         self.with(|client, now| {
-            let reason = bye_reason(client, bye::Reason::UserTerminatedSession);
-            client.close(now, reason);
+            client.close(now, bye::Reason::UserTerminatedSession);
         })
     }
 

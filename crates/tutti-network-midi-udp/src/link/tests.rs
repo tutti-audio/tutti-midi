@@ -147,9 +147,6 @@ impl crate::role::Sealed for Probe {
     fn is_idle(&self) -> bool {
         self.session.is_none()
     }
-    fn has_session_with(&self, peer: SocketAddr) -> bool {
-        self.session == Some(peer)
-    }
 }
 
 /// The most UMP packets the links of the tests keep for `send_at`.

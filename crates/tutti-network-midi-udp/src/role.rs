@@ -48,26 +48,13 @@ mod sealed {
         /// Returns the time at which [`on_timeout`](Self::on_timeout) next has work to do, if any.
         fn deadline(&self) -> Option<Instant>;
         /// Ends every Session with a Bye whose reason is Power Down (M2-124 6.16, Table 27): the one
-        /// of a Client, or one for each Session a Host has, a pending Invitation included.
+        /// of a Client (Invitation Canceled while its Invitation is pending, see [`Client::close`]), or
+        /// one for each Session a Host has, a pending Invitation included. A Host starts no Session
+        /// afterwards ([`Host::stop_inviting`]).
         fn power_down(&mut self, now: Instant);
         /// Returns whether the endpoint has no Session, no Invitation and no unanswered Bye: a
         /// closed link is done once this is true.
         fn is_idle(&self) -> bool;
-        /// Returns whether the endpoint has a Session, an Invitation or an unanswered Bye with
-        /// `peer`.
-        fn has_session_with(&self, peer: SocketAddr) -> bool;
-    }
-}
-
-/// The reason a Client's Bye gives: `ended` for a Session, and Invitation Canceled (0x80, Table
-/// 27) while its Invitation is pending. A Client is `PendingInvitation` for the whole exchange of
-/// an Invitation, authentication included; `AuthenticationRequired` is a Host's state. M2-124 section 6.4: "If the Client considers the
-/// Invitation failed, the Client shall terminate the Invitation with a Bye Command with reason
-/// 0x80 (Invitation Canceled)."
-pub(crate) fn bye_reason(client: &Client, ended: bye::Reason) -> bye::Reason {
-    match client.state() {
-        session::State::PendingInvitation => bye::Reason::InvitationCanceled,
-        _ => ended,
     }
 }
 
@@ -102,15 +89,10 @@ impl Sealed for Client {
         Client::deadline(self)
     }
     fn power_down(&mut self, now: Instant) {
-        let reason = bye_reason(self, bye::Reason::PowerDown);
-        Client::close(self, now, reason);
+        Client::close(self, now, bye::Reason::PowerDown);
     }
     fn is_idle(&self) -> bool {
         Client::state(self) == session::State::Idle
-    }
-    fn has_session_with(&self, _peer: SocketAddr) -> bool {
-        // A Client talks to its Host's address alone, and ignores any other.
-        !Sealed::is_idle(self)
     }
 }
 
@@ -147,6 +129,7 @@ impl Sealed for Host {
         Host::deadline(self)
     }
     fn power_down(&mut self, now: Instant) {
+        Host::stop_inviting(self);
         let peers: Vec<SocketAddr> = Host::sessions(self).collect();
         for peer in peers {
             Host::close(self, now, peer, bye::Reason::PowerDown);
@@ -154,8 +137,5 @@ impl Sealed for Host {
     }
     fn is_idle(&self) -> bool {
         Host::session_count(self) == 0
-    }
-    fn has_session_with(&self, peer: SocketAddr) -> bool {
-        Host::state(self, peer) != session::State::Idle
     }
 }

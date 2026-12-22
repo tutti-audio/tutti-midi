@@ -1,7 +1,5 @@
 //! [`Clock`]: the program clock as [`Instant`]s counted from an origin.
 
-use std::time::Duration;
-
 use tutti_ump::Instant;
 
 /// The program clock (`web_time::Instant`, which is `std`'s off the web) read as microseconds
@@ -44,17 +42,6 @@ impl Clock {
     pub fn at(self, reading: web_time::Instant) -> Instant {
         let micros = reading.saturating_duration_since(self.origin).as_micros();
         Instant::from_micros(u64::try_from(micros).unwrap_or(u64::MAX))
-    }
-
-    /// The reading of the program clock at `instant`, or `None` where it is past what the program
-    /// clock holds.
-    ///
-    /// On a 64-bit target the program clock holds every `Instant`, up to `u64::MAX` microseconds
-    /// past the origin, so `None` is returned only on a target whose clock counts fewer years.
-    #[must_use]
-    pub fn to_os(self, instant: Instant) -> Option<web_time::Instant> {
-        self.origin
-            .checked_add(Duration::from_micros(instant.as_micros()))
     }
 }
 

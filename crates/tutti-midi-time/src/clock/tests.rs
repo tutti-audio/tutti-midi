@@ -34,14 +34,6 @@ fn the_clock_never_runs_backward() {
     }
 }
 
-/// An instant converts to the reading it was made from.
-#[test]
-fn an_instant_converts_back_to_its_reading() {
-    let clock = Clock::new();
-    let reading = clock.origin + Duration::from_millis(7);
-    assert_eq!(clock.to_os(clock.at(reading)), Some(reading));
-}
-
 /// A reading more than `u64::MAX` microseconds past the origin saturates at `u64::MAX`; one
 /// microsecond fewer than that is still exact.
 #[test]
@@ -60,17 +52,4 @@ fn a_reading_past_the_range_of_an_instant_saturates() {
     assert_eq!(clock.at(last).as_micros(), u64::MAX);
     let before = clock.origin + Duration::from_micros(u64::MAX - 1);
     assert_eq!(clock.at(before).as_micros(), u64::MAX - 1);
-}
-
-/// On a 64-bit target the program clock holds the whole range of an `Instant`, so `to_os` has
-/// a reading for the largest one.
-#[cfg(target_pointer_width = "64")]
-#[test]
-fn the_largest_instant_has_a_reading_on_a_64_bit_target() {
-    let clock = Clock::new();
-    let largest = Instant::from_micros(u64::MAX);
-    let reading = clock
-        .to_os(largest)
-        .expect("a 64-bit program clock holds it");
-    assert_eq!(clock.at(reading), largest);
 }

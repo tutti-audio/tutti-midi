@@ -150,7 +150,7 @@ impl Builder {
             admit: Admit::Invitation,
             max_sessions: 16,
             max_auth_failures: 5,
-            auth_failure_delay: ms(100),
+            auth_failure_delay: AuthFailureDelay::EXAMPLE.get(),
             waits: Waits {
                 max: ms(100),
                 min: ms(1),
