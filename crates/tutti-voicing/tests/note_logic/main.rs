@@ -1,5 +1,5 @@
-//! The note logic: tuning, Universal System Exclusive, the MPE sender, and the
-//! allocation-free step.
+//! The note logic: tuning, Universal System Exclusive, the MPE member choice,
+//! and the allocation-free step.
 
 /// Inert outside `assert_no_alloc`, so every test here may also gate a
 /// closure on allocating nothing.

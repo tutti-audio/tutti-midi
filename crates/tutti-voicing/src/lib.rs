@@ -32,15 +32,12 @@
 //!   [`VoiceCommand::Tune`]).
 //! - [`VoiceTable`]: the voices an instrument sounds ([`NoteVoice`]), in the slots
 //!   the allocator decides, with its commands carried out in order.
-//! - [`Holds`]: the note gate (key, sustain, sostenuto) as a state machine.
-//! - [`Controller`]: which channel-mode controllers mean the same to every
-//!   instrument.
+//! - [`Holds`]: the note gate (key, sustain, sostenuto) of
+//!   [`VoiceAllocator::holds`].
 //! - [`Phase`]: what keeps a voice open.
-//! - [`PerNoteState`]: the per-note controllers of MIDI 2.0 (stored values, a
-//!   note id for each started note, Per-Note Management), which [`VoiceAllocator`]
-//!   uses and a plugin host, which allocates no voices, can use as it is.
-//! - [`mpe::Sender`]: the Member Channel each note of an MPE output takes, and the
-//!   per-note state as what that channel is sent.
+//! - [`NoteId`]: the per-note id a strike takes in
+//!   [`PerNoteState`](tutti_ump::per_note::PerNoteState).
+//! - [`mpe::IdleLongest`]: the Member Channel each note of an MPE output takes.
 
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
