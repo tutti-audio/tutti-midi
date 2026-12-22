@@ -1,0 +1,37 @@
+[package]
+name = "tutti-voicing"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Decides what a note-driven instrument does with each MIDI message: start, release, steal or bend a voice, and what an MPE output sends"
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["midi", "midi2", "synthesizer", "polyphony", "mpe"]
+categories = ["multimedia::audio"]
+exclude = ["tests/"]
+
+[lints]
+workspace = true
+
+[dependencies]
+tutti-ump = { workspace = true }
+tutti-midi1 = { workspace = true }
+tutti-midi-set = { workspace = true }
+tutti-universal-sysex = { workspace = true }
+tutti-mpe = { workspace = true }
+tutti-midi-ci-profiles = { workspace = true }
+tutti-units = { workspace = true }
+tutti-music = { workspace = true }
+# The portamento rate and the registered-parameter words are `libm`'s pure-Rust functions: the
+# crate is `no_std`, and what it decides does not depend on the platform's libm.
+libm = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+assert_no_alloc = { workspace = true }
+tutti-test-support = { workspace = true }
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]

@@ -4,6 +4,7 @@ members = [
     "crates/tutti-midi-os",
     "crates/tutti-midi-time",
     "crates/tutti-network-midi-udp",
+    "crates/tutti-voicing",
 ]
 
 [workspace.package]
@@ -32,9 +33,15 @@ missing_panics_doc = "warn"
 debug_assert_with_mut_call = "warn"
 
 [workspace.dependencies]
+tutti-music = { git = "https://github.com/tutti-audio/tutti-units", rev = "3df58142f826c6215ab3e638b89ad92d3cf9c2b9", version = "0.1.0", default-features = false }
 tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "3df58142f826c6215ab3e638b89ad92d3cf9c2b9", version = "0.1.0", default-features = false }
 # The MIDI specification crates, pinned by revision of their repository until they are on crates.io.
 tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "86ec6561ddeea3912bccf4bc974546a5fd691ff1", version = "0.1.0", default-features = false }
+tutti-midi1 = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "86ec6561ddeea3912bccf4bc974546a5fd691ff1", version = "0.1.0", default-features = false }
+tutti-midi-set = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "86ec6561ddeea3912bccf4bc974546a5fd691ff1", version = "0.1.0" }
+tutti-universal-sysex = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "86ec6561ddeea3912bccf4bc974546a5fd691ff1", version = "0.1.0" }
+tutti-mpe = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "86ec6561ddeea3912bccf4bc974546a5fd691ff1", version = "0.1.0", default-features = false }
+tutti-midi-ci-profiles = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "86ec6561ddeea3912bccf4bc974546a5fd691ff1", version = "0.1.0", default-features = false }
 # The bindings to the operating systems' MIDI services, pinned by revision of their repository.
 tutti-alsa = { git = "https://github.com/tutti-audio/tutti-midi-platform", rev = "4e9b0a595b344a202737f12963877352c625a0bf", version = "0.1.0" }
 tutti-core-midi = { git = "https://github.com/tutti-audio/tutti-midi-platform", rev = "4e9b0a595b344a202737f12963877352c625a0bf", version = "0.1.0" }
@@ -54,7 +61,13 @@ thread-priority = "3.1"
 rustix = { version = "1", default-features = false }
 serde = { version = "1.0.200", default-features = false, features = ["derive", "std"] }
 getrandom = "0.4.3"
+libm = "0.2.15"
+# `no_std`: the `Error` derive of the error types, with core's `Error`.
+thiserror = { version = "2", default-features = false }
 mdns-sd = "0.22.1"
 if-addrs = "0.15"
+# The range contract every range-checked type is tested against; not published.
+tutti-test-support = { git = "https://github.com/tutti-audio/tutti-units", rev = "3df58142f826c6215ab3e638b89ad92d3cf9c2b9" }
 # Test helpers of the specification crates' repository; not published.
 tutti-midi-testing = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "86ec6561ddeea3912bccf4bc974546a5fd691ff1" }
+assert_no_alloc = { version = "1.1.2", default-features = false }

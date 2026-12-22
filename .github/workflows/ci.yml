@@ -116,6 +116,7 @@ jobs:
       - run: cargo clippy -p tutti-midi-os --all-targets --all-features --target ${{ matrix.target }} --locked
       # The clock and the schedule of `send_at` are the one crate both transports share; it is built on every target.
       - run: cargo clippy -p tutti-midi-time --all-targets --all-features --target ${{ matrix.target }} --locked
+      - run: cargo clippy -p tutti-voicing --all-targets --all-features --target ${{ matrix.target }} --locked
       # The link's socket, mDNS and thread priority code differs by platform; wasm32 has no sockets.
       - if: matrix.target != 'wasm32-unknown-unknown'
         run: cargo clippy -p tutti-network-midi-udp --all-targets --all-features --target ${{ matrix.target }} --locked
@@ -150,7 +151,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: rustup show
       - run: |
-          for crate in tutti-midi-os tutti-midi-time tutti-network-midi-udp; do
+          for crate in tutti-midi-os tutti-midi-time tutti-network-midi-udp tutti-voicing; do
             files=$(cargo package -p "$crate" --list --locked)
             for required in Cargo.toml README.md LICENSE-MIT LICENSE-APACHE src/lib.rs; do
               echo "$files" | grep -qx "$required" || { echo "missing from the $crate package: $required"; exit 1; }
