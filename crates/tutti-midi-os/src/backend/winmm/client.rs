@@ -1,13 +1,13 @@
 //! What the handles share with the thread, and the thread's start.
 
 use std::sync::Arc;
-use std::thread::Thread;
 
 use thread_priority::{ThreadPriority, set_current_thread_priority};
 use tutti_rt_lock::Mutex;
 
 use super::input::open_input;
 use super::output::{ThreadOutput, open_output};
+use super::pause::{Pause, Waker};
 use super::ports::Lister;
 use super::thread;
 use crate::backend::THREAD_NAME;
@@ -62,9 +62,8 @@ pub(super) struct Shared(Arc<Inner>);
 
 #[derive(Debug)]
 struct Inner {
-    /// The thread, once it runs. It puts itself here before it looks at anything, so a wake that
-    /// finds none was for something the thread has yet to look at.
-    running: Mutex<Option<Thread>>,
+    /// What ends the thread's wait.
+    waker: Waker,
     /// The outputs handed to the thread and not yet taken, and whether the thread has ended.
     pending: Mutex<Pending>,
     /// The ports, as the last look found them. A look is made one at a time.
@@ -80,14 +79,12 @@ struct Pending {
 impl Shared {
     /// Ends the thread's wait, so it looks at what changed.
     pub(super) fn wake(&self) {
-        if let Some(thread) = &*self.0.running.lock() {
-            thread.unpark();
-        }
+        self.0.waker.wake();
     }
 
-    /// Notes the thread that [`wake`](Self::wake) wakes.
-    fn set_running(&self, thread: Thread) {
-        *self.0.running.lock() = Some(thread);
+    /// The thread's wait, which [`wake`](Self::wake) ends.
+    pub(super) fn wait(&self, pause: Pause) {
+        self.0.waker.wait(pause);
     }
 
     /// Hands `output` to the thread, which the caller then wakes to take it. If the thread has ended, the output
@@ -147,7 +144,7 @@ impl Shared {
 /// [`Error::Thread`] if the operating system refuses the thread.
 pub(crate) fn open(context: Context) -> Result<Arc<dyn ClientInterface>, Error> {
     let shared = Shared(Arc::new(Inner {
-        running: Mutex::new(None),
+        waker: Waker::default(),
         pending: Mutex::new(Pending::default()),
         lister: Mutex::new(Lister::new()),
     }));
@@ -157,7 +154,7 @@ pub(crate) fn open(context: Context) -> Result<Arc<dyn ClientInterface>, Error> 
             // The thread sends on time: a refusal (no permission to raise) leaves it at normal
             // priority.
             let _ = set_current_thread_priority(ThreadPriority::Max);
-            shared.set_running(std::thread::current());
+            shared.0.waker.set_running(std::thread::current());
             thread::run(&thread_context, &shared);
             Ok(())
         };

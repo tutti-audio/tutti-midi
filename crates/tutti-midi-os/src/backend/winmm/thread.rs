@@ -60,9 +60,6 @@ fn run_loop(context: &Context, shared: &Shared, outputs: &mut Vec<ThreadOutput>)
             ControlFlow::Break(()) => false,
         });
         // Whether the time passed or the thread was woken, the next turn looks at everything.
-        match Pause::new(due, next_look.saturating_duration_since(moment)) {
-            Pause::Park(time) => std::thread::park_timeout(time),
-            Pause::Sleep(time) => std::thread::sleep(time),
-        }
+        shared.wait(Pause::new(due, next_look.saturating_duration_since(moment)));
     }
 }
