@@ -1,5 +1,6 @@
-use tutti_midi_services::{Error, FunctionBlockInfo as BlockInfo};
+use tutti_midi_services::Error;
 use tutti_ump::Group;
+use tutti_ump::function_block::FunctionBlockInfo as BlockInfo;
 use tutti_ump::function_block::{Block, Direction, GroupRange, GroupsSpanned, Info, Number};
 use tutti_ump::stream::EndpointInfo as Stream;
 

@@ -65,7 +65,6 @@ mod failure;
 mod names;
 mod open_ports;
 mod time;
-mod wire;
 
 #[cfg(web_backend)]
 mod access;

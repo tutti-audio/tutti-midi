@@ -367,7 +367,7 @@ fn a_published_endpoint_is_found_by_another_process_and_never_listed_to_its_clie
         .expect("an Endpoint");
     let (_reader, id) = Peer::reader(&name);
     assert_eq!(u64::from(published.port()), u64::from(id.cast_unsigned()));
-    assert_eq!(published.protocol(), Some(Protocol::Midi2));
+    assert_eq!(published.protocol(), Protocol::Midi2);
     // A marker port that appears after the publish is listed, so a listing has followed it.
     let marker = unique("marker");
     let _marker = Peer::source(&marker, Protocol::Midi2);

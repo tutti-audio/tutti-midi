@@ -1,12 +1,11 @@
 //! What the handles share with the thread, and the thread's start.
 
 use std::sync::Arc;
+use std::thread::Thread;
 
 use thread_priority::{ThreadPriority, set_current_thread_priority};
 use tutti_rt_lock::Mutex;
-use tutti_winmm::{TimerWaker, waitable_timer};
 
-use super::error::os;
 use super::input::open_input;
 use super::output::{ThreadOutput, open_output};
 use super::ports::Lister;
@@ -20,7 +19,7 @@ use crate::{Capabilities, Error, PortId};
 /// The name of the thread this crate starts.
 const THREAD_NAME: &str = "tutti-midi-os";
 
-/// The WinMM backend: the ports, the timer the thread waits on and the thread.
+/// The WinMM backend: the ports and the thread.
 #[derive(Debug)]
 pub(crate) struct WinMm {
     shared: Shared,
@@ -46,22 +45,16 @@ impl ClientInterface for WinMm {
     }
 
     /// Wakes the thread, which sees the close, and waits for it to end.
-    ///
-    /// # Errors
-    ///
-    /// The failed wake, which becomes the client's error: the thread then ends at its next turn,
-    /// at most a `list_interval` later.
     fn close(&self) -> Result<(), Error> {
-        let woken = self.shared.wake();
-        let joined = self.thread.join();
-        woken.and(joined)
+        self.shared.wake();
+        self.thread.join()
     }
 }
 
 impl Drop for WinMm {
     /// Wakes the thread before the field that joins it drops.
     fn drop(&mut self) {
-        let _ = self.shared.wake();
+        self.shared.wake();
     }
 }
 
@@ -71,8 +64,9 @@ pub(super) struct Shared(Arc<Inner>);
 
 #[derive(Debug)]
 struct Inner {
-    /// Ends the thread's wait.
-    waker: TimerWaker,
+    /// The thread, once it runs. It puts itself here before it looks at anything, so a wake that
+    /// finds none was for something the thread has yet to look at.
+    running: Mutex<Option<Thread>>,
     /// The outputs handed to the thread and not yet taken, and whether the thread has ended.
     pending: Mutex<Pending>,
     /// The ports, as the last look found them. A look is made one at a time.
@@ -87,22 +81,15 @@ struct Pending {
 
 impl Shared {
     /// Ends the thread's wait, so it looks at what changed.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::Os`] if the timer's event could not be set: the thread then looks at its next turn,
-    /// at most a `list_interval` later.
-    pub(super) fn wake(&self) -> Result<(), Error> {
-        self.0.waker.wake().map_err(os)
+    pub(super) fn wake(&self) {
+        if let Some(thread) = &*self.0.running.lock() {
+            thread.unpark();
+        }
     }
 
-    /// Wakes the thread for what a handle did. A wake that fails ends the client with its error:
-    /// the thread would not see what the handle did for as long as the interval, and a timer that
-    /// cannot be set is not one the client can send by.
-    pub(super) fn wake_or_fail(&self, context: &Context) {
-        if let Err(error) = self.wake() {
-            context.fail(error);
-        }
+    /// Notes the thread that [`wake`](Self::wake) wakes.
+    fn set_running(&self, thread: Thread) {
+        *self.0.running.lock() = Some(thread);
     }
 
     /// Hands `output` to the thread, which the caller then wakes to take it. If the thread has ended, the output
@@ -153,18 +140,16 @@ impl Shared {
     }
 }
 
-/// Makes the timer the thread waits on, and starts the thread: it asks for the highest priority
+/// Starts the thread: it asks for the highest priority
 /// the system will give (best effort), lists the ports every `list_interval`, owns every output
 /// and sends what they hold when it is due.
 ///
 /// # Errors
 ///
-/// [`Error::Os`] where winmm's timer could not be made, and [`Error::Thread`] if the operating
-/// system refuses the thread.
+/// [`Error::Thread`] if the operating system refuses the thread.
 pub(crate) fn open(context: Context) -> Result<Arc<dyn ClientInterface>, Error> {
-    let (waker, waiter) = waitable_timer().map_err(os)?;
     let shared = Shared(Arc::new(Inner {
-        waker,
+        running: Mutex::new(None),
         pending: Mutex::new(Pending::default()),
         lister: Mutex::new(Lister::new()),
     }));
@@ -174,7 +159,9 @@ pub(crate) fn open(context: Context) -> Result<Arc<dyn ClientInterface>, Error> 
             // The thread sends on time: a refusal (no permission to raise) leaves it at normal
             // priority.
             let _ = set_current_thread_priority(ThreadPriority::Max);
-            thread::run(&thread_context, &shared, waiter)
+            shared.set_running(std::thread::current());
+            thread::run(&thread_context, &shared);
+            Ok(())
         };
         context.spawn(THREAD_NAME, body)
     }?;

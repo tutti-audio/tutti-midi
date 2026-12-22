@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::sync::mpsc::TrySendError;
 use std::time::Duration;
 
+use tutti_ump::byte_stream::{Wire, Writer};
 use tutti_ump::midi1::U7;
 use tutti_ump::tutti_units::Losses;
 use tutti_ump::{Instant, Ump};
@@ -18,7 +19,6 @@ use super::outgoing::{Closing, Outgoing, Refusal};
 use super::sending::Sending;
 use super::sysex::sysex_bound;
 use crate::custom::{Context, OutputInterface, OutputSink};
-use crate::midi1::{Wire, Writer};
 use crate::{Error, Port};
 use tutti_ump::Message;
 
@@ -110,16 +110,14 @@ impl ThreadOutput {
         let port = self.port.as_mut()?;
         let is_sysex = matches!(ump.decode(), Ok(Message::SysEx7(..)));
         let written = match self.writer.push(ump) {
-            Wire::Voice(channel, message) => port.send_channel_voice(channel, &message),
+            Wire::ChannelVoice(channel, message) => port.send_channel_voice(channel, &message),
             Wire::System(message) => port.send_system(&message),
             Wire::SysEx(payload) => {
                 let packets = self.joined + 1;
                 self.joined = 0;
                 let framed = payload.bytes().len() + 2;
-                // The payload is 7-bit by its type, so the mask changes no byte.
                 self.sysex.clear();
-                self.sysex
-                    .extend(payload.bytes().iter().copied().map(U7::masked));
+                self.sysex.extend(payload.data());
                 return match port.send_sysex(&self.sysex) {
                     Ok(()) => Some(sysex_bound(framed)),
                     Err(_) => {
@@ -211,7 +209,7 @@ impl OutputInterface for Output {
         let now = self.context.now();
         match self.outgoing.push_prefix(now, packets) {
             Ok(taken) => {
-                self.shared.wake_or_fail(&self.context);
+                self.shared.wake();
                 if taken < packets.len() {
                     return Err(Error::WouldBlock { taken });
                 }
@@ -225,7 +223,7 @@ impl OutputInterface for Output {
     fn send_at(&self, at: Instant, packets: &[Ump]) -> Result<(), TrySendError<()>> {
         match self.outgoing.push(at, packets) {
             Ok(()) => {
-                self.shared.wake_or_fail(&self.context);
+                self.shared.wake();
                 Ok(())
             }
             Err(Refusal::Full) => Err(TrySendError::Full(())),
@@ -249,13 +247,13 @@ impl OutputInterface for Output {
         let timeout = self.context.settings().close_timeout;
         let lost_before = self.outgoing.lost();
         self.outgoing.request(Closing::AfterSending);
-        self.shared.wake_or_fail(&self.context);
+        self.shared.wake();
         match self.outgoing.wait_released(timeout) {
             Some(result) => result,
             None => {
                 // The thread discards what is left and counts it; the count is read once it has.
                 self.outgoing.request(Closing::Now);
-                self.shared.wake_or_fail(&self.context);
+                self.shared.wake();
                 let _ = self.outgoing.wait_released(timeout);
                 let lost = self.outgoing.lost().saturating_sub(lost_before);
                 Err(Error::timed_out("the scheduled packets to be sent").with_unsent(lost))
@@ -269,7 +267,7 @@ impl Drop for Output {
     /// thread counts what it discarded, which is not readable after a drop; `close` reports it.
     fn drop(&mut self) {
         self.outgoing.request(Closing::Now);
-        self.shared.wake_or_fail(&self.context);
+        self.shared.wake();
     }
 }
 
@@ -316,7 +314,7 @@ pub(super) fn open_output(
     if shared.add_output(output).is_err() {
         return Err(Error::Closed);
     }
-    shared.wake_or_fail(context);
+    shared.wake();
     Ok(Output {
         outgoing,
         shared: shared.clone(),

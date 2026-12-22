@@ -1,22 +1,13 @@
-//! The byte-stream backends' packing of MIDI 1.0 bytes into UMP and back: [`Reader`] and
-//! [`Writer`], and the packets of one message.
+//! [`Reader`]: `tutti-ump`'s byte-stream reader, giving each message as a UMP.
 //!
 //! A byte stream has no Group, so this crate puts its packets on the first; M2-104 section 6.2,
 //! "MIDI 1.0 Byte Stream Ports", says only that the Function Blocks of such a port span a single
-//! Group. The Group of a packet to send is not used. Nothing here allocates once a [`Writer`] is made.
+//! Group. Nothing here allocates.
 
-use tutti_ump::assembler::Step;
-use tutti_ump::midi1::{MidiChannel, channel_voice, system};
-use tutti_ump::{Group, Message, Ump, byte_stream, sysex7};
+use tutti_ump::{Group, Message, Ump, byte_stream};
 
 /// The Group of a byte stream: it has none, so its UMPs are on the first.
-const GROUP: Group = Group::MIN;
-
-/// The UMP of a System message (type 1), on Group 1.
-#[cfg(any(winmm_backend, test))]
-pub(crate) fn system_ump(message: system::Message) -> Ump {
-    Ump::from(Message::System(GROUP, message))
-}
+pub(crate) const GROUP: Group = Group::MIN;
 
 /// A MIDI 1.0 byte stream into UMP.
 #[derive(Clone, Debug)]
@@ -64,62 +55,5 @@ impl Reader {
     #[cfg(any(winmm_backend, test))]
     pub(crate) fn reset(&mut self) {
         self.reader.reset();
-    }
-}
-
-/// What a UMP is on a MIDI 1.0 wire.
-#[derive(Debug)]
-pub(crate) enum Wire<'a> {
-    /// A MIDI 1.0 Channel Voice message and its channel.
-    Voice(MidiChannel, channel_voice::Message),
-    /// A System Common or System Real Time message.
-    System(system::Message),
-    /// A System Exclusive message joined from its SysEx7 packets: the payload between `F0`
-    /// and `F7`.
-    SysEx(sysex7::Payload<'a>),
-    /// Nothing to send: a Utility NOOP, or a packet of a SysEx message that is not yet
-    /// whole, or that was dropped.
-    Nothing,
-}
-
-/// UMP into what a MIDI 1.0 wire carries, joining SysEx7 packets into one message of at most
-/// `sysex_capacity` bytes.
-#[derive(Debug)]
-pub(crate) struct Writer {
-    assembler: sysex7::Assembler<Box<[u8]>>,
-}
-
-impl Writer {
-    /// A writer that joins messages of up to `sysex_capacity` payload bytes. The buffer is
-    /// allocated here.
-    pub(crate) fn new(sysex_capacity: usize) -> Self {
-        Self {
-            // One lane is within the sixteen an assembler takes, and the buffer is as long as it
-            // asks.
-            assembler: sysex7::Assembler::boxed(sysex_capacity, 1)
-                .expect("an assembler of one lane"),
-        }
-    }
-
-    /// What `ump` is on the wire. The caller has checked that it has bytes on a byte
-    /// stream; a packet that has none is [`Wire::Nothing`].
-    pub(crate) fn push(&mut self, ump: Ump) -> Wire<'_> {
-        match self.assembler.push(ump) {
-            Step::Complete(payload) => return Wire::SysEx(payload),
-            Step::Consumed => return Wire::Nothing,
-            Step::Ignored => {}
-        }
-        match ump.decode() {
-            Ok(Message::Midi1ChannelVoice(address, message)) => {
-                Wire::Voice(address.channel, message)
-            }
-            Ok(Message::System(_, message)) => Wire::System(message),
-            _ => Wire::Nothing,
-        }
-    }
-
-    /// The messages lost for being longer than the capacity, or broken.
-    pub(crate) fn dropped(&self) -> tutti_ump::tutti_units::Losses {
-        self.assembler.dropped()
     }
 }

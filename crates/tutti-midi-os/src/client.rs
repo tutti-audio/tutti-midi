@@ -325,7 +325,7 @@ impl Client {
     /// # Errors
     ///
     /// - [`Error::Closed`] if the client is closed.
-    /// - [`Error::Unsupported`] where the system has no virtual Endpoint (Windows, the web), or the Endpoint is in a reserved protocol.
+    /// - [`Error::Unsupported`] where the system has no virtual Endpoint (Windows, the web).
     /// - [`Error::NotReady`] on Core MIDI if the process's Core MIDI client is not made.
     /// - [`Error::TimedOut`] on Core MIDI if the system keeps refusing a step for
     ///   [`Builder::publish_timeout`](crate::Builder::publish_timeout).

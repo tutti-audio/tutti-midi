@@ -19,14 +19,12 @@ use std::time::Duration;
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use tutti_alsa::{Address, Client as Peer, ClientId, Event as PeerEvent, PortCaps};
-use tutti_alsa::{EndpointInfo, FunctionBlockInfo, PortId, PortType, UmpVersion};
-use tutti_midi_os::tutti_ump::discovery::Protocols;
+use tutti_alsa::{PortId, PortType, UmpVersion};
+use tutti_midi_os::tutti_ump::discovery::{Capabilities, Endpoint, Protocols};
 use tutti_midi_os::tutti_ump::function_block::{
-    Count, Direction, GroupsSpanned, Info, Number, UserInterfaceHint,
+    Builder as BlockBuilder, Direction, GroupRange, GroupsSpanned, UserInterfaceHint,
 };
-use tutti_midi_os::tutti_ump::reserved::MaybeReserved;
-use tutti_midi_os::tutti_ump::stream::{self, Protocol};
-use tutti_midi_os::tutti_ump::sysex8::MaxStreams;
+use tutti_midi_os::tutti_ump::stream::{EndpointName, FunctionBlockName, Protocol};
 use tutti_midi_os::tutti_ump::{Group, Ump};
 use tutti_midi_os::{Builder, Client, Event, Port};
 
@@ -308,37 +306,20 @@ pub(crate) const fn midi2_note_on() -> Ump {
     Ump::masked([0x4090_3C00, 0xC000_0000, 0, 0])
 }
 
-/// The UMP Endpoint record of a client named `name`: one bidirectional block over Groups 1 and 2,
-/// in `protocol`.
-pub(crate) fn endpoint_record(name: &str, protocol: Protocol) -> EndpointInfo {
-    EndpointInfo {
-        protocol: MaybeReserved::Value(protocol),
-        info: stream::EndpointInfo {
-            version: stream::UmpVersion { major: 1, minor: 1 },
-            static_function_blocks: true,
-            number_of_function_blocks: MaybeReserved::Value(Count::new(1).unwrap()),
-            protocols: Some(Protocols::Both),
-            rx_jr: false,
-            tx_jr: false,
-        },
-        name: Some(name.to_owned()),
-        device: None,
-        instance: None,
-        blocks: vec![FunctionBlockInfo {
-            info: Info {
-                active: true,
-                number: MaybeReserved::Value(Number::new(0).unwrap()),
-                direction: MaybeReserved::Value(Direction::Bidirectional),
-                user_interface_hint: UserInterfaceHint::Both,
-                midi1: None,
-                first_group: MaybeReserved::Value(Group::new(0).unwrap()),
-                groups_spanned: MaybeReserved::Value(GroupsSpanned::new(2).unwrap()),
-                midi_ci_version: None,
-                max_sysex8_streams: MaxStreams::new(0),
-            },
-            name: Some("Keys".to_owned()),
-        }],
-    }
+/// The UMP Endpoint of a client named `name`: one bidirectional block over Groups 1 and 2, in
+/// `protocol`.
+pub(crate) fn endpoint_named(name: &str, protocol: Protocol) -> Endpoint {
+    let groups = GroupRange::new(Group::MIN, GroupsSpanned::new(2).unwrap()).unwrap();
+    Endpoint::builder(Capabilities::new(Protocols::Both), protocol)
+        .name(EndpointName::new(name).unwrap())
+        .static_function_blocks()
+        .block(
+            BlockBuilder::new(Direction::Bidirectional, groups)
+                .user_interface_hint(UserInterfaceHint::Both)
+                .name(FunctionBlockName::new("Keys").unwrap()),
+        )
+        .build()
+        .expect("an Endpoint")
 }
 
 /// A UMP client with an Endpoint record in `protocol`, and a port `out` another client can read.
@@ -353,10 +334,7 @@ pub(crate) fn endpoint_peer(tag: &str, protocol: Protocol) -> EndpointPeer {
     let name = unique(tag);
     let client = Peer::open(&name, UmpVersion::Midi2).expect("a UMP client");
     client
-        .create_ump_endpoint(
-            &endpoint_record(&name, protocol),
-            GroupsSpanned::new(2).unwrap(),
-        )
+        .create_ump_endpoint(&endpoint_named(&name, protocol))
         .expect("an Endpoint");
     let out = client
         .open_port(

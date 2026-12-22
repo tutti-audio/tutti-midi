@@ -62,16 +62,8 @@ pub(super) fn protocols_of(endpoint: Option<&EndpointInfo>) -> Option<Protocols>
 /// The identity of the port at `address` as the sequencer has it now: its client's name and its
 /// own. `None` if there is no such port.
 pub(super) fn live_identity(client: &Client, address: Address) -> Option<OsPortIdentity> {
-    let owner = client
-        .clients()
-        .ok()?
-        .filter_map(Result::ok)
-        .find(|owner| owner.id == address.client())?;
-    let port = client
-        .ports(address.client())
-        .ok()?
-        .filter_map(Result::ok)
-        .find(|port| port.address == address)?;
+    let owner = client.client_info(address.client()).ok()??;
+    let port = client.port_info(address).ok()??;
     Some(OsPortIdentity::alsa(owner.name, port.name))
 }
 
@@ -89,7 +81,7 @@ pub(super) fn look(seq: &Client, is_own: impl Fn(ClientId) -> bool) -> Option<Ve
     let mut ports = Vec::new();
     for client in seq.clients().ok()? {
         let client = client.ok()?;
-        if client.id.get() == 0 {
+        if client.id == ClientId::SYSTEM {
             continue;
         }
         let mut listed = Vec::new();

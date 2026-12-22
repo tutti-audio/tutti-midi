@@ -149,7 +149,7 @@ pub struct Port {
     /// as lost. With `None` nothing is refused or dropped.
     pub protocol: Option<Protocol>,
     /// What the operating system reports of the port's UMP Endpoint, as it reported it. `None` for
-    /// a MIDI 1.0 port that has no Endpoint record.
+    /// a port that has no Endpoint record.
     pub endpoint: Option<EndpointInfo>,
 }
 

@@ -1,4 +1,3 @@
 # Public types that carry a family prefix (check-prefixes.sh). `crate Name reason`: a spec citation keeps
 # a name that is the spec's own term; `pending` waits on its crate's round and only leaves this list.
 tutti-network-midi-udp NetworkLink M2-124 Network MIDI 2.0: the link of a Client or Host to its peer
-tutti-midi-os FunctionBlockInfo M2-104 section 7.1.8 Function Block Info Notification: what the system reports of one Function Block of an Endpoint

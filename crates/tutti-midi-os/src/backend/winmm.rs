@@ -9,7 +9,8 @@
 //! - it lists the input and output ports every [`list_interval`](crate::Builder::list_interval)
 //!   (winmm tells of no change) and queues what changed;
 //! - it owns every output's port, and writes what an output holds to the driver when it is due,
-//!   waiting on a high-resolution timer between times. A send never waits on the driver, which may
+//!   parked between times and sleeping in slices of a millisecond for the last twenty (`pause`),
+//!   which std does on a high-resolution timer. A send never waits on the driver, which may
 //!   block in `midiOutShortMsg`: the packets are scheduled and the thread writes them;
 //! - a System Exclusive message is handed to the driver whole, and the thread asks the driver for
 //!   it back every millisecond; the output sends nothing more until it is returned, and ends with a
@@ -26,6 +27,7 @@
 mod listing;
 mod names;
 mod outgoing;
+mod pause;
 mod port_start;
 mod sending;
 mod sysex;

@@ -2,6 +2,9 @@ use tutti_ump::{Form, Ump};
 
 use super::*;
 
+/// `MIDIEventPacket`'s timestamp (two words) and word count (one).
+const PACKET_HEADER_WORDS: usize = 3;
+
 /// A Note On of MIDI 2.0: two words.
 fn note(key: u32) -> Ump {
     Ump::masked([0x4090_0000 | (key << 8), 0x8000_0000, 0, 0])

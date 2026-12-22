@@ -1,7 +1,5 @@
 //! The service's clock paired with the client's.
 
-use std::time::Duration;
-
 use tutti_midi_services::{Session, TimestampFrequency};
 use tutti_ump::Instant;
 
@@ -9,23 +7,17 @@ use crate::pairing::Pairing;
 
 /// The service's clock read between two readings of the client's.
 ///
-/// `None` where the service will not give its time, or gives one a `Duration` cannot hold.
+/// `None` where the service will not give its time.
 pub(super) fn pair(
     now: impl Fn() -> Instant,
     session: &Session,
     frequency: TimestampFrequency,
 ) -> Option<Pairing> {
     Pairing::try_measure(now, || {
-        let ticks = session.now().ok().ok_or(())?;
-        since_origin(frequency, ticks).ok_or(())
+        let ticks = session.now().map_err(|_| ())?;
+        Ok::<_, ()>(frequency.to_duration(ticks))
     })
     .ok()
-}
-
-/// The time `ticks` of the service's clock last, as a `Duration` since its origin.
-pub(super) fn since_origin(frequency: TimestampFrequency, ticks: u64) -> Option<Duration> {
-    let nanos = frequency.to_nanos(ticks)?;
-    Some(Duration::from_nanos(u64::try_from(nanos).ok()?))
 }
 
 /// The ticks of the service's clock at which `at` falls, by `pairing`: the fewest that last at
@@ -35,8 +27,7 @@ pub(super) fn ticks_at(
     pairing: Pairing,
     at: Instant,
 ) -> Option<u64> {
-    let departure = pairing.departure(at);
-    frequency.to_ticks(i64::try_from(departure.as_nanos()).ok()?)
+    frequency.ticks_of(pairing.departure(at))
 }
 
 #[cfg(test)]

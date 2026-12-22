@@ -17,7 +17,8 @@ fn delivery(capacity: usize, hook: Option<Notify>) -> (Delivery, Arc<InputState>
     let fixture = Fixture::with_hook(&Builder::new().event_capacity(capacity), hook);
     let (sink, state) = fixture.input();
     let delivery = Delivery {
-        port_start: PortStart::new(sink.now()),
+        started: Arc::new(sink.now().into()),
+        port_start: None,
         sink,
         reader: Reader::new(),
     };

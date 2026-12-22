@@ -19,7 +19,6 @@ use tutti_core_midi::{
     FunctionBlock, HostTime, Message, Timebase, UmpSender, VirtualEndpoint as Endpoint, endpoints,
 };
 use tutti_rt_lock::Mutex;
-use tutti_ump::function_block::Info;
 use tutti_ump::midi1::device_inquiry::{IdentityReply, SoftwareRevisionLevel};
 use tutti_ump::midi1::sysex::ManufacturerId;
 use tutti_ump::midi1::{U7, U14};
@@ -39,9 +38,6 @@ use crate::custom::{
 use crate::pairing::Arrivals;
 use crate::scheduled::{Scheduled, wait_for_schedule};
 
-/// `kMIDINotPermitted` (`MIDIServices.h`).
-const NOT_PERMITTED: i32 = -10844;
-
 /// How long a refused step waits before it is tried again.
 const RETRY_PAUSE: Duration = Duration::from_millis(10);
 
@@ -49,7 +45,7 @@ const RETRY_PAUSE: Duration = Duration::from_millis(10);
 ///
 /// # Errors
 ///
-/// [`Error::Unsupported`] for a reserved protocol, [`Error::TimedOut`] if a step is still refused at the
+/// [`Error::TimedOut`] if a step is still refused at the
 /// publish timeout, [`Error::NotReady`] without the process's client, and [`Error::Os`] for the call
 /// of Core MIDI that failed.
 pub(super) fn publish(
@@ -59,13 +55,9 @@ pub(super) fn publish(
     let Publish {
         endpoint,
         main,
-        protocol,
         input,
         output,
     } = request;
-    let Some(protocol) = protocol else {
-        return Err(Error::Unsupported("an Endpoint in a reserved protocol"));
-    };
     let client = super::process::client().ok_or(Error::NotReady)?;
     let timebase = Timebase::get().map_err(os_error)?;
     let bound = context.settings().publish_timeout;
@@ -74,16 +66,13 @@ pub(super) fn publish(
         |name| name.as_str().to_owned(),
     );
     let identity = endpoint.identity().copied().unwrap_or_else(unidentified);
-    let blocks = blocks_of(endpoint);
-    let blocks: Vec<(Info, Option<&str>)> = blocks
-        .iter()
-        .map(|(info, name)| (*info, name.as_deref()))
-        .collect();
+    let blocks: Vec<_> = endpoint.function_block_infos().collect();
 
     // No listing while the Endpoint is made: its ports are the client's own.
     let publishing = super::process::PUBLISHING.lock();
     let created = retry(bound, "Core MIDI to create the Endpoint", || {
-        let mut builder = Endpoint::builder(main, client, &name, &identity).protocol(protocol);
+        let mut builder =
+            Endpoint::builder(main, client, &name, &identity).protocol(endpoint.protocol());
         if let Some(instance) = endpoint.product_instance_id() {
             builder = builder.instance(instance);
         }
@@ -150,22 +139,6 @@ fn unidentified() -> IdentityReply {
     }
 }
 
-/// The Function Blocks of `endpoint`, each as the Function Block Info the system takes and its name.
-fn blocks_of(endpoint: &tutti_ump::discovery::Endpoint) -> Vec<(Info, Option<String>)> {
-    endpoint
-        .number_of_function_blocks()
-        .ids()
-        .zip(endpoint.blocks())
-        .map(|(number, block)| {
-            let name = block.name().as_str();
-            (
-                Info::from((number, block)),
-                (!name.is_empty()).then(|| name.to_owned()),
-            )
-        })
-        .collect()
-}
-
 /// Calls `call` again while Core MIDI refuses it with `kMIDINotPermitted`, for at most `bound`.
 fn retry<T>(
     bound: Duration,
@@ -176,7 +149,7 @@ fn retry<T>(
     loop {
         match call() {
             Ok(value) => return Ok(value),
-            Err(error) if error.raw_os_error() == Some(NOT_PERMITTED) => {
+            Err(error) if error.is_not_permitted() => {
                 if started.elapsed() >= bound {
                     return Err(Error::timed_out(waiting_for));
                 }

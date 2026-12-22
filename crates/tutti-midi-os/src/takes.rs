@@ -6,7 +6,6 @@ use tutti_ump::Ump;
 use tutti_ump::stream::Protocol;
 
 use crate::Error;
-use crate::midi1::has_byte_stream_form;
 
 /// Why a packet is not taken.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,7 +50,7 @@ impl Takes {
         {
             return Some(Refusal::NotInProtocol(protocol));
         }
-        (self.byte_stream && !has_byte_stream_form(ump)).then_some(Refusal::NoByteStreamForm)
+        (self.byte_stream && !ump.has_byte_stream_form()).then_some(Refusal::NoByteStreamForm)
     }
 
     /// Whether `ump` is not taken.

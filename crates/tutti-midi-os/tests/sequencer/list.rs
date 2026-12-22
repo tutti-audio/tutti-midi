@@ -2,12 +2,11 @@
 
 use tutti_alsa::{Address, Client as Peer, PortCaps, UmpVersion};
 use tutti_midi_os::tutti_ump::discovery::Protocols;
-use tutti_midi_os::tutti_ump::function_block::GroupsSpanned;
 use tutti_midi_os::tutti_ump::reserved::MaybeReserved;
 use tutti_midi_os::tutti_ump::stream::Protocol;
 use tutti_midi_os::{Event, OsPortIdentity, PortDirection};
 
-use crate::support::{Device, Rig, duplex, endpoint_record, sink, source, unique};
+use crate::support::{Device, Rig, duplex, endpoint_named, sink, source, unique};
 
 /// A peer's port is listed with the name `aconnect -l` shows, its identity, its direction and the
 /// protocol of a client with no UMP Endpoint record, which is MIDI 1.0.
@@ -154,9 +153,8 @@ fn an_endpoint_record_gives_the_protocol_and_the_blocks() {
     let rig = Rig::open("record");
     let name = unique("record");
     let peer = Peer::open(&name, UmpVersion::Midi2).expect("a UMP client");
-    let record = endpoint_record(&name, Protocol::Midi2);
-    peer.create_ump_endpoint(&record, GroupsSpanned::new(2).unwrap())
-        .expect("an Endpoint");
+    let published = endpoint_named(&name, Protocol::Midi2);
+    peer.create_ump_endpoint(&published).expect("an Endpoint");
     // The Endpoint port, and a port per Group, are listed, each with the Endpoint's record.
     let port = rig.listed_where(|port| {
         port.endpoint.as_ref().is_some_and(|endpoint| {
@@ -173,7 +171,12 @@ fn an_endpoint_record_gives_the_protocol_and_the_blocks() {
     assert_eq!(endpoint.blocks.len(), 1);
     assert_eq!(endpoint.blocks[0].name.as_deref(), Some("Keys"));
     // What the record says of the block, as the sequencer keeps it.
-    let (given, read) = (&record.blocks[0].info, &endpoint.blocks[0].info);
+    let given = published
+        .function_block_infos()
+        .next()
+        .expect("the block")
+        .info;
+    let read = &endpoint.blocks[0].info;
     assert_eq!(read.direction, given.direction);
     assert_eq!(read.first_group, given.first_group);
     assert_eq!(read.groups_spanned, given.groups_spanned);

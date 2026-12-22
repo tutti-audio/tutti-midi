@@ -22,7 +22,6 @@ fn the_types_documented_send_and_sync_are() {
     send_sync::<Event>();
     send_sync::<crate::Arrival>();
     send_sync::<crate::EndpointInfo>();
-    send_sync::<crate::FunctionBlockInfo>();
     send_sync::<crate::OsPortIdentity>();
     send_sync::<crate::WinMmPort>();
     send_sync::<Error>();

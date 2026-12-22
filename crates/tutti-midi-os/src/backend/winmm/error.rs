@@ -4,45 +4,10 @@ use tutti_winmm::{Error as Binding, Operation};
 
 use crate::{Error, PortId};
 
-/// `MMSYSERR_BADDEVICEID` (`mmsystem.h`): the device id names no device.
-const BAD_DEVICE_ID: i32 = 2;
-/// `MMSYSERR_ALLOCATED` (`mmsystem.h`): another application holds the port.
-const ALLOCATED: i32 = 4;
-
-/// The name of the function `operation` is, as winmm names it.
-pub(super) fn call_name(operation: Operation) -> &'static str {
-    match operation {
-        Operation::MidiInOpen => "midiInOpen",
-        Operation::MidiInPrepareHeader => "midiInPrepareHeader",
-        Operation::MidiInAddBuffer => "midiInAddBuffer",
-        Operation::MidiInStart => "midiInStart",
-        Operation::MidiInReset => "midiInReset",
-        Operation::MidiInUnprepareHeader => "midiInUnprepareHeader",
-        Operation::MidiInClose => "midiInClose",
-        Operation::MidiInGetDevCaps => "midiInGetDevCaps",
-        Operation::MidiOutOpen => "midiOutOpen",
-        Operation::MidiOutShortMsg => "midiOutShortMsg",
-        Operation::MidiOutLongMsg => "midiOutLongMsg",
-        Operation::MidiOutPrepareHeader => "midiOutPrepareHeader",
-        Operation::MidiOutUnprepareHeader => "midiOutUnprepareHeader",
-        Operation::MidiOutReset => "midiOutReset",
-        Operation::MidiOutClose => "midiOutClose",
-        Operation::MidiOutGetDevCaps => "midiOutGetDevCaps",
-        Operation::CreateEvent => "CreateEventW",
-        Operation::SetEvent => "SetEvent",
-        Operation::WaitForSingleObject => "WaitForSingleObject",
-        Operation::CreateWaitableTimer => "CreateWaitableTimerExW",
-        Operation::SetWaitableTimer => "SetWaitableTimer",
-        Operation::WaitForMultipleObjects => "WaitForMultipleObjects",
-        // An operation the binding names after this one was written.
-        _ => "winmm",
-    }
-}
-
 /// A failed call of winmm as this crate's error: the function named, its code, and the binding's
 /// error as the source.
 pub(super) fn os(error: Binding) -> Error {
-    let call = error.operation().map_or("winmm", call_name);
+    let call = error.operation().map_or("winmm", Operation::name);
     match error {
         Binding::Thread(source) => Error::Thread(std::sync::Arc::new(source)),
         other => Error::os(call, other.raw_os_error(), other),
@@ -52,16 +17,12 @@ pub(super) fn os(error: Binding) -> Error {
 /// The error of an open: another application holds the port, or the port went away between the
 /// listing and the call.
 pub(super) fn open(error: Binding, handle: PortId) -> Error {
-    match error {
-        Binding::PortMoved { .. } => Error::NotFound(handle),
-        Binding::Os {
-            code: ALLOCATED, ..
-        } => Error::ResourceBusy,
-        Binding::Os {
-            code: BAD_DEVICE_ID,
-            ..
-        } => Error::NotFound(handle),
-        other => os(other),
+    if error.is_allocated() {
+        Error::ResourceBusy
+    } else if error.is_bad_device_id() || matches!(error, Binding::PortMoved { .. }) {
+        Error::NotFound(handle)
+    } else {
+        os(error)
     }
 }
 

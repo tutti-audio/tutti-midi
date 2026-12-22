@@ -5,6 +5,7 @@ use std::fmt;
 use std::sync::mpsc::TrySendError;
 
 use js_sys::Uint8Array;
+use tutti_ump::byte_stream::Writer;
 use tutti_ump::tutti_units::Losses;
 use tutti_ump::{Instant, Ump};
 use wasm_bindgen::JsValue;
@@ -13,10 +14,8 @@ use web_sys::MidiOutput;
 use super::access::{exception, performance_now};
 use super::failure::{SendFailure, send_failure};
 use super::time::{reading, timestamp};
-use super::wire::append;
 use crate::Error;
 use crate::custom::{Context, OutputInterface, OutputSink};
-use crate::midi1::Writer;
 use crate::pairing::Pairing;
 
 /// The backend half of an output.
@@ -72,7 +71,7 @@ impl WebOutput {
         let mut bytes = self.scratch.borrow_mut();
         for (at, &ump) in packets.iter().enumerate() {
             bytes.clear();
-            let wrote = append(writer.push(ump), &mut bytes);
+            bytes.extend(writer.push(ump).bytes());
             let dropped = writer.dropped();
             let fresh = dropped.saturating_sub(self.reported.get());
             if fresh != Losses::ZERO {
@@ -80,7 +79,7 @@ impl WebOutput {
                 self.sink.lose(fresh);
                 self.reported.set(dropped);
             }
-            if !wrote {
+            if bytes.is_empty() {
                 continue;
             }
             let data = JsValue::from(Uint8Array::from(bytes.as_slice()));

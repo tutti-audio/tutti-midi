@@ -1,17 +1,9 @@
+use std::time::Duration;
+
 use super::*;
 
 fn ten_megahertz() -> TimestampFrequency {
     TimestampFrequency::new(10_000_000).unwrap()
-}
-
-/// A tick of a 10 MHz clock lasts 100 ns, so a stamp is its ticks times that since the origin.
-#[test]
-fn ticks_are_the_time_since_the_origin() {
-    assert_eq!(
-        since_origin(ten_megahertz(), 10_000_000),
-        Some(Duration::from_secs(1))
-    );
-    assert_eq!(since_origin(ten_megahertz(), 0), Some(Duration::ZERO));
 }
 
 /// A time ahead of the pairing is that many ticks after the pairing's reading, and the ticks never

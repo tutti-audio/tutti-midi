@@ -1,6 +1,5 @@
 //! The errors of alsa-lib as this crate's.
 
-use rustix::io::Errno;
 use tutti_alsa::Error as AlsaError;
 
 use crate::{Error, PortId};
@@ -19,14 +18,12 @@ pub(super) fn os_error(error: AlsaError) -> Error {
 /// The error of a subscription alsa-lib refused: another client holds the port, or the port went
 /// away between the listing and the call.
 pub(super) fn subscription_error(error: AlsaError, handle: PortId) -> Error {
-    // alsa-lib answers a negative errno.
-    match error
-        .raw_os_error()
-        .map(|code| Errno::from_raw_os_error(-code))
-    {
-        Some(Errno::BUSY) => Error::ResourceBusy,
-        Some(Errno::NOENT | Errno::NXIO) => Error::NotFound(handle),
-        _ => os_error(error),
+    if error.busy() {
+        Error::ResourceBusy
+    } else if error.no_such_address() {
+        Error::NotFound(handle)
+    } else {
+        os_error(error)
     }
 }
 

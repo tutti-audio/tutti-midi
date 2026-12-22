@@ -5,7 +5,7 @@ use tutti_ump::discovery::Protocols;
 use tutti_ump::reserved::MaybeReserved;
 use tutti_ump::stream::Protocol;
 
-use crate::{EndpointInfo, FunctionBlockInfo};
+use crate::EndpointInfo;
 
 /// The info the binding read of an endpoint, and its name where the service has one. The Group
 /// Terminal Blocks and whether discovery completed are not carried: an endpoint whose discovery has not completed
@@ -22,14 +22,7 @@ pub(super) fn endpoint_info_of(name: &str, binding_info: binding::EndpointInfo) 
         protocol: binding_info.protocol.map(MaybeReserved::Value),
         identity: binding_info.identity,
         product_instance_id: binding_info.product_instance_id,
-        blocks: binding_info
-            .blocks
-            .into_iter()
-            .map(|block| FunctionBlockInfo {
-                info: block.info,
-                name: block.name,
-            })
-            .collect(),
+        blocks: binding_info.blocks,
     }
 }
 

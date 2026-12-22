@@ -9,16 +9,14 @@ use crate::{Error, Unavailable};
 /// else `operation`, with its `HRESULT` where the binding has one and the binding's error as the
 /// source.
 pub(super) fn map(operation: Operation, error: Binding) -> Error {
-    let call = match &error {
+    match &error {
         Binding::ApiMissing { .. } => return Error::Unavailable(Unavailable::ApiMissing),
         Binding::ServiceUnavailable => {
             return Error::Unavailable(Unavailable::ServiceNotRunning);
         }
-        Binding::Os { operation, .. }
-        | Binding::Refused { operation }
-        | Binding::OsValue { operation, .. } => operation.name(),
-        _ => operation.name(),
-    };
+        _ => {}
+    }
+    let call = error.operation().unwrap_or(operation).name();
     Error::os(call, error.raw_os_error(), error)
 }
 

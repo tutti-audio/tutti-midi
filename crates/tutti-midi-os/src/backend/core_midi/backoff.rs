@@ -1,17 +1,13 @@
 //! When to try the creation of the process's client again while the MIDI server is not up.
 //!
 //! Core MIDI starts its server on demand and the server exits when idle. A client created while it
-//! is exiting fails with status -304 (the status `MIDIClientCreate` returns when its connection to
-//! the server fails; `MIDIServices.h` names no constant for it), and a fresh server is up about five
+//! is exiting fails (`tutti_core_midi::Error::is_server_gone`), and a fresh server is up about five
 //! seconds later. [`Backoff`] is the schedule of the attempts: a pure function of the `now` it is
 //! given, with no clock and no sleep.
 
 use std::time::Duration;
 
 use web_time::Instant;
-
-/// The status of a client creation that failed because the server was gone.
-pub(super) const SERVER_GONE: i32 = -304;
 
 /// The first wait between attempts, which doubles up to [`LONGEST_WAIT`].
 const FIRST_WAIT: Duration = Duration::from_millis(100);
@@ -86,11 +82,11 @@ impl Backoff {
         !self.single_attempt
     }
 
-    /// What to do after an attempt at `now` that failed with `status`: only a gone server is retried,
-    /// with the next attempt a wait after `now` (the wait doubles up to the longest), cut to the
-    /// bound.
-    pub(super) fn failed(&mut self, status: Option<i32>, now: Instant) -> AfterFailure {
-        if self.single_attempt || status != Some(SERVER_GONE) {
+    /// What to do after an attempt at `now` that failed, `server_gone` saying whether because the
+    /// server was gone: only that is retried, with the next attempt a wait after `now` (the wait
+    /// doubles up to the longest), cut to the bound.
+    pub(super) fn failed(&mut self, server_gone: bool, now: Instant) -> AfterFailure {
+        if self.single_attempt || !server_gone {
             return AfterFailure::Fail;
         }
         self.next_at = (now + self.wait).min(self.bound_at);

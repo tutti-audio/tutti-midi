@@ -2,7 +2,7 @@
 //! never waits or allocates, through the crate's public sink and handle; and the same of the packing
 //! of MIDI 1.0 bytes into UMP and back that a byte-stream backend does on its way to the queue.
 //!
-//! The packing is private to the crate; this binary compiles its source file, so what it tests is
+//! The reader is private to the crate; this binary compiles its source file, so what it tests is
 //! the code the crate ships. Its own binary, because the counting allocator is global.
 
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -15,7 +15,8 @@ use std::cell::Cell;
 )]
 mod bytes;
 
-use bytes::{Reader, Wire, Writer};
+use bytes::Reader;
+use tutti_ump::byte_stream::{Wire, Writer};
 
 thread_local! {
     static ALLOCATIONS: Cell<usize> = const { Cell::new(0) };

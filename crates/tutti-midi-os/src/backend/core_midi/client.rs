@@ -112,22 +112,8 @@ pub(crate) fn open(context: Context) -> Result<Arc<dyn ClientInterface>, Error> 
 /// A failed call of Core MIDI as this crate's error: the function named, its status, and the
 /// binding's error as the source.
 pub(super) fn os_error(error: tutti_core_midi::Error) -> Error {
-    use tutti_core_midi::Error as Binding;
-    use tutti_core_midi::Operation;
-    let call = match &error {
-        Binding::Os { operation, .. } | Binding::Objc { operation, .. } => match operation {
-            Operation::MIDIClientCreate => "MIDIClientCreate",
-            Operation::MIDIInputPortCreateWithProtocol => "MIDIInputPortCreateWithProtocol",
-            Operation::MIDIPortConnectSource => "MIDIPortConnectSource",
-            Operation::MIDIOutputPortCreate => "MIDIOutputPortCreate",
-            Operation::MIDISendEventList => "MIDISendEventList",
-            Operation::MIDIObjectFindByUniqueID => "MIDIObjectFindByUniqueID",
-            Operation::MIDIFlushOutput => "MIDIFlushOutput",
-            Operation::MachTimebaseInfo => "mach_timebase_info",
-            // An operation the binding names after this one was written.
-            _ => "Core MIDI",
-        },
-        _ => "Core MIDI",
-    };
+    let call = error
+        .operation()
+        .map_or("Core MIDI", tutti_core_midi::Operation::name);
     Error::os(call, error.raw_os_error(), error)
 }

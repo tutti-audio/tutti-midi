@@ -138,7 +138,7 @@ fn start(context: &Context, stop: &Stop) -> Result<Client, Error> {
                     Ok(client) => return Ok(client),
                     Err(tutti_core_midi::Error::ClientExists) => return Err(Error::ResourceBusy),
                     Err(error) => {
-                        if backoff.failed(error.raw_os_error(), now) == AfterFailure::Fail {
+                        if backoff.failed(error.is_server_gone(), now) == AfterFailure::Fail {
                             return Err(os_error(error));
                         }
                     }

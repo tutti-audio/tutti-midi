@@ -4,28 +4,18 @@
 use std::ops::ControlFlow;
 use std::time::Duration;
 
-use tutti_winmm::TimerWaiter;
-
 use super::client::Shared;
 use super::output::ThreadOutput;
-use crate::Error;
+use super::pause::Pause;
 use crate::custom::Context;
 
-/// The thread's body.
-///
-/// # Errors
-///
-/// What ends the client: a wait of the timer that failed.
-pub(super) fn run(
-    context: &Context,
-    shared: &Shared,
-    mut waiter: TimerWaiter,
-) -> Result<(), Error> {
+/// The thread's body, until the client is closed.
+pub(super) fn run(context: &Context, shared: &Shared) {
     let mut ending = ThreadOutputs {
         shared,
         outputs: Vec::new(),
     };
-    run_loop(context, shared, &mut waiter, &mut ending.outputs)
+    run_loop(context, shared, &mut ending.outputs);
 }
 
 /// The outputs the thread owns, and what happens to them however it ends: nothing is handed to the
@@ -44,18 +34,13 @@ impl Drop for ThreadOutputs<'_> {
     }
 }
 
-/// What [`run`] does with the timer, until the client is closed.
-fn run_loop(
-    context: &Context,
-    shared: &Shared,
-    waiter: &mut TimerWaiter,
-    outputs: &mut Vec<ThreadOutput>,
-) -> Result<(), Error> {
+/// What [`run`] does with its outputs, until the client is closed.
+fn run_loop(context: &Context, shared: &Shared, outputs: &mut Vec<ThreadOutput>) {
     let interval = context.settings().list_interval;
     let mut next_look = web_time::Instant::now();
     loop {
         if context.is_closed() {
-            return Ok(());
+            return;
         }
         let moment = web_time::Instant::now();
         outputs.extend(shared.take_outputs());
@@ -64,19 +49,20 @@ fn run_loop(
             next_look = moment.checked_add(interval).unwrap_or(moment);
         }
         let now = context.now();
-        let mut wait = next_look.saturating_duration_since(moment);
+        let mut due: Option<Duration> = None;
         outputs.retain_mut(|output| match output.poll(now, moment) {
             ControlFlow::Continue(hint) => {
                 if let Some(hint) = hint {
-                    wait = wait.min(hint);
+                    due = Some(due.map_or(hint, |due| due.min(hint)));
                 }
                 true
             }
             ControlFlow::Break(()) => false,
         });
         // Whether the time passed or the thread was woken, the next turn looks at everything.
-        let _woken = waiter
-            .wait_for(wait.max(Duration::from_micros(1)))
-            .map_err(super::error::os)?;
+        match Pause::new(due, next_look.saturating_duration_since(moment)) {
+            Pause::Park(time) => std::thread::park_timeout(time),
+            Pause::Sleep(time) => std::thread::sleep(time),
+        }
     }
 }

@@ -9,11 +9,10 @@
 
 use std::sync::Arc;
 
-use tutti_alsa::{Address, Client, PortId};
+use tutti_alsa::{Address, Client};
 use tutti_rt_lock::Mutex;
 
 use super::client::Shared;
-use super::endpoint_info::to_record;
 use super::error::os_error;
 use super::input::{Input, ThreadInput};
 use super::listing::id_of;
@@ -41,27 +40,25 @@ pub(super) fn publish(
 ) -> Result<VirtualEndpointHandle, Error> {
     let Publish {
         endpoint,
-        protocol,
         input,
         output,
         ..
     } = request;
     let name = &context.settings().name;
-    let client =
-        Client::open(&client_name(name, " endpoint"), version_for(protocol)).map_err(os_error)?;
+    let client = Client::open(
+        &client_name(name, " endpoint"),
+        version_for(Some(endpoint.protocol())),
+    )
+    .map_err(os_error)?;
     // Ours before the Endpoint's ports exist, so a listing never offers them back.
     let own = shared.own(client.id());
     // Right after the client opens, before any other port: alsa-lib sets the client's protocol
     // from the Endpoint's, renames the client for it, and makes the Endpoint port (port 0) and a
     // port per Group.
-    let (record, groups) = to_record(endpoint);
-    client
-        .create_ump_endpoint(&record, groups)
-        .map_err(os_error)?;
+    let port = client.create_ump_endpoint(endpoint).map_err(os_error)?;
     if endpoint.name().is_none() {
         client.rename(name).map_err(os_error)?;
     }
-    let port = PortId::new(0).ok_or(Error::Unsupported("the Endpoint port"))?;
     let queue = client.set_port_timestamping(port).map_err(os_error)?;
     let handle = id_of(Address::new(client.id(), port));
     let descriptors = super::announce::descriptors_of(&client)?;

@@ -58,7 +58,7 @@ fn a_published_endpoint_reads_and_sends_through_its_sinks() {
     let rig = Rig::open(vec![port(1, PortDirection::Input)]);
     let published = rig.client.publish(main, &endpoint()).unwrap();
     assert_eq!(published.port(), PortId::from(1000));
-    assert_eq!(published.protocol(), Some(Protocol::Midi1));
+    assert_eq!(published.protocol(), Protocol::Midi1);
     assert!(
         rig.client
             .ports()

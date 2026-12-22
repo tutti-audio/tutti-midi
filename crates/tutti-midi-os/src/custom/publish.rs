@@ -3,7 +3,6 @@
 
 use tutti_rt_main_thread::MainThreadMarker;
 use tutti_ump::discovery::Endpoint;
-use tutti_ump::stream::Protocol;
 
 use super::{InputSink, OutputHandle, OutputSink, VirtualEndpointInterface};
 use crate::PortId;
@@ -19,11 +18,9 @@ pub struct Publish<'a> {
     /// Proof that the call is on the main thread, which macOS needs and every other target takes
     /// for the same shape.
     pub main: MainThreadMarker,
-    /// The Endpoint to publish.
+    /// The Endpoint to publish. In its [`protocol`](Endpoint::protocol) it takes the message types
+    /// that Protocol uses (M2-104 sections 3.2 and 3.3.1).
     pub endpoint: &'a Endpoint,
-    /// The protocol the Endpoint is in, as its configuration says (`None` for a reserved value). An
-    /// Endpoint in a Protocol takes the message types it uses (M2-104 sections 3.2 and 3.3.1).
-    pub protocol: Option<Protocol>,
     /// The sink that takes what other applications write to the Endpoint.
     pub input: InputSink,
     /// The sink that takes what the Endpoint could not send.
@@ -34,14 +31,12 @@ impl<'a> Publish<'a> {
     pub(crate) fn new(
         main: MainThreadMarker,
         endpoint: &'a Endpoint,
-        protocol: Option<Protocol>,
         input: InputSink,
         output: OutputSink,
     ) -> Self {
         Self {
             main,
             endpoint,
-            protocol,
             input,
             output,
         }

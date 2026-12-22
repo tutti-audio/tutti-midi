@@ -86,6 +86,7 @@
 mod backoff;
 #[cfg(target_os = "macos")]
 mod client;
+#[cfg(target_os = "macos")]
 mod event_list;
 #[cfg(target_os = "macos")]
 mod input;

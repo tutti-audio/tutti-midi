@@ -85,7 +85,7 @@ pub struct VirtualEndpoint {
     receiver: Receiver,
     sender: Sender,
     port: PortId,
-    protocol: Option<Protocol>,
+    protocol: Protocol,
     blocks: Vec<Number>,
     release: ReleaseOnDrop,
     /// Makes the type neither `Send` nor `Sync` whatever the backend's object is.
@@ -118,12 +118,12 @@ impl VirtualEndpoint {
         endpoint: &Endpoint,
     ) -> Result<Self, Error> {
         let core = &owner.core;
-        let protocol = endpoint_protocol(endpoint);
+        let protocol = endpoint.protocol();
         let status = Arc::new(Status::default());
         let input = Arc::new(InputState::new(
             core.settings.event_capacity,
             Arc::clone(&status),
-            Takes::new(protocol, owner.interface.capabilities().byte_stream()),
+            Takes::new(Some(protocol), owner.interface.capabilities().byte_stream()),
         ));
         let output = Arc::new(OutputState::new(status));
         let published = owner
@@ -131,7 +131,6 @@ impl VirtualEndpoint {
             .publish(Publish::new(
                 main,
                 endpoint,
-                protocol,
                 InputSink::new(Arc::clone(core), Arc::clone(&input)),
                 OutputSink::new(Arc::clone(core), Arc::clone(&output)),
             ))
@@ -145,7 +144,7 @@ impl VirtualEndpoint {
             output,
             published.output.0,
             published.port,
-            protocol,
+            Some(protocol),
         ));
         Ok(Self {
             receiver: Receiver {
@@ -236,7 +235,7 @@ impl VirtualEndpoint {
 
     /// The protocol the Endpoint is in.
     #[must_use]
-    pub fn protocol(&self) -> Option<Protocol> {
+    pub fn protocol(&self) -> Protocol {
         self.protocol
     }
 
@@ -295,9 +294,4 @@ impl VirtualEndpoint {
             .guarded_close(|| self.release.backend.close());
         sent.and(released)
     }
-}
-
-/// The protocol a virtual Endpoint is in, as its configuration says; `None` for a reserved value.
-fn endpoint_protocol(endpoint: &Endpoint) -> Option<Protocol> {
-    endpoint.configuration().protocol.value()
 }

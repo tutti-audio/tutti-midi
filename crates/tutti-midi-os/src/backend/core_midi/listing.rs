@@ -1,10 +1,9 @@
 //! The ports: Core MIDI's sources and destinations, as this crate's list.
 
 use tutti_core_midi::{Endpoint, EndpointKind, UniqueId};
-use tutti_ump::stream::ProductInstanceId;
 
 use crate::custom::Listing;
-use crate::{EndpointInfo, FunctionBlockInfo, OsPortIdentity, Port, PortDirection, PortId};
+use crate::{EndpointInfo, OsPortIdentity, Port, PortDirection, PortId};
 
 /// The id a port is listed under: its `MIDIUniqueID` as the unsigned number it is on the wire.
 pub(super) fn port_id(unique: UniqueId) -> PortId {
@@ -99,18 +98,8 @@ fn endpoint_info_of(info: &tutti_core_midi::EndpointInfo) -> EndpointInfo {
         tx_jr: info.tx_jr,
         protocol: Some(info.protocol),
         identity: info.identity,
-        product_instance_id: info
-            .instance
-            .as_deref()
-            .and_then(|text| ProductInstanceId::new(text).ok()),
-        blocks: info
-            .blocks
-            .iter()
-            .map(|block| FunctionBlockInfo {
-                info: block.info,
-                name: block.name.clone(),
-            })
-            .collect(),
+        product_instance_id: info.instance,
+        blocks: info.blocks.clone(),
     }
 }
 

@@ -1,18 +1,19 @@
 //! An input: the driver's callback fills the input's queue.
 
 use std::io;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use tutti_rt_lock::Mutex;
 use tutti_ump::tutti_units::Losses;
-use tutti_ump::{Message, Ump};
+use tutti_ump::{Instant, Message, Ump};
 use tutti_winmm::Event;
 
 use super::client::Shared;
 use super::error::{self, close_input};
 use super::port_start::PortStart;
 use crate::custom::{Context, InputInterface, InputSink};
-use crate::midi1::{Reader, system_ump};
+use crate::midi1::{GROUP, Reader};
 use crate::{Arrival, Error, Port};
 
 /// The backend half of an input: the open port. Dropping it closes the port without waiting for the
@@ -45,10 +46,13 @@ impl InputInterface for Input {
 }
 
 /// What the driver's callback owns: where it delivers, the time it places a stamp by, and the
-/// reader that joins the bytes of System Exclusive messages.
+/// reader that joins the bytes of System Exclusive messages. The time is set right before the port
+/// starts, which is what the driver counts its stamps from; no event comes before it.
 struct Delivery {
     sink: InputSink,
-    port_start: PortStart,
+    started: Arc<OnceLock<Instant>>,
+    /// Made of `started` by the first event.
+    port_start: Option<PortStart>,
     reader: Reader,
 }
 
@@ -61,6 +65,13 @@ impl Delivery {
             return;
         }
         let now = self.sink.now();
+        let started = &self.started;
+        let port_start = &mut self.port_start;
+        let mut arrival = |at| {
+            port_start
+                .get_or_insert_with(|| PortStart::new(*started.get().unwrap_or(&now)))
+                .arrival(at, now)
+        };
         let sink = &self.sink;
         let mut queued = true;
         match event {
@@ -69,18 +80,18 @@ impl Delivery {
                 message,
                 at,
             } => {
-                let at = self.port_start.arrival(at, now);
+                let at = arrival(at);
                 sink.push(Arrival::new(
                     Ump::from(Message::midi1(channel, message)),
                     at,
                 ));
             }
             Event::System { message, at } => {
-                let at = self.port_start.arrival(at, now);
-                sink.push(Arrival::new(system_ump(message), at));
+                let at = arrival(at);
+                sink.push(Arrival::new(Ump::from(Message::System(GROUP, message)), at));
             }
             Event::Long { data, at } => {
-                let at = self.port_start.arrival(at, now);
+                let at = arrival(at);
                 queued = false;
                 self.reader.push(data, |ump| {
                     sink.push(Arrival::new(ump, at));
@@ -124,16 +135,17 @@ pub(super) fn open_input(
 ) -> Result<Input, Error> {
     let handle = listed.id;
     let port = shared.input_port(handle).ok_or(Error::NotFound(handle))?;
-    // The start is read just before the port starts, so no event is stamped before it.
+    let started = Arc::new(OnceLock::new());
     let delivery = || {
         let mut delivery = Delivery {
             sink: sink.clone(),
-            port_start: PortStart::new(sink.now()),
+            started: Arc::clone(&started),
+            port_start: None,
             reader: Reader::new(),
         };
         move |event: Event<'_>| delivery.deliver(event)
     };
-    let opened = match tutti_winmm::Input::open(&port, delivery()) {
+    let mut opened = match tutti_winmm::Input::open(&port, delivery()) {
         // The list moved between the look and the open: look again, once, and open what the port
         // is now.
         Err(tutti_winmm::Error::PortMoved { .. }) => {
@@ -144,6 +156,9 @@ pub(super) fn open_input(
         opened => opened,
     }
     .map_err(|error| error::open(error, handle))?;
+    // The driver's stamps count from the start, so the clock is read right before it.
+    started.get_or_init(|| sink.now());
+    opened.start().map_err(|error| error::open(error, handle))?;
     Ok(Input {
         port: Mutex::new(Some(opened)),
         close_timeout: context.settings().close_timeout,

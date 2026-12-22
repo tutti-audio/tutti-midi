@@ -1,7 +1,7 @@
-//! What the operating system reports of a UMP Endpoint: [`EndpointInfo`] and [`FunctionBlockInfo`].
+//! What the operating system reports of a UMP Endpoint: [`EndpointInfo`].
 
 use tutti_ump::discovery::Protocols;
-use tutti_ump::function_block::{self, Count};
+use tutti_ump::function_block::{Count, FunctionBlockInfo};
 use tutti_ump::midi1::device_inquiry::IdentityReply;
 use tutti_ump::reserved::MaybeReserved;
 use tutti_ump::stream::{ProductInstanceId, Protocol, UmpVersion};
@@ -52,18 +52,7 @@ pub struct EndpointInfo {
     /// The Product Instance Id (section 7.1.5), or `None` where the system gives none or gives
     /// text that is not one (at most 42 ASCII characters).
     pub product_instance_id: Option<ProductInstanceId>,
-    /// The Function Blocks (section 7.1.8), by number.
+    /// The Function Blocks (Function Block Info Notification, section 7.1.8, and name, section
+    /// 7.1.9), by number.
     pub blocks: Vec<FunctionBlockInfo>,
-}
-
-/// What the operating system reports of one Function Block of an [`EndpointInfo`]: its Function
-/// Block Info Notification (M2-104 section 7.1.8) and its name (section 7.1.9).
-///
-/// `FunctionBlockInfo` is `Send` and `Sync`.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct FunctionBlockInfo {
-    /// The Function Block Info Notification, with reserved values as the system gave them.
-    pub info: function_block::Info,
-    /// The block's name.
-    pub name: Option<String>,
 }

@@ -10,7 +10,7 @@ use tutti_rt_lock::Mutex;
 use tutti_ump::tutti_units::Losses;
 
 use super::client::Shared;
-use super::clock::{pair, since_origin};
+use super::clock::pair;
 use super::error::map;
 use crate::custom::{InputInterface, InputSink};
 use crate::pairing::{Arrivals, Pairing};
@@ -61,10 +61,8 @@ impl<P: FnMut() -> Option<Pairing>> Delivery<P> {
         match message {
             Ok(message) => {
                 let now = self.sink.now();
-                let at = match since_origin(self.frequency, message.timestamp) {
-                    Some(stamp) => self.arrivals.at(stamp, now, &mut self.pair),
-                    None => now,
-                };
+                let stamp = self.frequency.to_duration(message.timestamp);
+                let at = self.arrivals.at(stamp, now, &mut self.pair);
                 self.sink.push(Arrival::new(message.ump, at));
             }
             // A message that was delivered and could not be read is a message lost.

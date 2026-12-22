@@ -224,7 +224,7 @@ pub use builder::Builder;
 pub use capabilities::Capabilities;
 pub use client::Client;
 pub use endpoint::VirtualEndpoint;
-pub use endpoint_info::{EndpointInfo, FunctionBlockInfo};
+pub use endpoint_info::EndpointInfo;
 pub use error::{Error, Unavailable};
 pub use event::{Arrival, Event};
 pub use identity::{OsPortIdentity, WinMmPort};

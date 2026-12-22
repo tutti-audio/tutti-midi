@@ -13,7 +13,7 @@ fn waits(mut backoff: Backoff, count: usize, start: Instant) -> Vec<Duration> {
     let mut waits = Vec::new();
     for _ in 0..count {
         assert_eq!(backoff.step(now), Step::Attempt);
-        assert_eq!(backoff.failed(Some(SERVER_GONE), now), AfterFailure::Retry);
+        assert_eq!(backoff.failed(true, now), AfterFailure::Retry);
         waits.push(backoff.deadline() - now);
         now = backoff.deadline();
     }
@@ -60,7 +60,7 @@ fn the_deadline_never_decreases_and_never_passes_the_bound() {
     let mut now = start;
     let mut before = backoff.deadline();
     while backoff.step(now) == Step::Attempt {
-        assert_eq!(backoff.failed(Some(SERVER_GONE), now), AfterFailure::Retry);
+        assert_eq!(backoff.failed(true, now), AfterFailure::Retry);
         assert!(backoff.deadline() >= before);
         assert!(backoff.deadline() <= start + BOUND);
         before = backoff.deadline();
@@ -75,27 +75,17 @@ fn the_deadline_never_decreases_and_never_passes_the_bound() {
 fn a_poll_before_the_deadline_waits() {
     let start = Instant::now();
     let mut backoff = Backoff::new(start, BOUND, None);
-    assert_eq!(
-        backoff.failed(Some(SERVER_GONE), start),
-        AfterFailure::Retry
-    );
+    assert_eq!(backoff.failed(true, start), AfterFailure::Retry);
     assert_eq!(backoff.step(start + ms(99)), Step::Wait);
     assert_eq!(backoff.step(start + ms(100)), Step::Attempt);
 }
 
-/// Only a gone server is retried: any other status, and a failure with none, is final.
+/// Only a gone server is retried: any other failure is final.
 #[test]
 fn only_a_gone_server_is_retried() {
     let start = Instant::now();
-    for status in [-1, 0, -303, -305, -10844, i32::MIN, i32::MAX] {
-        assert_eq!(
-            Backoff::new(start, BOUND, None).failed(Some(status), start),
-            AfterFailure::Fail,
-            "status {status}"
-        );
-    }
     assert_eq!(
-        Backoff::new(start, BOUND, None).failed(None, start),
+        Backoff::new(start, BOUND, None).failed(false, start),
         AfterFailure::Fail
     );
 }
@@ -112,7 +102,7 @@ fn the_schedule_covers_a_five_second_restart() {
             Step::Attempt,
             "gave up before the server was back"
         );
-        assert_eq!(backoff.failed(Some(SERVER_GONE), now), AfterFailure::Retry);
+        assert_eq!(backoff.failed(true, now), AfterFailure::Retry);
         now = backoff.deadline();
     }
 }
@@ -125,10 +115,7 @@ fn a_creation_soon_after_a_failed_window_makes_one_attempt() {
     let soon = Backoff::new(last_timeout + ms(1), BOUND, Some(last_timeout));
     assert!(!soon.made_a_window());
     let mut soon = soon;
-    assert_eq!(
-        soon.failed(Some(SERVER_GONE), last_timeout + ms(1)),
-        AfterFailure::Fail
-    );
+    assert_eq!(soon.failed(true, last_timeout + ms(1)), AfterFailure::Fail);
     let later = Backoff::new(last_timeout + BOUND, BOUND, Some(last_timeout));
     assert!(later.made_a_window());
 }
