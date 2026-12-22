@@ -1306,15 +1306,6 @@ version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-rt?rev=c90818439e3319179ac7bab0d792039285adb2f2#c90818439e3319179ac7bab0d792039285adb2f2"
 
 [[package]]
-name = "tutti-test-support"
-version = "0.0.0"
-source = "git+https://github.com/tutti-audio/tutti-units?rev=ed7b3013c44654273f15cc2117a8632e13598c3d#ed7b3013c44654273f15cc2117a8632e13598c3d"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "tutti-ump"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=a21f6e55d2d6aec9ee9610aecbbcc571ce78831d#a21f6e55d2d6aec9ee9610aecbbcc571ce78831d"
@@ -1374,14 +1365,10 @@ name = "tutti-voicing"
 version = "0.1.0"
 dependencies = [
  "assert_no_alloc",
- "libm",
- "thiserror",
  "tutti-midi-ci-profiles",
  "tutti-midi-set",
  "tutti-midi1",
  "tutti-mpe",
- "tutti-music",
- "tutti-test-support",
  "tutti-ump",
  "tutti-units",
  "tutti-universal-sysex",

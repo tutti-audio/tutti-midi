@@ -33,7 +33,6 @@ missing_panics_doc = "warn"
 debug_assert_with_mut_call = "warn"
 
 [workspace.dependencies]
-tutti-music = { git = "https://github.com/tutti-audio/tutti-units", rev = "ed7b3013c44654273f15cc2117a8632e13598c3d", version = "0.1.0", default-features = false }
 tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "ed7b3013c44654273f15cc2117a8632e13598c3d", version = "0.1.0", default-features = false }
 # The MIDI specification crates, pinned by revision of their repository until they are on crates.io.
 tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "a21f6e55d2d6aec9ee9610aecbbcc571ce78831d", version = "0.1.0", default-features = false }
@@ -61,13 +60,8 @@ thread-priority = "3.1"
 rustix = { version = "1", default-features = false }
 serde = { version = "1.0.200", default-features = false, features = ["derive", "std"] }
 getrandom = "0.4.3"
-libm = "0.2.15"
-# `no_std`: the `Error` derive of the error types, with core's `Error`.
-thiserror = { version = "2", default-features = false }
 mdns-sd = "0.22.1"
 if-addrs = "0.15"
-# The range contract every range-checked type is tested against; not published.
-tutti-test-support = { git = "https://github.com/tutti-audio/tutti-units", rev = "ed7b3013c44654273f15cc2117a8632e13598c3d" }
 # Test helpers of the specification crates' repository; not published.
 tutti-midi-testing = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "a21f6e55d2d6aec9ee9610aecbbcc571ce78831d" }
 assert_no_alloc = { version = "1.1.2", default-features = false }
