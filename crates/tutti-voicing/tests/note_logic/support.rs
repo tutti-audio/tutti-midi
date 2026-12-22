@@ -22,7 +22,7 @@ pub(crate) fn say(
     to: Recipient,
     message: Universal,
 ) -> Vec<VoiceCommand> {
-    core.universal(Addressed {
+    core.apply_universal(Addressed {
         device_id: to,
         message,
     })

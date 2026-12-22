@@ -974,7 +974,7 @@ impl VoiceAllocator {
     ///   output to reply on.
     /// - Identity Request and Reply are the device inquiry's (M1 p.40), a message
     ///   on a wire the instrument does not own: no command.
-    pub fn universal(&mut self, heard: Addressed) -> &[VoiceCommand] {
+    pub fn apply_universal(&mut self, heard: Addressed) -> &[VoiceCommand] {
         self.out.clear();
         self.events.clear();
         self.retired.clear();
@@ -1018,7 +1018,7 @@ impl VoiceAllocator {
     }
 
     /// A Non-Real Time MIDI Tuning Standard message: it stores tunings and
-    /// moves no sounding note (see [`universal`](Self::universal)).
+    /// moves no sounding note (see [`apply_universal`](Self::apply_universal)).
     fn tuning_setup(&mut self, message: &TuningSetup) {
         self.tuning.apply_non_real_time(message);
     }
@@ -1087,7 +1087,7 @@ impl VoiceAllocator {
     /// Stores `table` as tuning program `program` of `bank`, replacing what it
     /// stored, without changing a sounding note (the instrument's initial tunings,
     /// or a host's; the messages that store one are
-    /// [`universal`](Self::universal)'s).
+    /// [`apply_universal`](Self::apply_universal)'s).
     ///
     /// # Errors
     ///
@@ -1141,7 +1141,7 @@ impl VoiceAllocator {
         }
     }
 
-    /// General MIDI System On or Off (see [`universal`](Self::universal)).
+    /// General MIDI System On or Off (see [`apply_universal`](Self::apply_universal)).
     fn general_midi(&mut self, mode: gm::Mode) {
         let range = match mode {
             // GM2 section 4.9.1: Level 2's initial status, whose Pitch Bend
@@ -3436,7 +3436,7 @@ mod tests {
         };
         let c = s
             .core
-            .universal(Addressed {
+            .apply_universal(Addressed {
                 device_id: Recipient::AllCall,
                 message: Universal::RealTime(universal::RealTime::MidiTuningStandard(note_change)),
             })

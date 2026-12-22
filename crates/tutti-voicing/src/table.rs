@@ -179,8 +179,8 @@ impl<V: NoteVoice> VoiceTable<V> {
 
     /// Hands a Universal System Exclusive message to the allocator and carries
     /// out what it says.
-    pub fn universal(&mut self, heard: Addressed, context: &V::Context) {
-        let commands = self.allocator.universal(heard);
+    pub fn apply_universal(&mut self, heard: Addressed, context: &V::Context) {
+        let commands = self.allocator.apply_universal(heard);
         execute(&mut self.active, &mut self.free, commands, context);
     }
 

@@ -221,7 +221,7 @@ fn universal_is_allocation_free() {
                 })),
             ] {
                 let device_id = if round % 3 == 0 { OWN } else { ALL };
-                std::hint::black_box(core.universal(Addressed { device_id, message }));
+                std::hint::black_box(core.apply_universal(Addressed { device_id, message }));
             }
             std::hint::black_box(core.master_gain());
         }
@@ -350,7 +350,7 @@ fn mts_is_allocation_free() {
                         program: U7::new(r % 128).unwrap(),
                     }),
                 ] {
-                    std::hint::black_box(core.universal(Addressed {
+                    std::hint::black_box(core.apply_universal(Addressed {
                         device_id: ALL,
                         message,
                     }));

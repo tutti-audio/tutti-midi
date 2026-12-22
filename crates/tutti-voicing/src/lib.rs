@@ -22,7 +22,7 @@
 //!   Range, the portamento and legato switches), one for each channel, read
 //!   from [`VoiceAllocator::channel`]. Legato and Portamento Control are the note
 //!   logic's and reach the instrument as a [`Glide`] on a [`VoiceCommand`].
-//! - [`VoiceAllocator::universal`]: the Universal System Exclusive messages an
+//! - [`VoiceAllocator::apply_universal`]: the Universal System Exclusive messages an
 //!   instrument reads (Master Volume and Balance, Master Fine and Coarse
 //!   Tuning, General MIDI System On, Level 2 System On and Off), read by
 //!   [`Reader`](tutti_universal_sysex::universal::Reader) at the
