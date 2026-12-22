@@ -180,6 +180,10 @@ pub struct VoiceConfig {
     pub exclusive_groups: bool,
     /// Whether CC 66 holds the notes sounding when it goes down.
     pub sostenuto: bool,
+    /// Whether the damper pressed after a Note Off takes the releasing voice
+    /// again (GM2 section 3.3.7: pianos and related timbres). Off by default;
+    /// the percussion channel never does.
+    pub redamper: bool,
     /// What a full pitch bend spans on a channel until RPN 0 says otherwise.
     pub bend_range: Semitones,
     /// What a full Per-Note Pitch Bend spans on a channel until RPN 0/7 says
@@ -215,6 +219,7 @@ impl VoiceConfig {
             steal: Steal::By(Order::Oldest),
             exclusive_groups: false,
             sostenuto: true,
+            redamper: false,
             bend_range: Semitones::new(2.0),
             per_note_bend_range: Semitones::new(48.0),
             percussion: None,
@@ -269,6 +274,14 @@ impl VoiceConfig {
     #[must_use]
     pub const fn with_exclusive_groups(mut self, on: bool) -> Self {
         self.exclusive_groups = on;
+        self
+    }
+
+    /// These rules with re-damper, or not: the damper pressed after a Note Off
+    /// catches the releasing voice ([`VoiceCommand::Recapture`]).
+    #[must_use]
+    pub const fn with_redamper(mut self, on: bool) -> Self {
+        self.redamper = on;
         self
     }
 
@@ -450,6 +463,12 @@ pub enum VoiceCommand {
     /// exclusive group is ever damped, so an instrument without
     /// [`VoiceConfig::exclusive_groups`] never sees this command.
     Damp(VoiceId),
+    /// The damper caught a releasing voice ([`VoiceConfig::redamper`]): the
+    /// voice returns to its envelope's decay or sustain if its level is above
+    /// the sustain level, and is otherwise left to its release (GM2 section
+    /// 3.3.7). The core counts it as kept by the pedal; a voice that ends
+    /// anyway leaves the table as usual.
+    Recapture(VoiceId),
     /// A per-note controller of a voice's Note Number took a value (M2-104
     /// section 7.4): sent when the message arrives, for each voice of that note
     /// that has not been detached, and when a voice starts, for each value the
@@ -1688,9 +1707,18 @@ impl VoiceAllocator {
     /// already sent on each channel of the zone: whatever receives MPE expands them before
     /// it steps this.
     fn damper(&mut self, channel: MidiChannel, down: bool) {
-        self.sustain[channel.index()] = down;
+        let was = core::mem::replace(&mut self.sustain[channel.index()], down);
         if !down {
             self.each_note(|n| n.channel == channel, |n| n.holds.sustain_up().is_now());
+        } else if !was && self.rules.redamper && self.rules.percussion != Some(channel) {
+            for i in 0..self.notes.len() {
+                let n = &mut self.notes[i];
+                if n.channel == channel && !n.damped && n.holds.redamp() {
+                    n.released = false;
+                    let id = n.id;
+                    self.push(VoiceCommand::Recapture(id));
+                }
+            }
         }
     }
 
@@ -2415,6 +2443,32 @@ mod tests {
         s.on(0, 60);
         s.cc(0, 66, 127);
         assert_eq!(s.off(0, 60), [release(1)]);
+    }
+
+    /// GM2 section 3.3.7: with re-damper, the damper pressed after the Note
+    /// Off takes the releasing voice again; without it, and on the percussion
+    /// channel, the press leaves it to its release.
+    ///
+    /// Spec: gm2/rx/re-damper
+    #[test]
+    fn a_damper_pressed_after_the_release_catches_the_voice_with_redamper() {
+        let mut s = Sim::new(POLY.with_redamper(true));
+        s.on(0, 60);
+        assert_eq!(s.off(0, 60), [release(1)]);
+        assert_eq!(s.cc(0, 64, 127), [VoiceCommand::Recapture(id(1))]);
+        assert_eq!(s.cc(0, 64, 127), [], "already down");
+        assert_eq!(s.cc(0, 64, 0), [release(1)]);
+
+        let mut plain = Sim::new(POLY);
+        plain.on(0, 60);
+        plain.off(0, 60);
+        assert_eq!(plain.cc(0, 64, 127), []);
+
+        let drums = MidiChannel::new(9).unwrap();
+        let mut s = Sim::new(POLY.with_redamper(true).with_percussion(drums));
+        s.on(9, 38);
+        s.off(9, 38);
+        assert_eq!(s.cc(9, 64, 127), []);
     }
 
     /// GM2 section 3.3.9: a note the damper keeps has had its Note Off, so a
@@ -4128,6 +4182,7 @@ mod tests {
                             VoiceCommand::Release { id, .. }
                             | VoiceCommand::Cut(id)
                             | VoiceCommand::Damp(id)
+                            | VoiceCommand::Recapture(id)
                             | VoiceCommand::Retarget { id, .. }
                             | VoiceCommand::Tune { id, .. }
                             | VoiceCommand::Control { id, .. }

@@ -66,6 +66,10 @@ pub trait NoteVoice {
     /// whatever keeps it open.
     fn damp(&mut self);
 
+    /// The damper caught a releasing voice (see [`VoiceCommand::Recapture`]).
+    /// A voice with no sustain level to return to ignores it.
+    fn recapture(&mut self) {}
+
     /// A per-note controller took a value. A voice without them ignores it.
     fn control(&mut self, _control: NoteControl) {}
 
@@ -298,6 +302,11 @@ fn execute<V: NoteVoice>(
             VoiceCommand::Damp(id) => {
                 if let Some(voice) = slot(active, id) {
                     voice.damp();
+                }
+            }
+            VoiceCommand::Recapture(id) => {
+                if let Some(voice) = slot(active, id) {
+                    voice.recapture();
                 }
             }
             VoiceCommand::Cut(id) => {
