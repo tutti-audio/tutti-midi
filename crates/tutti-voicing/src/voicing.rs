@@ -1212,16 +1212,21 @@ impl VoiceAllocator {
     }
 
     /// A Control Change the instrument does not own: the channel's state takes
-    /// what it keeps ([`ControllerState::control_midi1`]); any other is the
+    /// what it keeps ([`ControllerState::control`]); any other is the
     /// instrument's own. The Legato Footswitch (CC 68, M1 p.14: 40 to 7F is
     /// Legato) also changes how notes are placed.
-    fn apply_controller(&mut self, channel: MidiChannel, controller: ControllerNumber, value: U7) {
+    fn apply_controller(
+        &mut self,
+        channel: MidiChannel,
+        controller: ControllerNumber,
+        value: ControlValue,
+    ) {
         let ch = channel.index();
-        self.channels[ch].control_midi1(controller, value);
+        self.channels[ch].control(controller, value);
         // The keys of a legato channel are only a stack while the channel is
         // monophonic.
         if controller == ControllerNumber::LEGATO_FOOTSWITCH
-            && !value.is_on()
+            && !value.to_u7().is_on()
             && self.base_mode(channel) == Mode::Poly
         {
             self.keys_down[ch] = KeyStack::NONE;
@@ -1797,15 +1802,17 @@ impl VoiceAllocator {
         controller: ControllerNumber,
         value: ControlValue,
     ) {
-        let value = value.to_u7();
+        // A pedal and a Mode message read the 7 bits of MIDI 1.0; the channel's
+        // state keeps what the message carried.
+        let data = value.to_u7();
         match controller {
-            ControllerNumber::DAMPER_PEDAL => self.set_damper(channel, value.is_on()),
-            ControllerNumber::SOSTENUTO => self.set_sostenuto(channel, value.is_on()),
+            ControllerNumber::DAMPER_PEDAL => self.set_damper(channel, data.is_on()),
+            ControllerNumber::SOSTENUTO => self.set_sostenuto(channel, data.is_on()),
             ControllerNumber::RESET_ALL_CONTROLLERS => self.reset_all_controllers(channel),
             _ => match controller.stop() {
                 Some(stop) => {
                     self.stop(channel, stop);
-                    self.set_mode(channel, controller, value);
+                    self.set_mode(channel, controller, data);
                 }
                 None => self.apply_controller(channel, controller, value),
             },
@@ -3948,12 +3955,16 @@ mod tests {
         }
         s.control_change(0, 121, 0);
         let ch = s.core.channel(MidiChannel::new(0).unwrap());
-        let position = |cc: u8| Normalized::clamped(f64::from(cc) * 128.0 / 16383.0);
-        assert_eq!(ch.expression(), position(127));
+        // A default or reset value is the 14-bit MIDI 1.0 MSB with a zero
+        // LSB; a value the test sends is the 32-bit word of its Control Change.
+        let reset_to = |cc: u8| Normalized::clamped(f64::from(cc) * 128.0 / 16383.0);
+        let sent =
+            |cc: u8| Normalized::clamped(f64::from(u32::from(cc) << 25) / f64::from(u32::MAX));
+        assert_eq!(ch.expression(), reset_to(127));
         assert_eq!(ch.modulation(), Normalized::MIN);
         assert_eq!(ch.pressure(), Normalized::MIN);
         assert!(!ch.is_portamento_on());
-        assert_eq!(ch.volume(), position(50));
+        assert_eq!(ch.volume(), sent(50));
         assert_eq!(ch.pan(), {
             let mut probe = Sim::new(POLY);
             probe.control_change(0, 10, 20);
@@ -3966,8 +3977,8 @@ mod tests {
         );
         // Channel 1 heard none of it.
         let other = s.core.channel(MidiChannel::new(1).unwrap());
-        assert_eq!(other.modulation(), position(100));
-        assert_eq!(other.expression(), position(30));
+        assert_eq!(other.modulation(), sent(100));
+        assert_eq!(other.expression(), sent(30));
         assert_eq!(other.pressure(), Normalized::MAX);
         assert!(other.is_portamento_on());
     }
@@ -4076,6 +4087,29 @@ mod tests {
         assert_eq!(depth(&s), 50.0);
         s.send(0, registered(5, 1 << 25), &One);
         assert_eq!(depth(&s), 100.0);
+    }
+
+    /// M2-104 section 7.4.6: a MIDI 2.0 Control Change has a 32-bit value,
+    /// and the channel's state keeps all of it, so full scale reads 1.
+    #[test]
+    fn a_midi2_controller_reaches_the_channel_state_at_full_resolution() {
+        let mut s = Sim::new(POLY);
+        for controller in [
+            ControllerNumber::MODULATION_WHEEL,
+            ControllerNumber::CHANNEL_VOLUME,
+            ControllerNumber::EXPRESSION,
+        ] {
+            s.send(
+                0,
+                ChannelVoice::control_change(controller, ControlValue::MAX),
+                &One,
+            );
+        }
+        let ch = s.core.channel(MidiChannel::new(0).unwrap());
+        assert_eq!(
+            (ch.modulation(), ch.volume(), ch.expression()),
+            (Normalized::MAX, Normalized::MAX, Normalized::MAX)
+        );
     }
 
     /// M1 Channel Pressure is per channel: the value is the channel's own.

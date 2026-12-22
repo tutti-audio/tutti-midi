@@ -18,9 +18,9 @@
 //!   the polyphony).
 //! - [`Patch`]: what a note becomes.
 //! - [`ControllerState`]: what a channel has been told apart from its notes (the
-//!   14-bit controllers, pressure, the wheel and tuning, the Modulation Depth
-//!   Range, the portamento and legato switches), one for each channel, read
-//!   from [`VoiceAllocator::channel`]. Legato and Portamento Control are the note
+//!   continuous controllers at the resolution their messages carried, pressure,
+//!   the wheel and tuning, the Modulation Depth Range, the portamento and legato
+//!   switches), one for each channel, read from [`VoiceAllocator::channel`]. Legato and Portamento Control are the note
 //!   logic's and reach the instrument as a [`Glide`] on a [`VoiceCommand`].
 //! - [`VoiceAllocator::apply_universal`]: the Universal System Exclusive messages an
 //!   instrument reads (Master Volume and Balance, Master Fine and Coarse
