@@ -73,6 +73,7 @@ use tutti_universal_sysex::{Addressed, Recipient, Universal, device_control, gm,
 
 use crate::master::MasterGain;
 use crate::{Holds, NoteControl, NoteId, Phase};
+use tutti_midi1::holds::SostenutoPedal;
 use tutti_ump::per_note::{MAX_EVENTS as NOTE_EVENTS, NOTE_CONTROLS, NoteEvent, PerNoteState};
 use tutti_universal_sysex::device_control::master::Master;
 
@@ -550,6 +551,7 @@ pub struct VoiceAllocator {
     /// Sorted by id: voices are appended as they start.
     notes: Vec<Note>,
     sustain: [bool; CHANNELS],
+    sostenuto: [SostenutoPedal; CHANNELS],
     /// What each channel has been told that outlives its notes.
     channels: [ControllerState; CHANNELS],
     /// The device's own volume, balance and tuning (Universal Device Control).
@@ -601,6 +603,7 @@ impl Clone for VoiceAllocator {
             rules: self.rules,
             notes,
             sustain: self.sustain,
+            sostenuto: self.sostenuto,
             channels: self.channels,
             master: self.master,
             tuning: self.tuning.clone(),
@@ -627,6 +630,7 @@ impl VoiceAllocator {
             out: Vec::with_capacity(2 * polyphony + CHANNELS + MAX_SPECS * (2 + NOTE_CONTROLS)),
             rules,
             sustain: [false; CHANNELS],
+            sostenuto: [SostenutoPedal::default(); CHANNELS],
             channels: [ControllerState::new(rules.bend_range); CHANNELS],
             master: Master::new(),
             tuning: Store::new(rules.tuning),
@@ -663,6 +667,7 @@ impl VoiceAllocator {
         }
         self.notes.clear();
         self.sustain = [false; CHANNELS];
+        self.sostenuto = [SostenutoPedal::default(); CHANNELS];
         self.keys_down = [KeyStack::NONE; CHANNELS];
     }
 
@@ -1566,7 +1571,9 @@ impl VoiceAllocator {
     }
 
     fn sostenuto(&mut self, channel: MidiChannel, down: bool) {
-        if !self.rules.sostenuto {
+        // The pedal acts on the change, so a value that repeats it latches no
+        // later note.
+        if !self.rules.sostenuto || !self.sostenuto[channel.index()].turn(down) {
             return;
         }
         if down {
@@ -2280,6 +2287,34 @@ mod tests {
         s.on(0, 60);
         s.cc(0, 66, 127);
         assert_eq!(s.off(0, 60), [release(1)]);
+    }
+
+    /// GM2 section 3.3.9: a note the damper keeps has had its Note Off, so a
+    /// sostenuto pressed then does not latch it.
+    ///
+    /// Spec: m1/rx/sostenuto, gm2/rx/sostenuto
+    #[test]
+    fn sostenuto_does_not_latch_a_note_the_damper_keeps() {
+        let mut s = Sim::new(POLY);
+        s.on(0, 60);
+        s.cc(0, 64, 127);
+        assert!(s.off(0, 60).is_empty());
+        s.cc(0, 66, 127);
+        assert_eq!(s.cc(0, 64, 0), [release(1)]);
+    }
+
+    /// GM2 section 3.3.9: the latch is on the change from off to on, so a
+    /// repeated value latches no note struck since.
+    ///
+    /// Spec: m1/rx/sostenuto, gm2/rx/sostenuto
+    #[test]
+    fn a_repeated_sostenuto_value_latches_no_later_note() {
+        let mut s = Sim::new(POLY);
+        s.on(0, 60);
+        s.cc(0, 66, 127);
+        s.on(0, 62);
+        s.cc(0, 66, 100);
+        assert_eq!(s.off(0, 62), [release(2)]);
     }
 
     /// The release carries the note-off's velocity, also when a pedal lets it
