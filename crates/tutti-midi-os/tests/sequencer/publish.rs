@@ -219,7 +219,7 @@ fn what_a_peer_writes_to_the_endpoint_arrives() {
         }
     };
     assert_eq!(arrival.ump, midi2_note_on());
-    assert!(arrival.at <= rig.client.now());
+    assert!(arrival.arrived_at <= rig.client.now());
 }
 
 /// What the Endpoint sends reaches a peer subscribed to it.

@@ -39,7 +39,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         while let Some(arrival) = input.next_event() {
             println!(
                 "{:>12} us  {:08x?}",
-                arrival.at.as_micros(),
+                arrival.arrived_at.as_micros(),
                 arrival.ump.words()
             );
         }

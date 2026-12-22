@@ -51,7 +51,7 @@ pub enum Event {
 
 /// A UMP packet that arrived on an [`Input`](crate::Input) and the time it arrived.
 ///
-/// `at` is an instant of the client's clock ([`Client::now`](crate::Client::now)): never after the
+/// `arrived_at` is an instant of the client's clock ([`Client::now`](crate::Client::now)): never after the
 /// time the packet was read, and never before the one ahead of it on the same input. Instants of
 /// two clients, or of a client and a network link, cannot be compared (see the crate's "Time"
 /// section).
@@ -64,7 +64,7 @@ pub enum Event {
 /// # use tutti_midi_os::Input;
 /// # fn demo(input: &Input) {
 /// while let Some(arrival) = input.next_event() {
-///     println!("{:08x?} at {} us", arrival.ump.words(), arrival.at.as_micros());
+///     println!("{:08x?} at {} us", arrival.ump.words(), arrival.arrived_at.as_micros());
 /// }
 /// # }
 /// ```
@@ -74,11 +74,11 @@ pub struct Arrival {
     /// The packet, in the protocol the input was opened in.
     pub ump: Ump,
     /// When it arrived.
-    pub at: Instant,
+    pub arrived_at: Instant,
 }
 
 impl Arrival {
-    /// The arrival of `ump` at `at`, an instant of the client's clock.
+    /// The arrival of `ump` at `arrived_at`, an instant of the client's clock.
     ///
     /// Only a backend makes an `Arrival`.
     ///
@@ -90,10 +90,10 @@ impl Arrival {
     ///
     /// let note_on = Ump::masked([0x2090_3C64, 0, 0, 0]);
     /// let arrival = Arrival::new(note_on, Instant::from_micros(1500));
-    /// assert_eq!(arrival.at.as_micros(), 1500);
+    /// assert_eq!(arrival.arrived_at.as_micros(), 1500);
     /// ```
     #[must_use]
-    pub const fn new(ump: Ump, at: Instant) -> Self {
-        Self { ump, at }
+    pub const fn new(ump: Ump, arrived_at: Instant) -> Self {
+        Self { ump, arrived_at }
     }
 }

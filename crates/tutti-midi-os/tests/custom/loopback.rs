@@ -66,7 +66,7 @@ pub(crate) struct Shared {
     pub(crate) scheduled: Mutex<Vec<(PortId, Instant, Ump)>>,
     /// The error the next `close` of an input returns.
     pub(crate) input_close_error: Mutex<Option<Error>>,
-    /// Whether the backend reports a MIDI 1.0 byte stream wire (`Capabilities::byte_stream`).
+    /// Whether the backend reports a MIDI 1.0 byte stream wire (`Capabilities::is_byte_stream`).
     pub(crate) byte_stream: AtomicBool,
     /// Whether `send_at` answers `Disconnected`.
     pub(crate) send_at_disconnected: AtomicBool,

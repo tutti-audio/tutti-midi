@@ -50,7 +50,7 @@
 //!   [`Error::NotReady`](crate::Error::NotReady)), that the port is listed and that it allows the
 //!   direction. It refuses a packet the port's Protocol does not use (message type 0x4 on
 //!   `Some(Midi1)`, 0x2 on `Some(Midi2)`; M2-104 sections 3.2 and 3.3.1), a packet with no bytes
-//!   where the backend reports [`Capabilities::byte_stream`](crate::Capabilities::byte_stream)
+//!   where the backend reports [`Capabilities::is_byte_stream`](crate::Capabilities::is_byte_stream)
 //!   (section 6.2), and an empty send, so `send` and `send_at` see only what the port can take.
 //! - It records that the port is in use before the backend is asked to open it, so a port that
 //!   disappears while the backend connects ends the input or output. If the client closes while the
@@ -104,7 +104,7 @@
 //! [`Error::NotFound`](crate::Error::NotFound). A backend returns the variant of
 //! [`Error`](crate::Error) that says what happened, and builds
 //! [`Error::Os`](crate::Error::Os) for a failed call of its system with
-//! [`Error::os`](crate::Error::os), keeping the system's own error as the source. It never returns
+//! [`Error::from_os_call`](crate::Error::from_os_call), keeping the system's own error as the source. It never returns
 //! [`Error::NotReady`](crate::Error::NotReady), [`Error::WrongDirection`](crate::Error::WrongDirection),
 //! [`Error::NotInProtocol`](crate::Error::NotInProtocol),
 //! [`Error::NoByteStreamForm`](crate::Error::NoByteStreamForm) or

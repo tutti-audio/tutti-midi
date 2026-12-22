@@ -123,7 +123,10 @@ impl VirtualEndpoint {
         let input = Arc::new(InputState::new(
             core.settings.event_capacity,
             Arc::clone(&status),
-            Takes::new(Some(protocol), owner.interface.capabilities().byte_stream()),
+            Takes::new(
+                Some(protocol),
+                owner.interface.capabilities().is_byte_stream(),
+            ),
         ));
         let output = Arc::new(OutputState::new(status));
         let published = owner

@@ -109,12 +109,16 @@ fn each_backend_reports_its_capabilities() {
     let _slot = slot();
     let services = Rig::open(Backend::MidiServices, "capsvc");
     let capabilities = services.client.capabilities();
-    assert!(capabilities.midi2() && capabilities.endpoint_info() && capabilities.sysex());
-    assert!(!capabilities.virtual_endpoint());
+    assert!(
+        capabilities.has_midi2() && capabilities.has_endpoint_info() && capabilities.has_sysex()
+    );
+    assert!(!capabilities.has_virtual_endpoint());
     let winmm = Rig::open(Backend::WinMm, "capwm");
     let capabilities = winmm.client.capabilities();
-    assert!(capabilities.sysex());
+    assert!(capabilities.has_sysex());
     assert!(
-        !capabilities.midi2() && !capabilities.endpoint_info() && !capabilities.virtual_endpoint()
+        !capabilities.has_midi2()
+            && !capabilities.has_endpoint_info()
+            && !capabilities.has_virtual_endpoint()
     );
 }

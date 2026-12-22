@@ -164,8 +164,12 @@ fn a_peers_packets_arrive_in_order_with_times_that_do_not_run_backward() {
         .map(|arrival| (arrival.ump.words()[0] >> 8) & 0x7F)
         .collect();
     assert_eq!(keys, (40..45).collect::<Vec<_>>());
-    assert!(arrivals.windows(2).all(|pair| pair[0].at <= pair[1].at));
-    assert!(arrivals.iter().all(|arrival| arrival.at <= read));
+    assert!(
+        arrivals
+            .windows(2)
+            .all(|pair| pair[0].arrived_at <= pair[1].arrived_at)
+    );
+    assert!(arrivals.iter().all(|arrival| arrival.arrived_at <= read));
     assert_eq!(input.losses().lost, 0);
 }
 
@@ -338,8 +342,8 @@ fn the_capabilities_follow_what_the_system_reports() {
     let rig = Rig::open("capabilities");
     rig.ready();
     let capabilities = rig.client.capabilities();
-    assert!(capabilities.midi2() && capabilities.sysex());
-    assert!(capabilities.endpoint_info() && capabilities.virtual_endpoint());
+    assert!(capabilities.has_midi2() && capabilities.has_sysex());
+    assert!(capabilities.has_endpoint_info() && capabilities.has_virtual_endpoint());
     assert_eq!(rig.client.backend(), Some(Backend::CoreMidi));
 }
 
@@ -465,11 +469,15 @@ fn what_a_peer_writes_arrives_at_the_receiver_on_another_thread() {
         .map(|arrival| (arrival.ump.words()[0] >> 8) & 0x7F)
         .collect();
     assert_eq!(keys, (40..45).collect::<Vec<_>>());
-    assert!(arrivals.windows(2).all(|pair| pair[0].at <= pair[1].at));
+    assert!(
+        arrivals
+            .windows(2)
+            .all(|pair| pair[0].arrived_at <= pair[1].arrived_at)
+    );
     assert!(
         arrivals
             .iter()
-            .all(|arrival| arrival.at <= rig.client.now())
+            .all(|arrival| arrival.arrived_at <= rig.client.now())
     );
 }
 

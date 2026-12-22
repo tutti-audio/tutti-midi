@@ -29,7 +29,7 @@ impl InputSink {
         Self { core, state }
     }
 
-    /// Queues `arrival`, kept to what [`Arrival::at`](crate::Arrival) promises: its instant is
+    /// Queues `arrival`, kept to what [`Arrival::arrived_at`](crate::Arrival::arrived_at) promises: its instant is
     /// brought into `[the instant of the one before it on this input, now]`, so a backend that
     /// stamps late or early still gives times that never run backward and are never ahead of the
     /// clock. A packet the input's port does not take (its

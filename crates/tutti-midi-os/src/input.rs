@@ -52,7 +52,7 @@ use crate::{Arrival, Error, PortId};
 /// let port = client.ports().into_iter().find(|port| port.direction.is_input()).unwrap();
 /// let input = client.open_input(&port)?;
 /// while let Some(arrival) = input.next_event() {
-///     println!("{:08x?} at {} us", arrival.ump.words(), arrival.at.as_micros());
+///     println!("{:08x?} at {} us", arrival.ump.words(), arrival.arrived_at.as_micros());
 /// }
 /// input.close()?;
 /// # Ok(())

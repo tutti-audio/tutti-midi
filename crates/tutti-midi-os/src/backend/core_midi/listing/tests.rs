@@ -26,7 +26,13 @@ fn an_endpoint_has_no_version_where_core_midi_gives_none() {
     let info = endpoint_info_of(&reported);
     assert_eq!(info.version, None);
     assert_eq!(info.protocols, Some(Protocols::Both));
-    assert!(info.static_function_blocks);
-    assert_eq!((info.rx_jr, info.tx_jr), (true, false));
+    assert!(info.has_static_function_blocks);
+    assert_eq!(
+        (
+            info.can_receive_jr_timestamps,
+            info.can_transmit_jr_timestamps
+        ),
+        (true, false)
+    );
     assert_eq!(info.protocol, Some(MaybeReserved::Value(Protocol::Midi2)));
 }

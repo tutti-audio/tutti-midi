@@ -10,7 +10,7 @@ pub(super) fn os(error: Binding) -> Error {
     let call = error.operation().map_or("winmm", Operation::name);
     match error {
         Binding::Thread(source) => Error::Thread(std::sync::Arc::new(source)),
-        other => Error::os(call, other.raw_os_error(), other),
+        other => Error::from_os_call(call, other.raw_os_error(), other),
     }
 }
 

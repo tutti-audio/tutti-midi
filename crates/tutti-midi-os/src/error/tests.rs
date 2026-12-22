@@ -1,7 +1,7 @@
 use super::*;
 
 fn os_error(code: Option<i32>) -> Error {
-    Error::os("snd_seq_open", code, io::Error::other("cause"))
+    Error::from_os_call("snd_seq_open", code, io::Error::other("cause"))
 }
 
 /// Every variant, built.

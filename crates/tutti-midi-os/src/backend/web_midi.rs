@@ -59,7 +59,7 @@
 //! # Virtual endpoints
 //!
 //! The web has none: `publish` is [`Error::Unsupported`](crate::Error::Unsupported), and
-//! `Capabilities::virtual_endpoint` is `false`.
+//! `Capabilities::has_virtual_endpoint` is `false`.
 
 mod failure;
 mod names;

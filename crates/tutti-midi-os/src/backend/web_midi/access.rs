@@ -52,7 +52,7 @@ pub(super) async fn request(sysex: bool) -> Result<MidiAccess, Error> {
         .await
         .map_err(|rejected| open_error(&rejected))?;
     access.dyn_into::<MidiAccess>().map_err(|other| {
-        Error::os(
+        Error::from_os_call(
             "requestMIDIAccess",
             None,
             std::io::Error::other(format!("resolved with {other:?}, not a MIDIAccess")),

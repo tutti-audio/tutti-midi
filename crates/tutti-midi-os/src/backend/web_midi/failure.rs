@@ -9,7 +9,7 @@ use crate::Error;
 pub(super) fn open_failure(name: &str, message: &str) -> Error {
     match name {
         "NotAllowedError" | "SecurityError" => Error::PermissionDenied,
-        _ => Error::os(
+        _ => Error::from_os_call(
             "requestMIDIAccess",
             None,
             io::Error::other(format!("{name}: {message}")),

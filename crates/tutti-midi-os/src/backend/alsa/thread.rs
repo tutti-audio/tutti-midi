@@ -121,7 +121,7 @@ fn run_loop(
 
         match announced {
             Readiness::Broken => {
-                return Err(Error::os(
+                return Err(Error::from_os_call(
                     "epoll_wait",
                     None,
                     std::io::Error::other("the descriptor of the sequencer's announce port failed"),

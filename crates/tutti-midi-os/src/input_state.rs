@@ -46,7 +46,7 @@ impl InputState {
             return;
         }
         let mut last = self.last.lock();
-        let at = arrival.at.min(now).max(*last);
+        let at = arrival.arrived_at.min(now).max(*last);
         *last = at;
         self.arrivals.push_or_lose(Arrival::new(arrival.ump, at));
     }

@@ -91,7 +91,7 @@ impl Output {
         port: PortId,
         protocol: Option<Protocol>,
     ) -> Self {
-        let takes = Takes::new(protocol, owner.interface.capabilities().byte_stream());
+        let takes = Takes::new(protocol, owner.interface.capabilities().is_byte_stream());
         Self {
             owner,
             state,

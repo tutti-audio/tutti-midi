@@ -106,7 +106,7 @@ impl Delivery {
                 sink.lose(Losses::lost(1));
             }
             Event::Closed => {
-                sink.fail(Error::os(
+                sink.fail(Error::from_os_call(
                     "MIM_CLOSE",
                     None,
                     io::Error::other("the driver closed the port"),

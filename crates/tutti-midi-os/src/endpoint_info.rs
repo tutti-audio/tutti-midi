@@ -36,15 +36,15 @@ pub struct EndpointInfo {
     /// operating system gives none (Core MIDI).
     pub version: Option<UmpVersion>,
     /// Whether the Function Blocks never change (Endpoint Info Notification, section 7.1.2).
-    pub static_function_blocks: bool,
+    pub has_static_function_blocks: bool,
     /// How many Function Blocks it has (section 7.1.2).
     pub number_of_function_blocks: MaybeReserved<Count>,
     /// The protocols it supports (section 7.1.2), or `None` where the system gives none.
     pub protocols: Option<Protocols>,
     /// Whether it receives JR Timestamps (section 7.1.2).
-    pub rx_jr: bool,
+    pub can_receive_jr_timestamps: bool,
     /// Whether it transmits JR Timestamps (section 7.1.2).
-    pub tx_jr: bool,
+    pub can_transmit_jr_timestamps: bool,
     /// The protocol in use, with a reserved value as the system gave it.
     pub protocol: Option<MaybeReserved<Protocol>>,
     /// The Device Identity (section 7.1.3).

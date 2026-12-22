@@ -69,8 +69,12 @@ fn messages_are_queued_in_order_with_times_that_do_not_run_backward() {
         let read_by = delivery.sink.now();
         let arrivals: Vec<_> = std::iter::from_fn(|| state.arrivals.pop()).collect();
         assert_eq!(arrivals.len(), 3);
-        assert!(arrivals.windows(2).all(|pair| pair[0].at <= pair[1].at));
-        assert!(arrivals.iter().all(|arrival| arrival.at <= read_by));
+        assert!(
+            arrivals
+                .windows(2)
+                .all(|pair| pair[0].arrived_at <= pair[1].arrived_at)
+        );
+        assert!(arrivals.iter().all(|arrival| arrival.arrived_at <= read_by));
         assert_eq!(calls.load(Ordering::SeqCst), 3);
     }
 }

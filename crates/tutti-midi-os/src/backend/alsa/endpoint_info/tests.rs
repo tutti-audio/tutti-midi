@@ -44,13 +44,19 @@ fn a_record_is_carried_whole() {
     });
     assert_eq!(read.name.as_deref(), Some("Piano"));
     assert_eq!(read.version, Some(info.version));
-    assert!(read.static_function_blocks);
+    assert!(read.has_static_function_blocks);
     assert_eq!(
         read.number_of_function_blocks,
         info.number_of_function_blocks
     );
     assert_eq!(read.protocols, Some(Protocols::Both));
-    assert_eq!((read.rx_jr, read.tx_jr), (true, false));
+    assert_eq!(
+        (
+            read.can_receive_jr_timestamps,
+            read.can_transmit_jr_timestamps
+        ),
+        (true, false)
+    );
     assert_eq!(read.protocol, Some(MaybeReserved::Value(Protocol::Midi2)));
     assert_eq!(read.identity, Some(identity));
     assert_eq!(read.product_instance_id, Some(instance));

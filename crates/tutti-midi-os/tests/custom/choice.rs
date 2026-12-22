@@ -111,8 +111,8 @@ fn as_custom_gives_the_backend_back_as_its_type() {
 fn capabilities_are_the_backends_and_default_to_none() {
     let rig = Rig::open(Vec::new());
     let capabilities = rig.client.capabilities();
-    assert!(capabilities.virtual_endpoint() && capabilities.sysex());
-    assert!(!capabilities.midi2() && !capabilities.endpoint_info());
+    assert!(capabilities.has_virtual_endpoint() && capabilities.has_sysex());
+    assert!(!capabilities.has_midi2() && !capabilities.has_endpoint_info());
     let minimal = Builder::new()
         .custom(|_: Context| Ok(Minimal))
         .open()

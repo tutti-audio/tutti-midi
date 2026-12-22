@@ -66,10 +66,12 @@ async fn the_capabilities_are_what_the_access_was_given() {
     let _device = Device::take().await;
     let (with, _signal) = opened(true).await;
     let capabilities = with.capabilities();
-    assert!(capabilities.sysex());
+    assert!(capabilities.has_sysex());
     assert!(
-        !capabilities.virtual_endpoint() && !capabilities.midi2() && !capabilities.endpoint_info()
+        !capabilities.has_virtual_endpoint()
+            && !capabilities.has_midi2()
+            && !capabilities.has_endpoint_info()
     );
     let (without, _signal) = opened(false).await;
-    assert!(!without.capabilities().sysex());
+    assert!(!without.capabilities().has_sysex());
 }

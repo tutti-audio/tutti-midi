@@ -61,7 +61,7 @@ use tutti_midi_time::Clock;
 /// # Time
 ///
 /// A client's clock ([`now`](Self::now)) counts microseconds from the moment the client was
-/// opened. [`Arrival::at`](crate::Arrival::at), the `at` of [`Output::send_at`] and `now` are
+/// opened. [`Arrival::arrived_at`](crate::Arrival::arrived_at), the `at` of [`Output::send_at`] and `now` are
 /// instants of it. A client has one origin, so instants of two clients, or of a client and a
 /// `tutti-network-midi-udp` link, cannot be compared.
 ///
@@ -228,7 +228,7 @@ impl Client {
         let state = Arc::new(InputState::new(
             core.settings.event_capacity,
             Arc::new(Status::default()),
-            Takes::new(port.protocol, self.capabilities().byte_stream()),
+            Takes::new(port.protocol, self.capabilities().is_byte_stream()),
         ));
         // Before the backend connects: a report that removes the port while it does ends the
         // input.

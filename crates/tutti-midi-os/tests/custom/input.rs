@@ -33,7 +33,7 @@ fn arrivals_are_read_in_order() {
         read.iter().map(|arrival| arrival.ump).collect::<Vec<_>>(),
         vec![key(0), key(1), key(2)]
     );
-    assert!(read.iter().all(|arrival| arrival.at == at));
+    assert!(read.iter().all(|arrival| arrival.arrived_at == at));
     assert!(input.next_event().is_none());
 }
 
@@ -279,17 +279,17 @@ fn arrival_instants_are_kept_between_the_previous_and_now() {
     let after = sink.now();
     let first = input.next_event().unwrap();
     assert!(
-        first.at <= after,
+        first.arrived_at <= after,
         "an instant ahead of the clock is brought back to it"
     );
-    assert!(first.at < far);
+    assert!(first.arrived_at < far);
     // An instant before the previous one does not run backward.
     sink.push(tutti_midi_os::Arrival::new(
         key(2),
         tutti_midi_os::tutti_ump::Instant::from_micros(0),
     ));
     let second = input.next_event().unwrap();
-    assert_eq!(second.at, first.at);
+    assert_eq!(second.arrived_at, first.arrived_at);
 }
 
 /// What an input reads after `pushed` is pushed on it, and what it counts lost: the packets of the

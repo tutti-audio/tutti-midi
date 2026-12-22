@@ -113,5 +113,5 @@ pub(super) fn os_error(error: tutti_core_midi::Error) -> Error {
     let call = error
         .operation()
         .map_or("Core MIDI", tutti_core_midi::Operation::name);
-    Error::os(call, error.raw_os_error(), error)
+    Error::from_os_call(call, error.raw_os_error(), error)
 }

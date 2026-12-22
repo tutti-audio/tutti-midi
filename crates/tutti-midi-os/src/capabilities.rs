@@ -18,7 +18,7 @@
 ///
 /// // A backend that reports nothing has none of them.
 /// let none = Capabilities::default();
-/// assert!(!none.virtual_endpoint() && !none.midi2() && !none.endpoint_info() && !none.sysex());
+/// assert!(!none.has_virtual_endpoint() && !none.has_midi2() && !none.has_endpoint_info() && !none.has_sysex());
 /// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -39,7 +39,7 @@ impl Capabilities {
     /// use tutti_midi_os::Capabilities;
     ///
     /// let capabilities = Capabilities::new().with_virtual_endpoint(true).with_sysex(true);
-    /// assert!(capabilities.virtual_endpoint() && capabilities.sysex() && !capabilities.midi2());
+    /// assert!(capabilities.has_virtual_endpoint() && capabilities.has_sysex() && !capabilities.has_midi2());
     /// ```
     #[must_use]
     pub const fn new() -> Self {
@@ -54,27 +54,27 @@ impl Capabilities {
 
     /// Whether [`Client::publish`](crate::Client::publish) can make a virtual UMP Endpoint.
     #[must_use]
-    pub const fn virtual_endpoint(&self) -> bool {
+    pub const fn has_virtual_endpoint(&self) -> bool {
         self.virtual_endpoint
     }
 
     /// Whether a port can be in MIDI 2.0 ([`Port::protocol`](crate::Port::protocol) is `Midi2`),
     /// so packets of MIDI 2.0 Channel Voice messages can be sent and arrive.
     #[must_use]
-    pub const fn midi2(&self) -> bool {
+    pub const fn has_midi2(&self) -> bool {
         self.midi2
     }
 
     /// Whether a listed port can carry what the system reports of its UMP Endpoint
     /// ([`Port::endpoint`](crate::Port::endpoint)).
     #[must_use]
-    pub const fn endpoint_info(&self) -> bool {
+    pub const fn has_endpoint_info(&self) -> bool {
         self.endpoint_info
     }
 
     /// Whether System Exclusive messages can be sent and arrive.
     #[must_use]
-    pub const fn sysex(&self) -> bool {
+    pub const fn has_sysex(&self) -> bool {
         self.sysex
     }
 
@@ -83,39 +83,39 @@ impl Capabilities {
     /// on a send, and counted lost on an arrival. A byte stream has no Group: the Group of a packet
     /// to send is not used.
     #[must_use]
-    pub const fn byte_stream(&self) -> bool {
+    pub const fn is_byte_stream(&self) -> bool {
         self.byte_stream
     }
 
-    /// Sets [`virtual_endpoint`](Self::virtual_endpoint).
+    /// Sets [`has_virtual_endpoint`](Self::has_virtual_endpoint).
     #[must_use]
     pub const fn with_virtual_endpoint(mut self, yes: bool) -> Self {
         self.virtual_endpoint = yes;
         self
     }
 
-    /// Sets [`midi2`](Self::midi2).
+    /// Sets [`has_midi2`](Self::has_midi2).
     #[must_use]
     pub const fn with_midi2(mut self, yes: bool) -> Self {
         self.midi2 = yes;
         self
     }
 
-    /// Sets [`endpoint_info`](Self::endpoint_info).
+    /// Sets [`has_endpoint_info`](Self::has_endpoint_info).
     #[must_use]
     pub const fn with_endpoint_info(mut self, yes: bool) -> Self {
         self.endpoint_info = yes;
         self
     }
 
-    /// Sets [`byte_stream`](Self::byte_stream).
+    /// Sets [`is_byte_stream`](Self::is_byte_stream).
     #[must_use]
     pub const fn with_byte_stream(mut self, yes: bool) -> Self {
         self.byte_stream = yes;
         self
     }
 
-    /// Sets [`sysex`](Self::sysex).
+    /// Sets [`has_sysex`](Self::has_sysex).
     #[must_use]
     pub const fn with_sysex(mut self, yes: bool) -> Self {
         self.sysex = yes;

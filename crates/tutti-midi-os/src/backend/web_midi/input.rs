@@ -206,7 +206,7 @@ impl OpenTask {
         });
         if let Err(thrown) = result {
             let (name, message) = exception(&thrown);
-            self.sink.fail(Error::os(
+            self.sink.fail(Error::from_os_call(
                 "MIDIPort.open",
                 None,
                 std::io::Error::other(format!("{name}: {message}")),

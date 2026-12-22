@@ -43,8 +43,12 @@ fn packets_arrive_whole_in_order_with_times_that_do_not_run_backward() {
             .collect::<Vec<_>>(),
         sent
     );
-    assert!(arrivals.iter().all(|arrival| arrival.at <= read_by));
-    assert!(arrivals.windows(2).all(|pair| pair[0].at <= pair[1].at));
+    assert!(arrivals.iter().all(|arrival| arrival.arrived_at <= read_by));
+    assert!(
+        arrivals
+            .windows(2)
+            .all(|pair| pair[0].arrived_at <= pair[1].arrived_at)
+    );
     assert!(input.next_event().is_none(), "`next_event` never waits");
     assert_eq!(input.protocol(), b.protocol);
     assert_eq!(input.port(), b.id);

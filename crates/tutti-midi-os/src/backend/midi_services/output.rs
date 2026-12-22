@@ -131,7 +131,7 @@ impl OutputInterface for Output {
             let call = whole_messages(&packets[taken..], limit, words);
             if call == 0 {
                 // A message longer than one transmission can never be sent.
-                return Err(Error::os(
+                return Err(Error::from_os_call(
                     Operation::SendMultipleMessagesWordArray.name(),
                     None,
                     Binding::TransmissionWordCountExceeded,

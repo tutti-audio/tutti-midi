@@ -17,7 +17,7 @@ pub(super) fn map(operation: Operation, error: Binding) -> Error {
         _ => {}
     }
     let call = error.operation().unwrap_or(operation).name();
-    Error::os(call, error.raw_os_error(), error)
+    Error::from_os_call(call, error.raw_os_error(), error)
 }
 
 #[cfg(test)]

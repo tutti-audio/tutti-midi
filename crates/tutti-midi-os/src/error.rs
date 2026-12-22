@@ -277,7 +277,7 @@ impl Error {
 
     /// An error of a backend that broke the contract of its traits.
     pub(crate) fn backend_mistake(what: String) -> Self {
-        Self::os("backend", None, io::Error::other(what))
+        Self::from_os_call("backend", None, io::Error::other(what))
     }
 
     /// A refused setting.
@@ -298,12 +298,12 @@ impl Error {
     /// use tutti_midi_os::Error;
     ///
     /// let cause = std::io::Error::other("no such device");
-    /// let error = Error::os("open_device", Some(19), cause);
+    /// let error = Error::from_os_call("open_device", Some(19), cause);
     /// assert_eq!(error.raw_os_error(), Some(19));
     /// assert!(error.source().is_some());
     /// ```
     #[must_use]
-    pub fn os(
+    pub fn from_os_call(
         call: &'static str,
         code: Option<i32>,
         source: impl StdError + Send + Sync + 'static,
@@ -322,7 +322,7 @@ impl Error {
         expect(dead_code, reason = "ALSA's backend makes `io::Error`s")
     )]
     pub(crate) fn from_io(call: &'static str, error: io::Error) -> Self {
-        Self::os(call, error.raw_os_error(), error)
+        Self::from_os_call(call, error.raw_os_error(), error)
     }
 }
 

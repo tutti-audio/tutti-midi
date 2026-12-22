@@ -129,10 +129,10 @@ fn the_backend_reports_its_capabilities() {
     let rig = Rig::open("caps");
     let capabilities = rig.client.capabilities();
     assert!(
-        capabilities.virtual_endpoint()
-            && capabilities.midi2()
-            && capabilities.endpoint_info()
-            && capabilities.sysex()
+        capabilities.has_virtual_endpoint()
+            && capabilities.has_midi2()
+            && capabilities.has_endpoint_info()
+            && capabilities.has_sysex()
     );
     assert_eq!(rig.client.backend(), Some(tutti_midi_os::Backend::Alsa));
 }

@@ -70,7 +70,7 @@ pub trait ClientInterface: CommonTraits {
     /// ([`Publish::main`] proves it).
     ///
     /// The default refuses: the backend publishes none, and reports
-    /// [`Capabilities::virtual_endpoint`] as `false`.
+    /// [`Capabilities::has_virtual_endpoint`] as `false`.
     ///
     /// # Errors
     ///

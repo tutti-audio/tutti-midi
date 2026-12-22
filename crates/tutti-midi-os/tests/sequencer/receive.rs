@@ -43,7 +43,10 @@ fn a_legacy_peers_note_arrives_as_midi1_ump() {
     };
     let read = rig.client.now();
     assert_eq!(arrival.ump.words(), [0x2090_3C64]);
-    assert!(arrival.at <= read, "an arrival is never after the read");
+    assert!(
+        arrival.arrived_at <= read,
+        "an arrival is never after the read"
+    );
 }
 
 /// Arrivals keep the order they came in, and their times never run backward.
@@ -66,7 +69,10 @@ fn arrivals_are_in_order_and_their_times_do_not_run_backward() {
     let got = arrivals(&rig, &input, 8);
     let keys: Vec<u32> = got.iter().map(|a| (a.ump.words()[0] >> 8) & 0x7F).collect();
     assert_eq!(keys, (40..48).collect::<Vec<u32>>());
-    assert!(got.windows(2).all(|pair| pair[0].at <= pair[1].at));
+    assert!(
+        got.windows(2)
+            .all(|pair| pair[0].arrived_at <= pair[1].arrived_at)
+    );
 }
 
 /// A UMP peer that has an Endpoint in MIDI 2.0 is opened as a MIDI 2.0 client: its four-word

@@ -62,7 +62,7 @@
 //!     let input = client.open_input(&port)?;
 //!     loop {
 //!         while let Some(arrival) = input.next_event() {
-//!             println!("{:08x?} at {} us", arrival.ump.words(), arrival.at.as_micros());
+//!             println!("{:08x?} at {} us", arrival.ump.words(), arrival.arrived_at.as_micros());
 //!         }
 //!         if let Some(error) = input.error() {
 //!             return Err(error.into());
@@ -129,7 +129,7 @@
 //!
 //! # Time
 //!
-//! [`Arrival::at`], the `at` of [`Output::send_at`] and [`Client::now`] are a
+//! [`Arrival::arrived_at`], the `at` of [`Output::send_at`] and [`Client::now`] are a
 //! [`tutti_ump::Instant`]: microseconds counted from the moment the [`Client`] was opened. A
 //! client has one origin, so instants of two clients, or of a client and a
 //! `tutti-network-midi-udp` link, cannot be compared.

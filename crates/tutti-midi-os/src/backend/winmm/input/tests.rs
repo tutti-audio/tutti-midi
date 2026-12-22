@@ -92,11 +92,15 @@ fn events_become_packets_and_each_that_queued_one_calls_the_hook() {
             vec![0x3004_7E7F, 0x0601_0000]
         ]
     );
-    assert!(arrivals.windows(2).all(|pair| pair[0].at <= pair[1].at));
+    assert!(
+        arrivals
+            .windows(2)
+            .all(|pair| pair[0].arrived_at <= pair[1].arrived_at)
+    );
     assert!(
         arrivals
             .iter()
-            .all(|arrival| arrival.at <= delivery.sink.now())
+            .all(|arrival| arrival.arrived_at <= delivery.sink.now())
     );
 }
 

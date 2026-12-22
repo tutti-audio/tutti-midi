@@ -33,8 +33,12 @@ async fn what_an_output_sends_arrives_at_the_input_in_order() {
             .collect::<Vec<_>>(),
         [note_on(60), note_on(61), note_on(62)]
     );
-    assert!(arrivals.windows(2).all(|pair| pair[0].at <= pair[1].at));
-    assert!(arrivals.iter().all(|arrival| arrival.at <= read));
+    assert!(
+        arrivals
+            .windows(2)
+            .all(|pair| pair[0].arrived_at <= pair[1].arrived_at)
+    );
+    assert!(arrivals.iter().all(|arrival| arrival.arrived_at <= read));
     assert!(matches!(
         output.send(&[Ump::masked([0x4090_3C00, 0x8000_0000, 0, 0])]),
         Err(Error::NotInProtocol {
