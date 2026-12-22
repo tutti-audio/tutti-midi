@@ -73,9 +73,9 @@ use tutti_universal_sysex::tuning::{
 use tutti_universal_sysex::{Addressed, Recipient, Universal, device_control, gm, universal};
 
 use crate::master::{Master, MasterGain};
-use crate::per_note::{MAX_EVENTS as NOTE_EVENTS, NOTE_CONTROLS};
 use crate::tuning::{Capacity, NoSuchTuning, Tunings};
-use crate::{Holds, NoteControl, NoteEvent, NoteId, PerNoteState, Phase};
+use crate::{Holds, NoteControl, NoteId, Phase};
+use tutti_ump::per_note::{MAX_EVENTS as NOTE_EVENTS, NOTE_CONTROLS, NoteEvent, PerNoteState};
 
 const CHANNELS: usize = 16;
 
@@ -573,14 +573,35 @@ pub struct VoiceAllocator {
     strike: u64,
     keys_down: [KeyStack; CHANNELS],
     /// The per-note controllers (section 7.4), for this Group's channels.
-    per_note: PerNoteState,
+    per_note: PerNoteState<NoteId>,
+    /// The per-note id the next note takes.
+    minted: NoteId,
     /// What the per-note state said of the message being read.
-    events: Vec<NoteEvent>,
-    /// Per-note ids whose voices left the table in this step.
-    retired: Vec<NoteId>,
+    events: Vec<NoteEvent<NoteId>>,
+    /// The per-note notes whose voices left the table in this step.
+    retired: Vec<Retired>,
     /// The id of the note being started, which the voices it starts take.
     strike_note: NoteId,
     out: Vec<VoiceCommand>,
+}
+
+/// A per-note note a voice left: where the per-note state has it, and its id.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Retired {
+    channel: MidiChannel,
+    key: NoteNumber,
+    note: NoteId,
+}
+
+impl Retired {
+    /// The per-note note `voice` sounds.
+    fn of(voice: &Note) -> Self {
+        Self {
+            channel: voice.channel,
+            key: voice.key,
+            note: voice.note,
+        }
+    }
 }
 
 impl Clone for VoiceAllocator {
@@ -600,6 +621,7 @@ impl Clone for VoiceAllocator {
             strike: self.strike,
             keys_down: self.keys_down,
             per_note: self.per_note.clone(),
+            minted: self.minted,
             events: Vec::with_capacity(self.events.capacity()),
             retired: Vec::with_capacity(self.retired.capacity()),
             strike_note: self.strike_note,
@@ -625,6 +647,7 @@ impl VoiceAllocator {
             strike: 0,
             keys_down: [KeyStack::NONE; CHANNELS],
             per_note: PerNoteState::new(GroupsSpanned::MIN, rules.per_note_bend_range),
+            minted: NoteId::FIRST_MINTED,
             events: Vec::with_capacity(NOTE_EVENTS),
             retired: Vec::with_capacity(2 * polyphony + MAX_SPECS + 2),
             strike_note: NoteId::default(),
@@ -649,7 +672,7 @@ impl VoiceAllocator {
     /// No command is returned; the instrument ends its voices.
     pub fn forget_notes(&mut self) {
         for n in &self.notes {
-            self.per_note.end(n.note);
+            self.per_note.end(Self::address(n.channel), n.key, n.note);
         }
         self.notes.clear();
         self.sustain = [false; CHANNELS];
@@ -1252,10 +1275,11 @@ impl VoiceAllocator {
     /// Starts a note in the per-note state: its id is the one the voices this
     /// message starts take, and what it holds is delivered after them.
     fn begin(&mut self, channel: MidiChannel, key: NoteNumber, attribute: Attribute) {
-        let events = self.per_note.start(Self::address(channel), key, attribute);
-        if let Some(NoteEvent::Started { id, .. }) = events.first() {
-            self.strike_note = *id;
-        }
+        self.strike_note = self.minted;
+        self.minted = self.minted.next_minted();
+        let events = self
+            .per_note
+            .start(Self::address(channel), key, attribute, self.strike_note);
         self.events.extend_from_slice(events);
     }
 
@@ -1350,11 +1374,12 @@ impl VoiceAllocator {
         for i in 0..self.notes.len() {
             let n = &mut self.notes[i];
             if n.channel == channel && n.key == from && !n.released {
+                let old = Retired::of(n);
                 n.key = key;
                 n.tune = tune;
                 n.strike = strike;
                 let id = n.id;
-                let old = core::mem::replace(&mut n.note, self.strike_note);
+                n.note = self.strike_note;
                 self.retire(old);
                 self.push(VoiceCommand::Retarget {
                     id,
@@ -1377,8 +1402,9 @@ impl VoiceAllocator {
         let retired = &mut self.retired;
         self.notes.retain(|n| {
             let alive = levels(n.id).is_some();
-            if !alive && retired.len() < retired.capacity() && !retired.contains(&n.note) {
-                retired.push(n.note);
+            let gone = Retired::of(n);
+            if !alive && retired.len() < retired.capacity() && !retired.contains(&gone) {
+                retired.push(gone);
             }
             alive
         });
@@ -1386,7 +1412,7 @@ impl VoiceAllocator {
 
     /// A voice left the table: its per-note id is ended once no voice of the
     /// same strike remains ([`end_retired`](Self::end_retired)).
-    fn retire(&mut self, note: NoteId) {
+    fn retire(&mut self, note: Retired) {
         if self.retired.len() < self.retired.capacity() && !self.retired.contains(&note) {
             self.retired.push(note);
         }
@@ -1396,9 +1422,10 @@ impl VoiceAllocator {
     /// table, so its number stops moving it.
     fn end_retired(&mut self) {
         for i in 0..self.retired.len() {
-            let note = self.retired[i];
-            if !self.notes.iter().any(|n| n.note == note) {
-                self.per_note.end(note);
+            let gone = self.retired[i];
+            if !self.notes.iter().any(|n| n.note == gone.note) {
+                self.per_note
+                    .end(Self::address(gone.channel), gone.key, gone.note);
             }
         }
     }
@@ -1499,10 +1526,11 @@ impl VoiceAllocator {
                     let from = source.ptc.or(portamento.then_some(self.notes[i].key));
                     let glide = self.glide(channel, from, key);
                     let tune = self.tune_of(channel, key);
+                    let moved = Retired::of(&self.notes[i]);
                     self.notes[i].key = key;
                     self.notes[i].tune = tune;
                     self.notes[i].strike = strike;
-                    let moved = core::mem::replace(&mut self.notes[i].note, self.strike_note);
+                    self.notes[i].note = self.strike_note;
                     self.retire(moved);
                     self.push(VoiceCommand::Retarget {
                         id,
@@ -1537,7 +1565,7 @@ impl VoiceAllocator {
         if let Some(v) = steal
             && let Ok(i) = self.notes.binary_search_by_key(&v, |n| n.id)
         {
-            let gone = self.notes.remove(i).note;
+            let gone = Retired::of(&self.notes.remove(i));
             self.retire(gone);
         }
         let id = VoiceId(self.next);
@@ -1690,7 +1718,7 @@ impl VoiceAllocator {
                     if self.notes[i].channel == channel {
                         let id = self.notes[i].id;
                         self.push(VoiceCommand::Cut(id));
-                        let gone = self.notes.remove(i).note;
+                        let gone = Retired::of(&self.notes.remove(i));
                         self.retire(gone);
                     } else {
                         i += 1;
@@ -1784,11 +1812,11 @@ impl VoiceAllocator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::LIVE_NOTES;
     use tutti_midi1::control_change::ChannelState as ResetState;
     use tutti_midi1::parameter_number::Nrpn;
     use tutti_midi1::{U7, channel_voice::Message as Midi1};
     use tutti_ump::midi2::{PerNoteManagement, Pitch, RegisteredPerNoteController};
+    use tutti_ump::per_note::LIVE_NOTES;
     use tutti_ump::reserved::MaybeReserved;
     use tutti_units::Normalized;
 
@@ -3107,6 +3135,25 @@ mod tests {
             ),
             (n, o, r)
         );
+    }
+
+    /// Every note has a per-note id of its own, above the ids a (channel,
+    /// note) pair names: two notes on one number differ, and a reset reuses
+    /// none.
+    #[test]
+    fn every_note_takes_a_per_note_id_of_its_own() {
+        let mut s = Sim::new(POLY);
+        let mut seen = Vec::new();
+        for i in 0..300u32 {
+            if i == 150 {
+                s.core.reset();
+            }
+            s.on(0, 60);
+            let newest = s.core.notes.iter().max_by_key(|n| n.id).unwrap().note;
+            assert!(newest > NoteId::MAX_CHANNEL_NOTE);
+            assert!(!seen.contains(&newest), "strike {i}");
+            seen.push(newest);
+        }
     }
 
     // ---- per-note controllers (M2-104 section 7.4) ----------------------

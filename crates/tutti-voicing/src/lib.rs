@@ -47,7 +47,6 @@ extern crate alloc;
 mod master;
 pub mod mpe;
 mod note_id;
-mod per_note;
 mod phase;
 mod table;
 pub mod tuning;
@@ -55,11 +54,11 @@ mod voicing;
 
 pub use master::MasterGain;
 pub use note_id::NoteId;
-pub use per_note::{LIVE_NOTES, NOTE_CONTROLS, NoteControl, NoteEvent, PerNoteState};
 pub use phase::Phase;
 pub use table::{NoteStart, NoteVoice, VoiceTable};
 pub use tutti_midi1::holds::{Holds, Release};
 pub use tutti_ump::controller_state::ControllerState;
+pub use tutti_ump::per_note::NoteControl;
 pub use voicing::{
     Glide, Mode, Order, Patch, Retrigger, Steal, VoiceAllocator, VoiceCommand, VoiceConfig,
     VoiceId, VoiceSpec,

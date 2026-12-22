@@ -1,3 +1,2 @@
 # Files outside tutti-ump allowed MIDI bit work: `path count reason`.
 # The count only goes down (check-bitwork.sh); a file that reaches 0 loses its row.
-crates/tutti-voicing/src/per_note.rs 2 adds a fractional bend in semitones to a Q7.25 pitch and rounds to the word

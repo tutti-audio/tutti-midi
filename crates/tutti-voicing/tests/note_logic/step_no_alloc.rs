@@ -10,14 +10,12 @@ use tutti_midi1::channel_voice::NoteNumber;
 use tutti_midi1::control_change::ControllerNumber;
 use tutti_midi1::parameter_number::Rpn;
 use tutti_midi1::{MidiChannel, U7, U14};
-use tutti_ump::function_block::GroupsSpanned;
 use tutti_ump::midi2::{
     Attribute, BendValue, ChannelVoice, ControlValue, PerNoteManagement, Pitch,
     RegisteredPerNoteController, Velocity,
 };
 use tutti_ump::reserved::MaybeReserved;
-use tutti_ump::{Address, Group};
-use tutti_units::{Amplitude, Semitones};
+use tutti_units::Amplitude;
 use tutti_universal_sysex::general_information::Message as Inquiry;
 use tutti_universal_sysex::tuning::{
     FrequencyData, KeyChange, KeyChanges, KeyTable, Name, NonRealTime, Offsets, RealTime,
@@ -26,8 +24,7 @@ use tutti_universal_sysex::tuning::{
 use tutti_universal_sysex::{Addressed, Universal, device_control, gm, universal};
 use tutti_voicing::tuning::{Capacity, Count};
 use tutti_voicing::{
-    Mode, NoteId, Order, Patch, PerNoteState, Steal, VoiceAllocator, VoiceCommand, VoiceConfig,
-    VoiceId, VoiceSpec,
+    Mode, Order, Patch, Steal, VoiceAllocator, VoiceCommand, VoiceConfig, VoiceId, VoiceSpec,
 };
 
 use super::support::{ALL, OWN};
@@ -176,70 +173,6 @@ fn step_is_allocation_free_in_every_mode() {
             }
         });
     }
-}
-
-/// `PerNoteState` allocates nothing after `new`, on every path: a start with
-/// its stored values and attribute, each controller, Per-Note Management, a
-/// sensitivity that resizes a channel's bends, `clear`, and across Groups.
-#[test]
-fn per_note_state_is_allocation_free() {
-    let mut state = PerNoteState::new(GroupsSpanned::new(16).unwrap(), Semitones::new(48.0));
-    let mut twin = state.clone();
-    assert_no_alloc(|| {
-        for round in 0..400u32 {
-            let address = Address {
-                group: Group::new((round % 16) as u8).unwrap(),
-                channel: MidiChannel::new((round % 5) as u8).unwrap(),
-            };
-            let note = NoteNumber::new((round % 128) as u8).unwrap();
-            let msgs = [
-                ChannelVoice::RegisteredPerNoteController {
-                    note,
-                    controller: MaybeReserved::Value(RegisteredPerNoteController::Pitch7_25),
-                    value: ControlValue::new(60 << 25),
-                },
-                ChannelVoice::AssignablePerNoteController {
-                    note,
-                    controller: (round % 9) as u8,
-                    value: ControlValue::new(1 << 30),
-                },
-                ChannelVoice::PerNotePitchBend {
-                    note,
-                    value: BendValue::new(round.wrapping_mul(0x0101_0101)),
-                },
-                ChannelVoice::PolyPressure {
-                    note,
-                    value: ControlValue::new(1 << 30),
-                },
-                ChannelVoice::NoteOn {
-                    note,
-                    velocity: Velocity::CENTER,
-                    attribute: Attribute::Pitch7_9(Pitch::from_q7_9(60 << 9)),
-                },
-                ChannelVoice::PerNoteManagement {
-                    note,
-                    management: [
-                        PerNoteManagement::Detach,
-                        PerNoteManagement::Reset,
-                        PerNoteManagement::DetachAndReset,
-                    ][(round % 3) as usize],
-                },
-                ChannelVoice::RegisteredController {
-                    controller: Rpn::SENSITIVITY_OF_PER_NOTE_PITCH_BEND,
-                    value: ControlValue::new((round % 48) << 25),
-                },
-            ];
-            for &m in &msgs {
-                std::hint::black_box(state.step(address, m));
-                std::hint::black_box(twin.step(address, m));
-            }
-            std::hint::black_box(state.start(address, note, Attribute::NoAttributeData));
-            state.end(NoteId::from(u32::from(NoteId::FIRST_MINTED) + round));
-            if round % 131 == 130 {
-                state.clear();
-            }
-        }
-    });
 }
 
 /// The Universal messages: master volume, balance and tuning, and a General
