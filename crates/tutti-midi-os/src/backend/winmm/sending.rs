@@ -66,13 +66,13 @@ impl Sending {
     }
 
     /// Notes that the driver has been handed a System Exclusive message it must give back by
-    /// `deadline`: this output sends nothing until [`returned`](Self::returned).
+    /// `deadline`: this output sends nothing until [`mark_returned`](Self::mark_returned).
     pub(super) fn await_return(&mut self, deadline: web_time::Instant) {
         self.return_deadline = Some(deadline);
     }
 
     /// Notes that the driver has given the message back.
-    pub(super) fn returned(&mut self) {
+    pub(super) fn mark_returned(&mut self) {
         self.return_deadline = None;
     }
 

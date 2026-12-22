@@ -17,7 +17,7 @@ pub(crate) fn port<D: Direction>(name: &str) -> Port<D> {
 
 /// Waits until winmm lists a port named `name` in both directions: the pair is there.
 pub(crate) fn wait_listed(rig: &Rig, name: &str) {
-    rig.until_true(|| {
+    rig.wait_until(|| {
         rig.client
             .ports()
             .iter()

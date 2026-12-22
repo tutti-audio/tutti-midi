@@ -78,14 +78,14 @@ impl Backoff {
     }
 
     /// Whether a window that ran out should be remembered: it made more than one attempt.
-    pub(super) fn made_a_window(&self) -> bool {
+    pub(super) fn has_made_a_window(&self) -> bool {
         !self.single_attempt
     }
 
     /// What to do after an attempt at `now` that failed, `server_gone` saying whether because the
     /// server was gone: only that is retried, with the next attempt a wait after `now` (the wait
     /// doubles up to the longest), cut to the bound.
-    pub(super) fn failed(&mut self, server_gone: bool, now: Instant) -> AfterFailure {
+    pub(super) fn record_failure(&mut self, server_gone: bool, now: Instant) -> AfterFailure {
         if self.single_attempt || !server_gone {
             return AfterFailure::Fail;
         }

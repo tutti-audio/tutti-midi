@@ -18,9 +18,9 @@ fn close_is_idempotent_and_closes_every_handle() {
     let _slot = slot();
     let rig = Rig::open(Backend::MidiServices, "close");
     rig.ready();
-    let pair = Pair::create("close");
-    let b = rig.port(&pair.b, |_| true);
-    let a = rig.port(&pair.a, |_| true);
+    let pair = Pair::new("close");
+    let b = rig.port(&pair.second_name, |_| true);
+    let a = rig.port(&pair.first_name, |_| true);
     let input = rig.client.open_input(&b).expect("an input");
     let output = rig.client.open_output(&a).expect("an output");
     assert!(!rig.client.is_closed());
@@ -45,8 +45,11 @@ fn an_input_outlives_the_client_value() {
     let _slot = slot();
     let rig = Rig::open(Backend::MidiServices, "outlive");
     rig.ready();
-    let pair = Pair::create("outlive");
-    let (a, b) = (rig.port(&pair.a, |_| true), rig.port(&pair.b, |_| true));
+    let pair = Pair::new("outlive");
+    let (a, b) = (
+        rig.port(&pair.first_name, |_| true),
+        rig.port(&pair.second_name, |_| true),
+    );
     let input = rig.client.open_input(&b).expect("an input");
     let (client, woken) = rig.split();
     drop(client);
@@ -126,12 +129,15 @@ fn handles_end_when_their_endpoint_goes() {
     let _slot = slot();
     let rig = Rig::open(Backend::MidiServices, "gone");
     rig.ready();
-    let pair = Pair::create("gone");
-    let (a, b) = (rig.port(&pair.a, |_| true), rig.port(&pair.b, |_| true));
+    let pair = Pair::new("gone");
+    let (a, b) = (
+        rig.port(&pair.first_name, |_| true),
+        rig.port(&pair.second_name, |_| true),
+    );
     let input = rig.client.open_input(&b).expect("an input");
     let output = rig.client.open_output(&a).expect("an output");
     drop(pair);
-    rig.until_true(|| input.is_closed() && output.is_closed());
+    rig.wait_until(|| input.is_closed() && output.is_closed());
     assert!(matches!(input.error(), Some(Error::NotFound(handle)) if handle == b.id));
     assert!(matches!(output.error(), Some(Error::NotFound(handle)) if handle == a.id));
     assert!(matches!(output.send(&[note_on()]), Err(Error::Closed)));
@@ -148,8 +154,11 @@ fn a_clients_close_lets_go_of_its_inputs() {
     let _slot = slot();
     let rig = Rig::open(Backend::MidiServices, "release");
     rig.ready();
-    let pair = Pair::create("release");
-    let (a, b) = (rig.port(&pair.a, |_| true), rig.port(&pair.b, |_| true));
+    let pair = Pair::new("release");
+    let (a, b) = (
+        rig.port(&pair.first_name, |_| true),
+        rig.port(&pair.second_name, |_| true),
+    );
     let input = rig.client.open_input(&b).expect("an input");
     let peer = Peer::open("release peer");
     let (_receiver, received) = peer.receiver(&endpoint_id(&b));

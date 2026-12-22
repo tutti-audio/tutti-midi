@@ -10,14 +10,14 @@ pub(super) const MAX_READ_FAILURES: usize = 8;
 pub(super) struct ReadFailures(usize);
 
 impl ReadFailures {
-    /// Counts a failure; true when the run has reached the limit.
-    pub(super) fn failed(&mut self) -> bool {
+    /// Counts a failure; true when they reach the limit.
+    pub(super) fn record_failure(&mut self) -> bool {
         self.0 += 1;
         self.0 >= MAX_READ_FAILURES
     }
 
     /// A read succeeded.
-    pub(super) fn read(&mut self) {
+    pub(super) fn record_success(&mut self) {
         self.0 = 0;
     }
 }

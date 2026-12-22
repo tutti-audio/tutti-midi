@@ -49,7 +49,7 @@ struct Live {
 impl State {
     /// The browser gave `access`: it is listened to for changes, and the ports are listed, which is
     /// the first listing.
-    fn granted(self: &Rc<Self>, access: MidiAccess) {
+    fn accept_access(self: &Rc<Self>, access: MidiAccess) {
         // A client that closed while the browser asked the user has no use for it.
         if self.context.is_closed() {
             return;
@@ -165,7 +165,7 @@ pub(crate) fn open(context: Context) -> Result<Arc<dyn ClientInterface>, Error> 
     let pending = Rc::clone(&state);
     spawn_local(async move {
         match request(sysex).await {
-            Ok(access) => pending.granted(access),
+            Ok(access) => pending.accept_access(access),
             Err(error) => pending.context.fail(error),
         }
     });

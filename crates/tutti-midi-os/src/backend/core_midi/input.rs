@@ -149,7 +149,7 @@ pub(super) fn arrive(
     let at = if message.timestamp.get() == 0 {
         now
     } else {
-        arrivals.at(timebase.duration(message.timestamp), now, || Some(*pairing))
+        arrivals.arrival(timebase.duration(message.timestamp), now, || Some(*pairing))
     };
     sink.push(Arrival::new(message.ump, at));
     sink.notify();

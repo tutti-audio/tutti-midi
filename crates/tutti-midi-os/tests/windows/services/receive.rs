@@ -18,8 +18,11 @@ fn packets_arrive_whole_in_order_with_times_that_do_not_run_backward() {
     let _slot = slot();
     let rig = Rig::open(Backend::MidiServices, "recv");
     rig.ready();
-    let pair = Pair::create("recv");
-    let (a, b) = (rig.port(&pair.a, |_| true), rig.port(&pair.b, |_| true));
+    let pair = Pair::new("recv");
+    let (a, b) = (
+        rig.port(&pair.first_name, |_| true),
+        rig.port(&pair.second_name, |_| true),
+    );
     let input = rig.client.open_input(&b).expect("an input");
     let peer = Peer::open("recv peer");
     let sender = peer.sender(&endpoint_id(&a));
@@ -72,8 +75,11 @@ fn a_full_queue_counts_what_it_lost() {
         builder.event_capacity(CAPACITY)
     });
     rig.ready();
-    let pair = Pair::create("full");
-    let (a, b) = (rig.port(&pair.a, |_| true), rig.port(&pair.b, |_| true));
+    let pair = Pair::new("full");
+    let (a, b) = (
+        rig.port(&pair.first_name, |_| true),
+        rig.port(&pair.second_name, |_| true),
+    );
     let input = rig.client.open_input(&b).expect("an input");
     let peer = Peer::open("full peer");
     let sender = peer.sender(&endpoint_id(&a));
@@ -83,7 +89,7 @@ fn a_full_queue_counts_what_it_lost() {
             .expect("a send");
     }
     // Nothing is read, so the queue holds what it can and the rest are lost.
-    rig.until_true(|| input.losses().lost == LOST);
+    rig.wait_until(|| input.losses().lost == LOST);
     let mut taken = 0;
     while input.next_event().is_some() {
         taken += 1;

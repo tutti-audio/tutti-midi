@@ -9,7 +9,7 @@ use tutti_ump::{Instant, Ump};
 
 use super::client::Shared;
 use super::clock::{pair, ticks_at};
-use super::error::map;
+use super::error::os_error;
 use crate::batch::whole_messages;
 use crate::custom::{Context, OutputInterface, OutputSink};
 use crate::scheduled::{Scheduled, wait_for_schedule};
@@ -38,7 +38,7 @@ fn limit(connection: &Connection) -> Result<usize, Error> {
     connection
         .max_words_per_transmission()
         .map(|words| usize::try_from(words).unwrap_or(usize::MAX))
-        .map_err(|error| map(Operation::GetSupportedMaxMidiWordsPerTransmission, error))
+        .map_err(|error| os_error(Operation::GetSupportedMaxMidiWordsPerTransmission, error))
 }
 
 fn words(ump: &Ump) -> usize {
@@ -98,7 +98,7 @@ impl Output {
                 | Binding::TransmissionWordCountExceeded,
             ) => Err(ScheduleError::Full),
             Err(Binding::Closed) => Err(ScheduleError::Closed),
-            Err(error) => Err(ScheduleError::Failed(map(
+            Err(error) => Err(ScheduleError::Failed(os_error(
                 Operation::SendMultipleMessagesWordArray,
                 error,
             ))),
@@ -142,7 +142,7 @@ impl OutputInterface for Output {
                 Err(Binding::BufferFull) => return Err(Error::WouldBlock { taken }),
                 Err(Binding::Closed) => return Err(Error::Closed),
                 Err(error) => {
-                    return Err(map(Operation::SendMultipleMessagesWordArray, error));
+                    return Err(os_error(Operation::SendMultipleMessagesWordArray, error));
                 }
             }
         }
@@ -192,7 +192,7 @@ impl OutputInterface for Output {
         let closed = match connection {
             Some(connection) => connection
                 .close()
-                .map_err(|error| map(Operation::DisconnectEndpointConnection, error)),
+                .map_err(|error| os_error(Operation::DisconnectEndpointConnection, error)),
             None => Ok(()),
         };
         waited.and(closed)
@@ -243,7 +243,7 @@ pub(super) fn open_output(
             .map_err(|error| match error {
                 // The service made no connection: there is no such endpoint any more.
                 Binding::Refused { .. } => Error::NotFound(port.id),
-                other => map(Operation::CreateEndpointConnection, other),
+                other => os_error(Operation::CreateEndpointConnection, other),
             })?;
     Ok(Output {
         connection: RwLock::new(Some(connection)),

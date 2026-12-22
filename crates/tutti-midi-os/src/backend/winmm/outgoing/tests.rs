@@ -1,6 +1,6 @@
 use super::*;
 
-fn at(micros: u64) -> Instant {
+fn instant(micros: u64) -> Instant {
     Instant::from_micros(micros)
 }
 
@@ -12,9 +12,9 @@ fn note(n: u32) -> Ump {
 #[test]
 fn a_call_past_the_room_is_refused_whole() {
     let outgoing = Outgoing::new(3);
-    outgoing.push(at(10), &[note(1), note(2)]).unwrap();
+    outgoing.push(instant(10), &[note(1), note(2)]).unwrap();
     assert_eq!(
-        outgoing.push(at(10), &[note(3), note(4)]),
+        outgoing.push(instant(10), &[note(3), note(4)]),
         Err(Refusal::Full)
     );
     assert_eq!(
@@ -22,7 +22,7 @@ fn a_call_past_the_room_is_refused_whole() {
         2,
         "nothing of the refused call is scheduled"
     );
-    outgoing.push(at(10), &[note(5)]).unwrap();
+    outgoing.push(instant(10), &[note(5)]).unwrap();
     assert_eq!(outgoing.len(), 3);
 }
 
@@ -31,10 +31,14 @@ fn a_call_past_the_room_is_refused_whole() {
 fn a_call_to_send_takes_the_prefix_that_fits() {
     let outgoing = Outgoing::new(3);
     assert_eq!(
-        outgoing.push_prefix(at(10), &[note(1), note(2), note(3), note(4)]),
+        outgoing.push_prefix(instant(10), &[note(1), note(2), note(3), note(4)]),
         Ok(3)
     );
-    assert_eq!(outgoing.push_prefix(at(10), &[note(5)]), Ok(0), "no room");
+    assert_eq!(
+        outgoing.push_prefix(instant(10), &[note(5)]),
+        Ok(0),
+        "no room"
+    );
     assert_eq!(outgoing.len(), 3);
 }
 
@@ -42,10 +46,10 @@ fn a_call_to_send_takes_the_prefix_that_fits() {
 #[test]
 fn what_the_thread_holds_is_still_scheduled() {
     let outgoing = Outgoing::new(4);
-    outgoing.push(at(10), &[note(1), note(2)]).unwrap();
-    assert_eq!(outgoing.next_due(), Some(at(10)));
-    assert!(outgoing.take_due(at(9)).is_none());
-    let entry = outgoing.take_due(at(10)).unwrap();
+    outgoing.push(instant(10), &[note(1), note(2)]).unwrap();
+    assert_eq!(outgoing.next_due(), Some(instant(10)));
+    assert!(outgoing.take_due(instant(9)).is_none());
+    let entry = outgoing.take_due(instant(10)).unwrap();
     assert_eq!(entry.packets.len(), 2);
     assert_eq!(outgoing.len(), 2);
     outgoing.set_current(1);
@@ -59,12 +63,12 @@ fn what_the_thread_holds_is_still_scheduled() {
 #[test]
 fn an_ending_output_takes_no_packet() {
     let outgoing = Outgoing::new(4);
-    outgoing.push(at(10), &[note(1)]).unwrap();
+    outgoing.push(instant(10), &[note(1)]).unwrap();
     outgoing.request(Closing::AfterSending);
     assert_eq!(outgoing.closing(), Some(Closing::AfterSending));
-    assert_eq!(outgoing.push(at(10), &[note(2)]), Err(Refusal::Ended));
+    assert_eq!(outgoing.push(instant(10), &[note(2)]), Err(Refusal::Ended));
     assert_eq!(
-        outgoing.push_prefix(at(10), &[note(2)]),
+        outgoing.push_prefix(instant(10), &[note(2)]),
         Err(Refusal::Ended)
     );
     assert_eq!(
@@ -79,7 +83,7 @@ fn an_ending_output_takes_no_packet() {
 #[test]
 fn a_discard_overrides_a_drain_and_counts_what_waited() {
     let outgoing = Outgoing::new(4);
-    outgoing.push(at(10), &[note(1), note(2)]).unwrap();
+    outgoing.push(instant(10), &[note(1), note(2)]).unwrap();
     outgoing.request(Closing::AfterSending);
     outgoing.request(Closing::Now);
     assert_eq!(outgoing.closing(), Some(Closing::Now));
@@ -91,7 +95,7 @@ fn a_discard_overrides_a_drain_and_counts_what_waited() {
     );
     assert_eq!(outgoing.discard(), 2);
     assert_eq!(outgoing.discard(), 0);
-    assert_eq!(outgoing.push(at(10), &[note(3)]), Err(Refusal::Ended));
+    assert_eq!(outgoing.push(instant(10), &[note(3)]), Err(Refusal::Ended));
 }
 
 /// The port's release is the first answer given.

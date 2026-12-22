@@ -141,7 +141,10 @@ pub(super) fn record_timeout(at: Instant) {
 ///
 /// What `MIDIClientCreate` failed with, `ClientExists` where another user of the binding made the
 /// client, and `None` if the thread did not answer within the bound.
-pub(super) fn make(name: &str, bound: Duration) -> Option<Result<Client, tutti_core_midi::Error>> {
+pub(super) fn new_client(
+    name: &str,
+    bound: Duration,
+) -> Option<Result<Client, tutti_core_midi::Error>> {
     let process = process();
     let result = Arc::new(OneShot::default());
     *process.request.lock() = Some(Request {

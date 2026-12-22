@@ -35,9 +35,9 @@ fn every_variant() -> Vec<Error> {
 
 #[test]
 fn the_error_and_its_kinds_are_send_and_sync() {
-    fn send_sync<T: Send + Sync + 'static>() {}
-    send_sync::<Error>();
-    send_sync::<Unavailable>();
+    fn assert_send_and_sync<T: Send + Sync + 'static>() {}
+    assert_send_and_sync::<Error>();
+    assert_send_and_sync::<Unavailable>();
 }
 
 #[test]

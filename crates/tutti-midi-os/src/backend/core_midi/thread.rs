@@ -119,7 +119,7 @@ fn start(context: &Context, stop: &Stop) -> Result<Client, Error> {
         let now = Instant::now();
         match backoff.step(now) {
             Step::TimedOut => {
-                if backoff.made_a_window() {
+                if backoff.has_made_a_window() {
                     process::record_timeout(now);
                 }
                 return Err(Error::timed_out("the Core MIDI server to start"));
@@ -132,13 +132,14 @@ fn start(context: &Context, stop: &Stop) -> Result<Client, Error> {
             Step::Attempt => {
                 // The attempt is one call of `MIDIClientCreate`: a thread that does not answer within
                 // the bound has the start time out.
-                let attempt = process::make(&settings.name, settings.start_timeout)
+                let attempt = process::new_client(&settings.name, settings.start_timeout)
                     .ok_or_else(|| Error::timed_out("the Core MIDI client to be made"))?;
                 match attempt {
                     Ok(client) => return Ok(client),
                     Err(tutti_core_midi::Error::ClientExists) => return Err(Error::ResourceBusy),
                     Err(error) => {
-                        if backoff.failed(error.is_server_gone(), now) == AfterFailure::Fail {
+                        if backoff.record_failure(error.is_server_gone(), now) == AfterFailure::Fail
+                        {
                             return Err(os_error(error));
                         }
                     }

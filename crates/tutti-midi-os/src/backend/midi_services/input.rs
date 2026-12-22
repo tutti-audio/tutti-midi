@@ -11,7 +11,7 @@ use tutti_ump::tutti_units::Losses;
 
 use super::client::Shared;
 use super::clock::pair;
-use super::error::map;
+use super::error::os_error;
 use crate::custom::{InputInterface, InputSink};
 use crate::pairing::{Arrivals, Pairing};
 use crate::{Arrival, Error, OsPortIdentity, Port};
@@ -30,7 +30,7 @@ impl InputInterface for Input {
         match connection {
             Some(connection) => connection
                 .close()
-                .map_err(|error| map(Operation::DisconnectEndpointConnection, error)),
+                .map_err(|error| os_error(Operation::DisconnectEndpointConnection, error)),
             None => Ok(()),
         }
     }
@@ -62,7 +62,7 @@ impl<P: FnMut() -> Option<Pairing>> Delivery<P> {
             Ok(message) => {
                 let now = self.sink.now();
                 let stamp = self.frequency.to_duration(message.timestamp);
-                let at = self.arrivals.at(stamp, now, &mut self.pair);
+                let at = self.arrivals.arrival(stamp, now, &mut self.pair);
                 self.sink.push(Arrival::new(message.ump, at));
             }
             // A message that was delivered and could not be read is a message lost.
@@ -116,7 +116,7 @@ pub(super) fn open_input(shared: &Shared, port: &Port, sink: InputSink) -> Resul
         .map_err(|error| match error {
             // The service made no connection: there is no such endpoint any more.
             Binding::Refused { .. } => Error::NotFound(port.id),
-            other => map(Operation::CreateEndpointConnection, other),
+            other => os_error(Operation::CreateEndpointConnection, other),
         })?;
     Ok(Input {
         connection: Mutex::new(Some(connection)),

@@ -10,7 +10,7 @@ use tutti_ump::{Instant, Message, Ump};
 use tutti_winmm::Event;
 
 use super::client::Shared;
-use super::error::{self, close_input};
+use super::error::{self, close_input_error};
 use super::port_start::PortStart;
 use crate::custom::{Context, InputInterface, InputSink};
 use crate::midi1::{GROUP, Reader};
@@ -34,7 +34,7 @@ impl InputInterface for Input {
     fn close(&self) -> Result<(), Error> {
         let port = self.port.lock().take();
         match port {
-            Some(port) => port.close(self.close_timeout).map_err(close_input),
+            Some(port) => port.close(self.close_timeout).map_err(close_input_error),
             None => Ok(()),
         }
     }
@@ -155,10 +155,12 @@ pub(super) fn open_input(
         }
         opened => opened,
     }
-    .map_err(|error| error::open(error, handle))?;
+    .map_err(|error| error::open_error(error, handle))?;
     // The driver's stamps count from the start, so the clock is read right before it.
     started.get_or_init(|| sink.now());
-    opened.start().map_err(|error| error::open(error, handle))?;
+    opened
+        .start()
+        .map_err(|error| error::open_error(error, handle))?;
     Ok(Input {
         port: Mutex::new(Some(opened)),
         close_timeout: context.settings().close_timeout,

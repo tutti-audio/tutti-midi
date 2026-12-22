@@ -9,7 +9,7 @@ use tutti_midi_services::{
 use tutti_rt_lock::Mutex;
 use tutti_rt_panic::catch;
 
-use super::error::map;
+use super::error::os_error;
 use super::input::open_input;
 use super::listing::Listing;
 use super::output::open_output;
@@ -190,9 +190,10 @@ fn contained(start: impl FnOnce() -> Result<(), Error>) -> Result<(), Error> {
 
 /// The start itself: the service, the session and the monitor.
 fn start_service(context: &Context, shared: &Shared) -> Result<(), Error> {
-    ensure_service_available().map_err(|error| map(Operation::EnsureServiceAvailable, error))?;
+    ensure_service_available()
+        .map_err(|error| os_error(Operation::EnsureServiceAvailable, error))?;
     let session = Session::create(&context.settings().name)
-        .map_err(|error| map(Operation::MidiSessionCreate, error))?;
+        .map_err(|error| os_error(Operation::MidiSessionCreate, error))?;
     let frequency = session.timestamp_frequency();
     let _ = shared.0.started.set(Started {
         session: Arc::new(session),
@@ -203,7 +204,7 @@ fn start_service(context: &Context, shared: &Shared) -> Result<(), Error> {
         MidiEndpointDeviceInformationFilters::AllStandardEndpoints,
         move |change| listing.deliver(change),
     )
-    .map_err(|error| map(Operation::Start, error))?;
+    .map_err(|error| os_error(Operation::Start, error))?;
     *shared.0.monitor.lock() = Some(monitor);
     // A client that closed while the call was in progress let go of nothing: the monitor is let go
     // of here.

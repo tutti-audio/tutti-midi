@@ -314,7 +314,7 @@ fn dropping_the_endpoint_removes_it() {
     endpoint_client(&peer, &name);
     let announcements = Announcements::open();
     drop(published);
-    announcements.until(|| clients_named(&peer, &name).is_empty());
+    announcements.wait_until(|| clients_named(&peer, &name).is_empty());
 }
 
 /// Dropping the Endpoint removes it while a clone of its sender is alive, and the sender's next send is
@@ -333,7 +333,7 @@ fn dropping_the_endpoint_removes_it_while_a_sender_lives() {
     endpoint_client(&peer, &name);
     let announcements = Announcements::open();
     drop(published);
-    announcements.until(|| clients_named(&peer, &name).is_empty());
+    announcements.wait_until(|| clients_named(&peer, &name).is_empty());
     assert!(sender.is_closed());
     assert!(matches!(
         sender.send(&[midi2_note_on()]),

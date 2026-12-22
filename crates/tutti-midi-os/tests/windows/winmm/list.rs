@@ -17,10 +17,14 @@ fn a_pairs_ports_are_listed_as_midi1_and_gone_with_it() {
     let _slot = slot();
     let rig = Rig::open(Backend::WinMm, "list");
     rig.ready();
-    let pair = Pair::create("list");
-    wait_listed(&rig, &pair.a);
-    let input = rig.port(&pair.a, |port| port.direction == PortDirection::Input);
-    let output = rig.port(&pair.a, |port| port.direction == PortDirection::Output);
+    let pair = Pair::new("list");
+    wait_listed(&rig, &pair.first_name);
+    let input = rig.port(&pair.first_name, |port| {
+        port.direction == PortDirection::Input
+    });
+    let output = rig.port(&pair.first_name, |port| {
+        port.direction == PortDirection::Output
+    });
     assert_ne!(input.id, output.id);
     assert!(matches!(input.identity, OsPortIdentity::WinMmInput(_)));
     assert!(matches!(output.identity, OsPortIdentity::WinMmOutput(_)));
@@ -32,7 +36,7 @@ fn a_pairs_ports_are_listed_as_midi1_and_gone_with_it() {
 
     drop(pair);
     let mut gone = Vec::new();
-    rig.until(|event| match event {
+    rig.wait_for_event(|event| match event {
         Event::Gone(handle) => {
             gone.push(handle);
             (gone.contains(&input.id) && gone.contains(&output.id)).then_some(())
@@ -47,14 +51,14 @@ fn a_pairs_ports_are_listed_as_midi1_and_gone_with_it() {
 #[test]
 fn a_shifted_list_keeps_each_ports_handle() {
     let _slot = slot();
-    let first = Pair::create("shift1");
-    let second = Pair::create("shift2");
+    let first = Pair::new("shift1");
+    let second = Pair::new("shift2");
     let rig = Rig::open(Backend::WinMm, "shift");
     rig.ready();
-    wait_listed(&rig, &first.a);
-    wait_listed(&rig, &second.b);
+    wait_listed(&rig, &first.first_name);
+    wait_listed(&rig, &second.second_name);
     let handles = |rig: &Rig| -> Vec<_> {
-        [&second.a, &second.b]
+        [&second.first_name, &second.second_name]
             .iter()
             .flat_map(|name| {
                 [PortDirection::Input, PortDirection::Output]
@@ -63,9 +67,9 @@ fn a_shifted_list_keeps_each_ports_handle() {
             .collect()
     };
     let before = handles(&rig);
-    let gone_name = first.a.clone();
+    let gone_name = first.first_name.clone();
     drop(first);
-    rig.until_true(|| {
+    rig.wait_until(|| {
         rig.client
             .ports()
             .iter()
@@ -79,20 +83,24 @@ fn a_shifted_list_keeps_each_ports_handle() {
 #[test]
 fn an_open_after_a_shift_looks_again_and_opens_what_was_meant() {
     let _slot = slot();
-    let first = Pair::create("moved1");
-    let second = Pair::create("moved2");
+    let first = Pair::new("moved1");
+    let second = Pair::new("moved2");
     // A client that lists often waits until winmm lists both pairs, so the one under test lists
     // them when it opens.
     let lister = Rig::open(Backend::WinMm, "lister");
-    wait_listed(&lister, &first.b);
-    wait_listed(&lister, &second.b);
+    wait_listed(&lister, &first.second_name);
+    wait_listed(&lister, &second.second_name);
     let rig = Rig::with(Backend::WinMm, "moved", |builder| {
         builder.list_interval(Duration::from_secs(600))
     });
     rig.ready();
     let (a, b) = (
-        rig.port(&second.a, |port| port.direction == PortDirection::Output),
-        rig.port(&second.b, |port| port.direction == PortDirection::Input),
+        rig.port(&second.first_name, |port| {
+            port.direction == PortDirection::Output
+        }),
+        rig.port(&second.second_name, |port| {
+            port.direction == PortDirection::Input
+        }),
     );
     // The first pair leaves: the second's ports are at other positions, and the client has not
     // listed since.

@@ -15,7 +15,7 @@ fn ready_follows_the_ports_present_and_a_pair_comes_and_goes() {
     let _slot = slot();
     let rig = Rig::open(Backend::MidiServices, "list");
     let mut reported = BTreeSet::new();
-    let at_ready = rig.until(|event| match event {
+    let at_ready = rig.wait_for_event(|event| match event {
         Event::Present(port) => {
             reported.insert(port.id);
             None
@@ -30,9 +30,9 @@ fn ready_follows_the_ports_present_and_a_pair_comes_and_goes() {
         "every port listed at `Ready` was reported before it"
     );
 
-    let pair = Pair::create("list");
-    let port = rig.until(|event| match event {
-        Event::Present(port) if port.name == pair.a => Some(port),
+    let pair = Pair::new("list");
+    let port = rig.wait_for_event(|event| match event {
+        Event::Present(port) if port.name == pair.first_name => Some(port),
         Event::Ready => panic!("`Ready` comes once"),
         _ => None,
     });
@@ -42,13 +42,13 @@ fn ready_follows_the_ports_present_and_a_pair_comes_and_goes() {
         port.endpoint
             .as_ref()
             .and_then(|endpoint| endpoint.name.as_deref()),
-        Some(pair.a.as_str()),
+        Some(pair.first_name.as_str()),
         "the service's name for the endpoint"
     );
     assert!(rig.client.ports().iter().any(|listed| listed.id == port.id));
 
     drop(pair);
-    rig.until(|event| match event {
+    rig.wait_for_event(|event| match event {
         Event::Gone(handle) if handle == port.id => Some(()),
         Event::Ready => panic!("`Ready` comes once"),
         _ => None,
@@ -63,12 +63,12 @@ fn an_endpoint_keeps_its_handle_and_the_ends_of_a_pair_have_two() {
     let _slot = slot();
     let rig = Rig::open(Backend::MidiServices, "handle");
     rig.ready();
-    let pair = Pair::create("handle");
-    let a = rig.port(&pair.a, |_| true);
-    let b = rig.port(&pair.b, |_| true);
+    let pair = Pair::new("handle");
+    let a = rig.port(&pair.first_name, |_| true);
+    let b = rig.port(&pair.second_name, |_| true);
     assert_ne!(a.id, b.id);
     assert_ne!(endpoint_id(&a), endpoint_id(&b));
-    let again = rig.port(&pair.a, |_| true);
+    let again = rig.port(&pair.first_name, |_| true);
     assert_eq!(again.id, a.id);
 }
 
@@ -98,9 +98,9 @@ fn a_loopback_endpoint_supports_both_protocols_and_has_agreed_none() {
     let _slot = slot();
     let rig = Rig::open(Backend::MidiServices, "protocols");
     rig.ready();
-    let pair = Pair::create("protocols");
-    let port = rig.until(|event| match event {
-        Event::Present(port) if port.name == pair.a => Some(port),
+    let pair = Pair::new("protocols");
+    let port = rig.wait_for_event(|event| match event {
+        Event::Present(port) if port.name == pair.first_name => Some(port),
         _ => None,
     });
     assert_eq!(port.protocols, Some(Protocols::Both));

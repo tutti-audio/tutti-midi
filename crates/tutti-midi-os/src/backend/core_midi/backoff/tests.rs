@@ -2,7 +2,7 @@ use super::*;
 
 const BOUND: Duration = Duration::from_secs(10);
 
-fn ms(millis: u64) -> Duration {
+fn millis(millis: u64) -> Duration {
     Duration::from_millis(millis)
 }
 
@@ -13,7 +13,7 @@ fn waits(mut backoff: Backoff, count: usize, start: Instant) -> Vec<Duration> {
     let mut waits = Vec::new();
     for _ in 0..count {
         assert_eq!(backoff.step(now), Step::Attempt);
-        assert_eq!(backoff.failed(true, now), AfterFailure::Retry);
+        assert_eq!(backoff.record_failure(true, now), AfterFailure::Retry);
         waits.push(backoff.deadline() - now);
         now = backoff.deadline();
     }
@@ -26,7 +26,14 @@ fn the_waits_double_to_one_second() {
     let start = Instant::now();
     assert_eq!(
         waits(Backoff::new(start, BOUND, None), 6, start),
-        vec![ms(100), ms(200), ms(400), ms(800), ms(1000), ms(1000)]
+        vec![
+            millis(100),
+            millis(200),
+            millis(400),
+            millis(800),
+            millis(1000),
+            millis(1000)
+        ]
     );
 }
 
@@ -49,7 +56,7 @@ fn the_bound_is_a_timeout_at_the_bound_and_an_attempt_a_nanosecond_before() {
         Step::TimedOut
     );
     assert_eq!(backoff.step(start + BOUND), Step::TimedOut);
-    assert_eq!(backoff.step(start + BOUND + ms(1)), Step::TimedOut);
+    assert_eq!(backoff.step(start + BOUND + millis(1)), Step::TimedOut);
 }
 
 /// The deadline never goes back and never passes the bound: the last wait is cut to it.
@@ -60,7 +67,7 @@ fn the_deadline_never_decreases_and_never_passes_the_bound() {
     let mut now = start;
     let mut before = backoff.deadline();
     while backoff.step(now) == Step::Attempt {
-        assert_eq!(backoff.failed(true, now), AfterFailure::Retry);
+        assert_eq!(backoff.record_failure(true, now), AfterFailure::Retry);
         assert!(backoff.deadline() >= before);
         assert!(backoff.deadline() <= start + BOUND);
         before = backoff.deadline();
@@ -75,9 +82,9 @@ fn the_deadline_never_decreases_and_never_passes_the_bound() {
 fn a_poll_before_the_deadline_waits() {
     let start = Instant::now();
     let mut backoff = Backoff::new(start, BOUND, None);
-    assert_eq!(backoff.failed(true, start), AfterFailure::Retry);
-    assert_eq!(backoff.step(start + ms(99)), Step::Wait);
-    assert_eq!(backoff.step(start + ms(100)), Step::Attempt);
+    assert_eq!(backoff.record_failure(true, start), AfterFailure::Retry);
+    assert_eq!(backoff.step(start + millis(99)), Step::Wait);
+    assert_eq!(backoff.step(start + millis(100)), Step::Attempt);
 }
 
 /// Only a gone server is retried: any other failure is final.
@@ -85,7 +92,7 @@ fn a_poll_before_the_deadline_waits() {
 fn only_a_gone_server_is_retried() {
     let start = Instant::now();
     assert_eq!(
-        Backoff::new(start, BOUND, None).failed(false, start),
+        Backoff::new(start, BOUND, None).record_failure(false, start),
         AfterFailure::Fail
     );
 }
@@ -102,7 +109,7 @@ fn the_schedule_covers_a_five_second_restart() {
             Step::Attempt,
             "gave up before the server was back"
         );
-        assert_eq!(backoff.failed(true, now), AfterFailure::Retry);
+        assert_eq!(backoff.record_failure(true, now), AfterFailure::Retry);
         now = backoff.deadline();
     }
 }
@@ -112,10 +119,13 @@ fn the_schedule_covers_a_five_second_restart() {
 #[test]
 fn a_creation_soon_after_a_failed_window_makes_one_attempt() {
     let last_timeout = Instant::now();
-    let soon = Backoff::new(last_timeout + ms(1), BOUND, Some(last_timeout));
-    assert!(!soon.made_a_window());
+    let soon = Backoff::new(last_timeout + millis(1), BOUND, Some(last_timeout));
+    assert!(!soon.has_made_a_window());
     let mut soon = soon;
-    assert_eq!(soon.failed(true, last_timeout + ms(1)), AfterFailure::Fail);
+    assert_eq!(
+        soon.record_failure(true, last_timeout + millis(1)),
+        AfterFailure::Fail
+    );
     let later = Backoff::new(last_timeout + BOUND, BOUND, Some(last_timeout));
-    assert!(later.made_a_window());
+    assert!(later.has_made_a_window());
 }

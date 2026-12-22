@@ -51,7 +51,7 @@ impl Rig {
     }
 
     /// Reads events until `want` takes one, waiting for the hook between reads.
-    pub(crate) fn until<T>(&self, mut want: impl FnMut(Event) -> Option<T>) -> T {
+    pub(crate) fn wait_for_event<T>(&self, mut want: impl FnMut(Event) -> Option<T>) -> T {
         loop {
             while let Some(event) = self.client.next_event() {
                 if let Some(found) = want(event) {
@@ -67,7 +67,7 @@ impl Rig {
 
     /// Waits for the first listing.
     pub(crate) fn ready(&self) {
-        self.until(|event| matches!(event, Event::Ready).then_some(()));
+        self.wait_for_event(|event| matches!(event, Event::Ready).then_some(()));
     }
 
     /// Waits until a port whose name contains `name` is listed, and returns it.

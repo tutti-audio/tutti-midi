@@ -24,13 +24,13 @@ fn bytes_arrive_as_packets_in_order_with_times_that_do_not_run_backward() {
     let _slot = slot();
     let rig = Rig::open(Backend::WinMm, "recv");
     rig.ready();
-    let pair = Pair::create("recv");
-    wait_listed(&rig, &pair.b);
+    let pair = Pair::new("recv");
+    wait_listed(&rig, &pair.second_name);
     let input = rig
         .client
-        .open_input(&rig.port(&pair.b, |port| port.direction.is_input()))
+        .open_input(&rig.port(&pair.second_name, |port| port.direction.is_input()))
         .expect("an input");
-    let mut peer = peer_output(&pair.a);
+    let mut peer = peer_output(&pair.first_name);
 
     peer.send_channel_voice(
         MidiChannel::MIN,
@@ -104,13 +104,13 @@ fn a_full_queue_counts_what_it_lost() {
         builder.event_capacity(CAPACITY)
     });
     rig.ready();
-    let pair = Pair::create("full");
-    wait_listed(&rig, &pair.b);
+    let pair = Pair::new("full");
+    wait_listed(&rig, &pair.second_name);
     let input = rig
         .client
-        .open_input(&rig.port(&pair.b, |port| port.direction.is_input()))
+        .open_input(&rig.port(&pair.second_name, |port| port.direction.is_input()))
         .expect("an input");
-    let mut peer = peer_output(&pair.a);
+    let mut peer = peer_output(&pair.first_name);
     for key in 0..SENT {
         peer.send_channel_voice(
             MidiChannel::MIN,
@@ -122,7 +122,7 @@ fn a_full_queue_counts_what_it_lost() {
         .expect("a note");
     }
     // Nothing is read, so the queue holds what it can and the rest are lost.
-    rig.until_true(|| input.losses().lost == LOST);
+    rig.wait_until(|| input.losses().lost == LOST);
     let mut taken = 0;
     while input.next_event().is_some() {
         taken += 1;

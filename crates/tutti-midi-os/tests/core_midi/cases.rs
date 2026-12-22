@@ -311,7 +311,7 @@ fn a_peer_that_goes_ends_the_handles_open_on_its_ports() {
     drop((source, destination));
     // Both can be gone in one listing, so one read takes both.
     let mut gone = Vec::new();
-    rig.until(|event| {
+    rig.wait_for_event(|event| {
         if let Event::Gone(id) = event {
             gone.push(id);
         }

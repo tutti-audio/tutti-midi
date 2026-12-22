@@ -70,12 +70,12 @@ pub(super) struct Announcements {
 impl Announcements {
     /// Whether the read has taken [`MAX_ANNOUNCEMENTS_READ`]; it stops there, and the look_until_quiet reads
     /// again.
-    fn full(&self) -> bool {
+    fn is_full(&self) -> bool {
         self.events.len() >= MAX_ANNOUNCEMENTS_READ
     }
 
     /// Records a failed read other than `-EAGAIN`.
-    fn failed(&mut self) {
+    fn record_failure(&mut self) {
         self.any = true;
     }
 }
@@ -176,7 +176,7 @@ fn carried(
 }
 
 /// Whether `notification` is about the client `client`.
-fn on_client(id: PortId, client: ClientId) -> bool {
+fn is_on_client(id: PortId, client: ClientId) -> bool {
     address_of(id).is_some_and(|at| at.client() == client)
 }
 
@@ -406,7 +406,7 @@ impl PortReports {
         for &event in events {
             match event {
                 Notification::ClientStart(client) => {
-                    for &id in self.last.iter().filter(|&&h| on_client(h, client)) {
+                    for &id in self.last.iter().filter(|&&h| is_on_client(h, client)) {
                         fold.renamed_or_replaced.remove(&id);
                         if !fold.start_unread.remove(&id) {
                             fold.replaced.insert(id);
@@ -430,7 +430,7 @@ impl PortReports {
                     }
                 }
                 Notification::ClientChange(client) => {
-                    for &id in self.last.iter().filter(|&&h| on_client(h, client)) {
+                    for &id in self.last.iter().filter(|&&h| is_on_client(h, client)) {
                         if fold.renamed_or_replaced.remove(&id) {
                             fold.start_unread.remove(&id);
                         }
@@ -510,20 +510,20 @@ impl AnnounceClient {
             match client.read_event() {
                 Ok(None) => return found,
                 Ok(Some(event)) => {
-                    failures.read();
+                    failures.record_success();
                     found.any = true;
                     if let Event::Notification { notification, .. } = event {
                         found.events.push(notification);
                     }
-                    if found.full() {
+                    if found.is_full() {
                         return found;
                     }
                 }
                 Err(_) => {
                     // An overrun drops announcements and is not a quiet read: it makes the
                     // look_until_quiet look again. A descriptor that keeps failing ends the read.
-                    found.failed();
-                    if failures.failed() {
+                    found.record_failure();
+                    if failures.record_failure() {
                         return found;
                     }
                 }

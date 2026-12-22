@@ -120,7 +120,7 @@ impl Rig {
 
     /// Reads events until `want` takes one; events about other clients (the machine has its own)
     /// pass by.
-    pub(crate) fn until<T>(&self, mut want: impl FnMut(Event) -> Option<T>) -> T {
+    pub(crate) fn wait_for_event<T>(&self, mut want: impl FnMut(Event) -> Option<T>) -> T {
         loop {
             while let Some(event) = self.client.next_event() {
                 if let Some(found) = want(event) {
@@ -157,7 +157,7 @@ impl Rig {
     }
 
     /// Waits until `done` holds, reading nothing: for a reading another handle takes.
-    pub(crate) fn until_true(&self, mut done: impl FnMut() -> bool) {
+    pub(crate) fn wait_until(&self, mut done: impl FnMut() -> bool) {
         while !done() {
             self.wait();
         }
@@ -267,7 +267,7 @@ impl Announcements {
     /// Reads the announcements until `done` holds. A client that exits is announced after it is
     /// gone, so a condition about the clients is true once its announcement is read; the check
     /// follows each read of everything queued, so no announcement is missed.
-    pub(crate) fn until(&self, mut done: impl FnMut() -> bool) {
+    pub(crate) fn wait_until(&self, mut done: impl FnMut() -> bool) {
         loop {
             while self.client.read_event().expect("a read").is_some() {}
             if done() {

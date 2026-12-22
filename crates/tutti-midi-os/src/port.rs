@@ -9,7 +9,7 @@ use crate::{EndpointInfo, OsPortIdentity};
 
 /// The operating system's id of one MIDI port while it is connected.
 ///
-/// An id is opaque and good for one run: do not interpret it or keep it between runs. It
+/// An id is opaque and lasts while the program runs: do not interpret it or keep it for a later start. It
 /// names the same port from the [`Event::Present`](crate::Event::Present) that reported it until
 /// the [`Event::Gone`](crate::Event::Gone) that does. If the system gives the id to another device
 /// afterwards (ALSA reuses client numbers), the port is reported `Gone` and then `Present`, so an

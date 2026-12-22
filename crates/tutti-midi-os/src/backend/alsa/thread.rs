@@ -40,15 +40,15 @@ fn run_loop(
     mut announce: AnnounceClient,
     wake: &UnixStream,
 ) -> Result<(), Error> {
-    let os = Error::from_io;
-    let mut poller = Poller::new().map_err(|error| os("epoll_create", error))?;
+    let os_error = Error::from_io;
+    let mut poller = Poller::new().map_err(|error| os_error("epoll_create", error))?;
     poller
         .add(wake, WAKE)
-        .map_err(|error| os("epoll_ctl", error))?;
+        .map_err(|error| os_error("epoll_ctl", error))?;
     for descriptor in &announce.descriptors {
         poller
             .add(descriptor, ANNOUNCE)
-            .map_err(|error| os("epoll_ctl", error))?;
+            .map_err(|error| os_error("epoll_ctl", error))?;
     }
     let mut inputs: Vec<ThreadInput> = Vec::new();
     let mut next_token = FIRST_INPUT;
@@ -78,7 +78,7 @@ fn run_loop(
             match input.add_to(&poller) {
                 Ok(()) => inputs.push(input),
                 Err(error) => {
-                    input.sink.fail(os("epoll_ctl", error));
+                    input.sink.fail(os_error("epoll_ctl", error));
                 }
             }
         }
@@ -98,7 +98,7 @@ fn run_loop(
         let mut announced = Readiness::Idle;
         for (token, readiness) in poller
             .wait(timeout)
-            .map_err(|error| os("epoll_wait", error))?
+            .map_err(|error| os_error("epoll_wait", error))?
         {
             found = true;
             match token {

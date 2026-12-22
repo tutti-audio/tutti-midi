@@ -281,7 +281,7 @@ fn an_output_whose_port_vanishes_ends() {
     let (rig, device, output) = rig_with_output("vanish");
     let handle = output.port();
     drop(device);
-    rig.until_true(|| output.is_closed());
+    rig.wait_until(|| output.is_closed());
     assert!(matches!(output.error(), Some(Error::NotFound(h)) if h == handle));
 }
 

@@ -19,7 +19,7 @@
 //! Checked in headless Chrome 154, against the `Midi Through` pair: the granted access and `Ready`,
 //! the listing and its facts, the capabilities, `open_input` and `open_output`, `send` and
 //! `send_at` (the order of the times), System Exclusive with and without the access's `sysex`, the
-//! removal of a listener and the closing of a port, watched through the calls the crate makes to the
+//! removal of a listener and the closing of a port, observed through the calls the crate makes to the
 //! browser and the `connection` the ports end in (including the opens and closes that overlap). The
 //! refusal and missing-API paths of `open` run under node (`tests/web`, in CI). Not checked: the
 //! relist on `statechange`, a refusal by the user in a real browser (a stand-in rejects under node),

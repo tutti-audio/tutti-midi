@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 /// when the first does. A port that was closed is closing until the browser says it is closed (`C`
 /// is what the browser gives for that, a promise): every handle opened on it in between waits for that
 /// before it asks the browser to open the port, since an `open` that comes before the `close` is done
-/// can be undone by it. A close that never settles keeps them waiting: the browser settles every close
+/// can be undone by it. A close that never completes keeps them waiting: the browser completes every close
 /// it was given, and this crate does not guess at one that does not.
 #[derive(Debug)]
 pub(super) struct OpenPorts<C> {
@@ -29,9 +29,9 @@ impl<C> Default for OpenPorts<C> {
 
 impl<C: Clone> OpenPorts<C> {
     /// Notes that the port `key` was asked to close, and what says when it has. The port is closing
-    /// until [`finished`](Self::finished) is told the number this returns; a later close of the same port
+    /// until [`finish_close`](Self::finish_close) is told the number this returns; a later close of the same port
     /// replaces this one, and the browser does its closes in the order they were asked for.
-    pub(super) fn closing(&mut self, key: &str, closed: C) -> u64 {
+    pub(super) fn start_close(&mut self, key: &str, closed: C) -> u64 {
         self.counter += 1;
         self.closing.insert(key.to_owned(), (self.counter, closed));
         self.counter
@@ -44,7 +44,7 @@ impl<C: Clone> OpenPorts<C> {
 
     /// Notes that the close numbered `number` of the port `key` finished. A close that a later one
     /// replaced leaves the later one.
-    pub(super) fn finished(&mut self, key: &str, number: u64) {
+    pub(super) fn finish_close(&mut self, key: &str, number: u64) {
         if self
             .closing
             .get(key)
@@ -59,15 +59,15 @@ impl<C: Clone> OpenPorts<C> {
         self.counts.get(key).copied().unwrap_or(0)
     }
 
-    /// Notes a handle opened on the port `key`. The port stays closing until its close settles: the
+    /// Notes a handle opened on the port `key`. The port stays closing until its close completes: the
     /// handle waits for that, as every handle opened meanwhile does.
-    pub(super) fn opened(&mut self, key: &str) {
+    pub(super) fn add_handle(&mut self, key: &str) {
         *self.counts.entry(key.to_owned()).or_insert(0) += 1;
     }
 
     /// Notes a handle on the port `key` let go. Returns whether it was the last: the port may close.
     /// A handle that was never noted is the last of none.
-    pub(super) fn released(&mut self, key: &str) -> bool {
+    pub(super) fn remove_handle(&mut self, key: &str) -> bool {
         let Some(count) = self.counts.get_mut(key) else {
             return false;
         };

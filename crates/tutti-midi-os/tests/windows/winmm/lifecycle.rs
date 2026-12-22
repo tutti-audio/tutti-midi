@@ -18,15 +18,15 @@ fn close_is_idempotent_and_closes_every_handle() {
     let _slot = slot();
     let rig = Rig::open(Backend::WinMm, "close");
     rig.ready();
-    let pair = Pair::create("close");
-    wait_listed(&rig, &pair.a);
+    let pair = Pair::new("close");
+    wait_listed(&rig, &pair.first_name);
     let input = rig
         .client
-        .open_input(&rig.port(&pair.b, |port| port.direction.is_input()))
+        .open_input(&rig.port(&pair.second_name, |port| port.direction.is_input()))
         .expect("an input");
     let output = rig
         .client
-        .open_output(&rig.port(&pair.a, |port| port.direction.is_output()))
+        .open_output(&rig.port(&pair.first_name, |port| port.direction.is_output()))
         .expect("an output");
     rig.client.close();
     rig.client.close();
@@ -46,9 +46,9 @@ fn an_input_closes_and_opens_again() {
     let _slot = slot();
     let rig = Rig::open(Backend::WinMm, "reopen");
     rig.ready();
-    let pair = Pair::create("reopen");
-    wait_listed(&rig, &pair.b);
-    let port = rig.port(&pair.b, |port| port.direction.is_input());
+    let pair = Pair::new("reopen");
+    wait_listed(&rig, &pair.second_name);
+    let port = rig.port(&pair.second_name, |port| port.direction.is_input());
     let input = rig.client.open_input(&port).expect("an input");
     input.close().expect("the driver confirms the close");
     rig.client
@@ -122,15 +122,15 @@ fn handles_end_when_their_port_goes() {
     let _slot = slot();
     let rig = Rig::open(Backend::WinMm, "gone");
     rig.ready();
-    let pair = Pair::create("gone");
-    wait_listed(&rig, &pair.a);
-    wait_listed(&rig, &pair.b);
-    let b = rig.port(&pair.b, |port| port.direction.is_input());
-    let a = rig.port(&pair.a, |port| port.direction.is_output());
+    let pair = Pair::new("gone");
+    wait_listed(&rig, &pair.first_name);
+    wait_listed(&rig, &pair.second_name);
+    let b = rig.port(&pair.second_name, |port| port.direction.is_input());
+    let a = rig.port(&pair.first_name, |port| port.direction.is_output());
     let input = rig.client.open_input(&b).expect("an input");
     let output = rig.client.open_output(&a).expect("an output");
     drop(pair);
-    rig.until_true(|| input.is_closed() && output.is_closed());
+    rig.wait_until(|| input.is_closed() && output.is_closed());
     assert!(matches!(input.error(), Some(Error::NotFound(handle)) if handle == b.id));
     assert!(matches!(output.error(), Some(Error::NotFound(handle)) if handle == a.id));
     assert!(matches!(output.send(&[note_on()]), Err(Error::Closed)));
@@ -160,14 +160,14 @@ fn a_thread_that_panics_releases_its_outputs() {
             .open()
             .expect("a client")
     };
-    let pair = Pair::create("panic");
+    let pair = Pair::new("panic");
     // The listing the pair is in, which the hook is told of before it is armed.
     let port = loop {
         woken.recv_timeout(HANG_GUARD).expect("the hook is called");
         if let Some(port) = client
             .ports()
             .into_iter()
-            .find(|port| port.name.contains(&pair.a) && port.direction.is_output())
+            .find(|port| port.name.contains(&pair.first_name) && port.direction.is_output())
         {
             break port;
         }
@@ -176,7 +176,7 @@ fn a_thread_that_panics_releases_its_outputs() {
     armed.store(true, Ordering::SeqCst);
     // A second pair is listed, whatever the first pair's other end did before: the hook is called,
     // and panics.
-    let _second = Pair::create("panic2");
+    let _second = Pair::new("panic2");
     let start = std::time::Instant::now();
     while client.error().is_none() {
         assert!(start.elapsed() < HANG_GUARD, "the thread panics");
@@ -193,11 +193,11 @@ fn a_client_that_ends_counts_what_its_outputs_hold() {
     let _slot = slot();
     let rig = Rig::open(Backend::WinMm, "endwm");
     rig.ready();
-    let pair = Pair::create("endwm");
-    wait_listed(&rig, &pair.a);
+    let pair = Pair::new("endwm");
+    wait_listed(&rig, &pair.first_name);
     let output = rig
         .client
-        .open_output(&rig.port(&pair.a, |port| port.direction.is_output()))
+        .open_output(&rig.port(&pair.first_name, |port| port.direction.is_output()))
         .expect("an output");
     let later = rig.client.now() + std::time::Duration::from_secs(10);
     output
@@ -216,14 +216,14 @@ fn a_clients_close_lets_go_of_its_inputs() {
     let _slot = slot();
     let rig = Rig::open(Backend::WinMm, "release");
     rig.ready();
-    let pair = Pair::create("release");
-    wait_listed(&rig, &pair.b);
+    let pair = Pair::new("release");
+    wait_listed(&rig, &pair.second_name);
     let input = rig
         .client
-        .open_input(&rig.port(&pair.b, |port| port.direction.is_input()))
+        .open_input(&rig.port(&pair.second_name, |port| port.direction.is_input()))
         .expect("an input");
-    let (_peer_input, received) = super::support::peer_input(&pair.b);
-    let mut peer = super::support::peer_output(&pair.a);
+    let (_peer_input, received) = super::support::peer_input(&pair.second_name);
+    let mut peer = super::support::peer_output(&pair.first_name);
     rig.client.close();
     let calls = rig.hook_calls();
     for key in 0..3 {

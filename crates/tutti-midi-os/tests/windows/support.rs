@@ -59,7 +59,7 @@ pub(crate) fn unique(tag: &str) -> String {
 }
 
 /// Runs the service's `midi` tool with `args` and returns what it prints, or fails naming it.
-fn midi(args: &[&str]) -> String {
+fn run_midi(args: &[&str]) -> String {
     let out = Command::new("midi")
         .args(args)
         .output()
@@ -73,35 +73,46 @@ fn midi(args: &[&str]) -> String {
 pub(crate) struct Pair {
     association: String,
     /// The name of one end.
-    pub(crate) a: String,
+    pub(crate) first_name: String,
     /// The name of the other.
-    pub(crate) b: String,
+    pub(crate) second_name: String,
 }
 
 impl Pair {
     /// Makes a pair named for this process and `tag`.
-    pub(crate) fn create(tag: &str) -> Self {
+    pub(crate) fn new(tag: &str) -> Self {
         let root = unique(tag);
-        let (a, b) = (format!("{root}a"), format!("{root}b"));
-        let out = midi(&["loopback", "create", "--name-a", &a, "--name-b", &b]);
+        let (first_name, second_name) = (format!("{root}a"), format!("{root}b"));
+        let out = run_midi(&[
+            "loopback",
+            "create",
+            "--name-a",
+            &first_name,
+            "--name-b",
+            &second_name,
+        ]);
         let association = out
             .lines()
             .find(|line| line.contains("Association Id"))
             .and_then(|line| line.split_whitespace().last())
             .unwrap_or_else(|| panic!("the tool names the association: {out}"))
             .to_owned();
-        Self { association, a, b }
+        Self {
+            association,
+            first_name,
+            second_name,
+        }
     }
 }
 
 impl Drop for Pair {
     fn drop(&mut self) {
-        midi(&["loopback", "remove", "--association-id", &self.association]);
+        run_midi(&["loopback", "remove", "--association-id", &self.association]);
     }
 }
 
 /// Runs `sc.exe` with `args` and returns what it prints, or fails naming it.
-fn sc(args: &[&str]) -> String {
+fn run_sc(args: &[&str]) -> String {
     let out = Command::new("sc.exe")
         .args(args)
         .output()
@@ -111,7 +122,7 @@ fn sc(args: &[&str]) -> String {
 
 /// Whether Windows MIDI Services' service (`midisrv`) is in `state` (`RUNNING`, `STOPPED`).
 pub(crate) fn service_is(state: &str) -> bool {
-    sc(&["query", "midisrv"])
+    run_sc(&["query", "midisrv"])
         .lines()
         .any(|line| line.contains("STATE") && line.contains(state))
 }
@@ -143,10 +154,10 @@ impl ServiceStopped {
         let stopped = Self;
         wait_for_service("RUNNING", || {});
         // Asked once while it runs: a request made while it is stopping does not hasten it.
-        sc(&["stop", "midisrv"]);
+        run_sc(&["stop", "midisrv"]);
         wait_for_service("STOPPED", || {
             if service_is("RUNNING") {
-                sc(&["stop", "midisrv"]);
+                run_sc(&["stop", "midisrv"]);
             }
         });
         stopped
@@ -156,7 +167,7 @@ impl ServiceStopped {
 impl Drop for ServiceStopped {
     /// Starts the service again, and returns when it is running, so the next test finds it so.
     fn drop(&mut self) {
-        sc(&["start", "midisrv"]);
+        run_sc(&["start", "midisrv"]);
         wait_for_service("RUNNING", || {});
     }
 }
@@ -228,7 +239,7 @@ impl Rig {
 
     /// Reads events until `want` takes one; events about other ports (the machine has its own) pass
     /// by.
-    pub(crate) fn until<T>(&self, mut want: impl FnMut(Event) -> Option<T>) -> T {
+    pub(crate) fn wait_for_event<T>(&self, mut want: impl FnMut(Event) -> Option<T>) -> T {
         loop {
             while let Some(event) = self.client.next_event() {
                 if let Some(found) = want(event) {
@@ -241,7 +252,7 @@ impl Rig {
 
     /// Waits for the first listing to be complete, reading the events that come before it.
     pub(crate) fn ready(&self) {
-        self.until(|event| matches!(event, Event::Ready).then_some(()));
+        self.wait_for_event(|event| matches!(event, Event::Ready).then_some(()));
     }
 
     /// The first port of the list `want` takes, waiting for it to be listed.
@@ -260,7 +271,7 @@ impl Rig {
     }
 
     /// Waits until `done` holds, reading nothing: for a reading another handle takes.
-    pub(crate) fn until_true(&self, mut done: impl FnMut() -> bool) {
+    pub(crate) fn wait_until(&self, mut done: impl FnMut() -> bool) {
         while !done() {
             self.wait();
         }

@@ -31,22 +31,22 @@ fn the_default_is_windows_midi_services_and_a_named_backend_is_used() {
     });
     assert_eq!(winmm.client.backend(), Some(Backend::WinMm));
     let services = Rig::open(Backend::MidiServices, "choicesvc");
-    let pair = Pair::create("choice");
-    winmm.until_true(|| {
+    let pair = Pair::new("choice");
+    winmm.wait_until(|| {
         winmm
             .client
             .ports()
             .iter()
-            .filter(|port| port.name.contains(&pair.a))
+            .filter(|port| port.name.contains(&pair.first_name))
             .count()
             >= 2
     });
-    services.port(&pair.a, |_| true);
+    services.port(&pair.first_name, |_| true);
     let named = |client: &tutti_midi_os::Client| -> Vec<_> {
         client
             .ports()
             .into_iter()
-            .filter(|port| port.name.contains(&pair.a))
+            .filter(|port| port.name.contains(&pair.first_name))
             .collect()
     };
     // The default client lists what the Windows MIDI Services client does.

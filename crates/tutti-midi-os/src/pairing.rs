@@ -25,21 +25,21 @@ pub(crate) struct Pairing {
     /// The client's reading.
     program: Instant,
     /// The operating system clock's reading, at the same moment.
-    os: Duration,
+    os_time: Duration,
 }
 
 impl Pairing {
-    /// The pairing of `program` and `os`, read at the same moment.
-    pub(crate) const fn new(program: Instant, os: Duration) -> Self {
-        Self { program, os }
+    /// The pairing of `program` and `os_time`, read at the same moment.
+    pub(crate) const fn new(program: Instant, os_time: Duration) -> Self {
+        Self { program, os_time }
     }
 
-    /// The pairing of the reading `os` with the midpoint of `before` and `after`, the two
+    /// The pairing of the reading `os_time` with the midpoint of `before` and `after`, the two
     /// readings of the client's clock the operating system's was read between: the reading's own
     /// delay is split between the two sides. Readings out of order pair at `before`.
-    pub(crate) fn midpoint(before: Instant, after: Instant, os: Duration) -> Self {
+    pub(crate) fn midpoint(before: Instant, after: Instant, os_time: Duration) -> Self {
         let half = after.saturating_duration_since(before) / 2;
-        Self::new(before.checked_add(half).unwrap_or(before), os)
+        Self::new(before.checked_add(half).unwrap_or(before), os_time)
     }
 
     /// The pairing of the operating system's clock with the client's, read now: `now` reads the
@@ -50,8 +50,8 @@ impl Pairing {
     )]
     pub(crate) fn measure(now: impl Fn() -> Instant, read: impl FnOnce() -> Duration) -> Self {
         let before = now();
-        let os = read();
-        Self::midpoint(before, now(), os)
+        let os_time = read();
+        Self::midpoint(before, now(), os_time)
     }
 
     /// [`measure`](Self::measure) where the operating system's clock may refuse its reading, which is
@@ -65,8 +65,8 @@ impl Pairing {
         read: impl FnOnce() -> Result<Duration, E>,
     ) -> Result<Self, E> {
         let before = now();
-        let os = read()?;
-        Ok(Self::midpoint(before, now(), os))
+        let os_time = read()?;
+        Ok(Self::midpoint(before, now(), os_time))
     }
 
     /// The instant of an event stamped `stamp` on the operating system's clock: as long before
@@ -74,7 +74,7 @@ impl Pairing {
     /// reading, or one that reaches before the client clock's origin, is the client's reading.
     pub(crate) fn arrival(self, stamp: Duration) -> Instant {
         self.program
-            .checked_sub(self.os.saturating_sub(stamp))
+            .checked_sub(self.os_time.saturating_sub(stamp))
             .unwrap_or(self.program)
     }
 
@@ -83,16 +83,16 @@ impl Pairing {
     /// never below zero, and saturating at what a `Duration` holds.
     pub(crate) fn departure(self, at: Instant) -> Duration {
         match at.checked_duration_since(self.program) {
-            Some(after) => self.os.saturating_add(after),
+            Some(after) => self.os_time.saturating_add(after),
             None => self
-                .os
+                .os_time
                 .saturating_sub(self.program.saturating_duration_since(at)),
         }
     }
 
     /// The operating system clock's reading in this pairing.
-    pub(crate) const fn os(self) -> Duration {
-        self.os
+    pub(crate) const fn os_time(self) -> Duration {
+        self.os_time
     }
 }
 
@@ -108,7 +108,7 @@ impl Arrivals {
     /// is none, the event came after it, or it is older than [`PAIRING_AGE`].
     fn is_stale(self, stamp: Duration, now: Instant) -> bool {
         self.pairing.is_none_or(|(pairing, read)| {
-            stamp > pairing.os() || now.saturating_duration_since(read) > PAIRING_AGE
+            stamp > pairing.os_time() || now.saturating_duration_since(read) > PAIRING_AGE
         })
     }
 
@@ -120,7 +120,7 @@ impl Arrivals {
     /// The instant is never after `now`. It may be before the one given to the event ahead, when
     /// two pairings place events by readings of two clocks that were not taken at one instant: the
     /// input's sink brings it up to that one.
-    pub(crate) fn at(
+    pub(crate) fn arrival(
         &mut self,
         stamp: Duration,
         now: Instant,

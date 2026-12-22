@@ -169,7 +169,7 @@ fn a_full_queue_counts_what_it_loses() {
             .expect("a send");
     }
     // 4 are kept and 12 are lost, once all 16 have been delivered.
-    rig.until_true(|| input.losses().lost == 12);
+    rig.wait_until(|| input.losses().lost == 12);
     assert_eq!(arrivals(&rig, &input, 4).len(), 4);
     assert!(input.next_event().is_none());
     assert_eq!(
@@ -213,7 +213,7 @@ fn an_input_whose_port_vanishes_ends() {
     let port = rig.listed(&device.listed_as());
     let input = rig.client.open_input(&port).expect("an input");
     drop(device);
-    rig.until_true(|| input.is_closed());
+    rig.wait_until(|| input.is_closed());
     assert!(matches!(
         input.error(),
         Some(tutti_midi_os::Error::NotFound(handle)) if handle == port.id

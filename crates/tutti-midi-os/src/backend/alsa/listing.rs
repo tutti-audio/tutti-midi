@@ -41,33 +41,33 @@ pub(super) fn display_name(client: &str, port: &str) -> String {
 }
 
 /// The protocol a client is in, as the sequencer reports it: the one its UMP Endpoint record has in
-/// use (`None` for a record that names none, or a reserved one), else the one the client declared,
+/// use (`None` for a record that names none, or a reserved one), else the version the client gave,
 /// which is what the kernel delivers to it and takes from it. A legacy client declares none and is
 /// in MIDI 1.0, through the kernel's converter.
 pub(super) fn protocol_of(
     endpoint: Option<&EndpointInfo>,
-    declared: Option<UmpVersion>,
+    client_version: Option<UmpVersion>,
 ) -> Option<Protocol> {
     match endpoint {
         Some(endpoint) => endpoint.protocol.and_then(MaybeReserved::value),
-        None => Some(declared_protocol(declared)),
+        None => Some(client_protocol(client_version)),
     }
 }
 
 /// The protocols a client supports: its UMP Endpoint record's, else only the one it is in.
 pub(super) fn protocols_of(
     endpoint: Option<&EndpointInfo>,
-    declared: Option<UmpVersion>,
+    client_version: Option<UmpVersion>,
 ) -> Option<Protocols> {
     match endpoint {
         Some(endpoint) => endpoint.protocols,
-        None => Some(declared_protocol(declared).into()),
+        None => Some(client_protocol(client_version).into()),
     }
 }
 
-/// The protocol of a client that `declared` one, MIDI 1.0 for a legacy client.
-fn declared_protocol(declared: Option<UmpVersion>) -> Protocol {
-    declared.map_or(Protocol::Midi1, Protocol::from)
+/// The protocol of a client of `client_version`, MIDI 1.0 for a legacy client.
+fn client_protocol(client_version: Option<UmpVersion>) -> Protocol {
+    client_version.map_or(Protocol::Midi1, Protocol::from)
 }
 
 /// The identity of the port at `address` as the sequencer has it now: its client's name and its

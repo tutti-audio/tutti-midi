@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use tutti_midi_services::{Endpoint, Error as Binding, Notification, Operation};
 
 use super::endpoint_info::{endpoint_info_of, protocol_of, protocols_of};
-use super::error::map;
+use super::error::os_error;
 use crate::custom::Context;
 use crate::port_ids::PortIds;
 use crate::{Error, OsPortIdentity, Port, PortDirection, PortId, Unavailable};
@@ -65,7 +65,7 @@ impl Listing {
             Err(Binding::MonitorStopped) => {
                 return Applied::Ended(Error::Unavailable(Unavailable::ServiceNotRunning));
             }
-            Err(error) => return Applied::Ended(map(Operation::EventArguments, error)),
+            Err(error) => return Applied::Ended(os_error(Operation::EventArguments, error)),
             Ok(Notification::Added(endpoint) | Notification::Updated(endpoint)) => {
                 let port = self.port(endpoint);
                 self.kept.insert(port.id, port);

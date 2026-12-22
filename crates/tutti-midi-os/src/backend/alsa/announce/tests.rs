@@ -9,11 +9,11 @@ use super::*;
 use crate::port_table::PortTable;
 use crate::{Event, PortDirection};
 
-const fn addr(client: u8, port: u8) -> Address {
+const fn address(client: u8, port: u8) -> Address {
     Address::new(ClientId::new(client).unwrap(), PortId::new(port).unwrap())
 }
 
-const fn cid(client: u8) -> ClientId {
+const fn client_id(client: u8) -> ClientId {
     ClientId::new(client).unwrap()
 }
 
@@ -34,16 +34,16 @@ const NOTHING: Announcements = Announcements {
 /// The kernel's announcements when client 5 is replaced: the old owner's port
 /// and client exit, then the new owner's start and port.
 const REPLUG: [Notification; 4] = [
-    Notification::PortExit(addr(5, 0)),
-    Notification::ClientExit(cid(5)),
-    Notification::ClientStart(cid(5)),
-    Notification::PortStart(addr(5, 0)),
+    Notification::PortExit(address(5, 0)),
+    Notification::ClientExit(client_id(5)),
+    Notification::ClientStart(client_id(5)),
+    Notification::PortStart(address(5, 0)),
 ];
 
 /// A client 5 starting with one port.
 const START: [Notification; 2] = [
-    Notification::ClientStart(cid(5)),
-    Notification::PortStart(addr(5, 0)),
+    Notification::ClientStart(client_id(5)),
+    Notification::PortStart(address(5, 0)),
 ];
 
 /// A read after a look that finds events looks again, and the last look is the
@@ -66,19 +66,19 @@ fn a_read_that_finds_events_looks_again() {
 #[test]
 fn events_read_after_a_look_are_kept() {
     let reads = RefCell::new(VecDeque::from([
-        read_of(&[Notification::PortStart(addr(7, 0))]),
+        read_of(&[Notification::PortStart(address(7, 0))]),
         NOTHING,
     ]));
     let looked = look_until_quiet(
-        read_of(&[Notification::ClientStart(cid(6))]),
+        read_of(&[Notification::ClientStart(client_id(6))]),
         || reads.borrow_mut().pop_front().unwrap_or(NOTHING),
         || Some(()),
     );
     assert_eq!(
         looked.events,
         [
-            Notification::ClientStart(cid(6)),
-            Notification::PortStart(addr(7, 0))
+            Notification::ClientStart(client_id(6)),
+            Notification::PortStart(address(7, 0))
         ]
     );
 }
@@ -126,12 +126,12 @@ fn a_look_that_fails_is_retried_and_is_not_a_look() {
 #[test]
 fn a_failed_read_is_not_quiet() {
     let mut found = Announcements::default();
-    found.failed();
+    found.record_failure();
     assert!(found.any);
     let looks = Cell::new(0);
     let reads = RefCell::new(VecDeque::from([{
         let mut d = Announcements::default();
-        d.failed();
+        d.record_failure();
         d
     }]));
     look_until_quiet(
@@ -242,7 +242,7 @@ impl World {
     /// The port `name` on `client`.
     fn device_on(client: u8, name: &str) -> Vec<Port> {
         vec![Port {
-            id: id_of(addr(client, 0)),
+            id: id_of(address(client, 0)),
             identity: OsPortIdentity::alsa(name, "port"),
             name: name.to_owned(),
             direction: PortDirection::Input,
@@ -292,11 +292,11 @@ fn pair(gone: &str, came: &str) -> Vec<(&'static str, String)> {
     vec![("removed", gone.into()), ("added", came.into())]
 }
 
-fn twice(
-    a: Vec<(&'static str, String)>,
-    b: Vec<(&'static str, String)>,
+fn concat(
+    first: Vec<(&'static str, String)>,
+    second: Vec<(&'static str, String)>,
 ) -> Vec<(&'static str, String)> {
-    a.into_iter().chain(b).collect()
+    first.into_iter().chain(second).collect()
 }
 
 /// Client 5 was device "One"; it exits and client 5 is taken by "Two" while the
@@ -326,10 +326,10 @@ fn late_exits_and_changes_of_an_old_owner_are_nothing() {
         *m.present.borrow_mut() = World::device("Two");
     });
     for late in [
-        Notification::ClientExit(cid(5)),
-        Notification::ClientChange(cid(5)),
-        Notification::PortExit(addr(5, 0)),
-        Notification::PortChange(addr(5, 0)),
+        Notification::ClientExit(client_id(5)),
+        Notification::ClientChange(client_id(5)),
+        Notification::PortExit(address(5, 0)),
+        Notification::PortChange(address(5, 0)),
     ] {
         world.wake(read_of(&[late]), |_| {});
     }
@@ -343,7 +343,10 @@ fn an_identical_replug_is_removed_then_added_each_time() {
     for _ in 0..2 {
         world.wake(read_of(&REPLUG), |_| {});
     }
-    assert_eq!(world.shape(), twice(pair("One", "One"), pair("One", "One")));
+    assert_eq!(
+        world.shape(),
+        concat(pair("One", "One"), pair("One", "One"))
+    );
 }
 
 /// A rename whose change announcement was lost in an overrun is only an
@@ -358,7 +361,7 @@ fn a_rename_lost_in_an_overrun_does_not_hide_a_later_replug() {
     world.wake(read_of(&REPLUG), |_| {});
     assert_eq!(
         world.shape(),
-        twice(pair("One", "Renamed"), pair("Renamed", "Renamed"))
+        concat(pair("One", "Renamed"), pair("Renamed", "Renamed"))
     );
 }
 
@@ -368,7 +371,7 @@ fn a_rename_lost_in_an_overrun_does_not_hide_a_later_replug() {
 fn renamed_twice_then_replugged() {
     let mut world = World::with("One", &[]);
     for name in ["Two", "Three"] {
-        world.wake(read_of(&[Notification::ClientChange(cid(5))]), |m| {
+        world.wake(read_of(&[Notification::ClientChange(client_id(5))]), |m| {
             *m.present.borrow_mut() = World::device(name)
         });
     }
@@ -398,8 +401,8 @@ fn a_port_made_again_on_a_live_client_is_a_new_occupant() {
     let mut world = World::with("One", &[]);
     world.wake(
         read_of(&[
-            Notification::PortExit(addr(5, 0)),
-            Notification::PortStart(addr(5, 0)),
+            Notification::PortExit(address(5, 0)),
+            Notification::PortStart(address(5, 0)),
         ]),
         |_| {},
     );
@@ -416,8 +419,8 @@ fn a_look_that_sees_a_new_client_before_its_start_is_read_reports_it() {
     let mut world = World::with("One", &[]);
     world.wake(
         read_of(&[
-            Notification::PortExit(addr(5, 0)),
-            Notification::ClientExit(cid(5)),
+            Notification::PortExit(address(5, 0)),
+            Notification::ClientExit(client_id(5)),
         ]),
         |m| {
             m.stream.borrow_mut().extend(START);
@@ -451,18 +454,18 @@ fn a_start_read_late_for_an_unconfirmed_id_is_its_own() {
     assert_eq!(world.shape(), vec![("added", "Two".to_string())]);
     world.wake(
         read_of(&[
-            Notification::ClientStart(cid(6)),
-            Notification::PortStart(addr(6, 0)),
+            Notification::ClientStart(client_id(6)),
+            Notification::PortStart(address(6, 0)),
         ]),
         |_| {},
     );
     assert_eq!(world.shape(), Vec::new());
     world.wake(
         read_of(&[
-            Notification::PortExit(addr(6, 0)),
-            Notification::ClientExit(cid(6)),
-            Notification::ClientStart(cid(6)),
-            Notification::PortStart(addr(6, 0)),
+            Notification::PortExit(address(6, 0)),
+            Notification::ClientExit(client_id(6)),
+            Notification::ClientStart(client_id(6)),
+            Notification::PortStart(address(6, 0)),
         ]),
         |_| {},
     );
@@ -515,7 +518,7 @@ fn a_look_that_never_succeeds_reports_nothing_and_keeps_the_starts() {
 fn a_look_that_fails_once_costs_nothing() {
     let mut world = World::with("One", &[]);
     world.model.failing.set(1);
-    world.wake(read_of(&[Notification::PortChange(addr(5, 0))]), |_| {});
+    world.wake(read_of(&[Notification::PortChange(address(5, 0))]), |_| {});
     assert_eq!(world.shape(), Vec::new());
 }
 
@@ -525,17 +528,17 @@ fn a_look_that_fails_once_costs_nothing() {
 #[test]
 fn a_new_port_listed_before_its_start_is_posted_is_not_made_again() {
     let mut world = World::with("One", &[]);
-    world.wake(read_of(&[Notification::ClientStart(cid(6))]), |m| {
+    world.wake(read_of(&[Notification::ClientStart(client_id(6))]), |m| {
         m.present.borrow_mut().extend(World::device_on(6, "Two"));
     });
     assert_eq!(world.shape(), vec![("added", "Two".to_string())]);
-    world.wake(read_of(&[Notification::PortStart(addr(6, 0))]), |_| {});
+    world.wake(read_of(&[Notification::PortStart(address(6, 0))]), |_| {});
     assert_eq!(world.shape(), Vec::new());
     // The start was its own; the next one is a port made again.
     world.wake(
         read_of(&[
-            Notification::PortExit(addr(6, 0)),
-            Notification::PortStart(addr(6, 0)),
+            Notification::PortExit(address(6, 0)),
+            Notification::PortStart(address(6, 0)),
         ]),
         |_| {},
     );
@@ -546,17 +549,17 @@ fn a_new_port_listed_before_its_start_is_posted_is_not_made_again() {
 #[test]
 fn a_port_start_still_to_come_survives_other_wakes() {
     let mut world = World::with("One", &[]);
-    world.wake(read_of(&[Notification::ClientStart(cid(6))]), |m| {
+    world.wake(read_of(&[Notification::ClientStart(client_id(6))]), |m| {
         m.present.borrow_mut().extend(World::device_on(6, "Two"));
     });
     world.shape();
     for other in [
-        Notification::PortChange(addr(6, 0)),
-        Notification::ClientChange(cid(6)),
+        Notification::PortChange(address(6, 0)),
+        Notification::ClientChange(client_id(6)),
     ] {
         world.wake(read_of(&[other]), |_| {});
     }
-    world.wake(read_of(&[Notification::PortStart(addr(6, 0))]), |_| {});
+    world.wake(read_of(&[Notification::PortStart(address(6, 0))]), |_| {});
     assert_eq!(world.shape(), Vec::new());
 }
 
@@ -568,14 +571,14 @@ fn a_replug_listed_before_its_port_start_is_not_made_again() {
     let mut world = World::with("One", &[]);
     world.wake(
         read_of(&[
-            Notification::PortExit(addr(5, 0)),
-            Notification::ClientExit(cid(5)),
-            Notification::ClientStart(cid(5)),
+            Notification::PortExit(address(5, 0)),
+            Notification::ClientExit(client_id(5)),
+            Notification::ClientStart(client_id(5)),
         ]),
         |_| {},
     );
     assert_eq!(world.shape(), pair("One", "One"));
-    world.wake(read_of(&[Notification::PortStart(addr(5, 0))]), |_| {});
+    world.wake(read_of(&[Notification::PortStart(address(5, 0))]), |_| {});
     assert_eq!(world.shape(), Vec::new());
 }
 
@@ -588,8 +591,8 @@ fn a_removal_read_while_every_look_fails_is_reported_by_the_retry() {
     world.model.failing.set(1000);
     world.wake(
         read_of(&[
-            Notification::PortExit(addr(5, 0)),
-            Notification::ClientExit(cid(5)),
+            Notification::PortExit(address(5, 0)),
+            Notification::ClientExit(client_id(5)),
         ]),
         |m| {
             m.present.borrow_mut().clear();
@@ -609,9 +612,15 @@ fn a_removal_read_while_every_look_fails_is_reported_by_the_retry() {
 #[test]
 fn the_retry_backs_off_to_a_second() {
     use std::time::Duration;
-    let ms = |n| backoff(n).as_millis();
-    assert_eq!((ms(1), ms(2), ms(3)), (10, 20, 40));
-    assert_eq!((ms(8), ms(9), ms(u32::MAX)), (1000, 1000, 1000));
+    let delay_millis = |count| backoff(count).as_millis();
+    assert_eq!(
+        (delay_millis(1), delay_millis(2), delay_millis(3)),
+        (10, 20, 40)
+    );
+    assert_eq!(
+        (delay_millis(8), delay_millis(9), delay_millis(u32::MAX)),
+        (1000, 1000, 1000)
+    );
     assert!(backoff(1) < Duration::from_secs(1));
 }
 
@@ -633,10 +642,16 @@ fn a_first_look_that_fails_is_retried() {
 fn pending_announcements_are_bounded() {
     let mut world = World::with("One", &[]);
     world.model.failing.set(10_000);
-    world.wake(read_of(&[Notification::PortChange(addr(5, 0)); 3]), |_| {});
+    world.wake(
+        read_of(&[Notification::PortChange(address(5, 0)); 3]),
+        |_| {},
+    );
     assert_eq!(world.reports.pending.len(), 3);
     world.wake(
-        read_of(&vec![Notification::PortChange(addr(5, 0)); MAX_PENDING + 1]),
+        read_of(&vec![
+            Notification::PortChange(address(5, 0));
+            MAX_PENDING + 1
+        ]),
         |_| {},
     );
     assert!(world.reports.pending.is_empty());
@@ -649,12 +664,12 @@ fn pending_announcements_are_bounded() {
 
 #[test]
 fn a_read_stops_at_its_cap() {
-    let at = |n| Announcements {
-        events: vec![Notification::PortChange(addr(5, 0)); n],
+    let read_of_length = |length| Announcements {
+        events: vec![Notification::PortChange(address(5, 0)); length],
         any: true,
     };
-    assert!(!at(MAX_ANNOUNCEMENTS_READ - 1).full());
-    assert!(at(MAX_ANNOUNCEMENTS_READ).full());
+    assert!(!read_of_length(MAX_ANNOUNCEMENTS_READ - 1).is_full());
+    assert!(read_of_length(MAX_ANNOUNCEMENTS_READ).is_full());
 }
 
 /// A look that did not quiet can list a new owner on a reported id whose
@@ -690,10 +705,10 @@ fn a_rename_listed_by_a_look_that_did_not_quiet_does_not_hide_a_replug() {
         world.model.storm.set(false);
         assert_eq!(world.shape(), pair("One", "Renamed"));
         if changes_first {
-            world.wake(read_of(&[Notification::ClientChange(cid(5))]), |_| {});
+            world.wake(read_of(&[Notification::ClientChange(client_id(5))]), |_| {});
             world.wake(read_of(&REPLUG), |_| {});
         } else {
-            let mut announced = vec![Notification::ClientChange(cid(5))];
+            let mut announced = vec![Notification::ClientChange(client_id(5))];
             announced.extend(REPLUG);
             world.wake(read_of(&announced), |_| {});
         }
@@ -720,12 +735,12 @@ fn a_change_read_with_the_look_that_lists_the_rename_is_a_rename() {
     non_quiet_rename(
         &mut world,
         "Renamed",
-        &[Notification::ClientChange(cid(5))],
+        &[Notification::ClientChange(client_id(5))],
         &REPLUG,
     );
     assert_eq!(
         world.shape(),
-        twice(pair("One", "Renamed"), pair("Renamed", "Renamed"))
+        concat(pair("One", "Renamed"), pair("Renamed", "Renamed"))
     );
 }
 
@@ -736,12 +751,12 @@ fn a_port_change_is_a_rename() {
     non_quiet_rename(
         &mut world,
         "Renamed",
-        &[Notification::PortChange(addr(5, 0))],
+        &[Notification::PortChange(address(5, 0))],
         &REPLUG,
     );
     assert_eq!(
         world.shape(),
-        twice(pair("One", "Renamed"), pair("Renamed", "Renamed"))
+        concat(pair("One", "Renamed"), pair("Renamed", "Renamed"))
     );
 }
 
@@ -757,8 +772,8 @@ fn a_port_exit_read_for_an_undecided_id_is_a_new_occupant() {
     });
     world.wake(
         read_of(&[
-            Notification::PortExit(addr(5, 0)),
-            Notification::ClientChange(cid(5)),
+            Notification::PortExit(address(5, 0)),
+            Notification::ClientChange(client_id(5)),
         ]),
         |_| {},
     );
@@ -783,7 +798,7 @@ fn a_quiet_look_decides_an_undecided_id() {
     world.wake(read_of(&REPLUG), |_| {});
     assert_eq!(
         world.shape(),
-        twice(pair("One", "Renamed"), pair("Renamed", "Renamed"))
+        concat(pair("One", "Renamed"), pair("Renamed", "Renamed"))
     );
 }
 
@@ -797,12 +812,12 @@ fn a_replug_listed_after_a_read_change_is_reported_again_by_its_start() {
     non_quiet_rename(
         &mut world,
         "Three",
-        &[Notification::ClientChange(cid(5))],
+        &[Notification::ClientChange(client_id(5))],
         &REPLUG,
     );
     assert_eq!(
         world.shape(),
-        twice(pair("One", "Three"), pair("Three", "Three"))
+        concat(pair("One", "Three"), pair("Three", "Three"))
     );
 }
 
@@ -815,12 +830,12 @@ fn a_port_change_read_after_the_look_decides_the_rename() {
     world.wake(read_of(&[]), |m| {
         *m.present.borrow_mut() = World::device("Renamed")
     });
-    world.wake(read_of(&[Notification::PortChange(addr(5, 0))]), |_| {});
+    world.wake(read_of(&[Notification::PortChange(address(5, 0))]), |_| {});
     world.model.storm.set(false);
     world.wake(read_of(&REPLUG), |_| {});
     assert_eq!(
         world.shape(),
-        twice(pair("One", "Renamed"), pair("Renamed", "Renamed"))
+        concat(pair("One", "Renamed"), pair("Renamed", "Renamed"))
     );
 }
 
@@ -834,8 +849,8 @@ fn a_port_exit_read_before_a_change_with_the_look_is_a_replacement() {
         &mut world,
         "Two",
         &[
-            Notification::PortExit(addr(5, 0)),
-            Notification::ClientChange(cid(5)),
+            Notification::PortExit(address(5, 0)),
+            Notification::ClientChange(client_id(5)),
         ],
         &START,
     );
@@ -849,14 +864,14 @@ fn a_replacement_listed_after_a_rename_is_not_taken_for_one() {
     let mut world = World::with("One", &[]);
     non_quiet_rename(&mut world, "Renamed", &[], &[]);
     world.model.storm.set(true);
-    world.wake(read_of(&[Notification::PortExit(addr(5, 0))]), |m| {
+    world.wake(read_of(&[Notification::PortExit(address(5, 0))]), |m| {
         *m.present.borrow_mut() = World::device("Two")
     });
-    world.wake(read_of(&[Notification::ClientChange(cid(5))]), |_| {});
+    world.wake(read_of(&[Notification::ClientChange(client_id(5))]), |_| {});
     world.model.storm.set(false);
     world.wake(read_of(&START), |_| {});
     assert_eq!(
         world.shape(),
-        twice(pair("One", "Renamed"), pair("Renamed", "Two"))
+        concat(pair("One", "Renamed"), pair("Renamed", "Two"))
     );
 }

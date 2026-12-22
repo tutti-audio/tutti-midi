@@ -108,7 +108,7 @@ async fn an_input_closed_while_its_port_opens_leaves_the_port_closed() {
     let (client, _signal) = opened(true).await;
     let (from, _) = through(&client);
     let input = client.open_input(from.id).expect("an input");
-    spy.until("open call").await;
+    spy.wait_for_call("open call").await;
     drop(input);
     spy.quiet().await;
     assert_eq!(spy.states(), ["closed"], "{:?}", spy.events());

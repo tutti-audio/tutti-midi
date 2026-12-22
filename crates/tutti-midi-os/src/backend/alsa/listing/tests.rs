@@ -58,8 +58,8 @@ fn a_name_is_the_client_then_the_port_unless_the_port_repeats_the_client() {
 /// declares none, is in MIDI 1.0.
 #[test]
 fn a_clients_protocol_is_what_the_sequencer_reports() {
-    let declared = [None, Some(Version::Midi1), Some(Version::Midi2)];
-    for version in declared {
+    let versions = [None, Some(Version::Midi1), Some(Version::Midi2)];
+    for version in versions {
         assert_eq!(protocol_of(Some(&endpoint(None)), version), None);
         for protocol in [Protocol::Midi1, Protocol::Midi2] {
             let record = endpoint(Some(MaybeReserved::Value(protocol)));
@@ -67,7 +67,7 @@ fn a_clients_protocol_is_what_the_sequencer_reports() {
         }
     }
     assert_eq!(
-        declared.map(|version| protocol_of(None, version)),
+        versions.map(|version| protocol_of(None, version)),
         [Protocol::Midi1, Protocol::Midi1, Protocol::Midi2].map(Some)
     );
 }

@@ -53,7 +53,7 @@ impl WebInput {
                 MESSAGE,
                 self.listener.as_ref().unchecked_ref(),
             );
-            if self.open.borrow_mut().released(&self.key) {
+            if self.open.borrow_mut().remove_handle(&self.key) {
                 close_port(&self.open, &self.port, &self.key);
             }
         }
@@ -61,22 +61,22 @@ impl WebInput {
 }
 
 /// Asks the browser to close `port`, and notes it closing until the browser says it has. A handle
-/// opened meanwhile waits for that. The promise of `close` settles with the browser; a port that is
+/// opened meanwhile waits for that. The promise of `close` completes with the browser; a port that is
 /// gone has nothing to close.
 fn close_port(open: &Rc<RefCell<OpenPorts<Promise>>>, port: &MidiInput, key: &str) {
     let closed = port.close();
-    let number = open.borrow_mut().closing(key, closed.clone());
+    let number = open.borrow_mut().start_close(key, closed.clone());
     let (open, key) = (Rc::clone(open), key.to_owned());
     spawn_local(async move {
         // However the close came out, it is over.
         let _ = JsFuture::from(closed).await;
-        open.borrow_mut().finished(&key, number);
+        open.borrow_mut().finish_close(&key, number);
     });
 }
 
 impl InputInterface for WebInput {
     /// Takes the listener off the port, and closes the port with the last handle open on it. What
-    /// arrived before is still to be read. The browser's `close` settles on its own and has nothing
+    /// arrived before is still to be read. The browser's `close` completes on its own and has nothing
     /// to wait for.
     fn close(&self) -> Result<(), Error> {
         self.detach();
@@ -125,7 +125,7 @@ pub(super) fn open_input(
         // A `timeStamp` that is no positive finite number carries no time: the event is placed by when it
         // was seen.
         let at = match stamp(message.time_stamp()) {
-            Some(stamp) => arrivals.at(stamp, now, || pairing_now(&delivery)),
+            Some(stamp) => arrivals.arrival(stamp, now, || pairing_now(&delivery)),
             None => now,
         };
         let mut queued = false;
@@ -141,7 +141,7 @@ pub(super) fn open_input(
     });
     let key = port.id();
     let closing = open.borrow().closed_when(&key);
-    open.borrow_mut().opened(&key);
+    open.borrow_mut().add_handle(&key);
     let detached = Rc::new(Cell::new(false));
     // A listener does not open the port: the port opens, after a close of it that is still going, and
     // a refusal (the port went away) ends the input when the browser says so. A handle that lets go

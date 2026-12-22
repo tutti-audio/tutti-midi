@@ -34,7 +34,7 @@ fn a_peers_port_is_listed_with_its_name_identity_and_protocol() {
     assert_eq!(u64::from(port.id), u64::from(device.address()));
     // The list and the events are one reading: the port the list has, the events reported.
     assert!(rig.client.ports().contains(&port));
-    rig.until(|event| match event {
+    rig.wait_for_event(|event| match event {
         Event::Present(listed) if listed.id == port.id => Some(()),
         _ => None,
     });
@@ -95,7 +95,7 @@ fn a_removed_port_is_reported_gone() {
     let port = rig.listed(&device.listed_as());
     let listed_as = device.listed_as();
     drop(device);
-    rig.until(|event| match event {
+    rig.wait_for_event(|event| match event {
         Event::Gone(handle) if handle == port.id => Some(()),
         _ => None,
     });
@@ -139,7 +139,7 @@ fn a_replug_is_gone_then_present() {
     let after = tutti_midi_os::PortId::from(u64::from(after));
     // The old one goes before the new one appears, by whatever number it has.
     let mut gone = false;
-    let ordered = rig.until(|event| match event {
+    let ordered = rig.wait_for_event(|event| match event {
         Event::Gone(handle) if handle == before.id => {
             gone = true;
             None

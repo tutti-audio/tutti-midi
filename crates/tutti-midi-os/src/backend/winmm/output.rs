@@ -15,7 +15,7 @@ use tutti_ump::tutti_units::Losses;
 use tutti_ump::{Instant, Ump};
 
 use super::client::Shared;
-use super::error::{self, os};
+use super::error::{self, os_error};
 use super::outgoing::{Closing, Outgoing, Refusal};
 use super::sending::Sending;
 use super::sysex::sysex_bound;
@@ -56,13 +56,13 @@ impl ThreadOutput {
             let returned = match self.port.as_mut().map(tutti_winmm::Output::free_long) {
                 Some(Ok(returned)) => returned,
                 Some(Err(error)) => {
-                    self.fail(os(error));
+                    self.fail(os_error(error));
                     return self.finish();
                 }
                 None => true,
             };
             if returned {
-                self.sending.returned();
+                self.sending.mark_returned();
             } else if moment >= deadline {
                 self.fail(Error::timed_out(
                     "the driver to return a System Exclusive message",
@@ -124,9 +124,9 @@ impl ThreadOutput {
         let mut lost = dropped.saturating_sub(self.dropped_counted);
         self.dropped_counted = dropped;
         if written.is_err() {
-            // This packet, and the ones before it that the writer held for the same message.
-            let held = open_before.saturating_sub(self.writer.open_packets());
-            lost = Losses::lost(held as u64 + 1);
+            // This packet, and the ones before it that the writer buffered for the same message.
+            let buffered = open_before.saturating_sub(self.writer.open_packets());
+            lost = Losses::lost(buffered as u64 + 1);
             bound = None;
         }
         if lost != Losses::ZERO {
@@ -158,7 +158,7 @@ impl ThreadOutput {
             self.lose(Losses::lost(lost as u64));
         }
         let closed = match self.port.take() {
-            Some(port) => port.close().map_err(os),
+            Some(port) => port.close().map_err(os_error),
             None => Ok(()),
         };
         self.outgoing.release(match self.failure.take() {
@@ -282,7 +282,7 @@ pub(super) fn open_output(
         }
         opened => opened,
     }
-    .map_err(|error| error::open(error, handle))?;
+    .map_err(|error| error::open_error(error, handle))?;
     let outgoing = Arc::new(Outgoing::new(context.settings().scheduled_capacity));
     let sysex_capacity = context.settings().sysex_capacity;
     let writer = Writer::new(sysex_capacity);

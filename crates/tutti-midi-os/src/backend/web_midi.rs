@@ -48,7 +48,7 @@
 //! # Time
 //!
 //! A `DOMHighResTimeStamp` is milliseconds on `performance.now()`. An input's `timeStamp` is paired
-//! with the client's clock once for a run of events; a `timeStamp` that is not a positive finite number
+//! with the client's clock once for several events; a `timeStamp` that is not a positive finite number
 //! carries no time (the DOM promises none on every event), and the event is at the time the callback
 //! ran. `send_at` hands the browser the time of `at` on
 //! `performance.now()`, paired afresh for each call; `send` gives the browser no time, which it takes

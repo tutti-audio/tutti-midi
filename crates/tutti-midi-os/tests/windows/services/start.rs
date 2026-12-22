@@ -42,7 +42,7 @@ fn a_start_past_its_bound_ends_the_client() {
     let rig = Rig::with(Backend::MidiServices, "late", |builder| {
         builder.start_timeout(Duration::from_millis(1))
     });
-    rig.until_true(|| rig.client.error().is_some());
+    rig.wait_until(|| rig.client.error().is_some());
     assert!(matches!(
         rig.client.error(),
         Some(Error::TimedOut { waiting_for, .. }) if waiting_for.contains("start")

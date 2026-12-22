@@ -30,11 +30,11 @@ struct Wired {
 fn wired(tag: &str, configure: impl FnOnce(Builder) -> Builder) -> Wired {
     let rig = Rig::with(Backend::WinMm, tag, configure);
     rig.ready();
-    let pair = Pair::create(tag);
-    wait_listed(&rig, &pair.a);
-    let port = rig.port(&pair.a, |port| port.direction.is_output());
+    let pair = Pair::new(tag);
+    wait_listed(&rig, &pair.first_name);
+    let port = rig.port(&pair.first_name, |port| port.direction.is_output());
     let output = rig.client.open_output(&port).expect("an output");
-    let (peer, received) = peer_input(&pair.b);
+    let (peer, received) = peer_input(&pair.second_name);
     Wired {
         rig,
         _pair: pair,
@@ -150,7 +150,7 @@ fn send_at_holds_the_packets_and_delivers_them_in_the_order_of_the_times() {
     for key in 0..4 {
         assert_eq!(w.received.next(), note_got(key));
     }
-    w.rig.until_true(|| w.output.scheduled() == 0);
+    w.rig.wait_until(|| w.output.scheduled() == 0);
 }
 
 /// A schedule that has no room for a call refuses it whole and returns every packet; `send`
@@ -224,17 +224,17 @@ fn a_long_sysex_on_one_output_loses_and_reorders_nothing_on_either() {
         builder.scheduled_capacity(20_000)
     });
     rig.ready();
-    let (first, second) = (Pair::create("flight1"), Pair::create("flight2"));
-    wait_listed(&rig, &first.a);
-    wait_listed(&rig, &second.a);
+    let (first, second) = (Pair::new("flight1"), Pair::new("flight2"));
+    wait_listed(&rig, &first.first_name);
+    wait_listed(&rig, &second.first_name);
     let open = |pair: &Pair| {
         rig.client
-            .open_output(&rig.port(&pair.a, |port| port.direction.is_output()))
+            .open_output(&rig.port(&pair.first_name, |port| port.direction.is_output()))
             .expect("an output")
     };
     let (out1, out2) = (open(&first), open(&second));
-    let (_peer1, received1) = peer_input(&first.b);
-    let (_peer2, received2) = peer_input(&second.b);
+    let (_peer1, received1) = peer_input(&first.second_name);
+    let (_peer2, received2) = peer_input(&second.second_name);
     // The longest message the joiner takes, then a note behind it on the same output.
     let mut behind = sysex_packets(&payload(60_000));
     behind.push(note(1));

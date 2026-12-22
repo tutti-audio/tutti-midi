@@ -3,29 +3,29 @@ use super::*;
 /// Every type whose documentation says `Send` and `Sync` is.
 #[test]
 fn the_types_documented_send_and_sync_are() {
-    fn send_sync<T: Send + Sync>() {}
+    fn assert_send_and_sync<T: Send + Sync>() {}
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    send_sync::<Client>();
+    assert_send_and_sync::<Client>();
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    send_sync::<Input>();
+    assert_send_and_sync::<Input>();
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    send_sync::<Output>();
+    assert_send_and_sync::<Output>();
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    send_sync::<crate::virtual_endpoint::Sender>();
+    assert_send_and_sync::<crate::virtual_endpoint::Sender>();
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    send_sync::<crate::virtual_endpoint::Receiver>();
+    assert_send_and_sync::<crate::virtual_endpoint::Receiver>();
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    send_sync::<Builder>();
-    send_sync::<Port>();
-    send_sync::<PortId>();
-    send_sync::<PortDirection>();
-    send_sync::<Event>();
-    send_sync::<crate::Arrival>();
-    send_sync::<crate::EndpointInfo>();
-    send_sync::<crate::OsPortIdentity>();
-    send_sync::<crate::WinMmPort>();
-    send_sync::<Error>();
-    send_sync::<crate::Unavailable>();
+    assert_send_and_sync::<Builder>();
+    assert_send_and_sync::<Port>();
+    assert_send_and_sync::<PortId>();
+    assert_send_and_sync::<PortDirection>();
+    assert_send_and_sync::<Event>();
+    assert_send_and_sync::<crate::Arrival>();
+    assert_send_and_sync::<crate::EndpointInfo>();
+    assert_send_and_sync::<crate::OsPortIdentity>();
+    assert_send_and_sync::<crate::WinMmPort>();
+    assert_send_and_sync::<Error>();
+    assert_send_and_sync::<crate::Unavailable>();
 }
 
 /// On the web a browser's MIDI objects cannot cross threads: the client and its handles are neither

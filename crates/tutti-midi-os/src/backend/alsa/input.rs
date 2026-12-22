@@ -86,14 +86,14 @@ impl ThreadInput {
             match result {
                 Ok(None) => return delivered,
                 Ok(Some(Event::Ump { ump, timestamp, .. })) => {
-                    self.failures.read();
+                    self.failures.record_success();
                     let now = self.sink.now();
                     let at = match timestamp {
                         Some(stamp) => {
                             let SeqClient { client, queue, .. } = &mut *seq;
                             let sink = &self.sink;
                             self.arrivals
-                                .at(stamp, now, || pair(|| sink.now(), queue, client).ok())
+                                .arrival(stamp, now, || pair(|| sink.now(), queue, client).ok())
                         }
                         // A port that is not timestamping: the read is the best there is.
                         None => now,
@@ -103,7 +103,7 @@ impl ThreadInput {
                     delivered = true;
                 }
                 // A subscription, an announcement or another sequencer event is not music.
-                Ok(Some(_)) => self.failures.read(),
+                Ok(Some(_)) => self.failures.record_success(),
                 Err(error) if error.overrun() => {
                     self.sink.lose(Losses::lost(1));
                     delivered = true;
@@ -115,7 +115,7 @@ impl ThreadInput {
                     delivered = true;
                 }
                 Err(error) => {
-                    if self.failures.failed() {
+                    if self.failures.record_failure() {
                         drop(seq);
                         // The sink calls the hook for the end.
                         self.sink.fail(os_error(error));

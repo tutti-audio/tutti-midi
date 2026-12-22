@@ -14,12 +14,12 @@ fn found(poller: &mut Poller, timeout: Option<Duration>) -> Vec<(u64, Readiness)
 /// is the one that matters for a client with several descriptors.
 #[test]
 fn a_descriptor_is_broken_before_it_is_ready() {
-    assert_eq!(Readiness::of(EventFlags::empty()), Readiness::Idle);
-    assert_eq!(Readiness::of(EventFlags::IN), Readiness::Ready);
-    assert_eq!(Readiness::of(EventFlags::HUP), Readiness::Broken);
-    assert_eq!(Readiness::of(EventFlags::ERR), Readiness::Broken);
+    assert_eq!(Readiness::from_flags(EventFlags::empty()), Readiness::Idle);
+    assert_eq!(Readiness::from_flags(EventFlags::IN), Readiness::Ready);
+    assert_eq!(Readiness::from_flags(EventFlags::HUP), Readiness::Broken);
+    assert_eq!(Readiness::from_flags(EventFlags::ERR), Readiness::Broken);
     assert_eq!(
-        Readiness::of(EventFlags::IN | EventFlags::HUP),
+        Readiness::from_flags(EventFlags::IN | EventFlags::HUP),
         Readiness::Broken
     );
     use Readiness::{Broken, Idle, Ready};

@@ -5,14 +5,14 @@ use super::*;
 #[test]
 fn a_service_that_is_not_there_is_unavailable_and_another_failure_is_the_call() {
     assert!(matches!(
-        map(Operation::Start, Binding::ApiMissing { code: -2147221164 }),
+        os_error(Operation::Start, Binding::ApiMissing { code: -2147221164 }),
         Error::Unavailable(Unavailable::ApiMissing)
     ));
     assert!(matches!(
-        map(Operation::Start, Binding::ServiceUnavailable),
+        os_error(Operation::Start, Binding::ServiceUnavailable),
         Error::Unavailable(Unavailable::ServiceNotRunning)
     ));
-    let error = map(Operation::MidiSessionCreate, Binding::Closed);
+    let error = os_error(Operation::MidiSessionCreate, Binding::Closed);
     let Error::Os { call, code, source } = &error else {
         panic!("{error:?}");
     };
@@ -29,14 +29,14 @@ fn the_member_the_binding_names_wins() {
         operation: Operation::FindAll,
         code: -1,
     };
-    let Error::Os { call, code, .. } = map(Operation::Start, failed) else {
+    let Error::Os { call, code, .. } = os_error(Operation::Start, failed) else {
         panic!("an Os error");
     };
     assert_eq!(
         (call, code),
         ("MidiEndpointDeviceInformation.FindAll", Some(-1))
     );
-    let Error::Os { call, .. } = map(Operation::Start, Binding::BufferFull) else {
+    let Error::Os { call, .. } = os_error(Operation::Start, Binding::BufferFull) else {
         panic!("an Os error");
     };
     assert_eq!(call, Operation::Start.name());

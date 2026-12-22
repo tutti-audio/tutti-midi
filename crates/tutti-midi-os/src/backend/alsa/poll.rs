@@ -45,7 +45,7 @@ pub(super) enum Readiness {
 
 impl Readiness {
     /// What `flags` says: broken first, then readable.
-    fn of(flags: EventFlags) -> Self {
+    fn from_flags(flags: EventFlags) -> Self {
         if flags.intersects(EventFlags::ERR | EventFlags::HUP) {
             Self::Broken
         } else if flags.contains(EventFlags::IN) {
@@ -119,7 +119,7 @@ impl Poller {
         }
         Ok(self.reported.drain(..).map(|event| {
             let flags = event.flags;
-            (event.data.u64(), Readiness::of(flags))
+            (event.data.u64(), Readiness::from_flags(flags))
         }))
     }
 }

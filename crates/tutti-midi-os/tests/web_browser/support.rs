@@ -129,11 +129,11 @@ impl Spy {
     pub(crate) async fn quiet(&self) {
         JsFuture::from(Promise::from(self.call("quiet")))
             .await
-            .expect("the spy settles");
+            .expect("the spy resolves");
     }
 
     /// Waits until the crate has made the call `event` (a `"open call"`).
-    pub(crate) async fn until(&self, event: &str) {
+    pub(crate) async fn wait_for_call(&self, event: &str) {
         for _ in 0..1000 {
             if self.events().iter().any(|seen| seen == event) {
                 return;
@@ -204,7 +204,7 @@ impl Signal {
         });
         JsFuture::from(Promise::race(&js_sys::Array::of2(&woken, &timer)))
             .await
-            .expect("the race settles");
+            .expect("the race resolves");
         self.resolve.borrow_mut().take();
         self.fired.replace(false)
     }

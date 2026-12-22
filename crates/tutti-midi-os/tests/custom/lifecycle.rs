@@ -294,9 +294,9 @@ impl tutti_midi_os::custom::ClientInterface for SpawnsThread {
 /// A backend and the client over it are `Send` and `Sync`, as the client documents.
 #[test]
 fn the_loopback_and_its_client_are_send_and_sync() {
-    fn send_sync<T: Send + Sync>() {}
-    send_sync::<Loopback>();
-    send_sync::<Client>();
+    fn assert_send_and_sync<T: Send + Sync>() {}
+    assert_send_and_sync::<Loopback>();
+    assert_send_and_sync::<Client>();
 }
 
 /// A closed client lists nothing, queues no event and calls no hook: what a backend's thread still

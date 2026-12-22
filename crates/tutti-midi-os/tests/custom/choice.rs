@@ -124,8 +124,8 @@ fn capabilities_are_the_backends_and_default_to_none() {
 /// The sinks given to the backend are the types the traits name.
 #[test]
 fn the_sinks_are_send_and_sync() {
-    fn send_sync<T: Send + Sync>() {}
-    send_sync::<Context>();
-    send_sync::<InputSink>();
-    send_sync::<OutputSink>();
+    fn assert_send_and_sync<T: Send + Sync>() {}
+    assert_send_and_sync::<Context>();
+    assert_send_and_sync::<InputSink>();
+    assert_send_and_sync::<OutputSink>();
 }

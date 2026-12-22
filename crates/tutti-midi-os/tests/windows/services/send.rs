@@ -46,9 +46,12 @@ fn rig(
 ) -> Wired {
     let rig = Rig::with(Backend::MidiServices, tag, configure);
     rig.ready();
-    let pair = Pair::create(tag);
-    let pair_a = pair.a.clone();
-    let (a, b) = (rig.port(&pair.a, |_| true), rig.port(&pair.b, |_| true));
+    let pair = Pair::new(tag);
+    let pair_a = pair.first_name.clone();
+    let (a, b) = (
+        rig.port(&pair.first_name, |_| true),
+        rig.port(&pair.second_name, |_| true),
+    );
     let output = rig.client.open_output(&a).expect("an output");
     let peer = Peer::open(&format!("{tag} peer"));
     let (receiver, received) = peer.receiver(&endpoint_id(&b));
