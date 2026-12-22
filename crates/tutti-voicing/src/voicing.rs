@@ -59,7 +59,7 @@ use tutti_midi1::U7;
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_midi1::control_change::{ControllerNumber, Stop};
 use tutti_midi1::gm2;
-use tutti_midi1::parameter_number::{DataEntry, Rpn};
+use tutti_midi1::parameter_number::{DataEntry, DataStep, Rpn};
 use tutti_ump::controller_state::{Changed, ControllerState};
 use tutti_ump::function_block::GroupsSpanned;
 use tutti_ump::midi2::{Attribute, BendValue, ChannelVoice, ControlValue, Velocity};
@@ -747,6 +747,32 @@ impl VoiceAllocator {
     /// The most messages [`chase`](Self::chase) writes: every channel's
     /// [`ControllerState::CHASE_MESSAGES`], its pedal and its mode.
     pub const CHASE_MESSAGES: usize = CHANNELS * (ControllerState::CHASE_MESSAGES + 2);
+
+    /// Data Increment or Decrement (CC 96 and 97) on registered parameter
+    /// `rpn` of `channel`, by RP-018. A MIDI 2.0 Protocol gives those
+    /// controllers no parameter function (M2-104 Appendix D.3.3), so
+    /// [`step`](Self::step) reads them as any other controller; a MIDI 1.0 input
+    /// calls this with the parameter its translator has selected
+    /// ([`Translator::selected_registered`](tutti_ump::translation::Translator::selected_registered)).
+    /// A parameter the channel keeps no value for changes nothing.
+    pub fn step_parameter(
+        &mut self,
+        channel: MidiChannel,
+        rpn: Rpn,
+        step: DataStep,
+    ) -> &[VoiceCommand] {
+        self.out.clear();
+        self.events.clear();
+        if let Some(data) = self.channels[channel.index()].step_data(rpn, step) {
+            let value = ControlValue::from(data);
+            let message = ChannelVoice::RegisteredController {
+                controller: rpn,
+                value,
+            };
+            self.registered(channel, rpn, value, message);
+        }
+        &self.out
+    }
 
     /// Where `channel`'s pitch stands now: its wheel over its sensitivity, and
     /// the device's master tuning. What the last
@@ -3267,6 +3293,28 @@ mod tests {
         b.on(0, 60);
         b.on(0, 62);
         assert_eq!(b.core.notes.len(), 2);
+    }
+
+    /// RP-018: a step moves the parameter the channel keeps, and the sounding
+    /// pitch follows. Control Change 96 alone does nothing.
+    ///
+    /// Spec: rp-018/rx/increment-and-decrement, mts/rx/program-step
+    #[test]
+    fn a_data_step_moves_the_parameter_it_names() {
+        let channel = MidiChannel::MIN;
+        let mut s = Sim::new(POLY);
+        s.cc(0, 96, 0);
+        s.core
+            .step_parameter(channel, Rpn::PITCH_BEND_SENSITIVITY, DataStep::Increment);
+        s.send(0, ChannelVoice::PitchBend(BendValue::MAX), &One);
+        let pitch = s.core.channel_pitch(channel).get();
+        assert!((pitch - 2.01).abs() < 1e-9, "{pitch}");
+        s.core
+            .step_parameter(channel, Rpn::TUNING_PROGRAM_SELECT, DataStep::Increment);
+        assert_eq!(
+            s.core.channel(channel).tuning_program(),
+            U7::new(1).unwrap()
+        );
     }
 
     /// A per-note value that a full table pushes out is a loss the allocator
