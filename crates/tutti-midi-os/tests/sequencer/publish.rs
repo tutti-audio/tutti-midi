@@ -5,6 +5,7 @@ use tutti_midi_os::tutti_rt_main_thread::MainThreadMarker;
 use tutti_midi_os::tutti_ump::Group;
 use tutti_midi_os::tutti_ump::discovery::{Capabilities, Endpoint, Protocols};
 use tutti_midi_os::tutti_ump::function_block::{Block, Direction, GroupRange, Number};
+use tutti_midi_os::tutti_ump::reserved::MaybeReserved;
 use tutti_midi_os::tutti_ump::stream::{EndpointName, Protocol};
 
 use crate::support::{
@@ -70,7 +71,7 @@ fn a_published_endpoint_shows_its_blocks_to_a_peer() {
     assert_eq!(record.blocks.len(), 1);
     assert_eq!(
         record.blocks[0].info.direction,
-        tutti_midi_os::tutti_ump::reserved::MaybeReserved::Value(Direction::Bidirectional)
+        MaybeReserved::Value(Direction::Bidirectional)
     );
 
     // Listed after the others had every chance to be: the Endpoint is not.
@@ -84,6 +85,73 @@ fn a_published_endpoint_shows_its_blocks_to_a_peer() {
         "{:#?}",
         rig.client.ports()
     );
+}
+
+/// An Endpoint has its Endpoint port and a port per Group up to the end of its last block, the
+/// Groups between blocks included, and one Group's port when it has no block. Its record carries
+/// the protocol in use, and no name for an Endpoint that has none.
+#[test]
+fn the_endpoint_has_a_port_for_every_group_to_the_end_of_its_last_block() {
+    let _slot = crate::support::slot();
+    let rig = Rig::open("publish");
+    let groups = |first: u8, span: u8| {
+        GroupRange::new(
+            Group::new(first).unwrap(),
+            GroupsSpanned::new(span).unwrap(),
+        )
+        .unwrap()
+    };
+    let peer = Peer::open(&unique("peer"), UmpVersion::Midi2).expect("a peer");
+    // Exactly `name`: the application's other clients start with it.
+    let ports_and_record = |name: &str| {
+        let id = peer
+            .clients()
+            .expect("the client query")
+            .map(|client| client.expect("a client"))
+            .find(|client| client.name == name)
+            .expect("the Endpoint's client")
+            .id;
+        let ports: Vec<u8> = peer
+            .ports(id)
+            .expect("the port query")
+            .map(|port| port.expect("a port").address.port().get())
+            .collect();
+        let record = peer
+            .endpoint_info(id)
+            .expect("the record query")
+            .expect("a record");
+        (ports, record)
+    };
+
+    let name = unique("gapped");
+    let gapped = Endpoint::builder(Capabilities::new(Protocols::Both), Protocol::Midi2)
+        .name(EndpointName::new(&name).unwrap())
+        .block(Block::new(Direction::Bidirectional, groups(0, 2)))
+        .block(Block::new(Direction::Input, groups(5, 1)))
+        .static_function_blocks()
+        .build()
+        .unwrap();
+    let published = rig
+        .client
+        .publish(main_thread(), &gapped)
+        .expect("an Endpoint");
+    let (ports, _) = ports_and_record(&name);
+    assert_eq!(ports, [0, 1, 2, 3, 4, 5, 6]);
+    drop(published);
+
+    // With no name of its own, the client is renamed to the application's.
+    let bare = Endpoint::builder(Capabilities::new(Protocols::Midi1), Protocol::Midi1)
+        .build()
+        .unwrap();
+    let app = Rig::open("bare");
+    let _published = app
+        .client
+        .publish(main_thread(), &bare)
+        .expect("an Endpoint");
+    let (ports, record) = ports_and_record(&app.name);
+    assert_eq!(ports, [0, 1]);
+    assert_eq!(record.protocol, MaybeReserved::Value(Protocol::Midi1));
+    assert_eq!(record.name, None);
 }
 
 /// The Endpoint's port is its own address, which other applications subscribe to, and it is not
