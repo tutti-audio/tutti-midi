@@ -173,7 +173,7 @@ pub(crate) struct Device {
 
 impl Device {
     /// A UMP client delivered `version` with a port of `caps`. It has no UMP Endpoint record, so
-    /// this crate takes it for a MIDI 1.0 port.
+    /// the version is what this crate lists its port in.
     pub(crate) fn ump(tag: &str, version: UmpVersion, caps: PortCaps) -> Self {
         let name = unique(tag);
         let client = Peer::open(&name, version).expect("a UMP client");

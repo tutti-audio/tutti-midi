@@ -92,7 +92,27 @@ fn a_ump_peers_four_word_packet_arrives_whole() {
     assert_eq!(arrival.ump, sysex8);
 }
 
-/// A port the sequencer reports in MIDI 1.0 (a client with no Endpoint record) delivers every
+/// A MIDI 2.0 client that published no Endpoint record is heard as it plays: its Note On (Type 0x4)
+/// arrives with its 16-bit velocity, not converted to MIDI 1.0's seven bits on the way.
+#[test]
+fn a_midi2_client_with_no_record_is_not_narrowed_to_midi1() {
+    let _slot = crate::support::slot();
+    let rig = Rig::open("wide");
+    let device = Device::ump("wide-device", tutti_alsa::UmpVersion::Midi2, source());
+    let input = rig
+        .client
+        .open_input(&rig.listed(&device.listed_as()))
+        .expect("an input");
+    let note = Ump::masked([0x4090_3C00, 0xC001_0000, 0, 0]);
+    device
+        .client
+        .send_to_subscribers(device.port, &note)
+        .expect("a send");
+    assert_eq!(arrivals(&rig, &input, 1)[0].ump, note);
+    assert_eq!(input.losses().lost, 0);
+}
+
+/// A port the sequencer reports in MIDI 1.0 (a UMP client that declared it) delivers every
 /// message type the MIDI 1.0 Protocol uses (M2-104 sections 3.2 and 3.2.1.2): SysEx8 (Type 0x5)
 /// arrives, and nothing is counted lost. Only Type 0x4 is not used there, which the kernel
 /// converts away before it reaches this port.
@@ -102,7 +122,7 @@ fn a_midi1_port_delivers_a_packet_the_midi1_protocol_uses() {
 
     let _slot = crate::support::slot();
     let rig = Rig::open("drop");
-    let device = Device::ump("drop-device", tutti_alsa::UmpVersion::Midi2, source());
+    let device = Device::ump("drop-device", tutti_alsa::UmpVersion::Midi1, source());
     let port = rig.listed(&device.listed_as());
     assert_eq!(port.protocols, Some(Protocols::Midi1));
     assert_eq!(port.protocol, Some(Protocol::Midi1));

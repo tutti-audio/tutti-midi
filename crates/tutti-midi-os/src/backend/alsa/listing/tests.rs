@@ -2,6 +2,7 @@ use tutti_ump::function_block::Count;
 use tutti_ump::stream::UmpVersion;
 
 use super::*;
+use tutti_alsa::UmpVersion as Version;
 use tutti_ump::discovery::Protocols;
 
 fn endpoint(protocol: Option<MaybeReserved<Protocol>>) -> EndpointInfo {
@@ -52,32 +53,45 @@ fn a_name_is_the_client_then_the_port_unless_the_port_repeats_the_client() {
     assert_eq!(display_name("", "Port"), "Port");
 }
 
-/// A client's protocol is the one its record has in use; a legacy client, reached through the
-/// kernel's converter, is in MIDI 1.0, and a record that names none, or a reserved one, is `None`:
-/// nothing is claimed that the sequencer did not report.
+/// A client's protocol is the one its record has in use, whatever it declared, and a record that names
+/// none is `None`. With no record it is the one the client declared, and a legacy client, which
+/// declares none, is in MIDI 1.0.
 #[test]
 fn a_clients_protocol_is_what_the_sequencer_reports() {
-    assert_eq!(protocol_of(None), Some(Protocol::Midi1));
-    assert_eq!(protocol_of(Some(&endpoint(None))), None);
+    let declared = [None, Some(Version::Midi1), Some(Version::Midi2)];
+    for version in declared {
+        assert_eq!(protocol_of(Some(&endpoint(None)), version), None);
+        for protocol in [Protocol::Midi1, Protocol::Midi2] {
+            let record = endpoint(Some(MaybeReserved::Value(protocol)));
+            assert_eq!(protocol_of(Some(&record), version), Some(protocol));
+        }
+    }
     assert_eq!(
-        protocol_of(Some(&endpoint(Some(MaybeReserved::Value(Protocol::Midi1))))),
-        Some(Protocol::Midi1)
-    );
-    assert_eq!(
-        protocol_of(Some(&endpoint(Some(MaybeReserved::Value(Protocol::Midi2))))),
-        Some(Protocol::Midi2)
+        declared.map(|version| protocol_of(None, version)),
+        [Protocol::Midi1, Protocol::Midi1, Protocol::Midi2].map(Some)
     );
 }
 
-/// The protocols a client supports are its record's, and MIDI 1.0 only for a legacy client.
+/// The protocols a client supports are its record's, else only the one it is in.
 #[test]
-fn a_clients_protocols_are_its_records_and_midi1_for_a_legacy_client() {
-    assert_eq!(protocols_of(None), Some(Protocols::Midi1));
+fn a_clients_protocols_are_its_records_or_the_one_it_is_in() {
     let mut record = endpoint(None);
     record.protocols = Some(Protocols::Both);
-    assert_eq!(protocols_of(Some(&record)), Some(Protocols::Both));
+    assert_eq!(
+        protocols_of(Some(&record), Some(Version::Midi2)),
+        Some(Protocols::Both)
+    );
     record.protocols = None;
-    assert_eq!(protocols_of(Some(&record)), None);
+    assert_eq!(protocols_of(Some(&record), Some(Version::Midi2)), None);
+    assert_eq!(protocols_of(None, None), Some(Protocols::Midi1));
+    assert_eq!(
+        protocols_of(None, Some(Version::Midi1)),
+        Some(Protocols::Midi1)
+    );
+    assert_eq!(
+        protocols_of(None, Some(Version::Midi2)),
+        Some(Protocols::Midi2)
+    );
 }
 
 /// A handle is the address's number, and names it back; a number that is no address names none.

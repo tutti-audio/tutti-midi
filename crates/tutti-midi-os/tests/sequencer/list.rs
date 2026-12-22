@@ -8,8 +8,8 @@ use tutti_midi_os::{Event, OsPortIdentity, PortDirection};
 
 use crate::support::{Device, Rig, duplex, endpoint_named, sink, source, unique};
 
-/// A peer's port is listed with the name `aconnect -l` shows, its identity, its direction and the
-/// protocol of a client with no UMP Endpoint record, which is MIDI 1.0.
+/// A peer's port is listed with the name `aconnect -l` shows, its identity, its direction and, for a
+/// client with no UMP Endpoint record, the protocol it declared.
 #[test]
 fn a_peers_port_is_listed_with_its_name_identity_and_protocol() {
     let _slot = crate::support::slot();
@@ -21,8 +21,16 @@ fn a_peers_port_is_listed_with_its_name_identity_and_protocol() {
         OsPortIdentity::alsa(device.name.as_str(), "port")
     );
     assert_eq!(port.direction, PortDirection::Bidirectional);
-    assert_eq!(port.protocol, Some(Protocol::Midi1));
+    assert_eq!(port.protocol, Some(Protocol::Midi2));
+    assert_eq!(port.protocols, Some(Protocols::Midi2));
     assert_eq!(port.endpoint, None);
+    for peer in [
+        Device::ump("midi1", UmpVersion::Midi1, duplex()),
+        Device::legacy("legacy", duplex()),
+    ] {
+        let port = rig.listed(&peer.listed_as());
+        assert_eq!(port.protocol, Some(Protocol::Midi1), "{}", port.name);
+    }
     assert_eq!(u64::from(port.id), u64::from(device.address()));
     // The list and the events are one reading: the port the list has, the events reported.
     assert!(rig.client.ports().contains(&port));
