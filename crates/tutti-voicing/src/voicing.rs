@@ -959,6 +959,24 @@ impl VoiceAllocator {
             if tune != n.tune {
                 self.notes[i].tune = tune;
                 self.push(VoiceCommand::Tune { id: n.id, tune });
+                self.retune_per_note(n, tune);
+            }
+        }
+    }
+
+    /// The per-note pitch of `note` follows its key's new tuning: the voices of
+    /// its strike that sound a bent pitch are told the new one, once, since the
+    /// per-note state answers nothing for a tuning it already has.
+    fn retune_per_note(&mut self, note: Note, tune: Semitones) {
+        let address = Self::address(note.channel);
+        let events = self.per_note.retune(address, note.key, note.note, tune);
+        let Some(&NoteEvent::Control { control, .. }) = events.first() else {
+            return;
+        };
+        for i in 0..self.notes.len() {
+            if self.notes[i].note == note.note {
+                let id = self.notes[i].id;
+                self.push(VoiceCommand::Control { id, control });
             }
         }
     }
@@ -1164,9 +1182,14 @@ impl VoiceAllocator {
     fn begin(&mut self, channel: MidiChannel, key: NoteNumber, attribute: Attribute) {
         self.strike_note = self.minted;
         self.minted = self.minted.next_minted();
-        let events = self
-            .per_note
-            .start(Self::address(channel), key, attribute, self.strike_note);
+        let tune = self.tune_of(channel, key);
+        let events = self.per_note.start_tuned(
+            Self::address(channel),
+            key,
+            attribute,
+            tune,
+            self.strike_note,
+        );
         self.events.extend_from_slice(events);
     }
 
@@ -1708,6 +1731,7 @@ mod tests {
     use tutti_ump::per_note::LIVE_NOTES;
     use tutti_ump::reserved::MaybeReserved;
     use tutti_units::Normalized;
+    use tutti_universal_sysex::tuning::{FrequencyData, KeyChange, KeyChanges};
 
     /// A Stream stream from a fixed seed, for the random message tests.
     struct Stream(u64);
@@ -3114,6 +3138,58 @@ mod tests {
             },
             &One,
         )
+    }
+
+    /// M2-104 section 7.4.15: a Per-Note Pitch Bend is an offset from the
+    /// pitch the key is tuned to, and follows a later tuning.
+    ///
+    /// Spec: m2-104/rx/pitch-offsets
+    #[test]
+    fn a_per_note_bend_is_added_to_the_keys_tuning() {
+        let pitches = |c: &[VoiceCommand]| -> Vec<f64> {
+            c.iter()
+                .filter_map(|c| match c {
+                    VoiceCommand::Control {
+                        control: NoteControl::Pitch(p),
+                        ..
+                    } => Some(p.note_number().get()),
+                    _ => None,
+                })
+                .collect()
+        };
+        let table = |pitch: f64| {
+            let mut table = KeyTable::equal_temperament();
+            table.set(
+                NoteNumber::new(60).unwrap(),
+                FrequencyData::nearest(Semitones::new(pitch)),
+            );
+            table
+        };
+        let mut s = Sim::new(POLY);
+        s.core.store_tuning(U7::MIN, U7::MIN, table(60.5)).unwrap();
+        s.on(0, 60);
+        // A quarter of the word above centre, of 48 semitones: +24.
+        let c = per_note_bend(&mut s, 0, 60, 0xC000_0000);
+        assert!((pitches(&c)[0] - 84.5).abs() < 1e-6, "{c:?}");
+
+        let change = KeyChange {
+            key: NoteNumber::new(60).unwrap(),
+            frequency: FrequencyData::nearest(Semitones::new(59.75)),
+        };
+        let mut changes = KeyChanges::new();
+        changes.push_within_capacity(change).unwrap();
+        let note_change = TuningNow::NoteChange {
+            program: U7::MIN,
+            changes,
+        };
+        let c = s
+            .core
+            .universal(Addressed {
+                device_id: Recipient::AllCall,
+                message: Universal::RealTime(universal::RealTime::MidiTuningStandard(note_change)),
+            })
+            .to_vec();
+        assert!((pitches(&c)[0] - 83.75).abs() < 1e-6, "{c:?}");
     }
 
     /// M2-104 section 7.4.15.2 and Appendix C.3 (Method 1): Per-Note
