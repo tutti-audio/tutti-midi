@@ -1212,12 +1212,12 @@ impl VoiceAllocator {
     }
 
     /// A Control Change the instrument does not own: the channel's state takes
-    /// what it keeps ([`ControllerState::control`]); any other is the
+    /// what it keeps ([`ControllerState::control_midi1`]); any other is the
     /// instrument's own. The Legato Footswitch (CC 68, M1 p.14: 40 to 7F is
     /// Legato) also changes how notes are placed.
     fn apply_controller(&mut self, channel: MidiChannel, controller: ControllerNumber, value: U7) {
         let ch = channel.index();
-        self.channels[ch].control(controller, value);
+        self.channels[ch].control_midi1(controller, value);
         // The keys of a legato channel are only a stack while the channel is
         // monophonic.
         if controller == ControllerNumber::LEGATO_FOOTSWITCH
