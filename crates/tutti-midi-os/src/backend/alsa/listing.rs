@@ -48,10 +48,9 @@ pub(super) fn protocol_of(
     endpoint: Option<&EndpointInfo>,
     declared: Option<UmpVersion>,
 ) -> Option<Protocol> {
-    match (endpoint, declared) {
-        (Some(endpoint), _) => endpoint.protocol.and_then(MaybeReserved::value),
-        (None, Some(UmpVersion::Midi2)) => Some(Protocol::Midi2),
-        (None, Some(UmpVersion::Midi1) | None) => Some(Protocol::Midi1),
+    match endpoint {
+        Some(endpoint) => endpoint.protocol.and_then(MaybeReserved::value),
+        None => Some(declared_protocol(declared)),
     }
 }
 
@@ -60,11 +59,15 @@ pub(super) fn protocols_of(
     endpoint: Option<&EndpointInfo>,
     declared: Option<UmpVersion>,
 ) -> Option<Protocols> {
-    match (endpoint, declared) {
-        (Some(endpoint), _) => endpoint.protocols,
-        (None, Some(UmpVersion::Midi2)) => Some(Protocols::Midi2),
-        (None, Some(UmpVersion::Midi1) | None) => Some(Protocols::Midi1),
+    match endpoint {
+        Some(endpoint) => endpoint.protocols,
+        None => Some(declared_protocol(declared).into()),
     }
+}
+
+/// The protocol of a client that `declared` one, MIDI 1.0 for a legacy client.
+fn declared_protocol(declared: Option<UmpVersion>) -> Protocol {
+    declared.map_or(Protocol::Midi1, Protocol::from)
 }
 
 /// The identity of the port at `address` as the sequencer has it now: its client's name and its

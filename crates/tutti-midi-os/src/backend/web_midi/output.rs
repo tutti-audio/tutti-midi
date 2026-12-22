@@ -41,25 +41,17 @@ impl fmt::Debug for WebOutput {
     }
 }
 
-/// Opens an output on `port`, which reports to `sink`.
-///
-/// # Errors
-///
-/// [`Error::InvalidInput`] if `sysex_capacity` is one the joiner of SysEx7 packets cannot hold.
-pub(super) fn open_output(
-    port: MidiOutput,
-    context: &Context,
-    sink: OutputSink,
-) -> Result<WebOutput, Error> {
+/// An output on `port`, which reports to `sink`.
+pub(super) fn open_output(port: MidiOutput, context: &Context, sink: OutputSink) -> WebOutput {
     let writer = Writer::new(context.settings().sysex_capacity);
-    Ok(WebOutput {
+    WebOutput {
         port,
         writer: RefCell::new(writer),
         scratch: RefCell::new(Vec::new()),
         reported: Cell::new(Losses::ZERO),
         context: context.clone(),
         sink,
-    })
+    }
 }
 
 impl WebOutput {

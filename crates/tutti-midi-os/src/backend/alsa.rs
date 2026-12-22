@@ -21,7 +21,7 @@
 //!
 //! One thread, named `tutti-midi-os`, polls the announce client's descriptors, every input's and
 //! a wake socket, reads what is ready, and queues it. The wake socket is written when an input
-//! or output opens, and at close.
+//! opens, and at close.
 
 mod announce;
 mod client;

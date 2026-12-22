@@ -13,14 +13,12 @@ use super::input::{ThreadInput, open_input};
 use super::output::open_output;
 use super::own::{OwnClient, OwnClients};
 use super::virtual_endpoint::publish;
+use crate::backend::THREAD_NAME;
 use crate::custom::{
     ClientInterface, Context, InputHandle, OpenInput, OpenOutput, OutputHandle, Publish,
     SpawnedThread, VirtualEndpointHandle,
 };
 use crate::{Capabilities, Error};
-
-/// The name of the thread this crate starts.
-const THREAD_NAME: &str = "tutti-midi-os";
 
 /// The ALSA backend: the process's sequencer clients and the thread that reads them.
 #[derive(Debug)]

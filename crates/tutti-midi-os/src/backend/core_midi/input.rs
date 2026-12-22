@@ -127,13 +127,10 @@ pub(super) fn not_found_or_os(error: tutti_core_midi::Error, port: &Port) -> Err
     use tutti_core_midi::Error as Binding;
     match error {
         Binding::WrongObjectType(_) | Binding::ObjectChanged { .. } => Error::NotFound(port.id),
-        Binding::Os { code, .. } if code == OBJECT_NOT_FOUND => Error::NotFound(port.id),
+        error if error.is_object_not_found() => Error::NotFound(port.id),
         other => os_error(other),
     }
 }
-
-/// `kMIDIObjectNotFound` (`MIDIServices.h`): no object has the id.
-const OBJECT_NOT_FOUND: i32 = -10842;
 
 /// Delivers `message` to `sink`: stamped by `pairing` of the host clock with the client's, or now if
 /// the system did not stamp it (a list sent with no time is stamped 0, which `MIDISendEventList`

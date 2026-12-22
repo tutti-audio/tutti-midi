@@ -14,14 +14,12 @@ use super::input::open_input;
 use super::listing::Listing;
 use super::output::open_output;
 use super::start::{Progress, Start};
+use crate::backend::THREAD_NAME;
 use crate::custom::{
     ClientInterface, Context, InputHandle, OpenInput, OpenOutput, OutputHandle, SpawnedThread,
 };
 use crate::one_shot::OneShot;
 use crate::{Capabilities, Error};
-
-/// The name of the threads this crate starts.
-const THREAD_NAME: &str = "tutti-midi-os";
 
 /// The Windows MIDI MidiServices backend: the session, the endpoint monitor and the two threads of the
 /// start.

@@ -11,7 +11,7 @@ use tutti_ump::{Instant, Ump};
 
 use super::client::os_error;
 use super::event_list::{first_too_long, fits, prefix};
-use super::input::not_found_or_os;
+use super::input::{not_found_or_os, protocol_of};
 use super::listing::unique_id;
 use crate::custom::{Context, OutputInterface, OutputSink};
 use crate::pairing::Pairing;
@@ -61,7 +61,7 @@ pub(super) fn open_output(
     Ok(CoreMidiOutput {
         port: Mutex::new(Some(output)),
         destination,
-        protocol: port.protocol.unwrap_or(Protocol::Midi2),
+        protocol: protocol_of(port),
         timebase,
         scheduled: Mutex::new(Scheduled::new(context.settings().scheduled_capacity)),
         context: context.clone(),

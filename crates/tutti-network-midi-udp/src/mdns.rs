@@ -18,7 +18,7 @@
 //! # Ok::<(), tutti_network_midi_udp::Error>(())
 //! ```
 
-use std::net::{IpAddr, Ipv6Addr, SocketAddr, SocketAddrV6};
+use std::net::{IpAddr, SocketAddr, SocketAddrV6};
 use std::sync::Arc;
 
 use mdns_sd::{ResolvedService, ScopedIp, ServiceDaemon, ServiceEvent, ServiceInfo};
@@ -183,17 +183,11 @@ impl TryFrom<&ResolvedService> for FoundHost {
 /// interface it was found on; any other address has none.
 fn socket_addr(ip: &ScopedIp, port: u16) -> SocketAddr {
     match ip {
-        ScopedIp::V6(v6) if is_link_local(v6.addr()) => {
+        ScopedIp::V6(v6) if v6.addr().is_unicast_link_local() => {
             SocketAddr::V6(SocketAddrV6::new(*v6.addr(), port, 0, v6.scope_id().index))
         }
         other => SocketAddr::new(other.to_ip_addr(), port),
     }
-}
-
-/// Whether `addr` is a unicast link-local address (`fe80::/10`), which only means something on one
-/// interface.
-fn is_link_local(addr: &Ipv6Addr) -> bool {
-    (0xfe80..=0xfebf).contains(&addr.segments()[0])
 }
 
 /// What a [`Browser`] found out about the Hosts on the network.

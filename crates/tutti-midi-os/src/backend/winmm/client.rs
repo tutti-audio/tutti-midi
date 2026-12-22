@@ -10,14 +10,12 @@ use super::input::open_input;
 use super::output::{ThreadOutput, open_output};
 use super::ports::Lister;
 use super::thread;
+use crate::backend::THREAD_NAME;
 use crate::custom::{
     ClientInterface, Context, InputHandle, Listing, OpenInput, OpenOutput, OutputHandle,
     SpawnedThread,
 };
 use crate::{Capabilities, Error, PortId};
-
-/// The name of the thread this crate starts.
-const THREAD_NAME: &str = "tutti-midi-os";
 
 /// The WinMM backend: the ports and the thread.
 #[derive(Debug)]

@@ -192,14 +192,7 @@ impl Builder {
     /// its event queue, whose room is taken when the link is made. Each event is kept with the time
     /// it was queued.
     ///
-    /// When the queue is full, a new event takes the place of the oldest queued event that ranks
-    /// no higher than it, and is dropped if none does. From lowest rank: `Ump` and `Nak`; the
-    /// events that report a change of a Session (`Established`, `Invitation`, `Closed`,
-    /// `AuthenticationFailed`, `CryptoNonceError`); and the events for which
-    /// [`Event::may_leave_hanging_notes`](tutti_network_midi::Event::may_leave_hanging_notes) is
-    /// `true` (`SessionReset`, `UmpDataLost`). The rule is the specification crate's queue's choice;
-    /// M2-124 gives no queue. Each refused event is counted in
-    /// [`losses`](crate::NetworkLink::losses) as `lost` and each replaced one as `evicted`.
+    /// What a full queue does is [`EventCapacity`]'s to say.
     ///
     /// The default is 4096: M2-124 does not specify a value.
     #[must_use]

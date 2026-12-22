@@ -88,10 +88,7 @@ impl SeqClient {
 /// kernel converts nothing the port speaks natively, and MIDI 1.0 otherwise (a legacy source arrives
 /// as MIDI 1.0 UMP).
 pub(super) fn version_for(protocol: Option<Protocol>) -> UmpVersion {
-    match protocol {
-        Some(Protocol::Midi2) => UmpVersion::Midi2,
-        _ => UmpVersion::Midi1,
-    }
+    protocol.map_or(UmpVersion::Midi1, UmpVersion::from)
 }
 
 #[cfg(test)]

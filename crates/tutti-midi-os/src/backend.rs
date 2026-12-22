@@ -13,6 +13,14 @@ use std::sync::Arc;
 use crate::custom::{ClientInterface, Context};
 use crate::{Builder, Error};
 
+/// The name of the thread a backend runs.
+#[cfg(not(web_backend))]
+#[allow(
+    dead_code,
+    reason = "a build may include no backend, or one with no thread"
+)]
+pub(crate) const THREAD_NAME: &str = "tutti-midi-os";
+
 /// An operating system's MIDI interface that a [`Client`] can use: ALSA, Core MIDI, Windows MIDI
 /// Services, WinMM or Web MIDI.
 ///

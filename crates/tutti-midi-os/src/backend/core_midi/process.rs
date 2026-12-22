@@ -94,7 +94,7 @@ fn process() -> &'static Process {
         };
         // The thread is the process's, so it is not the client's: no `Context::spawn`, which joins.
         let started = std::thread::Builder::new()
-            .name("tutti-midi-os".to_owned())
+            .name(crate::backend::THREAD_NAME.to_owned())
             .spawn(run);
         // A process that cannot start a thread has no notifications; the request below then times out.
         drop(started);

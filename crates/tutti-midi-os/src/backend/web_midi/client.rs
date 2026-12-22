@@ -116,7 +116,7 @@ impl ClientInterface for WebMidi {
             .get(&id)
             .filter(|output| output.state() == MidiPortDeviceState::Connected)
             .ok_or(Error::NotFound(port.id))?;
-        open_output(output, &self.state.context, sink).map(Into::into)
+        Ok(open_output(output, &self.state.context, sink).into())
     }
 
     /// Web MIDI carries MIDI 1.0 bytes and publishes no endpoint: the one thing it answers is whether

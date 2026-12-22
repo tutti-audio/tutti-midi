@@ -8,14 +8,12 @@ use super::output::open_output as connect_output;
 use super::process::{self, Claim};
 use super::thread::{self, Shared};
 use super::virtual_endpoint::publish;
+use crate::backend::THREAD_NAME;
 use crate::custom::{
     ClientInterface, Context, InputHandle, OpenInput, OpenOutput, OutputHandle, Publish,
     SpawnedThread, VirtualEndpointHandle,
 };
 use crate::{Capabilities, Error};
-
-/// The name of the thread this crate starts.
-const THREAD_NAME: &str = "tutti-midi-os";
 
 /// The Core MIDI backend: the thread that owns the client's start and its run loop.
 #[derive(Debug)]
