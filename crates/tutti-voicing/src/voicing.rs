@@ -59,7 +59,8 @@ use tutti_midi1::MidiChannel;
 use tutti_midi1::U7;
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_midi1::control_change::{ChannelState as ResetState, ControllerNumber, StateValue, Stop};
-use tutti_midi1::parameter_number::{DataEntry, Rpn};
+use tutti_midi1::gm2;
+use tutti_midi1::parameter_number::{DataEntry, Rpn, channel_tuning};
 use tutti_music::PitchClass;
 use tutti_ump::function_block::GroupsSpanned;
 use tutti_ump::midi2::{Attribute, BendValue, ChannelVoice, ControlValue, Velocity};
@@ -90,10 +91,6 @@ fn octave_offsets(offset: impl Fn(PitchClass) -> Cents) -> [Semitones; 12] {
 fn bend_sensitivity(data: DataEntry) -> Semitones {
     Semitones::new(f64::from(data.msb().get()) + f64::from(data.lsb().get()) / 100.0)
 }
-
-/// What a pitch wheel spans after General MIDI System On: the default
-/// Pitch Bend range is +-2 semitones (RP-003).
-const GENERAL_MIDI_BEND_RANGE: Semitones = Semitones::new(2.0);
 
 /// Whether a tuning message moves the notes that sound.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1138,7 +1135,7 @@ impl VoiceAllocator {
         let range = match mode {
             // GM2 section 4.9.1: Level 2's initial status, whose Pitch Bend
             // range is Level 1's.
-            gm::Mode::SystemOn | gm::Mode::Level2SystemOn => GENERAL_MIDI_BEND_RANGE,
+            gm::Mode::SystemOn | gm::Mode::Level2SystemOn => gm2::DEFAULT_BEND_RANGE.range(),
             gm::Mode::SystemOff => self.rules.bend_range,
         };
         for i in 0..self.notes.len() {
@@ -1169,13 +1166,11 @@ impl VoiceAllocator {
                 self.bend(channel, |b| b.range = range);
             }
             Rpn::CHANNEL_FINE_TUNING => {
-                // 14 bits centred at 0x2000, a semitone over the half range.
-                let fine = Semitones::new(f64::from(data.to_u14().get()) / 8192.0 - 1.0);
+                let fine = channel_tuning::fine(data);
                 self.bend(channel, |b| b.fine = fine);
             }
             Rpn::CHANNEL_COARSE_TUNING => {
-                // The MSB, centred at 64, in semitones.
-                let coarse = Semitones::new(f64::from(data.msb().get()) - 64.0);
+                let coarse = channel_tuning::coarse(data);
                 self.bend(channel, |b| b.coarse = coarse);
             }
             Rpn::MODULATION_DEPTH_RANGE => {

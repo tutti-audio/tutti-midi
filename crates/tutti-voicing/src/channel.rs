@@ -17,15 +17,10 @@
 
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_midi1::control_change::ControllerNumber;
-use tutti_midi1::parameter_number::{DataEntry, Rpn};
-use tutti_midi1::{U7, U14};
+use tutti_midi1::parameter_number::{DataEntry, Rpn, channel_tuning, modulation_depth_range};
+use tutti_midi1::{U7, U14, gm2};
 use tutti_ump::midi2::{BendValue, ChannelVoice, ControlValue};
 use tutti_units::{Bipolar, Cents, Normalized, Pan, RoundFrom, Seconds, Semitones};
-
-/// What a full Modulation Wheel spans until RPN 5 says otherwise: General MIDI
-/// 2 section 3.4.4, default 00H/40H (+/-50 cents) (MSB semitones, LSB
-/// 100/128 cent: 64 of them).
-pub const DEFAULT_MODULATION_RANGE: Cents = Cents::new(50.0);
 
 const MOD_WHEEL_LSB: ControllerNumber = ControllerNumber::MODULATION_WHEEL.lsb().unwrap();
 const PORTAMENTO_TIME_LSB: ControllerNumber = ControllerNumber::PORTAMENTO_TIME.lsb().unwrap();
@@ -97,13 +92,6 @@ pub struct ChannelState {
 }
 
 impl ChannelState {
-    /// The product of [`volume`](Self::volume) and [`expression`](Self::expression)
-    /// at the defaults (Volume 100, Expression 127 of 16,383, as 14-bit values
-    /// with a zero LSB): the level an instrument that gives a channel nothing to
-    /// change takes as its own.
-    pub const DEFAULT_LEVEL: Normalized =
-        Normalized::clamped((100.0 * 128.0 / 16383.0) * (127.0 * 128.0 / 16383.0));
-
     /// The defaults a device starts with: General MIDI 2 section 3.3 (modulation
     /// 0, volume 100, pan 64, expression 127, portamento off with time 0, no
     /// pressure) and the Modulation Depth Range of section 3.4.4, with a pitch
@@ -112,11 +100,11 @@ impl ChannelState {
     pub fn new(bend_range: Semitones) -> Self {
         Self {
             modulation: U14::MIN,
-            volume: with_msb(const { U7::new(100).unwrap() }),
-            pan: with_msb(const { U7::new(64).unwrap() }),
-            expression: with_msb(const { U7::new(127).unwrap() }),
+            volume: with_msb(gm2::DEFAULT_VOLUME),
+            pan: with_msb(gm2::DEFAULT_PAN),
+            expression: with_msb(gm2::DEFAULT_EXPRESSION),
             pressure: Normalized::MIN,
-            modulation_range: DEFAULT_MODULATION_RANGE,
+            modulation_range: gm2::DEFAULT_MODULATION_RANGE,
             bend: Bend {
                 position: Bipolar::NEUTRAL,
                 range: bend_range,
@@ -160,11 +148,9 @@ impl ChannelState {
         self.pressure = pressure;
     }
 
-    /// The Modulation Depth Range (RPN 5, CA-026) from its data word, MSB
-    /// semitones and LSB 100/128 cent (GM2 section 3.4.4).
+    /// The Modulation Depth Range (RPN 5, CA-026) from its data word.
     pub(crate) fn set_modulation_range(&mut self, data: DataEntry) {
-        let (semitones, eighths) = (f64::from(data.msb().get()), f64::from(data.lsb().get()));
-        self.modulation_range = Cents::new(semitones * 100.0 + eighths * 100.0 / 128.0);
+        self.modulation_range = modulation_depth_range::read(data);
     }
 
     /// Writes what this value keeps that `fresh` does not, as the messages
@@ -275,26 +261,12 @@ impl ChannelState {
                     U7::masked((hundredths % 100) as u8),
                 ))
             }
-            Rpn::CHANNEL_FINE_TUNING => {
-                let fourteen =
-                    libm::round((self.bend.fine.get() + 1.0) * 8192.0).clamp(0.0, 16_383.0);
-                Some(DataEntry::from_u14(U14::masked(fourteen as u16)))
-            }
-            Rpn::CHANNEL_COARSE_TUNING => {
-                let msb = libm::round(self.bend.coarse.get() + 64.0).clamp(0.0, 127.0);
-                Some(DataEntry::new(U7::masked(msb as u8), U7::MIN))
-            }
+            Rpn::CHANNEL_FINE_TUNING => Some(channel_tuning::fine_data(self.bend.fine)),
+            Rpn::CHANNEL_COARSE_TUNING => Some(channel_tuning::coarse_data(self.bend.coarse)),
             Rpn::TUNING_PROGRAM_SELECT => Some(DataEntry::new(self.tuning_program, U7::MIN)),
             Rpn::TUNING_BANK_SELECT => Some(DataEntry::new(self.tuning_bank, U7::MIN)),
             Rpn::MODULATION_DEPTH_RANGE => {
-                // MSB semitones, LSB 100/128 cent: `set_modulation_range`'s inverse.
-                let cents = self.modulation_range.get().clamp(0.0, 12_700.0);
-                let semitones = libm::floor(cents / 100.0);
-                let eighths = libm::round((cents - semitones * 100.0) * 128.0 / 100.0).min(127.0);
-                Some(DataEntry::new(
-                    U7::masked(semitones as u8),
-                    U7::masked(eighths as u8),
-                ))
+                Some(modulation_depth_range::data(self.modulation_range))
             }
             _ => None,
         }
@@ -324,18 +296,16 @@ impl ChannelState {
     }
 
     /// What a full Modulation Wheel spans: the Modulation Depth Range (RPN 5),
-    /// [`DEFAULT_MODULATION_RANGE`] until set.
+    /// [`gm2::DEFAULT_MODULATION_RANGE`] until set.
     #[must_use]
     pub fn modulation_range(&self) -> Cents {
         self.modulation_range
     }
 
-    /// The modulation depth now: the wheel's position over the range. General
-    /// MIDI 2 section 3.3.2: the depth of change at the maximum value is the
-    /// Modulation Depth Range, linear in cents.
+    /// The modulation depth now ([`gm2::modulation_depth`]).
     #[must_use]
     pub fn modulation_depth(&self) -> Cents {
-        self.modulation_range * self.modulation().get()
+        gm2::modulation_depth(self.modulation(), self.modulation_range)
     }
 
     /// Channel Volume's position, `0.0..=1.0` (CC 7 and 39). The law that
@@ -357,21 +327,10 @@ impl ChannelState {
         self.pressure
     }
 
-    /// The stereo position of CC 10 (and 42), by RP-036: the effective range
-    /// for CC#10 is 1 to 127, values 0 and 1 both pan hard left, and the
-    /// recommended method is to subtract 1 and saturate at zero, so 64 is true centre
-    /// (`Pan::CENTER`), 0 and 1 are `Pan::LEFT` and 127 is `Pan::RIGHT`. The
-    /// 14-bit value is read the same way, the subtracted 1 being 128 of its
-    /// steps.
-    ///
-    /// The left and right gains are `cos` and `sin` of `Pi/2` times
-    /// `(pan + 1) / 2`: RP-036's `cos (Pi/2 * max(0,CC#10 - 1)/126)` and the
-    /// `sin`. Constant power.
+    /// The stereo position of CC 10 (and 42) by RP-036 ([`gm2::pan`]).
     #[must_use]
     pub fn pan(&self) -> Pan {
-        const STEPS: f64 = 126.0 * 128.0;
-        let along = (f64::from(self.pan.get().saturating_sub(128)) / STEPS).min(1.0);
-        Pan::clamped(2.0 * along - 1.0)
+        gm2::pan(self.pan)
     }
 
     /// Where the channel's pitch stands: the wheel over its sensitivity, and the
@@ -393,100 +352,17 @@ impl ChannelState {
         self.portamento
     }
 
-    /// How fast a glide goes, in cents a millisecond, from Portamento Time (CC
-    /// 5 and 37). General MIDI 2 section 3.3.3 gives a recommended example
-    /// as a figure on a log axis from 0.01 to 1,000 cent/msec, falling from the
-    /// first value to the last; `PORTAMENTO_RATE` is its curve read at the
-    /// points below and interpolated in log, so the end points are the figure's
-    /// own. The default time, 0, is the fastest.
-    #[must_use]
-    pub(crate) fn glide_rate(&self) -> f64 {
-        let at = (f64::from(self.portamento_time.get()) / 128.0).min(127.0);
-        let i = PORTAMENTO_RATE
-            .iter()
-            .rposition(|&(v, _)| v <= at)
-            .unwrap_or(0)
-            .min(PORTAMENTO_RATE.len() - 2);
-        let ((v0, r0), (v1, r1)) = (PORTAMENTO_RATE[i], PORTAMENTO_RATE[i + 1]);
-        let along = ((at - v0) / (v1 - v0)).clamp(0.0, 1.0);
-        r0 * libm::pow(r1 / r0, along)
-    }
-
     /// How long a glide from key `from` to key `to` takes at the channel's
-    /// portamento rate: the interval in cents (100 to the key) over
-    /// [`glide_rate`](Self::glide_rate).
+    /// Portamento Time ([`gm2::glide_time`] of the interval, 100 cents to the key).
     pub(crate) fn glide_time(&self, from: NoteNumber, to: NoteNumber) -> Seconds {
         let interval = Semitones::new(f64::from(from.get().abs_diff(to.get()))).to_cents();
-        Seconds::new(interval.get() / (self.glide_rate() * 1000.0))
+        gm2::glide_time(interval, self.portamento_time)
     }
 }
-
-/// General MIDI 2 section 3.3.3's recommended portamento rate: (Portamento
-/// Time, cents a millisecond), read off the figure. The first and last are the
-/// figure's axis ends, 1,000 and 0.01; the points between are where the curve
-/// crosses the gridlines.
-const PORTAMENTO_RATE: [(f64, f64); 7] = [
-    (0.0, 1000.0),
-    (8.0, 30.0),
-    (32.0, 8.0),
-    (64.0, 2.0),
-    (96.0, 0.5),
-    (120.0, 0.1),
-    (127.0, 0.01),
-];
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn pan_at(controller: u8) -> Pan {
-        let mut c = ChannelState::new(Semitones::new(2.0));
-        c.control(ControllerNumber::PAN, U7::new(controller).unwrap());
-        c.pan()
-    }
-
-    /// RP-036: 64 (40H) is centre, values 0 and 1 both pan hard left, and
-    /// 127 is hard right; the default, 64, is the centre.
-    #[test]
-    fn pan_64_is_true_centre_and_0_and_1_are_hard_left() {
-        assert_eq!(ChannelState::new(Semitones::new(2.0)).pan(), Pan::NEUTRAL);
-        assert_eq!(pan_at(64), Pan::NEUTRAL);
-        assert_eq!(pan_at(0), Pan::LEFT);
-        assert_eq!(pan_at(1), Pan::LEFT);
-        assert_eq!(pan_at(127), Pan::RIGHT);
-        assert!(pan_at(2) > Pan::LEFT);
-    }
-
-    /// RP-036's gains, `cos (Pi/2 * max(0,CC#10 - 1)/126)` and the `sin`, for
-    /// every value of CC 10, from the formula as written.
-    #[test]
-    fn the_pan_angle_is_rp_036s_for_every_value() {
-        for cc in 0..=127u8 {
-            let expected = std::f64::consts::FRAC_PI_2 * f64::from(cc.saturating_sub(1)) / 126.0;
-            let angle = std::f64::consts::FRAC_PI_4 * (pan_at(cc).get() + 1.0);
-            assert!((angle - expected).abs() < 1e-14, "CC 10 = {cc}");
-        }
-    }
-
-    /// General MIDI 2 section 3.3.3's figure, read in log: halfway along a
-    /// segment of the curve the rate is the geometric mean of its ends, and a
-    /// glide of `n` keys takes `100 n / rate` ms.
-    #[test]
-    fn the_glide_rate_is_the_geometric_mean_halfway_along_a_segment() {
-        let mut c = ChannelState::new(Semitones::new(2.0));
-        // CC 5 = 20 is halfway from the curve's (8, 30) to its (32, 8) cent/msec.
-        c.control(ControllerNumber::PORTAMENTO_TIME, U7::new(20).unwrap());
-        let expected = (30.0f64 * 8.0).sqrt();
-        // `pow` rounds: a few ulps from the exact mean.
-        assert!((c.glide_rate() - expected).abs() < 1e-12 * expected);
-        let time = c.glide_time(NoteNumber::new(60).unwrap(), NoteNumber::new(72).unwrap());
-        assert!((time.get() - 1200.0 / expected / 1000.0).abs() < 1e-12 * time.get());
-        // The curve's own end points: CC 5 = 0 and 127.
-        c.control(ControllerNumber::PORTAMENTO_TIME, U7::new(0).unwrap());
-        assert_eq!(c.glide_rate(), 1000.0);
-        c.control(ControllerNumber::PORTAMENTO_TIME, U7::new(127).unwrap());
-        assert!((c.glide_rate() - 0.01).abs() < 1e-12 * 0.01);
-    }
 
     /// M1 p.12: a receiver sets its concept of the LSB to zero when an MSB is
     /// received. After MSB 100, LSB 64, MSB 100 the 14-bit value is
@@ -498,37 +374,5 @@ mod tests {
         c.control(VOLUME_LSB, U7::new(64).unwrap());
         c.control(ControllerNumber::CHANNEL_VOLUME, U7::new(100).unwrap());
         assert_eq!(c.volume(), position(U14::new(100 * 128).unwrap()));
-    }
-
-    /// GM2 section 3.4.4: the default Modulation Depth Range is 00H/40H, +/-50
-    /// cents, MSB 00H with LSB 08H is 6.25 cents, and MSB 01H with LSB 00H is a
-    /// semitone. A full wheel reaches the range.
-    #[test]
-    fn the_modulation_depth_range_follows_gm2() {
-        let mut c = ChannelState::new(Semitones::new(2.0));
-        assert_eq!(c.modulation_range(), Cents::new(50.0));
-        c.set_modulation_range(DataEntry::new(U7::new(0).unwrap(), U7::new(8).unwrap()));
-        assert_eq!(c.modulation_range(), Cents::new(6.25));
-        c.set_modulation_range(DataEntry::new(U7::new(1).unwrap(), U7::new(0).unwrap()));
-        assert_eq!(c.modulation_range(), Cents::new(100.0));
-        c.control(ControllerNumber::MODULATION_WHEEL, U7::new(127).unwrap());
-        c.control(MOD_WHEEL_LSB, U7::new(127).unwrap());
-        assert_eq!(c.modulation_depth(), Cents::new(100.0));
-    }
-
-    /// GM2 section 3.3.3's figure: the rate falls from 1,000 cent/msec at 0 to
-    /// 0.01 at 127, and never rises.
-    #[test]
-    fn the_portamento_rate_falls_from_the_figures_ends() {
-        let rate = |time: u8| {
-            let mut c = ChannelState::new(Semitones::new(2.0));
-            c.control(ControllerNumber::PORTAMENTO_TIME, U7::new(time).unwrap());
-            c.glide_rate()
-        };
-        assert_eq!(rate(0), 1000.0);
-        assert!((rate(127) - 0.01).abs() < 1e-12 * 0.01);
-        for t in 1..=127u8 {
-            assert!(rate(t) < rate(t - 1), "time {t}");
-        }
     }
 }
