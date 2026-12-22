@@ -809,6 +809,15 @@ impl VoiceAllocator {
             ChannelVoice::RegisteredController { controller, value } => {
                 self.registered(channel, controller, value, message);
             }
+            // RPN 0/7 is `PerNoteState`'s, a relative change of it too.
+            ChannelVoice::RelativeRegisteredController {
+                controller: Rpn::SENSITIVITY_OF_PER_NOTE_PITCH_BEND,
+                ..
+            } => {
+                let address = Self::address(channel);
+                self.events
+                    .extend_from_slice(self.per_note.step(address, message));
+            }
             // A change of the same parameters (M2-104 section 7.4.8): a two's
             // complement delta added to the value now stored. The spec does not
             // say what happens at the ends of the range; this core saturates, so
@@ -3440,6 +3449,27 @@ mod tests {
             VoiceCommand::Start { glide, .. } | VoiceCommand::Retarget { glide, .. } => *glide,
             _ => None,
         })
+    }
+
+    /// M2-104 section 7.4.8: a relative change of RPN 0/7, which the channel
+    /// state does not keep, reaches the per-note state and moves the voice.
+    #[test]
+    fn a_relative_per_note_sensitivity_moves_the_bent_voice() {
+        let mut s = Sim::new(POLY);
+        s.on(0, 60);
+        s.send(
+            0,
+            ChannelVoice::PerNotePitchBend {
+                note: NoteNumber::new(60).unwrap(),
+                value: BendValue::new(0xC000_0000),
+            },
+            &One,
+        );
+        let relative = ChannelVoice::RelativeRegisteredController {
+            controller: Rpn::SENSITIVITY_OF_PER_NOTE_PITCH_BEND,
+            data: -(24 << 25),
+        };
+        assert!(!s.send(0, relative, &One).is_empty());
     }
 
     fn registered(index: u8, value: u32) -> ChannelVoice {

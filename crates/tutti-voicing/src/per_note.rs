@@ -72,6 +72,9 @@ use crate::NoteId;
 const CHANNELS: usize = 16;
 const KEYS: usize = 128;
 
+/// One semitone of a Q7.25 word.
+const Q7_25_ONE: f64 = 33_554_432.0;
+
 /// The distinct per-note controllers one Note Number holds. M2-104 names 22
 /// registered numbers and 256 assignable ones; a sender that drives more than
 /// this many on one note loses the oldest.
@@ -403,7 +406,20 @@ impl PerNoteState {
             ChannelVoice::RegisteredController { controller, value }
                 if controller == Rpn::SENSITIVITY_OF_PER_NOTE_PITCH_BEND =>
             {
-                self.sensitivity(address, value);
+                // Q7.25 semitones (M2-104 section 7.4.13), as a Pitch is.
+                let range = Pitch::from_q7_25(value.get()).note_number();
+                self.sensitivity(address, |_| range);
+            }
+            ChannelVoice::RelativeRegisteredController { controller, data }
+                if controller == Rpn::SENSITIVITY_OF_PER_NOTE_PITCH_BEND =>
+            {
+                // A delta in the word's units (section 7.4.8), which stops at
+                // either end of the word.
+                let delta = f64::from(data) / Q7_25_ONE;
+                let top = Pitch::from_q7_25(u32::MAX).note_number().get();
+                self.sensitivity(address, |now| {
+                    Semitones::new((now.get() + delta).clamp(0.0, top))
+                });
             }
             _ => {}
         }
@@ -518,12 +534,12 @@ impl PerNoteState {
         }
     }
 
-    fn sensitivity(&mut self, address: Address, value: ControlValue) {
+    /// The channel's sensitivity becomes `change` of what it is.
+    fn sensitivity(&mut self, address: Address, change: impl FnOnce(Semitones) -> Semitones) {
         let Some(c) = self.channel_index(address) else {
             return;
         };
-        // Q7.25 semitones (M2-104 section 7.4.13), as a Pitch is.
-        self.ranges[c] = Pitch::from_q7_25(value.get()).note_number();
+        self.ranges[c] = change(self.ranges[c]);
         for at in c * KEYS..(c + 1) * KEYS {
             if self.values[at].bend().is_some() {
                 self.sound_all(at, address);
@@ -842,6 +858,36 @@ mod tests {
             "{e:?}"
         );
         assert!((sounding(&e[0]) - 6.0).abs() < 1e-3, "key 5 plus 1");
+    }
+
+    /// M2-104 section 7.4.8: a Relative Registered Controller adds a two's
+    /// complement delta to RPN 0/7 as to any Registered Controller, and the
+    /// stored bends take the new sensitivity: 48 semitones less 46 is 2, and a
+    /// delta past either end of the word stays there.
+    #[test]
+    fn a_relative_sensitivity_resizes_the_stored_bends() {
+        let mut s = state();
+        let a = at(0, 0);
+        let id = started(&start(&mut s, a, 5));
+        bend(&mut s, a, 5, 0xC000_0000);
+        let relative = |s: &mut PerNoteState, data| {
+            s.step(
+                a,
+                ChannelVoice::RelativeRegisteredController {
+                    controller: Rpn::SENSITIVITY_OF_PER_NOTE_PITCH_BEND,
+                    data,
+                },
+            )
+            .to_vec()
+        };
+        let e = relative(&mut s, -(46 << 25));
+        assert!(
+            matches!(e[..], [NoteEvent::Control { id: i, .. }] if i == id),
+            "{e:?}"
+        );
+        assert!((sounding(&e[0]) - 6.0).abs() < 1e-3, "key 5 plus half of 2");
+        let e = relative(&mut s, i32::MIN);
+        assert!((sounding(&e[0]) - 5.0).abs() < 1e-3, "no range left");
     }
 
     /// M2-104 section 7.4.15.3: Attribute Pitch 7.9 is that note's pitch, and
