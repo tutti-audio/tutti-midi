@@ -102,20 +102,29 @@ fn the_endpoint_has_a_port_for_every_group_to_the_end_of_its_last_block() {
         .unwrap()
     };
     let peer = Peer::open(&unique("peer"), UmpVersion::Midi2).expect("a peer");
-    // Exactly `name`: the application's other clients start with it.
+    // The application's other clients are named `name` or start with it: the Endpoint's is the one
+    // with an Endpoint port.
     let ports_and_record = |name: &str| {
-        let id = peer
+        let (id, ports) = peer
             .clients()
             .expect("the client query")
             .map(|client| client.expect("a client"))
-            .find(|client| client.name == name)
-            .expect("the Endpoint's client")
-            .id;
-        let ports: Vec<u8> = peer
-            .ports(id)
-            .expect("the port query")
-            .map(|port| port.expect("a port").address.port().get())
-            .collect();
+            .filter(|client| client.name == name)
+            .map(|client| {
+                let ports: Vec<_> = peer
+                    .ports(client.id)
+                    .expect("the port query")
+                    .map(|port| port.expect("a port"))
+                    .collect();
+                (client.id, ports)
+            })
+            .find(|(_, ports)| {
+                ports
+                    .iter()
+                    .any(|port| port.caps.contains(PortCaps::UMP_ENDPOINT))
+            })
+            .expect("the Endpoint's client");
+        let ports: Vec<u8> = ports.iter().map(|port| port.address.port().get()).collect();
         let record = peer
             .endpoint_info(id)
             .expect("the record query")
