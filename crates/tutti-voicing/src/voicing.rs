@@ -1017,13 +1017,17 @@ impl VoiceAllocator {
         self.tuning.table(bank, program)
     }
 
-    /// The tuning messages [refused](Losses::refused): for a bank or program
-    /// the core has no room for, which changed nothing: a dump, a Single Note
-    /// Tuning Change, or a Tuning Bank or Program Select (MTS: such a message
-    /// is ignored).
+    /// What the core could not keep, cumulative: the tuning messages
+    /// [refused](Losses::refused) for a bank or program it has no room for,
+    /// which changed nothing (a dump, a Single Note Tuning Change, or a Tuning
+    /// Bank or Program Select; MTS: such a message is ignored), and the per-note
+    /// values and notes [evicted](Losses::evicted) from a full table
+    /// ([`PerNoteState::losses`]).
     #[must_use]
     pub fn losses(&self) -> Losses {
-        self.tuning.losses()
+        let mut losses = self.tuning.losses();
+        losses += self.per_note.losses();
+        losses
     }
 
     /// The gain the instrument's output is multiplied by: the Master Volume and
@@ -3138,6 +3142,26 @@ mod tests {
             },
             &One,
         )
+    }
+
+    /// A per-note value that a full table pushes out is a loss the allocator
+    /// reports.
+    #[test]
+    fn a_per_note_value_pushed_out_is_counted() {
+        let mut s = Sim::new(POLY);
+        for controller in 0..=NOTE_CONTROLS as u8 {
+            assert_eq!(s.core.losses(), Losses::ZERO);
+            s.send(
+                0,
+                ChannelVoice::AssignablePerNoteController {
+                    note: NoteNumber::new(60).unwrap(),
+                    controller,
+                    value: ControlValue::MAX,
+                },
+                &One,
+            );
+        }
+        assert_eq!(s.core.losses(), Losses::evicted(1));
     }
 
     /// M2-104 section 7.4.15: a Per-Note Pitch Bend is an offset from the
