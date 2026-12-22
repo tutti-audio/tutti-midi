@@ -73,6 +73,7 @@ use tutti_universal_sysex::{Addressed, Recipient, Universal, device_control, gm,
 
 use crate::master::MasterGain;
 use crate::{Holds, NoteControl, NoteId, Phase};
+use tutti_midi1::channel_mode::{self, Receiver};
 use tutti_midi1::holds::SostenutoPedal;
 use tutti_ump::per_note::{MAX_EVENTS as NOTE_EVENTS, NOTE_CONTROLS, NoteEvent, PerNoteState};
 use tutti_universal_sysex::device_control::master::Master;
@@ -165,7 +166,8 @@ pub enum Steal {
 /// The declared differences between instruments.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct VoiceConfig {
-    /// Poly, mono or legato.
+    /// Poly, mono or legato: each channel's mode until a Mono or Poly Mode On
+    /// (CC 126, 127) moves it.
     pub mode: Mode,
     /// A key struck again.
     pub retrigger: Retrigger,
@@ -552,6 +554,9 @@ pub struct VoiceAllocator {
     notes: Vec<Note>,
     sustain: [bool; CHANNELS],
     sostenuto: [SostenutoPedal; CHANNELS],
+    /// Each channel is its own Basic Channel, with its Omni and Mono or Poly
+    /// flags.
+    modes: [Receiver; CHANNELS],
     /// What each channel has been told that outlives its notes.
     channels: [ControllerState; CHANNELS],
     /// The device's own volume, balance and tuning (Universal Device Control).
@@ -572,6 +577,21 @@ pub struct VoiceAllocator {
     /// The id of the note being started, which the voices it starts take.
     strike_note: NoteId,
     out: Vec<VoiceCommand>,
+}
+
+/// Each channel's mode flags at the rules' `mode`, the channel its own Basic
+/// Channel.
+fn fresh_modes(mode: Mode) -> [Receiver; CHANNELS] {
+    let flags = if mode == Mode::Poly {
+        channel_mode::Mode::OmniOffPoly
+    } else {
+        channel_mode::Mode::OmniOffMono
+    };
+    let mut modes = [Receiver::new(MidiChannel::MIN, flags); CHANNELS];
+    for (receiver, channel) in modes.iter_mut().zip(MidiChannel::all()) {
+        *receiver = Receiver::new(channel, flags);
+    }
+    modes
 }
 
 /// A per-note note a voice left: where the per-note state has it, and its id.
@@ -604,6 +624,7 @@ impl Clone for VoiceAllocator {
             notes,
             sustain: self.sustain,
             sostenuto: self.sostenuto,
+            modes: self.modes,
             channels: self.channels,
             master: self.master,
             tuning: self.tuning.clone(),
@@ -631,6 +652,7 @@ impl VoiceAllocator {
             rules,
             sustain: [false; CHANNELS],
             sostenuto: [SostenutoPedal::default(); CHANNELS],
+            modes: fresh_modes(rules.mode),
             channels: [ControllerState::new(rules.bend_range); CHANNELS],
             master: Master::new(),
             tuning: Store::new(rules.tuning),
@@ -652,6 +674,7 @@ impl VoiceAllocator {
         self.forget_notes();
         self.per_note.clear();
         self.channels = [ControllerState::new(self.rules.bend_range); CHANNELS];
+        self.modes = fresh_modes(self.rules.mode);
         self.master = Master::new();
         self.tuning.clear_offsets();
     }
@@ -673,8 +696,9 @@ impl VoiceAllocator {
 
     /// Writes the state of every channel, as the messages that set it, for the
     /// instrument that takes over: each channel's `ControllerState` as messages (the controllers, pressure, wheel and
-    /// registered controllers that differ from a fresh channel's), and a
-    /// pedal that is down as CC 64 at 127. Every message is a MIDI 2.0 Channel
+    /// registered controllers that differ from a fresh channel's), a pedal
+    /// that is down as CC 64 at 127, and a Mono or Poly mode other than the
+    /// rules' as its Mode message. Every message is a MIDI 2.0 Channel
     /// Voice message in `group`, in channel order, and at most
     /// [`CHASE_MESSAGES`](Self::CHASE_MESSAGES) of them.
     ///
@@ -686,9 +710,30 @@ impl VoiceAllocator {
     /// and bank are the instrument's, not the core's.
     pub fn chase(&self, group: Group, mut emit: impl FnMut(Ump)) {
         let fresh = ControllerState::new(self.rules.bend_range);
+        let modes = fresh_modes(self.rules.mode);
         for ((i, state), channel) in self.channels.iter().enumerate().zip(MidiChannel::all()) {
             let address = Address { group, channel };
             let mut send = |v: ChannelVoice| emit(Message::Midi2ChannelVoice(address, v).into());
+            let mono = |r: &Receiver| {
+                matches!(
+                    r.mode(),
+                    channel_mode::Mode::OmniOnMono | channel_mode::Mode::OmniOffMono
+                )
+            };
+            if mono(&self.modes[i]) != mono(&modes[i]) {
+                let (controller, value) = if mono(&self.modes[i]) {
+                    (
+                        ControllerNumber::MONO_MODE_ON,
+                        const { U7::new(1).unwrap() },
+                    )
+                } else {
+                    (ControllerNumber::POLY_MODE_ON, U7::MIN)
+                };
+                send(ChannelVoice::ControlChange {
+                    controller,
+                    value: ControlValue::from(value),
+                });
+            }
             state.chase(&fresh, &mut send);
             if self.sustain[i] {
                 send(ChannelVoice::ControlChange {
@@ -700,8 +745,8 @@ impl VoiceAllocator {
     }
 
     /// The most messages [`chase`](Self::chase) writes: every channel's
-    /// [`ControllerState::CHASE_MESSAGES`] and its pedal.
-    pub const CHASE_MESSAGES: usize = CHANNELS * (ControllerState::CHASE_MESSAGES + 1);
+    /// [`ControllerState::CHASE_MESSAGES`], its pedal and its mode.
+    pub const CHASE_MESSAGES: usize = CHANNELS * (ControllerState::CHASE_MESSAGES + 2);
 
     /// Where `channel`'s pitch stands now: its wheel over its sensitivity, and
     /// the device's master tuning. What the last
@@ -1065,6 +1110,7 @@ impl VoiceAllocator {
         self.forget_notes();
         self.per_note.clear();
         self.channels = [ControllerState::new(range); CHANNELS];
+        self.modes = fresh_modes(self.rules.mode);
         self.tuning.clear_offsets();
         self.master.reset_to_general_midi();
         self.retune_all();
@@ -1128,13 +1174,38 @@ impl VoiceAllocator {
         // monophonic.
         if controller == ControllerNumber::LEGATO_FOOTSWITCH
             && !value.is_on()
-            && self.rules.mode == Mode::Poly
+            && self.base_mode(channel) == Mode::Poly
         {
             self.keys_down[ch] = KeyStack::NONE;
         }
     }
 
-    /// How many voices sound for `channel`: the rules' mode, or Legato while
+    /// The mode `channel`'s Mode messages left it in, Legato standing for
+    /// Mono when the rules are legato.
+    fn base_mode(&self, channel: MidiChannel) -> Mode {
+        match self.modes[channel.index()].mode() {
+            channel_mode::Mode::OmniOnPoly | channel_mode::Mode::OmniOffPoly => Mode::Poly,
+            channel_mode::Mode::OmniOnMono | channel_mode::Mode::OmniOffMono => {
+                if self.rules.mode == Mode::Legato {
+                    Mode::Legato
+                } else {
+                    Mode::Mono
+                }
+            }
+        }
+    }
+
+    /// A Mode message on `channel`, its Basic Channel. Omni is recorded and
+    /// changes nothing: a note receiver here takes each channel as its own. A
+    /// Mono Mode On is read for one channel only (GM2 section 3.5.6); another
+    /// count is a mode this core has not, which M1 lets it ignore.
+    fn set_mode(&mut self, channel: MidiChannel, controller: ControllerNumber, value: U7) {
+        if controller != ControllerNumber::MONO_MODE_ON || value.get() == 1 {
+            self.modes[channel.index()].receive(channel, controller, value);
+        }
+    }
+
+    /// How many voices sound for `channel`: its Mode messages' mode, or Legato while
     /// the Legato Footswitch is down (M1 p.14: the footswitch turns monophonic legato response on and
     /// off, and turning it off returns the voice assignment mode to what it
     /// was).
@@ -1142,7 +1213,7 @@ impl VoiceAllocator {
         if self.channels[channel.index()].legato() {
             Mode::Legato
         } else {
-            self.rules.mode
+            self.base_mode(channel)
         }
     }
 
@@ -1675,7 +1746,10 @@ impl VoiceAllocator {
             ControllerNumber::SOSTENUTO => self.sostenuto(channel, value.is_on()),
             ControllerNumber::RESET_ALL_CONTROLLERS => self.reset_all_controllers(channel),
             _ => match controller.stop() {
-                Some(stop) => self.stop(channel, stop),
+                Some(stop) => {
+                    self.stop(channel, stop);
+                    self.set_mode(channel, controller, value);
+                }
                 None => self.controller(channel, controller, value),
             },
         }
@@ -3144,6 +3218,57 @@ mod tests {
         )
     }
 
+    /// GM2 sections 3.5.6 and 3.5.7: Mono Mode On with one channel makes the
+    /// channel monophonic and Poly Mode On polyphonic again; another M is a
+    /// mode GM2 does not ask for, and is ignored.
+    ///
+    /// Spec: gm2/rx/mono-poly-messages
+    #[test]
+    fn mono_and_poly_mode_on_switch_the_channels_mode() {
+        let mut s = Sim::new(POLY);
+        s.cc(0, 126, 1);
+        s.on(0, 60);
+        s.on(0, 62);
+        assert_eq!(s.core.notes.len(), 1, "one note on a Mono channel");
+        s.on(1, 60);
+        s.on(1, 62);
+        assert_eq!(s.core.notes.len(), 3, "another channel is still Poly");
+        s.cc(0, 127, 0);
+        s.core.forget_notes();
+        s.on(0, 60);
+        s.on(0, 62);
+        assert_eq!(s.core.notes.len(), 2, "Poly again");
+        s.core.forget_notes();
+        s.cc(0, 126, 4);
+        s.on(0, 60);
+        s.on(0, 62);
+        assert_eq!(s.core.notes.len(), 2);
+    }
+
+    /// The mode a Mode message set is channel state: the chase carries it, and
+    /// General MIDI System On returns the rules' own.
+    #[test]
+    fn a_channels_mode_is_chased_and_reset() {
+        let mut a = Sim::new(POLY);
+        a.cc(0, 126, 1);
+        let mut messages = Vec::new();
+        a.core.chase(Group::MIN, |u| messages.push(u));
+        let mut b = Sim::new(POLY);
+        for ump in messages {
+            let Ok(Message::Midi2ChannelVoice(address, voice)) = ump.decode() else {
+                panic!("MIDI 2.0 voice: {ump:?}");
+            };
+            b.send(address.channel.get(), voice, &One);
+        }
+        b.on(0, 60);
+        b.on(0, 62);
+        assert_eq!(b.core.notes.len(), 1);
+        b.core.reset();
+        b.on(0, 60);
+        b.on(0, 62);
+        assert_eq!(b.core.notes.len(), 2);
+    }
+
     /// A per-note value that a full table pushes out is a loss the allocator
     /// reports.
     #[test]
@@ -3863,6 +3988,11 @@ mod tests {
             let mut order: [Vec<u8>; 2] = [vec![], vec![]];
             let mut pedal = [false; 2];
             let mut sost = [false; 2];
+            // Each channel's Mono or Poly flag, which the Mode messages move.
+            let mut mono = [mode != Mode::Poly; 2];
+            // Voices a pedal kept from when the channel was Poly: a Mono
+            // channel takes over one a layer and leaves the others to the pedal.
+            let mut from_poly: [Vec<VoiceId>; 2] = [vec![], vec![]];
             let pair = Pair { group: 0, scope: 0 };
             for _ in 0..80 {
                 let c = below(&mut rng, 2) as u8;
@@ -3897,11 +4027,24 @@ mod tests {
                     }
                     10 => {
                         order[cu].clear();
-                        s.cc(
-                            c,
-                            [120, 123, 124, 125, 126, 127][below(&mut rng, 6) as usize],
-                            0,
-                        )
+                        let number = [120, 123, 124, 125, 126, 127][below(&mut rng, 6) as usize];
+                        match number {
+                            126 => {
+                                if !mono[cu] {
+                                    from_poly[cu] = s
+                                        .core
+                                        .notes
+                                        .iter()
+                                        .filter(|n| n.channel.get() == c)
+                                        .map(|n| n.id)
+                                        .collect();
+                                }
+                                mono[cu] = true;
+                            }
+                            127 => mono[cu] = false,
+                            _ => {}
+                        }
+                        s.cc(c, number, u8::from(number == 126))
                     }
                     11 => {
                         order[cu].clear();
@@ -3960,14 +4103,14 @@ mod tests {
                         "stream {stream}: the core holds a voice the instrument ended"
                     );
                 }
-                if steal == Steal::Never && full && mode == Mode::Poly && op <= 4 {
+                if steal == Steal::Never && full && !mono[cu] && op <= 4 {
                     assert!(
                         before.iter().all(|b| s.voices.iter().any(|v| v.id == *b)),
                         "stream {stream}: Never disturbed a voice: {cmds:?}"
                     );
                 }
-                if mode != Mode::Poly {
-                    for chan in 0..2u8 {
+                {
+                    for chan in (0..2u8).filter(|&chan| mono[usize::from(chan)]) {
                         // The stack is the keys that are down, the
                         // newest DOWN_KEYS of them, in order.
                         let stack = &s.core.keys_down[usize::from(chan)];
@@ -3984,6 +4127,7 @@ mod tests {
                             .notes
                             .iter()
                             .filter(|n| n.channel.get() == chan && !n.released)
+                            .filter(|n| !from_poly[usize::from(chan)].contains(&n.id))
                             .collect();
                         let layers_n = if layers { 2 } else { 1 };
                         for tag in 0..layers_n {
