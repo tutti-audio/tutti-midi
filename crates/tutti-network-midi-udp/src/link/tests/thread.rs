@@ -27,7 +27,7 @@ fn a_zero_length_udp_packet_from_another_port_reaches_the_endpoint_but_the_wakes
 
 /// A UDP packet far past the largest Network MIDI 2.0 allows (M2-124 section 5.1.1), which any
 /// sender can send, reaches the endpoint and does not end the link. Windows refuses to read one into
-/// a buffer that cannot hold it.
+/// a buffer that cannot hold it; other systems cut the packet, so the buffer's size shows only there.
 #[test]
 fn a_udp_packet_past_the_largest_does_not_end_the_link() {
     let mut echo = Probe::new();
