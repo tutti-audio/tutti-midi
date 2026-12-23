@@ -1093,6 +1093,7 @@ version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=c54fdba5ad2df63e21c5eb623baebaa973349a89#c54fdba5ad2df63e21c5eb623baebaa973349a89"
 dependencies = [
  "libm",
+ "tutti-midi-set",
  "tutti-midi1",
  "tutti-ump",
  "tutti-units",

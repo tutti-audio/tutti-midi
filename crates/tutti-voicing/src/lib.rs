@@ -24,7 +24,8 @@
 //!   the note logic's and reach the instrument as a [`Glide`] on a [`VoiceCommand`].
 //! - [`VoiceAllocator::apply_universal`]: the Universal System Exclusive messages an
 //!   instrument reads (Master Volume and Balance, Master Fine and Coarse
-//!   Tuning, General MIDI System On, Level 2 System On and Off), read by
+//!   Tuning, General MIDI System On, Level 2 System On and Off, and the MIDI Tuning
+//!   Standard, whose dump requests it answers with a [`Response::reply`]), read by
 //!   [`Reader`](tutti_universal_sysex::universal::Reader) at the
 //!   instrument's edge; [`MasterGain`] is the gain they set. The MIDI Tuning Standard
 //!   rides the same door: the tuning programs ([`Capacity`]), RPN 3 and 4 and
@@ -36,8 +37,10 @@
 //!   [`VoiceAllocator::holds`].
 //! - [`Phase`]: what keeps a voice open.
 //! - [`NoteId`]: the id a strike takes, which the channel note receiver
-//!   ([`tutti_universal_sysex::receiver::Receiver`]) knows its note, per-note values and
+//!   ([`tutti_general_midi::receiver::Receiver`]) knows its note, per-note values and
 //!   key tuning by.
+//! - [`Role`]: whether a channel is a Melody or a Rhythm Channel
+//!   ([`VoiceAllocator::role`]).
 //! - [`mpe::IdleLongest`]: the Member Channel each note of an MPE output takes.
 
 #![cfg_attr(not(test), no_std)]
@@ -56,11 +59,13 @@ pub use master::MasterGain;
 pub use note_id::NoteId;
 pub use phase::Phase;
 pub use table::{NoteStart, NoteVoice, VoiceTable};
+pub use tutti_general_midi::channel::Role;
 pub use tutti_midi1::holds::{Holds, Release};
 pub use tutti_ump::controller_state::ControllerState;
 pub use tutti_ump::per_note::NoteControl;
+pub use tutti_universal_sysex::DeviceId;
 pub use tutti_universal_sysex::tuning::{Capacity, Count, NoSuchTuning};
 pub use voicing::{
-    Glide, Mode, Order, Patch, Retrigger, Steal, VoiceAllocator, VoiceCommand, VoiceConfig,
-    VoiceId, VoiceSpec,
+    Glide, Mode, Order, Patch, Response, Retrigger, Steal, VoiceAllocator, VoiceCommand,
+    VoiceConfig, VoiceId, VoiceSpec,
 };

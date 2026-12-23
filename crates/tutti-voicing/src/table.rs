@@ -179,10 +179,12 @@ impl<V: NoteVoice> VoiceTable<V> {
     }
 
     /// Hands a Universal System Exclusive message to the allocator and carries
-    /// out what it says.
-    pub fn apply_universal(&mut self, heard: Addressed, context: &V::Context) {
-        let commands = self.allocator.apply_universal(heard);
-        execute(&mut self.active, &mut self.free, commands, context);
+    /// out what it says. Returns the message for the caller to send back
+    /// ([`Response::reply`](crate::Response::reply)).
+    pub fn apply_universal(&mut self, heard: Addressed, context: &V::Context) -> Option<Addressed> {
+        let response = self.allocator.apply_universal(heard);
+        execute(&mut self.active, &mut self.free, response.commands, context);
+        response.reply
     }
 
     /// Whether no voice is sounding.
@@ -327,8 +329,9 @@ fn execute<V: NoteVoice>(
             }
             // A channel's bend is the allocator's: an instrument reads it back
             // each chunk (`VoiceAllocator::channel_pitch`), so there is
-            // nothing to mirror in a voice.
-            VoiceCommand::Retune { .. } => {}
+            // nothing to mirror in a voice. A channel's role is read back the
+            // same way (`VoiceAllocator::role`).
+            VoiceCommand::Retune { .. } | VoiceCommand::Role { .. } => {}
         }
     }
 }

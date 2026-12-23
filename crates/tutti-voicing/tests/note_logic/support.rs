@@ -26,6 +26,7 @@ pub(crate) fn apply_universal(
         device_id: recipient,
         message,
     })
+    .commands
     .to_vec()
 }
 
