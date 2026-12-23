@@ -12,12 +12,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "assert_no_alloc"
-version = "1.1.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "55ca83137a482d61d916ceb1eba52a684f98004f18e0cafea230fe5579c178a3"
-
-[[package]]
 name = "atomic"
 version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1088,52 +1082,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tutti-general-midi"
-version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=b02827b744e3e7cded19acf5484d376573684a04#b02827b744e3e7cded19acf5484d376573684a04"
-dependencies = [
- "libm",
- "tutti-midi-set",
- "tutti-midi1",
- "tutti-mpe",
- "tutti-ump",
- "tutti-units",
- "tutti-universal-sysex",
-]
-
-[[package]]
-name = "tutti-midi-ci"
-version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=b02827b744e3e7cded19acf5484d376573684a04#b02827b744e3e7cded19acf5484d376573684a04"
-dependencies = [
- "bitflags",
- "thiserror",
- "tutti-midi-derive",
- "tutti-midi-set",
- "tutti-midi1",
- "tutti-ump",
- "tutti-units",
- "winnow",
-]
-
-[[package]]
-name = "tutti-midi-ci-profiles"
-version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=b02827b744e3e7cded19acf5484d376573684a04#b02827b744e3e7cded19acf5484d376573684a04"
-dependencies = [
- "thiserror",
- "tutti-general-midi",
- "tutti-midi-ci",
- "tutti-midi-derive",
- "tutti-midi-set",
- "tutti-midi1",
- "tutti-mpe",
- "tutti-ump",
- "tutti-units",
- "tutti-universal-sysex",
-]
-
-[[package]]
 name = "tutti-midi-derive"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=b02827b744e3e7cded19acf5484d376573684a04#b02827b744e3e7cded19acf5484d376573684a04"
@@ -1220,18 +1168,6 @@ dependencies = [
  "thiserror",
  "tutti-midi-set",
  "tutti-music",
- "tutti-units",
-]
-
-[[package]]
-name = "tutti-mpe"
-version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=b02827b744e3e7cded19acf5484d376573684a04#b02827b744e3e7cded19acf5484d376573684a04"
-dependencies = [
- "thiserror",
- "tutti-midi-set",
- "tutti-midi1",
- "tutti-ump",
  "tutti-units",
 ]
 
@@ -1359,37 +1295,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
-]
-
-[[package]]
-name = "tutti-universal-sysex"
-version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=b02827b744e3e7cded19acf5484d376573684a04#b02827b744e3e7cded19acf5484d376573684a04"
-dependencies = [
- "bytemuck",
- "thiserror",
- "tutti-midi-derive",
- "tutti-midi-set",
- "tutti-midi1",
- "tutti-music",
- "tutti-ump",
- "tutti-units",
- "winnow",
-]
-
-[[package]]
-name = "tutti-voicing"
-version = "0.1.0"
-dependencies = [
- "assert_no_alloc",
- "tutti-general-midi",
- "tutti-midi-ci-profiles",
- "tutti-midi-set",
- "tutti-midi1",
- "tutti-mpe",
- "tutti-ump",
- "tutti-units",
- "tutti-universal-sysex",
 ]
 
 [[package]]
