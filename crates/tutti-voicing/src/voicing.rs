@@ -4992,4 +4992,20 @@ mod tests {
             assert_eq!(s.core.notes.iter().filter(|n| !n.released).count(), 2);
         }
     }
+
+    /// GM2 sections 3.5.4 and 3.5.5: Omni Mode Off and On turn the channel's
+    /// notes off and do not change the mode, Omni not being supported. So All
+    /// Notes Off is still obeyed after Omni Mode On, which M1 p.24 would have a
+    /// receiver with Omni on ignore.
+    ///
+    /// Spec: gm2/rx/omni-messages
+    #[test]
+    fn omni_mode_on_leaves_all_notes_off_obeyed_and_the_channel_polyphonic() {
+        let mut s = Sim::new(POLY);
+        s.note_on(0, 60);
+        assert_eq!(s.control_change(0, 125, 0), [release(1)]);
+        s.note_on(0, 62);
+        s.note_on(0, 64);
+        assert_eq!(s.control_change(0, 123, 0), [release(2), release(3)]);
+    }
 }
