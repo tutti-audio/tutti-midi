@@ -209,6 +209,8 @@ mod port;
 #[cfg(any(services_backend, winmm_backend, web_backend, test))]
 mod port_ids;
 mod port_table;
+#[cfg(any(target_os = "macos", test))]
+mod process_thread;
 mod queue;
 // What an output scheduled with a system that holds the packets and cannot be asked for them.
 mod packet_filter;

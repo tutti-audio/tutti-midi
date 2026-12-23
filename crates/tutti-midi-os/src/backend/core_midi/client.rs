@@ -89,7 +89,7 @@ impl Drop for CoreMidi {
 /// # Errors
 ///
 /// [`Error::ResourceBusy`] if a client of this crate is open, and [`Error::Thread`] if the operating
-/// system refuses the thread.
+/// system refuses the client's thread or the process's.
 pub(crate) fn open(context: Context) -> Result<Arc<dyn ClientInterface>, Error> {
     let shared = Arc::new(Shared::default());
     let claim = process::claim(&shared)?;

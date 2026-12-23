@@ -4,8 +4,9 @@
 //! Core MIDI delivers the notifications of the process's client to the run loop that was current when
 //! the client was first made, and only while a thread runs that loop. Apple says not to dispose the
 //! client. So one thread, named `tutti-midi-os`, makes the client and then runs its loop for the rest of
-//! the process: it is started by the first `open`, sits idle while no [`Client`](crate::Client) is open,
-//! and is never joined. Its notifications reach whichever client of this crate is open now.
+//! the process: it is started by the first `open` (an `open` whose thread the system refuses reports
+//! it, and the next one tries again), sits idle while no [`Client`](crate::Client) is open, and is
+//! never joined. Its notifications reach whichever client of this crate is open now.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
@@ -18,6 +19,7 @@ use web_time::Instant;
 use super::thread::Shared;
 use crate::Error;
 use crate::one_shot::OneShot;
+use crate::process_thread::ProcessThread;
 
 /// Whether a client of this crate is open.
 static OPEN: AtomicBool = AtomicBool::new(false);
@@ -31,6 +33,9 @@ static OWN: Mutex<Vec<(i32, bool)>> = Mutex::new(Vec::new());
 /// Locked by a call of `publish` from before the Endpoint is made until its ids are in [`OWN`], so no
 /// listing offers it as a port in between.
 pub(super) static PUBLISHING: Mutex<()> = Mutex::new(());
+
+/// The thread that makes the process's client and runs its loop.
+static THREAD: ProcessThread = ProcessThread::new();
 
 /// The state the process thread and the clients share.
 static PROCESS: OnceLock<Process> = OnceLock::new();
@@ -64,7 +69,9 @@ pub(super) struct Claim(());
 ///
 /// # Errors
 ///
-/// [`Error::ResourceBusy`] if a client of this crate is open already.
+/// [`Error::ResourceBusy`] if a client of this crate is open already, and [`Error::Thread`] if the
+/// operating system refuses the process's thread: the claim is then given up, and the next call
+/// tries again.
 pub(super) fn claim(shared: &Arc<Shared>) -> Result<Claim, Error> {
     if OPEN
         .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
@@ -72,8 +79,16 @@ pub(super) fn claim(shared: &Arc<Shared>) -> Result<Claim, Error> {
     {
         return Err(Error::ResourceBusy);
     }
+    // Made before the thread, so an early return gives the claim up.
+    let claim = Claim(());
+    // The thread is the process's, so it is not the client's: no `Context::spawn`, which joins.
+    THREAD.start(|| {
+        std::thread::Builder::new()
+            .name(crate::backend::THREAD_NAME.to_owned())
+            .spawn(run)
+    })?;
     *process().sink.lock() = Some(Arc::downgrade(shared));
-    Ok(Claim(()))
+    Ok(claim)
 }
 
 impl Drop for Claim {
@@ -84,21 +99,12 @@ impl Drop for Claim {
 }
 
 fn process() -> &'static Process {
-    PROCESS.get_or_init(|| {
-        let process = Process {
-            request: Mutex::new(None),
-            asked: Condvar::new(),
-            client: OnceLock::new(),
-            sink: Mutex::new(None),
-            last_timeout: Mutex::new(None),
-        };
-        // The thread is the process's, so it is not the client's: no `Context::spawn`, which joins.
-        let started = std::thread::Builder::new()
-            .name(crate::backend::THREAD_NAME.to_owned())
-            .spawn(run);
-        // A process that cannot start a thread has no notifications; the request below then times out.
-        drop(started);
-        process
+    PROCESS.get_or_init(|| Process {
+        request: Mutex::new(None),
+        asked: Condvar::new(),
+        client: OnceLock::new(),
+        sink: Mutex::new(None),
+        last_timeout: Mutex::new(None),
     })
 }
 
@@ -158,7 +164,7 @@ pub(super) fn new_client(
 /// The process thread's body: waits for a request to make the client, makes it, and then runs its loop for
 /// the rest of the process.
 fn run() {
-    let process = process_ready();
+    let process = process();
     loop {
         let mut request = process.request.lock();
         let Some(asked) = request.take() else {
@@ -183,11 +189,6 @@ fn run() {
         // `run` returns at once when the loop has no source: wait rather than spin.
         std::thread::sleep(Duration::from_millis(50));
     }
-}
-
-/// The shared state, for the thread that starts inside the initialiser of it.
-fn process_ready() -> &'static Process {
-    PROCESS.wait()
 }
 
 /// A notification of the client: one that changes the ports has the open client list them again.
