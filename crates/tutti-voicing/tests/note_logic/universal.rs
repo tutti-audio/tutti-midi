@@ -85,17 +85,21 @@ fn the_master_tuning_sums_with_the_channels_own_tuning_and_wheel() {
     assert!((retunes(&bend)[0].1 - 4.0).abs() < 1e-3);
 }
 
-/// CA-025 and GM2 section 4.2: the percussion channel keeps its pitch, for a key
-/// there is a different sound and not a different pitch.
+/// CA-025 and GM2 section 4.2: a Rhythm Channel keeps its pitch, for a key
+/// there is a different sound and not a different pitch. Its own wheel moves it
+/// only where the rules turn down GM2 section 3.6's recommendation.
 #[test]
-fn the_percussion_channel_is_not_retuned() {
-    let mut core = VoiceAllocator::new(
-        VoiceConfig::poly(NonZeroUsize::new(4).unwrap())
-            .with_percussion(MidiChannel::new(9).unwrap()),
-    );
+fn a_rhythm_channel_is_not_retuned() {
+    let rules = VoiceConfig::poly(NonZeroUsize::new(4).unwrap())
+        .with_rhythm_channels([MidiChannel::new(9).unwrap()].into_iter().collect());
+    let mut core = VoiceAllocator::new(rules);
     let r = retunes(&apply_universal(&mut core, ALL, coarse_tuning(0x4C)));
     assert_eq!(r.len(), 15);
     assert!(r.iter().all(|&(c, b)| c != 9 && b == 12.0));
+    let bend = step(&mut core, 9, ChannelVoice::PitchBend(BendValue::MAX));
+    assert!(bend.is_empty(), "{bend:?}");
+    let mut core = VoiceAllocator::new(rules.with_recommended_ignores(false));
+    apply_universal(&mut core, ALL, coarse_tuning(0x4C));
     let bend = step(&mut core, 9, ChannelVoice::PitchBend(BendValue::MAX));
     assert!((retunes(&bend)[0].1 - 2.0).abs() < 1e-3, "the wheel alone");
 }

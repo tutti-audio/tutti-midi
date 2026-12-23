@@ -434,13 +434,13 @@ fn a_real_time_key_change_does_not_bring_a_non_real_time_offset_to_a_sounding_no
     assert!((next - 2.5).abs() < 1e-6, "{next}");
 }
 
-/// The percussion channel is key-based: its keys are sounds, not pitches, so
+/// A Rhythm Channel is key-based: its keys are sounds, not pitches, so
 /// no tuning of a key reaches it (as the master tuning does not).
 #[test]
-fn the_percussion_channel_takes_no_key_tuning() {
+fn a_rhythm_channel_takes_no_key_tuning() {
     let mut core = VoiceAllocator::new(
         VoiceConfig::poly(NonZeroUsize::new(4).unwrap())
-            .with_percussion(MidiChannel::new(9).unwrap()),
+            .with_rhythm_channels([MidiChannel::new(9).unwrap()].into_iter().collect()),
     );
     apply_to_all(
         &mut core,

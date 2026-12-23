@@ -181,7 +181,7 @@ fn step_is_allocation_free_in_every_mode() {
 fn universal_is_allocation_free() {
     let mut core = VoiceAllocator::new(
         VoiceConfig::poly(NonZeroUsize::new(6).unwrap())
-            .with_percussion(MidiChannel::new(9).unwrap()),
+            .with_rhythm_channels([MidiChannel::new(9).unwrap()].into_iter().collect()),
     );
     let note_on = |k: u8| ChannelVoice::NoteOn {
         note: NoteNumber::new(k).unwrap(),
@@ -239,7 +239,7 @@ fn mts_is_allocation_free() {
         let mut core = VoiceAllocator::new(
             VoiceConfig::poly(NonZeroUsize::new(6).unwrap())
                 .with_mode(mode)
-                .with_percussion(MidiChannel::new(9).unwrap())
+                .with_rhythm_channels([MidiChannel::new(9).unwrap()].into_iter().collect())
                 .with_tuning_capacity(Capacity::new(
                     Count::new(2).unwrap(),
                     Count::new(8).unwrap(),

@@ -56,6 +56,7 @@ use core::num::{NonZeroU16, NonZeroUsize};
 
 use tutti_general_midi::{INITIAL_VALUES, master as general_midi_master};
 use tutti_general_midi::{pitch_bend_sensitivity, portamento_time};
+use tutti_midi_set::Set;
 use tutti_midi1::MidiChannel;
 use tutti_midi1::U7;
 use tutti_midi1::channel_voice::NoteNumber;
@@ -186,19 +187,30 @@ pub struct VoiceConfig {
     pub sostenuto: bool,
     /// Whether the damper pressed after a Note Off takes the releasing voice
     /// again (GM2 section 3.3.7: pianos and related timbres). Off by default;
-    /// the percussion channel never does.
+    /// a Rhythm Channel ignoring the damper never does.
     pub redamper: bool,
     /// What a full pitch bend spans on a channel until RPN 0 says otherwise.
     pub bend_range: Semitones,
     /// What a full Per-Note Pitch Bend spans on a channel until RPN 0/7 says
     /// otherwise (M2-104 section 7.4.13 gives no default).
     pub per_note_bend_range: Semitones,
-    /// The channel a key-based instrument plays percussion on, if it has one.
-    /// The Master Fine and Coarse Tuning leave it as it is: CA-025 asks that
-    /// the message not shift MIDI notes for key-based instruments (each key a
-    /// different sound), and GM2 section 4.2 recommends that it not alter sounds
-    /// assigned to Rhythm Channels.
-    pub percussion: Option<MidiChannel>,
+    /// The Rhythm Channels (GM2 section 2.4), which the instrument marks: each
+    /// key is a different sound there. On one:
+    ///
+    /// - a Note Off is ignored, but for the keys
+    ///   [`Patch::rhythm_note_ends_at_note_off`] names (section 2.8.1);
+    /// - the channel stays polyphonic (Mode 4 is for Melody Channels, section
+    ///   2.5);
+    /// - no key or master tuning moves a note (CA-025 asks that the message not
+    ///   shift MIDI notes for key-based instruments; GM2 sections 4.2, 4.3 and
+    ///   4.7);
+    /// - with [`recommended_ignores`](Self::recommended_ignores), more.
+    pub rhythm_channels: Set<MidiChannel>,
+    /// Whether Rhythm Channels also ignore what GM2 recommends they not respond
+    /// to: the damper, Portamento On/Off, Sostenuto, Modulation Depth, Pitch
+    /// Bend and Channel Pressure, and RPN 0, 1, 2 and 5 (sections 3.3, 3.4,
+    /// 3.6 and 3.7). On by default.
+    pub recommended_ignores: bool,
     /// How many tuning banks and programs the core holds for the MIDI Tuning
     /// Standard.
     pub tuning: Capacity,
@@ -226,7 +238,8 @@ impl VoiceConfig {
             redamper: false,
             bend_range: Semitones::new(2.0),
             per_note_bend_range: Semitones::new(48.0),
-            percussion: None,
+            rhythm_channels: Set::EMPTY,
+            recommended_ignores: true,
             tuning: Capacity::DEFAULT,
         }
     }
@@ -310,11 +323,19 @@ impl VoiceConfig {
         self
     }
 
-    /// These rules with `channel` as the percussion channel: the master tuning
-    /// does not move it ([`VoiceConfig::percussion`]).
+    /// These rules with `channels` as the Rhythm Channels
+    /// ([`VoiceConfig::rhythm_channels`]).
     #[must_use]
-    pub const fn with_percussion(mut self, channel: MidiChannel) -> Self {
-        self.percussion = Some(channel);
+    pub const fn with_rhythm_channels(mut self, channels: Set<MidiChannel>) -> Self {
+        self.rhythm_channels = channels;
+        self
+    }
+
+    /// These rules with Rhythm Channels ignoring what GM2 only recommends they
+    /// ignore, or not ([`VoiceConfig::recommended_ignores`]).
+    #[must_use]
+    pub const fn with_recommended_ignores(mut self, on: bool) -> Self {
+        self.recommended_ignores = on;
         self
     }
 }
@@ -400,6 +421,15 @@ pub trait Patch {
         velocity: Velocity,
         spec: &mut dyn FnMut(VoiceSpec),
     );
+
+    /// Whether a Note Off ends a strike of `key` on the Rhythm Channel `channel`
+    /// ([`VoiceConfig::rhythm_channels`]), asked at the strike. GM2 section
+    /// 2.8.1 has a Note Off ignored there but for note 88 of the Orchestra Set
+    /// and notes 47 to 84 of the SFX Set: a patch playing one of those answers
+    /// `true` for them.
+    fn rhythm_note_ends_at_note_off(&self, _channel: MidiChannel, _key: NoteNumber) -> bool {
+        false
+    }
 }
 
 /// What the instrument must do, in order.
@@ -418,7 +448,7 @@ pub enum VoiceCommand {
         /// channel's tuning program stores for it (MIDI Tuning Standard) and
         /// the channel's Scale/Octave offset, in semitones, on top of the
         /// channel's own [`Retune`](VoiceCommand::Retune). Zero in equal temperament
-        /// and on the percussion channel.
+        /// and on a Rhythm Channel.
         tune: Semitones,
         /// The strike's velocity, at least 1.
         velocity: Velocity,
@@ -550,6 +580,8 @@ struct Note {
     tag: u32,
     holds: Holds,
     released: bool,
+    /// Whether a Note Off ends it: not most notes of a Rhythm Channel.
+    ends_at_note_off: bool,
     /// Already told to fade quickly: told only once.
     damped: bool,
     /// What the note-off said, for the release a pedal later lets through.
@@ -647,6 +679,8 @@ pub struct VoiceAllocator {
     retired: Vec<Retired>,
     /// The id of the note being started, which the voices it starts take.
     strike_note: NoteId,
+    /// Whether a Note Off ends the note being started.
+    strike_ends_at_note_off: bool,
     out: Vec<VoiceCommand>,
 }
 
@@ -707,6 +741,7 @@ impl Clone for VoiceAllocator {
             events: Vec::with_capacity(self.events.capacity()),
             retired: Vec::with_capacity(self.retired.capacity()),
             strike_note: self.strike_note,
+            strike_ends_at_note_off: self.strike_ends_at_note_off,
             out: Vec::with_capacity(self.out.capacity()),
         }
     }
@@ -735,6 +770,7 @@ impl VoiceAllocator {
             events: Vec::with_capacity(NOTE_EVENTS),
             retired: Vec::with_capacity(2 * polyphony + MAX_SPECS + 2),
             strike_note: NoteId::default(),
+            strike_ends_at_note_off: true,
         }
     }
 
@@ -850,7 +886,7 @@ impl VoiceAllocator {
     /// [`VoiceCommand::Retune`] for it said.
     #[must_use]
     pub fn channel_pitch(&self, channel: MidiChannel) -> Semitones {
-        self.pitch(channel.index())
+        self.pitch(channel)
     }
 
     /// Every channel's [`ControllerState`], by channel number.
@@ -1002,8 +1038,8 @@ impl VoiceAllocator {
     ///   [`master_gain`](Self::master_gain), which the instrument reads when it renders; no
     ///   command.
     /// - **Master Fine and Coarse Tuning** (CA-025) move every channel's pitch:
-    ///   a [`VoiceCommand::Retune`] for each channel but the percussion one
-    ///   ([`VoiceConfig::percussion`]).
+    ///   a [`VoiceCommand::Retune`] for each channel but the Rhythm Channels
+    ///   ([`VoiceConfig::rhythm_channels`]).
     /// - **General MIDI System On, Level 2 System On and System Off** (M1 p.52,
     ///   GM2 section 4.9): all
     ///   currently sounding notes mute immediately ([`VoiceCommand::Cut`] for each),
@@ -1151,7 +1187,7 @@ impl VoiceAllocator {
         let table = self
             .tuning
             .table(state.tuning_bank(), state.tuning_program())
-            .filter(|_| self.rules.percussion != Some(channel))
+            .filter(|_| !self.rules.rhythm_channels.contains(channel))
             .and_then(|table| table.get(key).pitch())
             .map_or(Semitones::new(0.0), |pitch| {
                 pitch - Semitones::new(f64::from(key.get()))
@@ -1164,9 +1200,9 @@ impl VoiceAllocator {
 
     /// How far `key` sounds from equal temperament on `channel`: the table of
     /// the channel's tuning bank and program, and its Scale/Octave offset. The
-    /// percussion channel is key-based and takes none, like the master tuning.
+    /// Rhythm Channel is key-based and takes none, like the master tuning.
     fn tune_of(&self, channel: MidiChannel, key: NoteNumber) -> Semitones {
-        if self.rules.percussion == Some(channel) {
+        if self.rules.rhythm_channels.contains(channel) {
             return Semitones::new(0.0);
         }
         let state = &self.channels[channel.index()];
@@ -1222,11 +1258,10 @@ impl VoiceAllocator {
     /// Tells the instrument where every channel's pitch stands now.
     fn retune_all(&mut self) {
         for channel in MidiChannel::all() {
-            let i = channel.index();
-            if self.rules.percussion.is_some_and(|p| p.index() == i) {
+            if self.rules.rhythm_channels.contains(channel) {
                 continue;
             }
-            let bend = self.pitch(i);
+            let bend = self.pitch(channel);
             self.push(VoiceCommand::Retune { channel, bend });
         }
     }
@@ -1270,6 +1305,9 @@ impl VoiceAllocator {
             | Rpn::CHANNEL_FINE_TUNING
             | Rpn::CHANNEL_COARSE_TUNING
             | Rpn::MODULATION_DEPTH_RANGE => {
+                if self.ignores_as_rhythm(channel) {
+                    return;
+                }
                 if self.channels[channel.index()].set_registered(rpn, data) == Some(Changed::Pitch)
                 {
                     self.retune(channel);
@@ -1313,6 +1351,14 @@ impl VoiceAllocator {
         value: ControlValue,
     ) {
         let ch = channel.index();
+        // Modulation Depth and Portamento On/Off (GM2 sections 3.3.2 and 3.3.8).
+        let not_for_rhythm = matches!(
+            controller,
+            ControllerNumber::MODULATION_WHEEL | ControllerNumber::PORTAMENTO_ON_OFF
+        ) || Some(controller) == ControllerNumber::MODULATION_WHEEL.lsb();
+        if not_for_rhythm && self.ignores_as_rhythm(channel) {
+            return;
+        }
         self.channels[ch].control(controller, value);
         // The keys of a legato channel are only a stack while the channel is
         // monophonic.
@@ -1350,7 +1396,9 @@ impl VoiceAllocator {
     /// off, and turning it off returns the voice assignment mode to what it
     /// was).
     fn mode(&self, channel: MidiChannel) -> Mode {
-        if self.channels[channel.index()].is_legato_on() {
+        if self.rules.rhythm_channels.contains(channel) {
+            Mode::Poly
+        } else if self.channels[channel.index()].is_legato_on() {
             Mode::Legato
         } else {
             self.base_mode(channel)
@@ -1461,6 +1509,8 @@ impl VoiceAllocator {
         levels: Levels<'_>,
     ) {
         self.strike += 1;
+        self.strike_ends_at_note_off = !self.rules.rhythm_channels.contains(channel)
+            || patch.rhythm_note_ends_at_note_off(channel, key);
         self.reconcile(levels);
         let source = self.glide_source(channel, key);
         if self.mode(channel) != Mode::Poly {
@@ -1513,6 +1563,7 @@ impl VoiceAllocator {
             };
             if of_source(n) && sounds {
                 n.strike_again();
+                n.ends_at_note_off = self.strike_ends_at_note_off;
                 let old = Retired::from_note(n);
                 n.key = key;
                 n.tuning = tuning;
@@ -1728,6 +1779,7 @@ impl VoiceAllocator {
             tag: spec.tag,
             holds: Holds::struck(),
             released: false,
+            ends_at_note_off: self.strike_ends_at_note_off,
             damped: false,
             off_velocity: Velocity::CENTER,
         });
@@ -1811,8 +1863,13 @@ impl VoiceAllocator {
         }
         // A Note Off ends one strike: the oldest of the key's whose key is down
         // (M1 p.A-4: a transmitter sends one for each Note On).
-        let open =
-            |n: &Note| n.channel == channel && n.key == key && !n.released && n.holds.is_key_down();
+        let open = |n: &Note| {
+            n.channel == channel
+                && n.key == key
+                && !n.released
+                && n.holds.is_key_down()
+                && n.ends_at_note_off
+        };
         let strikes = self.notes.iter().filter(|n| open(n)).map(|n| n.strike);
         let Some(strike) = strikes.min() else {
             return;
@@ -1832,10 +1889,13 @@ impl VoiceAllocator {
     /// already sent on each channel of the zone: whatever receives MPE expands them before
     /// it steps this.
     fn set_damper(&mut self, channel: MidiChannel, down: bool) {
+        if self.ignores_as_rhythm(channel) {
+            return;
+        }
         let was = core::mem::replace(&mut self.sustain[channel.index()], down);
         if !down {
             self.each_note(|n| n.channel == channel, |n| n.holds.sustain_up().is_now());
-        } else if !was && self.rules.redamper && self.rules.percussion != Some(channel) {
+        } else if !was && self.rules.redamper {
             for i in 0..self.notes.len() {
                 let n = &mut self.notes[i];
                 if n.channel == channel && !n.damped && n.holds.redamp() {
@@ -1850,7 +1910,10 @@ impl VoiceAllocator {
     fn set_sostenuto(&mut self, channel: MidiChannel, down: bool) {
         // The pedal acts on the change, so a value that repeats it latches no
         // later note.
-        if !self.rules.sostenuto || !self.sostenuto[channel.index()].turn(down) {
+        if self.ignores_as_rhythm(channel)
+            || !self.rules.sostenuto
+            || !self.sostenuto[channel.index()].turn(down)
+        {
             return;
         }
         if down {
@@ -1951,28 +2014,40 @@ impl VoiceAllocator {
     }
 
     fn apply_pressure(&mut self, channel: MidiChannel, pressure: ControlValue) {
+        if self.ignores_as_rhythm(channel) {
+            return;
+        }
         self.channels[channel.index()].set_pressure(Normalized::round_from(pressure));
     }
 
     fn apply_wheel(&mut self, channel: MidiChannel, bend: BendValue) {
+        if self.ignores_as_rhythm(channel) {
+            return;
+        }
         self.channels[channel.index()].set_wheel(Bipolar::round_from(bend));
         self.retune(channel);
     }
 
     /// Where `channel`'s pitch stands: its own wheel, and the device's master
-    /// tuning (CA-025), which the percussion channel does not take.
-    fn pitch(&self, channel: usize) -> Semitones {
-        let own = self.channels[channel].pitch();
-        if self.rules.percussion.is_some_and(|p| p.index() == channel) {
+    /// tuning (CA-025), which a Rhythm Channel does not take.
+    fn pitch(&self, channel: MidiChannel) -> Semitones {
+        let own = self.channels[channel.index()].pitch();
+        if self.rules.rhythm_channels.contains(channel) {
             own
         } else {
             own + self.master.tuning()
         }
     }
 
+    /// Whether `channel` is a Rhythm Channel ignoring what GM2 recommends it not
+    /// respond to.
+    fn ignores_as_rhythm(&self, channel: MidiChannel) -> bool {
+        self.rules.recommended_ignores && self.rules.rhythm_channels.contains(channel)
+    }
+
     /// Tells the instrument where `channel`'s pitch ended up.
     fn retune(&mut self, channel: MidiChannel) {
-        let bend = self.pitch(channel.index());
+        let bend = self.pitch(channel);
         self.push(VoiceCommand::Retune { channel, bend });
     }
 
@@ -2611,8 +2686,8 @@ mod tests {
     }
 
     /// GM2 section 3.3.7: with re-damper, the damper pressed after the Note
-    /// Off takes the releasing voice again; without it, and on the percussion
-    /// channel, the press leaves it to its release.
+    /// Off takes the releasing voice again; without it, and on a Rhythm
+    /// Channel, the press leaves it to its release.
     ///
     /// Spec: gm2/rx/re-damper
     #[test]
@@ -2632,10 +2707,9 @@ mod tests {
         plain.note_off(0, 60);
         assert_eq!(plain.control_change(0, 64, 127), []);
 
-        let drums = MidiChannel::new(9).unwrap();
-        let mut s = Sim::new(POLY.with_redamper(true).with_percussion(drums));
-        s.note_on(9, 38);
-        s.note_off(9, 38);
+        let mut s = Sim::new(rhythm().with_redamper(true));
+        s.note_on_with(9, 60, &DrumSet(60));
+        assert_eq!(s.note_off_with(9, 60, &DrumSet(60)), [release(1)]);
         assert_eq!(s.control_change(9, 64, 127), []);
     }
 
@@ -4793,6 +4867,129 @@ mod tests {
                 "{:?}: {c:?}",
                 rules.mode
             );
+        }
+    }
+
+    /// Channels 10 and 11, the two GM2 section 2.4 has serve as Rhythm Channels,
+    /// marked as Rhythm Channels of a polyphonic instrument.
+    fn rhythm() -> VoiceConfig {
+        POLY.with_rhythm_channels(drum_channels())
+    }
+
+    /// Channels 10 and 11.
+    fn drum_channels() -> Set<MidiChannel> {
+        [9, 10].into_iter().filter_map(MidiChannel::new).collect()
+    }
+
+    /// A drum set in which `0` is the one key a Note Off ends, as note 88 of
+    /// GM2's Orchestra Set.
+    struct DrumSet(u8);
+    impl Patch for DrumSet {
+        fn voices(
+            &self,
+            channel: MidiChannel,
+            key: NoteNumber,
+            velocity: Velocity,
+            spec: &mut dyn FnMut(VoiceSpec),
+        ) {
+            One.voices(channel, key, velocity, spec);
+        }
+
+        fn rhythm_note_ends_at_note_off(&self, _: MidiChannel, key: NoteNumber) -> bool {
+            key.get() == self.0
+        }
+    }
+
+    /// GM2 section 2.8.1: "Note Off messages are ignored on Rhythm Channels",
+    /// but for the keys the instrument's drum set names (note 88 of the
+    /// Orchestra Set, 47 to 84 of the SFX Set). All Notes Off still turns them
+    /// off (section 3.5.3).
+    ///
+    /// Spec: gm2/rx/rhythm-note-off
+    #[test]
+    fn a_rhythm_channel_ignores_note_off_but_for_the_keys_its_patch_names() {
+        for c in [9, 10] {
+            let mut s = Sim::new(rhythm());
+            s.note_on_with(c, 38, &DrumSet(88));
+            s.note_on_with(c, 88, &DrumSet(88));
+            assert_eq!(s.note_off_with(c, 38, &DrumSet(88)), []);
+            assert_eq!(s.note_off_with(c, 88, &DrumSet(88)), [release(2)]);
+            assert_eq!(s.control_change(c, 123, 0), [release(1)]);
+        }
+        // Any other channel is a Melody Channel.
+        let mut s = Sim::new(rhythm());
+        s.note_on(0, 38);
+        assert_eq!(s.note_off(0, 38), [release(1)]);
+    }
+
+    /// GM2 sections 3.3.7 and 3.3.9: "Rhythm Channels shall not respond to"
+    /// the damper or to sostenuto, which is a recommendation the rules can
+    /// turn down.
+    #[test]
+    fn a_rhythm_channel_ignores_the_damper_and_sostenuto() {
+        let drums = DrumSet(60);
+        for (rules, ignored) in [
+            (rhythm(), true),
+            (rhythm().with_recommended_ignores(false), false),
+        ] {
+            let mut s = Sim::new(rules);
+            s.control_change(9, 64, 127);
+            s.note_on_with(9, 60, &drums);
+            let off = s.note_off_with(9, 60, &drums);
+            assert_eq!(off == [release(1)], ignored, "damper: {off:?}");
+            let mut s = Sim::new(rules);
+            s.note_on_with(9, 60, &drums);
+            s.control_change(9, 66, 127);
+            let off = s.note_off_with(9, 60, &drums);
+            assert_eq!(off == [release(1)], ignored, "sostenuto: {off:?}");
+        }
+    }
+
+    /// GM2 sections 3.3.2, 3.3.8, 3.4 and 3.6 to 3.7: "Rhythm Channels shall
+    /// not respond to" Modulation Depth, Portamento On/Off, Pitch Bend
+    /// Sensitivity, Channel Fine and Coarse Tuning, Modulation Depth Range,
+    /// Pitch Bend or Channel Pressure.
+    #[test]
+    fn a_rhythm_channel_takes_no_bend_pressure_modulation_or_tuning() {
+        let mut s = Sim::new(rhythm());
+        let channel = MidiChannel::new(9).unwrap();
+        let fresh = *s.core.channel(channel);
+        assert_eq!(s.send(9, bend(u32::MAX), &One), []);
+        let pressure = ChannelVoice::ChannelPressure(ControlValue::MAX);
+        assert_eq!(s.send(9, pressure, &One), []);
+        for controller in [1, 33, 65] {
+            s.control_change(9, controller, 127);
+        }
+        for rpn in [0, 1, 2, 5] {
+            assert_eq!(s.send(9, registered(rpn, 90 << 25), &One), [], "RPN {rpn}");
+        }
+        assert_eq!(*s.core.channel(channel), fresh);
+        s.note_on(9, 38);
+        assert_eq!(glide_of(&s.note_on(9, 40)), None);
+
+        // Turned down, the channel reads them; the device's master tuning still
+        // does not move it.
+        let mut s = Sim::new(rhythm().with_recommended_ignores(false));
+        assert_eq!(s.send(9, bend(u32::MAX), &One).len(), 1);
+        s.control_change(9, 1, 127);
+        assert_eq!(
+            s.core.channel(channel).modulation(),
+            Normalized::clamped(f64::from(127_u32 << 25) / f64::from(u32::MAX))
+        );
+    }
+
+    /// GM2 section 2.5 has Mode 4 on Melody Channels, and section 3.5.6 leaves a
+    /// Rhythm Channel's mode to the receiver. Here it stays polyphonic: a mono
+    /// channel returns to a key at a Note Off, which a Rhythm Channel ignores.
+    #[test]
+    fn a_rhythm_channel_stays_polyphonic() {
+        for rules in [MONO, LEGATO, POLY] {
+            let mut s = Sim::new(rules.with_rhythm_channels(drum_channels()));
+            s.control_change(9, 126, 1);
+            s.control_change(9, 68, 127);
+            s.note_on(9, 36);
+            s.note_on(9, 38);
+            assert_eq!(s.core.notes.iter().filter(|n| !n.released).count(), 2);
         }
     }
 }
