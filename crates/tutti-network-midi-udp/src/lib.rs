@@ -124,7 +124,7 @@
 //! A [`NetworkLink`] starts one thread, named `tutti-network-midi-udp`, and a [`mdns::Browser`]
 //! one, named `tutti-network-midi-udp-mdns`. [`close`](NetworkLink::close) or dropping the link
 //! stops and joins its thread; dropping the browser stops and joins its thread unless the mDNS
-//! library refuses to stop (see [`mdns::Browser`]). A panic of a thread is caught and reported as
+//! daemon does not stop in time (see [`mdns::Browser`]). A panic of a thread is caught and reported as
 //! [`Error::Panicked`] by `error()`; it does not reach the application. [`NetworkLink`],
 //! [`mdns::Browser`], [`mdns::Advertisement`], [`Builder`] and [`Error`] are `Send` and `Sync`.
 //!

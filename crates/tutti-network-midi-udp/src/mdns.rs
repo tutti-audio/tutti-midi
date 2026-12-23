@@ -20,8 +20,9 @@
 
 use std::net::{IpAddr, SocketAddr, SocketAddrV6};
 use std::sync::Arc;
+use std::time::Duration;
 
-use mdns_sd::{ResolvedService, ScopedIp, ServiceDaemon, ServiceEvent, ServiceInfo};
+use mdns_sd::{DaemonStatus, ResolvedService, ScopedIp, ServiceDaemon, ServiceEvent, ServiceInfo};
 use tutti_network_midi::EndpointIdentity;
 use tutti_network_midi::discovery::{
     SERVICE_TYPE, TTL, local_hostname, read_txt, service_instance_name, txt_properties,
@@ -32,10 +33,36 @@ use tutti_rt_lock::Mutex;
 use tutti_rt_metrics::SharedCounter;
 use tutti_rt_panic::catch;
 use tutti_units::Losses;
+use web_time::Instant;
 
 use crate::Error;
 use crate::link::Notify;
 use crate::thread::join_unless_current;
+
+/// How long an [`Advertisement`] or a [`Browser`] that is dropped, or that fails to start, waits
+/// for its mDNS daemon to stop.
+const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// Asks `daemon` to stop, again while its command queue is full, and waits until it reports that it
+/// has: by then it has sent the goodbye of what it published (RFC 6762 section 10.1). Gives up after
+/// [`SHUTDOWN_TIMEOUT`]. Returns whether the daemon is known to have stopped. The daemon's thread is
+/// the library's and cannot be joined: it ends just after the report.
+fn stop(daemon: &ServiceDaemon) -> bool {
+    let until = Instant::now() + SHUTDOWN_TIMEOUT;
+    loop {
+        match daemon.shutdown() {
+            Ok(status) => {
+                let left = until.saturating_duration_since(Instant::now());
+                return matches!(status.recv_timeout(left), Ok(DaemonStatus::Shutdown))
+                    || status.is_disconnected();
+            }
+            // The daemon's command queue is full for now: it is draining it.
+            Err(mdns_sd::Error::Again) if Instant::now() < until => std::thread::yield_now(),
+            Err(mdns_sd::Error::DaemonShutdown) => return true,
+            Err(_) => return false,
+        }
+    }
+}
 
 /// The service record of the Host `identity`: the PTR, SRV and TXT records,
 /// and the A and AAAA records of `addresses`, or of every address of the
@@ -114,7 +141,10 @@ impl Advertisement {
         let info = service_info(identity, hostname, addresses, port)?;
         let daemon = ServiceDaemon::new()?;
         let fullname = info.get_fullname().to_owned();
-        daemon.register(info)?;
+        if let Err(error) = daemon.register(info) {
+            stop(&daemon);
+            return Err(error.into());
+        }
         Ok(Self { daemon, fullname })
     }
 }
@@ -128,11 +158,15 @@ impl std::fmt::Debug for Advertisement {
 }
 
 impl Drop for Advertisement {
+    /// Withdraws the advertisement and stops its mDNS daemon, waiting up to one second for the daemon
+    /// to report that it has stopped, so that the goodbye (RFC 6762 section 10.1) has been sent when
+    /// the drop returns, before a process that exits next. A daemon that does not report within the
+    /// second is left to end on its own.
     fn drop(&mut self) {
-        // Unpublish so neighbours drop the entry now, then stop the daemon. A
-        // daemon that is already gone has nothing left to tell.
+        // Unpublish so neighbours drop the entry now. A daemon that stops withdraws what it still
+        // has, so a command the queue has no room for loses nothing.
         let _ = self.daemon.unregister(&self.fullname);
-        let _ = self.daemon.shutdown();
+        stop(&self.daemon);
     }
 }
 
@@ -217,9 +251,6 @@ const DEFAULT_EVENT_CAPACITY: usize = 4096;
 
 /// The name of the thread a [`Browser`] starts.
 const THREAD_NAME: &str = "tutti-network-midi-udp-mdns";
-
-/// How many times a dropped [`Browser`] asks a busy daemon to stop before it gives up joining.
-const SHUTDOWN_ATTEMPTS: usize = 100;
 
 /// Chooses the settings of a [`Browser`] before it exists, then starts it with
 /// [`browse`](Self::browse).
@@ -306,7 +337,13 @@ impl Builder {
             return Err(Error::invalid("event_capacity", "at least 1"));
         }
         let daemon = ServiceDaemon::new()?;
-        let events = daemon.browse(SERVICE_TYPE)?;
+        let events = match daemon.browse(SERVICE_TYPE) {
+            Ok(events) => events,
+            Err(error) => {
+                stop(&daemon);
+                return Err(error.into());
+            }
+        };
         let shared = Arc::new(Shared {
             hosts: ArrayQueue::new(self.event_capacity),
             hosts_lost: SharedCounter::new(),
@@ -324,7 +361,7 @@ impl Builder {
                 thread: Some(thread),
             }),
             Err(error) => {
-                let _ = daemon.shutdown();
+                stop(&daemon);
                 Err(Error::thread(error))
             }
         }
@@ -415,7 +452,8 @@ fn pump(mut recv: impl FnMut() -> Option<ServiceEvent>, shared: &Shared) {
 /// a Host appears or changes, `Removed` when it goes away. It never waits; [`Builder::notify`]
 /// sets a hook that says an event may be waiting. The browser starts one thread, named
 /// `tutti-network-midi-udp-mdns`, that reads the mDNS daemon's answers; dropping the browser stops
-/// the daemon and joins the thread (a daemon that keeps refusing to stop is not waited for).
+/// the daemon and joins the thread (a daemon that has not stopped within one second is not waited
+/// for).
 ///
 /// If the mDNS daemon stops on its own, the thread ends, the hook is called and
 /// [`error`](Self::error) returns [`Error::Mdns`] (or [`Error::Panicked`] if the thread
@@ -512,21 +550,12 @@ impl std::fmt::Debug for Browser {
 impl Drop for Browser {
     /// Stops the daemon, which ends the thread's reads, and joins the thread; a drop from inside
     /// the [`Builder::notify`] hook does not join the thread it runs on. A daemon that is already
-    /// gone has nothing left to stop. A daemon that is still refusing the command after
-    /// 100 attempts (its command queue stays full) is not waited for: the thread is left to end
-    /// when the daemon does, and is not joined.
+    /// gone has nothing left to stop. A daemon that has not reported that it stopped within one
+    /// second is not waited for: the thread is left to end when the daemon does, and is not joined.
     fn drop(&mut self) {
         self.shared.state.lock().closing = true;
-        let stopped = (0..SHUTDOWN_ATTEMPTS).any(|_| match self.daemon.shutdown() {
-            // The daemon's command queue is full for now: it is draining it.
-            Err(mdns_sd::Error::Again) => {
-                std::thread::yield_now();
-                false
-            }
-            // Asked to stop, or already stopped: the thread's reads end either way.
-            _ => true,
-        });
-        // A daemon that never took the command keeps the thread reading: leave it, not join it.
+        let stopped = stop(&self.daemon);
+        // A daemon that did not stop keeps the thread reading: leave it, not join it.
         if let Some(thread) = self.thread.take()
             && stopped
         {

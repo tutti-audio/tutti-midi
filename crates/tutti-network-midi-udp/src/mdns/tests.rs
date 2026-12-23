@@ -1,5 +1,5 @@
 use super::*;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use tutti_network_midi::discovery::{TXT_KEY_PRODUCT_INSTANCE_ID, TXT_KEY_UMP_ENDPOINT_NAME};
 
 fn removed(name: &str) -> ServiceEvent {
@@ -305,4 +305,71 @@ fn the_join_waits_for_a_thread_blocked_in_its_read_until_the_daemon_stops() {
         Some(Error::Mdns(mdns_sd::Error::DaemonShutdown))
     ));
     assert_eq!(queued_names(&shared), ["Keys._midi2._udp.local."]);
+}
+
+/// An advertisement over a daemon on a port of its own, so nothing of it reaches mDNS, and a second
+/// handle of that daemon.
+fn advertised() -> (Advertisement, ServiceDaemon) {
+    let daemon = ServiceDaemon::new_with_port(45353).expect("a daemon starts");
+    let address: IpAddr = "127.0.0.1".parse().unwrap();
+    let info = service_info(&identity("Keys", "DEV-1"), "keys", &[address], 5004).unwrap();
+    let fullname = info.get_fullname().to_owned();
+    daemon.register(info).unwrap();
+    let probe = daemon.clone();
+    (Advertisement { daemon, fullname }, probe)
+}
+
+/// Whether the daemon has stopped, read without waiting: a stopped daemon answers at once.
+fn has_stopped(daemon: &ServiceDaemon) -> bool {
+    daemon
+        .status()
+        .is_ok_and(|status| matches!(status.try_recv(), Ok(DaemonStatus::Shutdown)))
+}
+
+/// The goodbye (RFC 6762 section 10.1) is sent by the daemon as it stops, so the drop returns only
+/// once it has stopped.
+#[test]
+fn a_dropped_advertisement_has_stopped_its_daemon_when_the_drop_returns() {
+    for _ in 0..8 {
+        let (advertisement, daemon) = advertised();
+        drop(advertisement);
+        assert!(has_stopped(&daemon));
+    }
+}
+
+/// A daemon whose command queue is full refuses the command to stop: the drop asks again.
+#[test]
+fn a_dropped_advertisement_stops_a_daemon_whose_command_queue_is_full() {
+    for _ in 0..8 {
+        let (advertisement, daemon) = advertised();
+        let (full, done) = (
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(AtomicBool::new(false)),
+        );
+        let others: Vec<_> = (0..4)
+            .map(|_| {
+                let daemon = daemon.clone();
+                let (full, done) = (Arc::clone(&full), Arc::clone(&done));
+                std::thread::spawn(move || {
+                    while !done.load(Ordering::Relaxed) {
+                        if matches!(daemon.status(), Err(mdns_sd::Error::Again)) {
+                            full.store(true, Ordering::Relaxed);
+                        }
+                    }
+                })
+            })
+            .collect();
+        let guard = Instant::now() + Duration::from_secs(30);
+        while !full.load(Ordering::Relaxed) {
+            assert!(Instant::now() < guard, "the queue fills");
+            std::thread::yield_now();
+        }
+        drop(advertisement);
+        let stopped = has_stopped(&daemon);
+        done.store(true, Ordering::Relaxed);
+        for other in others {
+            other.join().unwrap();
+        }
+        assert!(stopped);
+    }
 }
