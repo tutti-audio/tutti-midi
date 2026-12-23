@@ -33,7 +33,8 @@
 //! Sostenuto, the all-off messages, Reset All Controllers, Mono and Poly, the
 //! Legato Footswitch, Portamento and Portamento Control, the
 //! [`ControllerState`] of each channel and the per-note state; which channels
-//! are Rhythm Channels and what those do not respond to; the MIDI Tuning
+//! are Rhythm Channels, what those do not respond to and which of their sounding
+//! notes a note of an exclusive percussion group mutes; the MIDI Tuning
 //! Standard's programs, the Master settings, which sounding notes a tuning
 //! message moves, and the General MIDI System messages. A note is a strike
 //! there, named by a [`NoteId`]; this crate gives each its voices and carries
@@ -195,7 +196,9 @@ pub struct VoiceConfig {
     /// Who gives way when that is reached.
     pub steal: Steal,
     /// Whether a voice with a group number ends the others of its group and
-    /// scope (see [`VoiceSpec`]).
+    /// scope (see [`VoiceSpec`]). The exclusive percussion groups of General
+    /// MIDI 2 on a Rhythm Channel apply whatever this is
+    /// ([`rhythm_channels`](Self::rhythm_channels)).
     pub exclusive_groups: bool,
     /// Whether CC 66 holds the notes sounding when it goes down.
     pub sostenuto: bool,
@@ -215,6 +218,10 @@ pub struct VoiceConfig {
     /// - a Note Off is ignored, but for the keys of the Drum Set the channel's
     ///   Program Change chose that General MIDI 2 names
     ///   ([`tutti_general_midi::percussion`], section 2.8.1);
+    /// - a note of an exclusive percussion group of that Drum Set (the hi-hats,
+    ///   the triangles) cuts the group's sounding notes before it starts
+    ///   ([`VoiceCommand::Cut`], section 2.8.1). A patch names a
+    ///   [group](VoiceSpec::group) only for what it adds to these;
     /// - the channel stays polyphonic (Mode 4 is for Melody Channels, section
     ///   2.5);
     /// - no key or master tuning moves a note (CA-025 asks that the message not
@@ -222,12 +229,17 @@ pub struct VoiceConfig {
     ///   4.7);
     /// - with [`recommended_ignores`](Self::recommended_ignores), more.
     ///
-    /// A Program Change with Bank 78H or 79H switches Channels 10 and 11
-    /// between Rhythm and Melody (section 3.3.1), which a
-    /// [`VoiceCommand::Role`] tells. A General MIDI System On makes Channel 10
+    /// A Program Change with Bank 78H or 79H switches a channel of
+    /// [`switchable_channels`](Self::switchable_channels) between Rhythm and
+    /// Melody, which a [`VoiceCommand::Role`] tells. A General MIDI System On makes Channel 10
     /// the one Rhythm Channel (section 4.9), whatever these are; System Off
     /// returns to these.
     pub rhythm_channels: Set<MidiChannel>,
+    /// The channels a Program Change with Bank 78H or 79H switches between
+    /// Rhythm and Melody (GM2 section 3.3.1): Channels 10 and 11 unless the
+    /// instrument says otherwise. Any other channel keeps the role its mode
+    /// gives it.
+    pub switchable_channels: Set<MidiChannel>,
     /// Whether Rhythm Channels also ignore what GM2 recommends they not respond
     /// to: the damper, Portamento On/Off, Sostenuto, Soft, the Sound
     /// Controllers, Modulation Depth, Pitch Bend and Channel Pressure, and RPN
@@ -243,6 +255,9 @@ pub struct VoiceConfig {
     /// [`Reader`](tutti_universal_sysex::universal::Reader) reads for.
     pub device: DeviceId,
 }
+
+/// Channels 10 and 11, as the bits of their numbers.
+const CHANNELS_10_AND_11: Set<MidiChannel> = Set::from_bits(0b0000_0110_0000_0000).unwrap();
 
 impl VoiceConfig {
     /// The polyphony of [`VoiceConfig::default`], [`mono`](Self::mono) and
@@ -267,6 +282,7 @@ impl VoiceConfig {
             bend_range: Semitones::new(2.0),
             per_note_bend_range: Semitones::new(48.0),
             rhythm_channels: Set::EMPTY,
+            switchable_channels: CHANNELS_10_AND_11,
             recommended_ignores: true,
             tuning: Capacity::DEFAULT,
             device: DeviceId::DEFAULT,
@@ -360,6 +376,14 @@ impl VoiceConfig {
         self
     }
 
+    /// These rules with `channels` switchable between Rhythm and Melody
+    /// ([`VoiceConfig::switchable_channels`]).
+    #[must_use]
+    pub const fn with_switchable_channels(mut self, channels: Set<MidiChannel>) -> Self {
+        self.switchable_channels = channels;
+        self
+    }
+
     /// These rules for the device `device`.
     #[must_use]
     pub const fn with_device(mut self, device: DeviceId) -> Self {
@@ -398,7 +422,9 @@ pub struct VoiceSpec {
     /// Its exclusive group, `None` for none. A voice of a group, when it
     /// starts, ends every other voice of the same group and scope that a
     /// different strike started, on any channel. The voices one strike starts
-    /// (a stereo pair) never end each other.
+    /// (a stereo pair) never end each other. On a Rhythm Channel the General
+    /// MIDI 2 Drum Set's own groups are cut without one
+    /// ([`VoiceConfig::rhythm_channels`]).
     pub group: Option<NonZeroU16>,
     /// What a group is scoped to: a plain id the patch chooses (a SoundFont
     /// gives its preset's number). Groups of different scopes are unrelated.
@@ -497,7 +523,8 @@ pub enum VoiceCommand {
         velocity: Velocity,
     },
     /// Silence a voice at once, without a click, and free its slot: All Sound
-    /// Off, and a General MIDI System message, which has it done within
+    /// Off, a note of the voice's exclusive percussion group on a Rhythm
+    /// Channel, and a General MIDI System message, which has it done within
     /// [`RESET_DEADLINE`](tutti_general_midi::system_message::RESET_DEADLINE).
     Cut(VoiceId),
     /// Let a voice go into a short release of the instrument's own choosing,
@@ -620,6 +647,7 @@ fn receiver_config(rules: VoiceConfig) -> Config {
         .with_sostenuto(rules.sostenuto)
         .with_redamper(rules.redamper)
         .with_recommended_ignores(rules.recommended_ignores)
+        .with_switchable_channels(rules.switchable_channels)
         .with_device(rules.device)
         .with_initialized_mode(InitializedMode {
             initial_values: initial_values(rules.bend_range),
@@ -731,39 +759,51 @@ impl VoiceAllocator {
         self.receiver.forget_notes();
     }
 
-    /// Writes the state of every channel, as the messages that set it, for the
-    /// instrument that takes over
-    /// ([`Receiver::chase`](tutti_general_midi::receiver::Receiver::chase)): each
-    /// channel's `ControllerState` as messages (the controllers, pressure, wheel
-    /// and registered controllers that differ from a fresh channel's), the
-    /// damper, Portamento On/Off, Hold 2 and the Legato Footswitch that are down
-    /// as Control Changes at 127, a waiting Portamento Control, a Mono or
-    /// Poly mode other than the rules' as its Mode message (none for a channel
-    /// that starts as a Rhythm Channel), and a Program Change with its bank for
-    /// each channel whose role or Drum Set is not the rules'. Every message is a
-    /// MIDI 2.0 Channel Voice message in `group`, and at most
-    /// [`CHASE_MESSAGES`](Self::CHASE_MESSAGES) of them.
+    /// Writes what brings a fresh core of the same rules to this one's General
+    /// MIDI status and channels, for the instrument that takes over
+    /// ([`Receiver::chase`](tutti_general_midi::receiver::Receiver::chase)).
+    /// Every packet is on `group`, and there are at most
+    /// [`CHASE_MESSAGES`](Self::CHASE_MESSAGES) of them:
+    ///
+    /// - when a General MIDI System On is what the core last read (no System
+    ///   Off or [`reset`](Self::reset) since), that message first, as a SysEx7
+    ///   packet to all devices;
+    /// - then MIDI 2.0 Channel Voice messages: each channel's `ControllerState`
+    ///   (the controllers, pressure, wheel and registered controllers that
+    ///   differ from that status's), the damper, Portamento On/Off, Hold 2 and
+    ///   the Legato Footswitch that are down as Control Changes at 127, a waiting
+    ///   Portamento Control, a Mono or Poly mode other than the status's as its
+    ///   Mode message, and a Program Change with its bank for each channel whose
+    ///   role or Drum Set the successor would not otherwise have.
+    ///
+    /// Feed the successor every packet in order: a Channel Voice message to
+    /// [`step`](Self::step), and a SysEx7 packet through a
+    /// [`Reader`](tutti_universal_sysex::universal::Reader) of `group` to
+    /// [`apply_universal`](Self::apply_universal). Carry out the commands of
+    /// both.
     ///
     /// **Not carried:** the notes (a sounding note is not struck again, so the
     /// successor has none to follow), the sostenuto's captured keys, the
     /// per-note controllers, the key a portamento glides from and the
-    /// device's master volume, balance and tuning (System Exclusive, which no
-    /// channel message says). A Melody Channel's program and bank are the
-    /// instrument's, not the core's.
+    /// device's master volume, balance and tuning. A Melody Channel's program
+    /// and bank are the instrument's: the core writes them only to move a
+    /// channel between roles.
     pub fn chase(&self, group: Group, mut emit: impl FnMut(Ump)) {
-        self.receiver.chase(|ump| {
-            let Ok(Message::Midi2ChannelVoice(address, voice)) = ump.decode() else {
-                return;
-            };
-            let address = Address {
-                group,
-                channel: address.channel,
-            };
-            emit(Message::Midi2ChannelVoice(address, voice).into());
+        self.receiver.chase(|ump| match ump.decode() {
+            Ok(Message::Midi2ChannelVoice(address, voice)) => {
+                let address = Address {
+                    group,
+                    channel: address.channel,
+                };
+                emit(Message::Midi2ChannelVoice(address, voice).into());
+            }
+            Ok(Message::SysEx7(_, packet)) => emit(Message::SysEx7(group, packet).into()),
+            // The receiver writes no other kind.
+            _ => {}
         });
     }
 
-    /// The most messages [`chase`](Self::chase) writes
+    /// The most packets [`chase`](Self::chase) writes
     /// ([`Receiver::CHASE_MESSAGES`](tutti_general_midi::receiver::Receiver::CHASE_MESSAGES)).
     pub const CHASE_MESSAGES: usize = Receiver::<NoteId>::CHASE_MESSAGES;
 
@@ -1710,6 +1750,7 @@ mod tests {
         Attribute, Bank, BendValue, ControlValue, Pitch, RegisteredPerNoteController,
     };
     use tutti_ump::reserved::MaybeReserved;
+    use tutti_universal_sysex::{Recipient, Universal, gm, universal};
 
     /// SplitMix64 from a fixed seed, for the random message tests.
     struct SplitMix64(u64);
@@ -1928,6 +1969,15 @@ mod tests {
             r,
             VoiceConfig {
                 sostenuto: false,
+                ..VoiceConfig::default()
+            }
+        );
+        assert_eq!(VoiceConfig::default().switchable_channels, drum_channels());
+        let r = VoiceConfig::default().with_switchable_channels(Set::EMPTY);
+        assert_eq!(
+            r,
+            VoiceConfig {
+                switchable_channels: Set::EMPTY,
                 ..VoiceConfig::default()
             }
         );
@@ -3215,6 +3265,89 @@ mod tests {
         assert_eq!(s.send(0, percussion, &One), []);
     }
 
+    /// Bank 78H switches the channels the rules name, and no other (GM2
+    /// section 3.3.1).
+    #[test]
+    fn the_switchable_channels_are_the_rules() {
+        let third = MidiChannel::new(2).unwrap();
+        let tenth = MidiChannel::new(9).unwrap();
+        let percussion = program_change(0, Some(PERCUSSION_BANK));
+        for (rules, switched, kept) in [
+            (POLY, tenth, third),
+            (
+                POLY.with_switchable_channels([third].into_iter().collect()),
+                third,
+                tenth,
+            ),
+        ] {
+            let mut s = Sim::new(rules);
+            assert_eq!(
+                s.send(switched.get(), percussion, &One),
+                [VoiceCommand::Role {
+                    channel: switched,
+                    role: Role::Rhythm,
+                }]
+            );
+            assert_eq!(s.send(kept.get(), percussion, &One), []);
+            assert_eq!(s.core.role(kept), Role::Melody);
+        }
+    }
+
+    /// The Standard Set's hi-hats, which General MIDI 2 names a group, and a
+    /// bass drum and snare that only this patch names one.
+    struct Kit;
+    impl Patch for Kit {
+        fn voices(
+            &self,
+            _: MidiChannel,
+            key: NoteNumber,
+            _: Velocity,
+            spec: &mut dyn FnMut(VoiceSpec),
+        ) {
+            let group = if matches!(key.get(), 42 | 46) { 1 } else { 2 };
+            spec(VoiceSpec {
+                group: NonZeroU16::new(group),
+                scope: 0,
+                tag: 0,
+            });
+        }
+    }
+
+    /// General MIDI 2 section 2.8.1: on a Rhythm Channel a note of an exclusive
+    /// percussion group mutes the group's sounding notes, with the patch's
+    /// groups on or off. The voice is cut once, and the patch's group of the
+    /// same keys finds nothing left to damp; a group the patch adds is damped
+    /// as any is.
+    #[test]
+    fn a_drum_sets_exclusive_group_is_cut_and_only_a_patchs_own_group_is_damped() {
+        for rules in [POLY, EXCLUSIVE] {
+            let patch_groups = rules.exclusive_groups;
+            let mut s = Sim::new(rules.with_rhythm_channels(drum_channels()));
+            let open = s.note_on_with(9, 46, &Kit);
+            assert!(matches!(open[..], [VoiceCommand::Start { .. }]), "{open:?}");
+            let closed = s.note_on_with(9, 42, &Kit);
+            assert!(
+                matches!(closed[..], [VoiceCommand::Cut(id), VoiceCommand::Start { .. }]
+                    if id == voice_id(1)),
+                "{closed:?}"
+            );
+            s.note_on_with(9, 36, &Kit);
+            let snare = s.note_on_with(9, 38, &Kit);
+            if patch_groups {
+                assert!(
+                    matches!(snare[..], [VoiceCommand::Damp(id), VoiceCommand::Start { .. }]
+                        if id == voice_id(3)),
+                    "{snare:?}"
+                );
+            } else {
+                assert!(
+                    matches!(snare[..], [VoiceCommand::Start { .. }]),
+                    "{snare:?}"
+                );
+            }
+        }
+    }
+
     /// The Drum Set a Program Change chooses says which keys a Note Off ends
     /// (GM2 section 2.8.1: note 88 of the Orchestra Set), so it reaches the
     /// receiver.
@@ -3241,6 +3374,66 @@ mod tests {
             other => panic!("MIDI 2.0 voice: {other:?}"),
         });
         assert_eq!(groups, [group]);
+    }
+
+    /// A fresh core fed the chase taken after a General MIDI 2 System On has
+    /// each channel's role and mode: the System On, which the chase writes
+    /// first and on the Group asked for, takes it out of rules that start in
+    /// Mono with a Rhythm Channel no Program Change can switch.
+    #[test]
+    fn a_chase_after_a_system_on_gives_a_fresh_core_the_roles_and_modes() {
+        let rules = MONO.with_rhythm_channels([MidiChannel::new(2).unwrap()].into_iter().collect());
+        let mut writer = Sim::new(rules);
+        writer.core.apply_universal(Addressed {
+            device_id: Recipient::AllCall,
+            message: Universal::NonRealTime(universal::NonRealTime::GeneralMidi(
+                gm::Mode::Level2SystemOn,
+            )),
+        });
+        // A Mono Mode On, and Channel 11 made a Rhythm Channel.
+        writer.control_change(0, 126, 1);
+        writer.send(10, program_change(0, Some(PERCUSSION_BANK)), &One);
+
+        let group = Group::new(3).unwrap();
+        let mut packets = Vec::new();
+        writer.core.chase(group, |ump| packets.push(ump));
+        assert!(packets.len() <= VoiceAllocator::CHASE_MESSAGES);
+        assert!(packets.iter().all(|ump| ump.group() == Some(group)));
+
+        let mut successor = Sim::new(rules);
+        let mut reader = universal::Reader::new(group, DeviceId::DEFAULT);
+        for ump in packets {
+            if let Ok(Message::Midi2ChannelVoice(address, voice)) = ump.decode() {
+                successor.send(address.channel.get(), voice, &One);
+            } else if let Some(heard) = reader.push(ump) {
+                successor.core.apply_universal(heard);
+            }
+        }
+        for channel in MidiChannel::all() {
+            assert_eq!(
+                (
+                    successor.core.role(channel),
+                    successor.core.channel_notes().mode(channel)
+                ),
+                (
+                    writer.core.role(channel),
+                    writer.core.channel_notes().mode(channel)
+                ),
+                "channel index {}",
+                channel.get()
+            );
+        }
+        // What the writer is in, so that the comparison is of something.
+        let role = |index| writer.core.role(MidiChannel::new(index).unwrap());
+        assert_eq!(
+            [role(2), role(9), role(10)],
+            [Role::Melody, Role::Rhythm, Role::Rhythm]
+        );
+        let mono = |index| {
+            let channel = MidiChannel::new(index).unwrap();
+            writer.core.channel_notes().is_mono(channel)
+        };
+        assert_eq!([mono(0), mono(1)], [true, false]);
     }
 
     fn program_change(program: u8, bank: Option<U7>) -> ChannelVoice {
