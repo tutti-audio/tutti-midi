@@ -122,7 +122,8 @@ pub enum Mode {
     /// Any number, up to the polyphony.
     Poly,
     /// One note for each channel: a new key takes over the voices the channel
-    /// has.
+    /// has, with a new attack. M1 p.22 asks a Mono channel to play legato; this
+    /// is for an instrument that chooses to retrigger.
     Mono,
     /// One note for each channel: a new key while one is down moves the voices
     /// to the new key without a new attack.
@@ -169,7 +170,8 @@ pub enum Steal {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct VoiceConfig {
     /// Poly, mono or legato: each channel's mode until a Mono or Poly Mode On
-    /// (CC 126, 127) moves it.
+    /// (CC 126, 127) moves it. A channel a Mono Mode On made monophonic plays
+    /// legato, unless this is [`Mode::Mono`].
     pub mode: Mode,
     /// A key struck again.
     pub retrigger: Retrigger,
@@ -1320,29 +1322,25 @@ impl VoiceAllocator {
         }
     }
 
-    /// The mode `channel`'s Mode messages left it in, Legato standing for
-    /// Mono when the rules are legato.
+    /// The mode `channel`'s Mode messages left it in. A monophonic channel plays
+    /// legato (M1 p.22) unless the rules are [`Mode::Mono`].
     fn base_mode(&self, channel: MidiChannel) -> Mode {
         match self.modes[channel.index()].mode() {
             channel_mode::Mode::OmniOnPoly | channel_mode::Mode::OmniOffPoly => Mode::Poly,
             channel_mode::Mode::OmniOnMono | channel_mode::Mode::OmniOffMono => {
-                if self.rules.mode == Mode::Legato {
-                    Mode::Legato
-                } else {
+                if self.rules.mode == Mode::Mono {
                     Mode::Mono
+                } else {
+                    Mode::Legato
                 }
             }
         }
     }
 
     /// A Mode message on `channel`, its Basic Channel. Omni is recorded and
-    /// changes nothing: a note receiver here takes each channel as its own. A
-    /// Mono Mode On is read for one channel only (GM2 section 3.5.6); another
-    /// count is a mode this core has not, which M1 lets it ignore.
+    /// changes nothing: a note receiver here takes each channel as its own.
     fn set_mode(&mut self, channel: MidiChannel, controller: ControllerNumber, value: U7) {
-        if controller != ControllerNumber::MONO_MODE_ON || value.get() == 1 {
-            self.modes[channel.index()].receive(channel, controller, value);
-        }
+        self.modes[channel.index()].receive(channel, controller, value);
     }
 
     /// How many voices sound for `channel`: its Mode messages' mode, or Legato while
@@ -1938,6 +1936,9 @@ impl VoiceAllocator {
             ControllerNumber::DAMPER_PEDAL => self.set_damper(channel, data.is_on()),
             ControllerNumber::SOSTENUTO => self.set_sostenuto(channel, data.is_on()),
             ControllerNumber::RESET_ALL_CONTROLLERS => self.reset_all_controllers(channel),
+            // GM2 section 2.5: a Mono Mode On for any M but 1 is ignored, its
+            // All Notes Off with it.
+            ControllerNumber::MONO_MODE_ON if data.get() != 1 => {}
             _ => match controller.stop() {
                 Some(stop) => {
                     self.stop(channel, stop);
@@ -2551,14 +2552,16 @@ mod tests {
     #[test]
     fn the_mode_messages_also_release_what_a_pedal_keeps() {
         for n in 124..=127 {
+            // A Mono Mode On is read with M = 1 alone (GM2 section 2.5).
+            let value = u8::from(n == 126);
             let mut s = Sim::new(POLY);
             s.note_on(0, 60);
-            assert_eq!(s.control_change(0, n, 0), [release(1)], "CC {n}");
+            assert_eq!(s.control_change(0, n, value), [release(1)], "CC {n}");
             let mut s = Sim::new(POLY);
             s.control_change(0, 64, 127);
             s.note_on(0, 60);
             assert!(
-                s.control_change(0, n, 0).is_empty(),
+                s.control_change(0, n, value).is_empty(),
                 "CC {n} with the pedal down"
             );
         }
@@ -2984,7 +2987,7 @@ mod tests {
             let mut s = Sim::new(MONO);
             s.note_on(0, 60);
             s.note_on(0, 64);
-            s.control_change(0, n, 0);
+            s.control_change(0, n, u8::from(n == 126));
             s.note_on(0, 67);
             // 60 and 64 are forgotten: 67 alone, so its release releases.
             let c = s.note_off(0, 67);
@@ -4738,5 +4741,36 @@ mod tests {
         s.note_on(0, 60);
         s.note_off(0, 60);
         assert_eq!(s.control_change(0, 64, 0), [release(1), release(2)]);
+    }
+
+    /// M1 p.22: in Mono mode a second Note On before the first Note Off "should
+    /// change pitch to the new note, but not restart the envelopes". The
+    /// re-attack is [`Mode::Mono`]'s, an instrument's choice; a channel that a
+    /// Mono Mode On made monophonic plays legato.
+    #[test]
+    fn a_mono_mode_on_channel_moves_its_voice_on_an_overlap() {
+        let mut s = Sim::new(POLY);
+        s.control_change(0, 126, 1);
+        s.note_on(0, 60);
+        let c = s.note_on(0, 62);
+        assert!(
+            matches!(c[..], [VoiceCommand::Retarget { id, .. }] if id == voice_id(1)),
+            "{c:?}"
+        );
+    }
+
+    /// GM2 section 2.5: Mode 4 is for M=1 alone, and "any other value of M is
+    /// invalid, causing the Mode message to be ignored": it turns no note off.
+    ///
+    /// Spec: gm2/rx/mode-4
+    #[test]
+    fn a_mono_mode_on_for_other_than_one_channel_is_ignored() {
+        for m in [0, 2, 16] {
+            let mut s = Sim::new(POLY);
+            s.note_on(0, 60);
+            assert_eq!(s.control_change(0, 126, m), [], "M = {m}");
+            s.note_on(0, 62);
+            assert_eq!(s.core.notes.len(), 2, "still Poly, M = {m}");
+        }
     }
 }
