@@ -27,7 +27,7 @@ pub(super) fn ticks_at(
     pairing: Pairing,
     at: Instant,
 ) -> Option<u64> {
-    frequency.ticks_of(pairing.departure(at))
+    frequency.to_ticks(pairing.departure(at))
 }
 
 #[cfg(test)]

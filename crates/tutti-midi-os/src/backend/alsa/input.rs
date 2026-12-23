@@ -104,7 +104,7 @@ impl ThreadInput {
                 }
                 // A subscription, an announcement or another sequencer event is not music.
                 Ok(Some(_)) => self.failures.record_success(),
-                Err(error) if error.overrun() => {
+                Err(error) if error.is_overrun() => {
                     self.sink.lose(Losses::lost(1));
                     delivered = true;
                 }

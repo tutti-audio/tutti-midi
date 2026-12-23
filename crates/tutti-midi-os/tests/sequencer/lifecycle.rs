@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
-use tutti_alsa::{Client as Peer, UmpVersion};
+use tutti_alsa::{Client as Peer, MidiVersion};
 use tutti_midi_os::{Builder, Client, Error, Event};
 
 use crate::support::{Device, Rig, clients_named, sink, source, unique};
@@ -35,7 +35,7 @@ fn a_client_holds_a_sequencer_client_only_while_it_has_something_open() {
     let _slot = crate::support::slot();
     let rig = Rig::open("holds");
     let device = Device::legacy("device", source());
-    let looker = Peer::open(&unique("looker"), UmpVersion::Midi2).expect("a peer");
+    let looker = Peer::open(&unique("looker"), MidiVersion::Midi2).expect("a peer");
     let port = rig.listed(&device.listed_as());
 
     let before = clients_named(&looker, &rig.name);
@@ -114,7 +114,7 @@ fn a_name_past_the_limit_is_refused() {
 fn close_joins_the_thread() {
     let _slot = crate::support::slot();
     let rig = Rig::open("join");
-    let looker = Peer::open(&unique("looker"), UmpVersion::Midi2).expect("a peer");
+    let looker = Peer::open(&unique("looker"), MidiVersion::Midi2).expect("a peer");
     assert_eq!(clients_named(&looker, &rig.name).len(), 1);
     rig.client.close();
     assert!(clients_named(&looker, &rig.name).is_empty());
@@ -144,7 +144,7 @@ fn the_last_handle_dropped_joins_the_thread() {
     let _slot = crate::support::slot();
     let rig = Rig::open("last");
     let device = Device::legacy("device", sink());
-    let looker = Peer::open(&unique("looker"), UmpVersion::Midi2).expect("a peer");
+    let looker = Peer::open(&unique("looker"), MidiVersion::Midi2).expect("a peer");
     let output = rig
         .client
         .open_output(&rig.listed(&device.listed_as()))

@@ -78,20 +78,20 @@ impl Delivery {
             Event::ChannelVoice {
                 channel,
                 message,
-                at,
+                timestamp,
             } => {
-                let at = arrival(at);
+                let at = arrival(timestamp);
                 sink.push(Arrival::new(
                     Ump::from(Message::midi1(channel, message)),
                     at,
                 ));
             }
-            Event::System { message, at } => {
-                let at = arrival(at);
+            Event::System { message, timestamp } => {
+                let at = arrival(timestamp);
                 sink.push(Arrival::new(Ump::from(Message::System(GROUP, message)), at));
             }
-            Event::Long { data, at } => {
-                let at = arrival(at);
+            Event::Long { data, timestamp } => {
+                let at = arrival(timestamp);
                 queued = false;
                 self.reader.push(data, |ump| {
                     sink.push(Arrival::new(ump, at));

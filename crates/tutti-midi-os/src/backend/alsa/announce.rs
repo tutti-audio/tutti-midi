@@ -39,7 +39,7 @@ use std::os::fd::OwnedFd;
 use std::time::Duration;
 
 use rustix::io::dup;
-use tutti_alsa::{Client, ClientId, Event, Notification, PortCaps, PortType, UmpVersion};
+use tutti_alsa::{Client, ClientId, Event, MidiVersion, Notification, PortCaps, PortType};
 
 use super::error::os_error;
 use super::listing::{address_of, id_of};
@@ -486,7 +486,7 @@ impl AnnounceClient {
     ///
     /// The call of alsa-lib or of the operating system that failed.
     pub(super) fn open(name: &str) -> Result<Self, Error> {
-        let client = Client::open(name, UmpVersion::Midi2).map_err(os_error)?;
+        let client = Client::open(name, MidiVersion::Midi2).map_err(os_error)?;
         // Write-only and not subscribable: nobody lists this port as a port.
         let port = client
             .open_port(name, PortCaps::WRITE, PortType::APPLICATION)

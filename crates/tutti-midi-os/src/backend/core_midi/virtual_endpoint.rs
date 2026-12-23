@@ -59,7 +59,7 @@ pub(super) fn publish(
         output,
     } = request;
     let client = super::process::client().ok_or(Error::NotReady)?;
-    let timebase = Timebase::get().map_err(os_error)?;
+    let timebase = Timebase::current().map_err(os_error)?;
     let bound = context.settings().publish_timeout;
     let name = endpoint.name().map_or_else(
         || context.settings().name.clone(),
@@ -74,10 +74,10 @@ pub(super) fn publish(
         let mut builder =
             Endpoint::builder(main, client, &name, &identity).protocol(endpoint.protocol());
         if let Some(instance) = endpoint.product_instance_id() {
-            builder = builder.instance(instance);
+            builder = builder.product_instance_id(instance);
         }
         let (sink, mut arrivals) = (input.clone(), Arrivals::default());
-        builder.create(move |message: Message| {
+        builder.build(move |message: Message| {
             let pairing = pairing(&sink, timebase);
             arrive(&sink, &mut arrivals, timebase, &pairing, message);
         })
@@ -181,7 +181,7 @@ impl CoreMidiEndpoint {
         if lost > 0 {
             self.input.lose(Losses::lost(lost));
         }
-        if self.sender.panicked() {
+        if self.sender.has_panicked() {
             self.input.fail(Error::Panicked);
         }
         self.endpoint.borrow_mut().take().is_some()

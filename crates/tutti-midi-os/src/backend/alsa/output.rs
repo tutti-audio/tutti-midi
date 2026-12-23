@@ -94,7 +94,7 @@ impl Output {
                 continue;
             };
             if sent == 0 {
-                return Err(if error.would_block() {
+                return Err(if error.is_would_block() {
                     ScheduleError::Full
                 } else {
                     ScheduleError::Failed(os_error(error))
@@ -129,7 +129,7 @@ impl OutputInterface for Output {
                 if sent > 0 {
                     self.sink.lose(Losses::lost((len - sent) as u64));
                 }
-                if !error.would_block() {
+                if !error.is_would_block() {
                     return Err(os_error(error));
                 }
                 // A message cut at the end of the call leaves no packet to send again.

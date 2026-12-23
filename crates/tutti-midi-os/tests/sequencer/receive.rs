@@ -104,7 +104,7 @@ fn a_ump_peers_four_word_packet_arrives_whole() {
 fn a_midi2_client_with_no_record_is_not_narrowed_to_midi1() {
     let _slot = crate::support::slot();
     let rig = Rig::open("wide");
-    let device = Device::ump("wide-device", tutti_alsa::UmpVersion::Midi2, source());
+    let device = Device::ump("wide-device", tutti_alsa::MidiVersion::Midi2, source());
     let input = rig
         .client
         .open_input(&rig.listed(&device.listed_as()))
@@ -128,7 +128,7 @@ fn a_midi1_port_delivers_a_packet_the_midi1_protocol_uses() {
 
     let _slot = crate::support::slot();
     let rig = Rig::open("drop");
-    let device = Device::ump("drop-device", tutti_alsa::UmpVersion::Midi1, source());
+    let device = Device::ump("drop-device", tutti_alsa::MidiVersion::Midi1, source());
     let port = rig.listed(&device.listed_as());
     assert_eq!(port.protocols, Some(Protocols::Midi1));
     assert_eq!(port.protocol, Some(Protocol::Midi1));
@@ -186,8 +186,8 @@ fn closing_an_input_releases_its_client_and_the_port_opens_again() {
     let _slot = crate::support::slot();
     let rig = Rig::open("close");
     let device = Device::legacy("device", source());
-    let looker =
-        tutti_alsa::Client::open(&unique("looker"), tutti_alsa::UmpVersion::Midi2).expect("a peer");
+    let looker = tutti_alsa::Client::open(&unique("looker"), tutti_alsa::MidiVersion::Midi2)
+        .expect("a peer");
     let port = rig.listed(&device.listed_as());
     let before = clients_named(&looker, &rig.name);
     let input = rig.client.open_input(&port).expect("an input");

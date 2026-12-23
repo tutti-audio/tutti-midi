@@ -98,7 +98,7 @@ fn endpoint_info_of(info: &tutti_core_midi::EndpointInfo) -> EndpointInfo {
         can_transmit_jr_timestamps: info.tx_jr,
         protocol: Some(info.protocol),
         identity: info.identity,
-        product_instance_id: info.instance,
+        product_instance_id: info.product_instance_id,
         blocks: info.blocks.clone(),
     }
 }

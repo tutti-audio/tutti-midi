@@ -3,7 +3,7 @@
 use std::sync::mpsc::TrySendError;
 use std::time::Duration;
 
-use tutti_alsa::UmpVersion;
+use tutti_alsa::MidiVersion;
 use tutti_midi_os::tutti_ump::stream::Protocol;
 use tutti_midi_os::tutti_ump::{Instant, Ump};
 use tutti_midi_os::{Error, Output};
@@ -15,7 +15,7 @@ use crate::support::{
 /// A peer that can be written to, and an output to it.
 fn rig_with_output(tag: &str) -> (Rig, Device, Output) {
     let rig = Rig::open(tag);
-    let device = Device::ump(tag, UmpVersion::Midi1, sink());
+    let device = Device::ump(tag, MidiVersion::Midi1, sink());
     let output = rig
         .client
         .open_output(&rig.listed(&device.listed_as()))
@@ -128,7 +128,7 @@ fn send_at_counts_a_packet_not_in_the_protocol_refused() {
 /// gives a client that does not read. The call that finds none returns `WouldBlock` with none taken.
 fn room(rig: &Rig, tag: &str) -> usize {
     let (_, _device, output) = {
-        let device = Device::ump(tag, UmpVersion::Midi1, sink());
+        let device = Device::ump(tag, MidiVersion::Midi1, sink());
         let output = rig
             .client
             .open_output(&rig.listed(&device.listed_as()))
@@ -155,7 +155,7 @@ fn a_full_destination_returns_would_block_with_the_packets_taken() {
     let n = room(&rig, "measure");
     assert!(n > 0, "a destination has some room");
 
-    let device = Device::ump("batch", UmpVersion::Midi1, sink());
+    let device = Device::ump("batch", MidiVersion::Midi1, sink());
     let output = rig
         .client
         .open_output(&rig.listed(&device.listed_as()))
@@ -180,7 +180,7 @@ fn a_message_the_destination_fills_inside_is_cut_and_its_tail_counted() {
     let _slot = crate::support::slot();
     let rig = Rig::open("cut");
     let n = room(&rig, "measure");
-    let device = Device::ump("cut", UmpVersion::Midi1, sink());
+    let device = Device::ump("cut", MidiVersion::Midi1, sink());
     let output = rig
         .client
         .open_output(&rig.listed(&device.listed_as()))
@@ -209,7 +209,7 @@ fn a_cut_final_message_is_taken_and_its_tail_counted() {
     let _slot = crate::support::slot();
     let rig = Rig::open("cutlast");
     let n = room(&rig, "measure");
-    let device = Device::ump("cutlast", UmpVersion::Midi1, sink());
+    let device = Device::ump("cutlast", MidiVersion::Midi1, sink());
     let output = rig
         .client
         .open_output(&rig.listed(&device.listed_as()))
@@ -310,7 +310,7 @@ fn close_names_the_wait_it_gave_up() {
     let rig = Rig::with("giveup", |builder| {
         builder.close_timeout(Duration::from_millis(50))
     });
-    let device = Device::ump("giveup", UmpVersion::Midi1, sink());
+    let device = Device::ump("giveup", MidiVersion::Midi1, sink());
     let output = rig
         .client
         .open_output(&rig.listed(&device.listed_as()))

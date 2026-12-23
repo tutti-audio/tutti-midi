@@ -44,7 +44,7 @@ fn note_on() -> Event<'static> {
             NoteNumber::new(60).unwrap(),
             U7::new(100).unwrap(),
         ),
-        at: Duration::ZERO,
+        timestamp: Duration::ZERO,
     }
 }
 
@@ -64,11 +64,11 @@ fn events_become_packets_and_each_that_queued_one_calls_the_hook() {
     delivery.deliver(note_on());
     delivery.deliver(Event::System {
         message: system::Message::RealTime(RealTime::TimingClock),
-        at: Duration::ZERO,
+        timestamp: Duration::ZERO,
     });
     delivery.deliver(Event::Long {
         data: &[0xF0, 0x7E, 0x7F],
-        at: Duration::ZERO,
+        timestamp: Duration::ZERO,
     });
     assert_eq!(
         calls.load(Ordering::SeqCst),
@@ -77,7 +77,7 @@ fn events_become_packets_and_each_that_queued_one_calls_the_hook() {
     );
     delivery.deliver(Event::Long {
         data: &[0x06, 0x01, 0xF7],
-        at: Duration::ZERO,
+        timestamp: Duration::ZERO,
     });
     assert_eq!(calls.load(Ordering::SeqCst), 3);
     let arrivals: Vec<_> = std::iter::from_fn(|| state.arrivals.pop()).collect();
@@ -113,21 +113,21 @@ fn an_invalid_message_is_one_loss_and_a_broken_sysex_forgets_what_was_read() {
     let (mut delivery, state, _fixture) = delivery(16, Some(hook));
     delivery.deliver(Event::Error {
         message: 0x40,
-        at: Duration::ZERO,
+        timestamp: Duration::ZERO,
     });
     assert_eq!(state.losses().lost, 1);
     delivery.deliver(Event::Long {
         data: &[0xF0, 0x7E, 0x7F],
-        at: Duration::ZERO,
+        timestamp: Duration::ZERO,
     });
     delivery.deliver(Event::LongError {
         data: &[],
-        at: Duration::ZERO,
+        timestamp: Duration::ZERO,
     });
     assert_eq!(state.losses().lost, 2);
     delivery.deliver(Event::Long {
         data: &[0x06, 0x01, 0xF7],
-        at: Duration::ZERO,
+        timestamp: Duration::ZERO,
     });
     assert!(
         words(&state).is_empty(),

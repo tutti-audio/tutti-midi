@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use tutti_alsa::{Client, PortCaps, PortType, UmpVersion};
+use tutti_alsa::{Client, MidiVersion, PortCaps, PortType};
 use tutti_ump::Ump;
 use tutti_ump::discovery::Protocols;
 use tutti_ump::stream::Protocol;
@@ -24,7 +24,7 @@ fn output_to_a_peer(
     let name = format!("tmo-{}-{tag}", std::process::id());
     let fixture = Fixture::new(&Builder::new().name(&name).close_timeout(close_timeout));
     let (shared, _thread) = super::super::client::parts(&fixture.context).expect("a shared");
-    let device = Client::open(&format!("{name}-device"), UmpVersion::Midi1).expect("a peer");
+    let device = Client::open(&format!("{name}-device"), MidiVersion::Midi1).expect("a peer");
     device
         .open_port(
             "port",
@@ -97,7 +97,7 @@ fn an_output_to_a_port_that_went_away_is_not_found() {
     let name = format!("tmo-{}-gone-out", std::process::id());
     let fixture = Fixture::new(&Builder::new().name(&name));
     let (shared, _thread) = super::super::client::parts(&fixture.context).expect("a shared");
-    let device = Client::open(&format!("{name}-device"), UmpVersion::Midi1).expect("a peer");
+    let device = Client::open(&format!("{name}-device"), MidiVersion::Midi1).expect("a peer");
     let address = tutti_alsa::Address::new(device.id(), tutti_alsa::PortId::new(0).unwrap());
     let port = Port {
         id: PortId::from(u64::from(address)),

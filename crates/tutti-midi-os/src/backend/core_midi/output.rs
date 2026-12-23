@@ -55,7 +55,7 @@ pub(super) fn open_output(
     }
     let unique = unique_id(port.id).ok_or(Error::NotFound(port.id))?;
     let destination = find_destination(unique).map_err(|error| not_found_or_os(error, port))?;
-    let timebase = Timebase::get().map_err(os_error)?;
+    let timebase = Timebase::current().map_err(os_error)?;
     let name = format!("{} out", context.settings().name);
     let output = Output::new(client, &name).map_err(os_error)?;
     Ok(CoreMidiOutput {
@@ -195,6 +195,6 @@ impl Drop for CoreMidiOutput {
 /// The host time of the client's instant `at`, by a pairing of the host clock with the client's read
 /// now: the time Core MIDI is asked to send at.
 pub(super) fn host_time(context: &Context, timebase: &Timebase, at: Instant) -> HostTime {
-    let pairing = Pairing::measure(|| context.now(), || timebase.duration(HostTime::now()));
-    timebase.host_time(pairing.departure(at))
+    let pairing = Pairing::measure(|| context.now(), || timebase.to_duration(HostTime::now()));
+    timebase.to_host_time(pairing.departure(at))
 }

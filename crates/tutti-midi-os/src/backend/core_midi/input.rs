@@ -28,7 +28,7 @@ impl ConnectedInput {
     /// message), and the panic of its callback, if there was one.
     pub(super) fn report(&self) {
         let (lost, panicked) = match self.port.lock().as_ref() {
-            Some(port) => (port.losses(), port.panicked()),
+            Some(port) => (port.losses(), port.has_panicked()),
             None => return,
         };
         let before = std::mem::replace(&mut *self.reported.lock(), lost);
@@ -75,7 +75,7 @@ pub(super) fn protocol_of(port: &Port) -> Protocol {
 
 /// The pairing of the host clock with the client's, read once for a delivered list.
 pub(super) fn pairing(sink: &InputSink, timebase: Timebase) -> Pairing {
-    Pairing::measure(|| sink.now(), || timebase.duration(HostTime::now()))
+    Pairing::measure(|| sink.now(), || timebase.to_duration(HostTime::now()))
 }
 
 /// Opens an input on the source of `port`, which delivers to `sink`.
@@ -96,7 +96,7 @@ pub(super) fn open_input(
     let unique = unique_id(port.id).ok_or(Error::NotFound(port.id))?;
     let source = find_source(unique).map_err(|error| not_found_or_os(error, port))?;
     debug_assert_eq!(source.id().get(), raw);
-    let timebase = Timebase::get().map_err(os_error)?;
+    let timebase = Timebase::current().map_err(os_error)?;
     let mut arrivals = Arrivals::default();
     let delivery = sink.clone();
     let name = format!("{} in", context.settings().name);
@@ -149,7 +149,9 @@ pub(super) fn arrive(
     let at = if message.timestamp.get() == 0 {
         now
     } else {
-        arrivals.arrival(timebase.duration(message.timestamp), now, || Some(*pairing))
+        arrivals.arrival(timebase.to_duration(message.timestamp), now, || {
+            Some(*pairing)
+        })
     };
     sink.push(Arrival::new(message.ump, at));
     sink.notify();

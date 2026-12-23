@@ -15,8 +15,8 @@ pub(super) fn from_record(record: Record) -> EndpointInfo {
         can_receive_jr_timestamps: record.info.rx_jr,
         can_transmit_jr_timestamps: record.info.tx_jr,
         protocol: Some(record.protocol),
-        identity: record.device,
-        product_instance_id: record.instance,
+        identity: record.identity,
+        product_instance_id: record.product_instance_id,
         blocks: record.blocks,
     }
 }

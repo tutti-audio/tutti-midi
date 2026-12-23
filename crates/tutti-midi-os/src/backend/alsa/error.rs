@@ -18,9 +18,9 @@ pub(super) fn os_error(error: AlsaError) -> Error {
 /// The error of a subscription alsa-lib refused: another client holds the port, or the port went
 /// away between the listing and the call.
 pub(super) fn subscription_error(error: AlsaError, handle: PortId) -> Error {
-    if error.busy() {
+    if error.is_busy() {
         Error::ResourceBusy
-    } else if error.no_such_address() {
+    } else if error.is_no_such_address() {
         Error::NotFound(handle)
     } else {
         os_error(error)

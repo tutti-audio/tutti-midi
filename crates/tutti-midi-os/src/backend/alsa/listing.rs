@@ -1,6 +1,6 @@
 //! Walking the sequencer's clients and ports into the list of [`Port`]s.
 
-use tutti_alsa::{Address, Client, ClientId, PortCaps, UmpVersion};
+use tutti_alsa::{Address, Client, ClientId, MidiVersion, PortCaps};
 use tutti_ump::discovery::Protocols;
 use tutti_ump::reserved::MaybeReserved;
 use tutti_ump::stream::Protocol;
@@ -46,7 +46,7 @@ pub(super) fn display_name(client: &str, port: &str) -> String {
 /// in MIDI 1.0, through the kernel's converter.
 pub(super) fn protocol_of(
     endpoint: Option<&EndpointInfo>,
-    client_version: Option<UmpVersion>,
+    client_version: Option<MidiVersion>,
 ) -> Option<Protocol> {
     match endpoint {
         Some(endpoint) => endpoint.protocol.and_then(MaybeReserved::value),
@@ -57,7 +57,7 @@ pub(super) fn protocol_of(
 /// The protocols a client supports: its UMP Endpoint record's, else only the one it is in.
 pub(super) fn protocols_of(
     endpoint: Option<&EndpointInfo>,
-    client_version: Option<UmpVersion>,
+    client_version: Option<MidiVersion>,
 ) -> Option<Protocols> {
     match endpoint {
         Some(endpoint) => endpoint.protocols,
@@ -66,7 +66,7 @@ pub(super) fn protocols_of(
 }
 
 /// The protocol of a client of `client_version`, MIDI 1.0 for a legacy client.
-fn client_protocol(client_version: Option<UmpVersion>) -> Protocol {
+fn client_protocol(client_version: Option<MidiVersion>) -> Protocol {
     client_version.map_or(Protocol::Midi1, Protocol::from)
 }
 
@@ -107,8 +107,8 @@ pub(super) fn look(seq: &Client, is_own: impl Fn(ClientId) -> bool) -> Option<Ve
         }
         let endpoint = seq.endpoint_info(client.id).ok()?.map(from_record);
         let (protocols, protocol) = (
-            protocols_of(endpoint.as_ref(), client.ump_version),
-            protocol_of(endpoint.as_ref(), client.ump_version),
+            protocols_of(endpoint.as_ref(), client.midi_version),
+            protocol_of(endpoint.as_ref(), client.midi_version),
         );
         for (port, direction) in listed {
             ports.push(Port {

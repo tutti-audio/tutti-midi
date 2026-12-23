@@ -38,8 +38,8 @@ fn a_record_is_carried_whole() {
         protocol: MaybeReserved::Value(Protocol::Midi2),
         info,
         name: Some("Piano".to_owned()),
-        device: Some(identity),
-        instance: Some(instance),
+        identity: Some(identity),
+        product_instance_id: Some(instance),
         blocks: blocks.clone(),
     });
     assert_eq!(read.name.as_deref(), Some("Piano"));

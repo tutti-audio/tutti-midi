@@ -2,7 +2,7 @@ use tutti_ump::function_block::Count;
 use tutti_ump::stream::UmpVersion;
 
 use super::*;
-use tutti_alsa::UmpVersion as Version;
+use tutti_alsa::MidiVersion as Version;
 use tutti_ump::discovery::Protocols;
 
 fn endpoint(protocol: Option<MaybeReserved<Protocol>>) -> EndpointInfo {

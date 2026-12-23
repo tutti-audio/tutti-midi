@@ -3,10 +3,10 @@ use super::*;
 /// An input is opened in the protocol in use.
 #[test]
 fn a_client_is_opened_in_the_protocol_of_its_port() {
-    assert_eq!(version_for(Some(Protocol::Midi1)), UmpVersion::Midi1);
-    assert_eq!(version_for(Some(Protocol::Midi2)), UmpVersion::Midi2);
+    assert_eq!(version_for(Some(Protocol::Midi1)), MidiVersion::Midi1);
+    assert_eq!(version_for(Some(Protocol::Midi2)), MidiVersion::Midi2);
     // None agreed: nothing is claimed, and the client takes what the kernel converts to.
-    assert_eq!(version_for(None), UmpVersion::Midi1);
+    assert_eq!(version_for(None), MidiVersion::Midi1);
 }
 
 /// A client is not released until it is closed: the signal is given when it drops.
@@ -38,14 +38,14 @@ fn the_client_is_gone_from_the_sequencer_when_the_signal_is_given() {
     let name = format!("tmo-{}-seqclient", std::process::id());
     let own = OwnClients::default();
     for round in 0..200 {
-        let client = Client::open(&name, UmpVersion::Midi1).expect("a client");
+        let client = Client::open(&name, MidiVersion::Midi1).expect("a client");
         let id = client.id();
         let named = name.clone();
         let queue = client.start_queue().expect("a queue");
         let descriptors = descriptors_of(&client).expect("descriptors");
         let listed_when_signalled = Arc::new(StdMutex::new(None));
         let record = Arc::clone(&listed_when_signalled);
-        let looker = Client::open(&format!("{name}-looker"), UmpVersion::Midi1).expect("a looker");
+        let looker = Client::open(&format!("{name}-looker"), MidiVersion::Midi1).expect("a looker");
         let seq = SeqClient::signalling(client, queue, own.add(id), descriptors, move || {
             let listed = looker
                 .clients()

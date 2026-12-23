@@ -1,6 +1,6 @@
 //! Publishing: a virtual Endpoint other applications see, read and write.
 
-use tutti_alsa::{Client as Peer, PortCaps, PortType, UmpVersion};
+use tutti_alsa::{Client as Peer, MidiVersion, PortCaps, PortType};
 use tutti_midi_os::tutti_rt_main_thread::MainThreadMarker;
 use tutti_midi_os::tutti_ump::Group;
 use tutti_midi_os::tutti_ump::discovery::{Capabilities, Endpoint, Protocols};
@@ -61,7 +61,7 @@ fn a_published_endpoint_shows_its_blocks_to_a_peer() {
     assert_eq!(published.protocol(), Protocol::Midi2);
     assert_eq!(published.blocks(), [Number::new(0).unwrap()]);
 
-    let peer = Peer::open(&unique("peer"), UmpVersion::Midi2).expect("a peer");
+    let peer = Peer::open(&unique("peer"), MidiVersion::Midi2).expect("a peer");
     let (id, _) = endpoint_client(&peer, &name);
     let record = peer
         .endpoint_info(id)
@@ -101,7 +101,7 @@ fn the_endpoint_has_a_port_for_every_group_to_the_end_of_its_last_block() {
         )
         .unwrap()
     };
-    let peer = Peer::open(&unique("peer"), UmpVersion::Midi2).expect("a peer");
+    let peer = Peer::open(&unique("peer"), MidiVersion::Midi2).expect("a peer");
     // The application's other clients are named `name` or start with it: the Endpoint's is the one
     // with an Endpoint port.
     let ports_and_record = |name: &str| {
@@ -174,7 +174,7 @@ fn the_endpoints_port_is_its_own_address_and_is_not_listed() {
         .client
         .publish(main_thread(), &endpoint(&name, Protocol::Midi2))
         .expect("an Endpoint");
-    let peer = Peer::open(&unique("peer"), UmpVersion::Midi2).expect("a peer");
+    let peer = Peer::open(&unique("peer"), MidiVersion::Midi2).expect("a peer");
     let (_, address) = endpoint_client(&peer, &name);
     assert_eq!(u64::from(published.port()), u64::from(address));
     let marker = crate::support::Device::legacy("marker", sink());
@@ -199,7 +199,7 @@ fn what_a_peer_writes_to_the_endpoint_arrives() {
         .expect("an Endpoint");
     assert!(published.next_event().is_none(), "next_event never waits");
 
-    let peer = Peer::open(&unique("peer"), UmpVersion::Midi2).expect("a peer");
+    let peer = Peer::open(&unique("peer"), MidiVersion::Midi2).expect("a peer");
     let (_, address) = endpoint_client(&peer, &name);
     let out = peer
         .open_port(
@@ -233,7 +233,7 @@ fn what_the_endpoint_sends_reaches_a_subscriber() {
         .publish(main_thread(), &endpoint(&name, Protocol::Midi2))
         .expect("an Endpoint");
 
-    let peer = Peer::open(&unique("peer"), UmpVersion::Midi2).expect("a peer");
+    let peer = Peer::open(&unique("peer"), MidiVersion::Midi2).expect("a peer");
     let (_, address) = endpoint_client(&peer, &name);
     let into = peer
         .open_port("in", sink(), PortType::MIDI_GENERIC | PortType::APPLICATION)
@@ -259,7 +259,7 @@ fn the_halves_cross_threads_while_the_endpoint_stays() {
     let sender = published.sender();
     let receiver = published.receiver();
 
-    let peer = Peer::open(&unique("peer"), UmpVersion::Midi2).expect("a peer");
+    let peer = Peer::open(&unique("peer"), MidiVersion::Midi2).expect("a peer");
     let (_, address) = endpoint_client(&peer, &name);
     let into = peer
         .open_port("in", sink(), PortType::MIDI_GENERIC | PortType::APPLICATION)
@@ -310,7 +310,7 @@ fn dropping_the_endpoint_removes_it() {
         .publish(main_thread(), &endpoint(&name, Protocol::Midi1))
         .expect("an Endpoint");
     assert_eq!(published.protocol(), Protocol::Midi1);
-    let peer = Peer::open(&unique("peer"), UmpVersion::Midi2).expect("a peer");
+    let peer = Peer::open(&unique("peer"), MidiVersion::Midi2).expect("a peer");
     endpoint_client(&peer, &name);
     let announcements = Announcements::open();
     drop(published);
@@ -329,7 +329,7 @@ fn dropping_the_endpoint_removes_it_while_a_sender_lives() {
         .publish(main_thread(), &endpoint(&name, Protocol::Midi2))
         .expect("an Endpoint");
     let sender = published.sender();
-    let peer = Peer::open(&unique("peer"), UmpVersion::Midi2).expect("a peer");
+    let peer = Peer::open(&unique("peer"), MidiVersion::Midi2).expect("a peer");
     endpoint_client(&peer, &name);
     let announcements = Announcements::open();
     drop(published);
@@ -351,7 +351,7 @@ fn closing_the_endpoint_removes_it() {
         .client
         .publish(main_thread(), &endpoint(&name, Protocol::Midi2))
         .expect("an Endpoint");
-    let peer = Peer::open(&unique("peer"), UmpVersion::Midi2).expect("a peer");
+    let peer = Peer::open(&unique("peer"), MidiVersion::Midi2).expect("a peer");
     endpoint_client(&peer, &name);
     published
         .close()

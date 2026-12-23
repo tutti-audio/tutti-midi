@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use tutti_alsa::{Address, Client as Peer, ClientId, Event as PeerEvent, PortCaps};
-use tutti_alsa::{PortId, PortType, UmpVersion};
+use tutti_alsa::{MidiVersion, PortId, PortType};
 use tutti_midi_os::tutti_ump::discovery::{Capabilities, Endpoint, Protocols};
 use tutti_midi_os::tutti_ump::function_block::{
     Builder as BlockBuilder, Direction, GroupRange, GroupsSpanned, UserInterfaceHint,
@@ -174,7 +174,7 @@ pub(crate) struct Device {
 impl Device {
     /// A UMP client delivered `version` with a port of `caps`. It has no UMP Endpoint record, so
     /// the version is what this crate lists its port in.
-    pub(crate) fn ump(tag: &str, version: UmpVersion, caps: PortCaps) -> Self {
+    pub(crate) fn ump(tag: &str, version: MidiVersion, caps: PortCaps) -> Self {
         let name = unique(tag);
         let client = Peer::open(&name, version).expect("a UMP client");
         Self::with_port(client, name, caps)
@@ -254,7 +254,7 @@ pub(crate) struct Announcements {
 
 impl Announcements {
     pub(crate) fn open() -> Self {
-        let client = Peer::open(&unique("announce"), UmpVersion::Midi2).expect("a client");
+        let client = Peer::open(&unique("announce"), MidiVersion::Midi2).expect("a client");
         let port = client
             .open_port("announce", PortCaps::WRITE, PortType::APPLICATION)
             .expect("a port");
@@ -332,7 +332,7 @@ pub(crate) struct EndpointPeer {
 /// A client that has published an Endpoint in `protocol`.
 pub(crate) fn endpoint_peer(tag: &str, protocol: Protocol) -> EndpointPeer {
     let name = unique(tag);
-    let client = Peer::open(&name, UmpVersion::Midi2).expect("a UMP client");
+    let client = Peer::open(&name, MidiVersion::Midi2).expect("a UMP client");
     client
         .create_ump_endpoint(&endpoint_named(&name, protocol))
         .expect("an Endpoint");

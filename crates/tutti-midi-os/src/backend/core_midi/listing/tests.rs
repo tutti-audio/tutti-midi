@@ -20,7 +20,7 @@ fn an_endpoint_has_no_version_where_core_midi_gives_none() {
         source_unique_id: None,
         destination_unique_id: None,
         identity: None,
-        instance: None,
+        product_instance_id: None,
         blocks: Vec::new(),
     };
     let info = endpoint_info_of(&reported);

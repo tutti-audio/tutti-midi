@@ -5,7 +5,7 @@ use std::fmt;
 use std::os::fd::OwnedFd;
 use std::sync::Arc;
 
-use tutti_alsa::{Client, Queue, UmpVersion};
+use tutti_alsa::{Client, MidiVersion, Queue};
 use tutti_ump::stream::Protocol;
 
 use super::own::OwnClient;
@@ -87,8 +87,8 @@ impl SeqClient {
 /// The version a client is opened in for a port in `protocol`: MIDI 2.0 where it is in use, so the
 /// kernel converts nothing the port speaks natively, and MIDI 1.0 otherwise (a legacy source arrives
 /// as MIDI 1.0 UMP).
-pub(super) fn version_for(protocol: Option<Protocol>) -> UmpVersion {
-    protocol.map_or(UmpVersion::Midi1, UmpVersion::from)
+pub(super) fn version_for(protocol: Option<Protocol>) -> MidiVersion {
+    protocol.map_or(MidiVersion::Midi1, MidiVersion::from)
 }
 
 #[cfg(test)]
