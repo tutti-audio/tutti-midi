@@ -44,7 +44,7 @@ impl Drop for Device {
 }
 
 /// A spy on the browser's own `MIDIPort.open`, `MIDIPort.close` and `EventTarget.removeEventListener`,
-/// which calls the real ones and notes each call and each settling of a promise. It tests this crate by
+/// which calls the real ones and notes each call and each promise that ends. It tests this crate by
 /// what the crate asks the browser for and what state the browser's ports end in; nothing of the crate
 /// is replaced. One case has it at a time (the device lock).
 pub(crate) struct Spy {
@@ -56,7 +56,7 @@ impl Spy {
         let make = Function::new_no_args(
             "
             const log = [];
-            const settling = [];
+            const pending = [];
             const ports = new Set();
             const portProto = MIDIPort.prototype;
             const original = { open: portProto.open, close: portProto.close };
@@ -67,7 +67,7 @@ impl Spy {
                     const promise = original[name].apply(this, arguments);
                     if (this instanceof MIDIInput) {
                         const note = () => log.push(name + ' finished');
-                        settling.push(promise.then(note, note));
+                        pending.push(promise.then(note, note));
                     }
                     return promise;
                 };
@@ -84,7 +84,7 @@ impl Spy {
                 quiet: async () => {
                     for (;;) {
                         const seen = log.length;
-                        await Promise.allSettled(settling);
+                        await Promise.allSettled(pending);
                         await new Promise((resolve) => setTimeout(resolve, 0));
                         if (log.length === seen) return;
                     }
