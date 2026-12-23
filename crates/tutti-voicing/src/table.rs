@@ -47,7 +47,8 @@ pub trait NoteVoice {
     /// Begins `note`, from the top of its envelope.
     fn start(&mut self, note: &NoteStart, context: &Self::Context);
 
-    /// Moves to a new key without a new attack (legato, or Portamento Control).
+    /// Moves to a new key without a new attack (legato, or Portamento Control). A
+    /// voice that is releasing leaves its release.
     fn retarget(
         &mut self,
         key: NoteNumber,

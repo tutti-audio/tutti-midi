@@ -44,8 +44,8 @@
 //! **Legato and glide follow M1 pp.14 to 17**, per channel: the Legato Footswitch
 //! (CC 68) makes the channel [`Mode::Legato`] while it is down; a Portamento
 //! Control (CC 84) names the source key of the next Note On on its channel (and
-//! only that one), which then glides from it, or, in a polyphonic channel with a
-//! voice sounding at the source key, moves that voice with no new attack;
+//! only that one), which then glides from it, or, with a voice sounding at the
+//! source key (releasing or not), moves that voice with no new attack;
 //! Portamento On (CC 65) glides a note from the key struck before it. The
 //! [`Glide`] on a [`VoiceCommand::Start`] or [`VoiceCommand::Retarget`] says from which key
 //! and for how long (the channel's Portamento Time). What a channel holds
@@ -428,7 +428,8 @@ pub enum VoiceCommand {
         glide: Option<Glide>,
     },
     /// Move a sounding voice to a new key without a new attack (legato, or the
-    /// voice a Portamento Control names in a polyphonic channel).
+    /// voice a Portamento Control names). A Portamento Control may name a voice
+    /// that is releasing: it leaves its release and sounds as a struck one.
     Retarget {
         /// The voice.
         id: VoiceId,
@@ -525,6 +526,19 @@ struct Note {
     damped: bool,
     /// What the note-off said, for the release a pedal later lets through.
     off_velocity: Velocity,
+}
+
+impl Note {
+    /// The voice is a new strike's: that key is down, nothing else keeps it, and it
+    /// is not releasing. A sostenuto latch on an open voice stays.
+    fn strike_again(&mut self) {
+        let latched = !self.released && self.holds.is_caught_by_sostenuto();
+        self.holds = Holds::struck();
+        if latched {
+            self.holds.sostenuto_down();
+        }
+        self.released = false;
+    }
 }
 
 /// A channel's keys that are down, most recent last. Fixed capacity.
@@ -1393,7 +1407,7 @@ impl VoiceAllocator {
             return;
         }
         // A Portamento Control names a key that may sound: a voice on that
-        // key glides to the new Note-On's pitch without re-attacking, and no
+        // key, releasing or not, glides to the new Note-On's pitch without re-attacking, and no
         // new voice is assigned (M1 p.16).
         if let Some(from) = source.ptc
             && self.glide_voices(channel, from, key, velocity)
@@ -1410,7 +1424,9 @@ impl VoiceAllocator {
     }
 
     /// Moves the sounding voices of `from` on `channel` to `key`, gliding, with
-    /// no new attack. Whether there were any.
+    /// no new attack: the open ones, else the releasing ones of the last strike
+    /// there (M1 p.16: a currently sounding voice). A damped voice is being ended
+    /// and is not moved. Whether there were any.
     fn glide_voices(
         &mut self,
         channel: MidiChannel,
@@ -1421,10 +1437,20 @@ impl VoiceAllocator {
         let glide = self.glide(channel, Some(from), key);
         let tune = self.tune_of(channel, key);
         let strike = self.strike;
+        let of_source = |n: &Note| n.channel == channel && n.key == from && !n.damped;
+        let open = self.notes.iter().any(|n| of_source(n) && !n.released);
+        let tail = self.notes.iter().filter(|n| of_source(n)).map(|n| n.strike);
+        let tail = tail.max();
         let mut moved = false;
         for i in 0..self.notes.len() {
             let n = &mut self.notes[i];
-            if n.channel == channel && n.key == from && !n.released {
+            let sounds = if open {
+                !n.released
+            } else {
+                Some(n.strike) == tail
+            };
+            if of_source(n) && sounds {
+                n.strike_again();
                 let old = Retired::from_note(n);
                 n.key = key;
                 n.tune = tune;
@@ -1569,7 +1595,13 @@ impl VoiceAllocator {
             };
             let at = prior(&self.notes, false).or_else(|| prior(&self.notes, true));
             match at {
-                Some(i) if legato && !self.notes[i].released => {
+                // Legato moves a voice still open; a Portamento Control moves one
+                // that sounds its source key, releasing or not (M1 p.16).
+                Some(i)
+                    if !self.notes[i].damped
+                        && (legato && !self.notes[i].released
+                            || source.ptc == Some(self.notes[i].key)) =>
+                {
                     let id = self.notes[i].id;
                     // The voice leaves the Portamento Control's key (M1 p.16: an
                     // immediate pitch jump to that key, then a glide), else, with
@@ -1578,6 +1610,7 @@ impl VoiceAllocator {
                     let glide = self.glide(channel, from, key);
                     let tune = self.tune_of(channel, key);
                     let moved = Retired::from_note(&self.notes[i]);
+                    self.notes[i].strike_again();
                     self.notes[i].key = key;
                     self.notes[i].tune = tune;
                     self.notes[i].strike = strike;
@@ -4529,5 +4562,54 @@ mod tests {
         let mut n = 0;
         VoiceAllocator::new(POLY).chase(Group::MIN, |_| n += 1);
         assert_eq!(n, 0);
+    }
+
+    /// M1 p.16: "In all modes, the note is turned off by a note that matches the
+    /// Note-On key number". A voice the damper keeps, moved by a Portamento
+    /// Control, is the new key's: the damper coming up leaves it, and the new
+    /// key's Note Off releases it.
+    #[test]
+    fn a_portamento_control_gives_a_pedal_kept_voice_to_the_new_key() {
+        let mut s = Sim::new(POLY);
+        s.note_on(0, 60);
+        s.control_change(0, 64, 127);
+        assert_eq!(s.note_off(0, 60), []);
+        s.control_change(0, 84, 60);
+        let c = s.note_on(0, 64);
+        assert!(matches!(c[..], [VoiceCommand::Retarget { .. }]), "{c:?}");
+        assert_eq!(s.control_change(0, 64, 0), [], "key 64 is down");
+        assert_eq!(s.core.phase(voice_id(1)), Some(Phase::Key));
+        assert_eq!(s.note_off(0, 64), [release(1)]);
+    }
+
+    /// M1 p.16: "If there is a currently sounding voice whose note number is
+    /// coincident with the source note number, the voice's pitch will glide to
+    /// the new Note-On's pitch ... without re-attacking. Then, no new voice
+    /// should be assigned." A voice in its release still sounds, and one in a
+    /// Mono channel is no exception.
+    #[test]
+    fn a_portamento_control_moves_a_sounding_voice_in_every_mode() {
+        for rules in [POLY, MONO, LEGATO] {
+            for released in [true, false] {
+                let mut s = Sim::new(rules);
+                s.note_on(0, 60);
+                if released {
+                    assert_eq!(s.note_off(0, 60), [release(1)]);
+                }
+                s.control_change(0, 84, 60);
+                let c = s.note_on(0, 64);
+                assert!(
+                    matches!(c[..], [VoiceCommand::Retarget { id, .. }] if id == voice_id(1)),
+                    "{:?}, released {released}: {c:?}",
+                    rules.mode
+                );
+                assert_eq!(s.core.phase(voice_id(1)), Some(Phase::Key));
+                if !released {
+                    // Example 1: `80 3C 40` changes nothing.
+                    assert_eq!(s.note_off(0, 60), [], "{:?}", rules.mode);
+                }
+                assert_eq!(s.note_off(0, 64), [release(1)], "{:?}", rules.mode);
+            }
+        }
     }
 }
