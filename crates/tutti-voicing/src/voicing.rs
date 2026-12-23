@@ -27,13 +27,15 @@
 //!
 //! # What the receiver decides
 //!
-//! Which notes sound, and how each moves, is the MIDI 1.0 channel note receiver's
-//! ([`tutti_midi1::receiver::Receiver`]): Note Off, the damper and Sostenuto, the
-//! all-off messages, Reset All Controllers, Mono and Poly, the Legato Footswitch,
-//! Portamento and Portamento Control. A note is a strike there; this crate gives
-//! each its voices and carries what the receiver says to them. On the Rhythm
-//! Channels ([`VoiceConfig::rhythm_channels`]) it keeps from the receiver what
-//! General MIDI 2 has them ignore.
+//! Which notes sound, how each moves, what each channel has been told and what
+//! a number's per-note messages reach is the channel note receiver's
+//! ([`tutti_ump::receiver::Receiver`]): Note Off, the damper and Sostenuto, the
+//! all-off messages, Reset All Controllers, Mono and Poly, the Legato
+//! Footswitch, Portamento and Portamento Control, the [`ControllerState`] of
+//! each channel and the per-note state. A note is a strike there, named by a
+//! [`NoteId`]; this crate gives each its voices and carries what the receiver
+//! says to them. On the Rhythm Channels ([`VoiceConfig::rhythm_channels`]) it
+//! keeps from the receiver what General MIDI 2 has them ignore.
 //!
 //! # Rules of this crate's own
 //!
@@ -67,16 +69,17 @@ use tutti_general_midi::{pitch_bend_sensitivity, portamento_time};
 use tutti_midi_set::Set;
 use tutti_midi1::MidiChannel;
 use tutti_midi1::U7;
-use tutti_midi1::channel_mode;
+use tutti_midi1::channel_voice;
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_midi1::control_change::{ControllerNumber, Stop};
-use tutti_midi1::parameter_number::{DataEntry, DataStep, Rpn};
-use tutti_midi1::receiver::{BasicChannels, Config, Event, Note as Struck, Overlap, Receiver};
-use tutti_ump::controller_state::{Changed, ControllerState, InitialValues};
-use tutti_ump::function_block::GroupsSpanned;
-use tutti_ump::midi2::{Attribute, BendValue, ChannelVoice, ControlValue, Velocity};
+use tutti_midi1::parameter_number::{DataEntry, Rpn};
+use tutti_midi1::receiver::{self as channel_notes, BasicChannels, Overlap};
+use tutti_ump::controller_state::{ControllerState, InitialValues};
+use tutti_ump::midi2::{ChannelVoice, ControlValue, Velocity};
+use tutti_ump::per_note::{MAX_EVENTS as NOTE_EVENTS, NOTE_CONTROLS, NoteEvent};
+use tutti_ump::receiver::{Config, Event, NoteData, Receiver};
 use tutti_ump::{Address, Group, Message, Ump};
-use tutti_units::{Amplitude, Bipolar, Losses, Normalized, RoundFrom, Seconds, Semitones};
+use tutti_units::{Amplitude, Losses, Seconds, Semitones};
 use tutti_universal_sysex::tuning::{
     Capacity, Changed as Stored, KeyTable, NoSuchTuning, NonRealTime as TuningSetup,
     RealTime as TuningNow, Store,
@@ -85,7 +88,6 @@ use tutti_universal_sysex::{Addressed, Recipient, Universal, device_control, gm,
 
 use crate::master::MasterGain;
 use crate::{Holds, NoteControl, NoteId, Phase};
-use tutti_ump::per_note::{MAX_EVENTS as NOTE_EVENTS, NOTE_CONTROLS, NoteEvent, PerNoteState};
 use tutti_universal_sysex::device_control::master::Master;
 
 const CHANNELS: usize = 16;
@@ -95,6 +97,9 @@ const MAX_SPECS: usize = 32;
 
 /// The Note Numbers of one channel.
 const KEYS: usize = 128;
+
+/// A strike with a sound, as the channel note receiver reports it.
+type Struck = channel_notes::Note<NoteId, NoteData>;
 
 /// A voice, named in the order the core started them. Ids only grow and are 64
 /// bits wide, so two voices never share one.
@@ -556,12 +561,9 @@ enum Retuning {
 #[derive(Debug, Clone, Copy)]
 struct Note {
     id: VoiceId,
-    /// The per-note id of the strike that started it (or last moved it): what
-    /// [`PerNoteState`] addresses its controllers by.
+    /// The strike whose key it sounds, by the id the receiver knows it by. A
+    /// return to a key that is down is that key's strike.
     note: NoteId,
-    /// The id the receiver knows its note by: the strike whose key it sounds. A
-    /// return to a key that is down keeps that key's strike, with a new per-note id.
-    receiver_id: NoteId,
     /// The message that started it (or last moved it).
     strike: u64,
     channel: MidiChannel,
@@ -590,6 +592,24 @@ struct Takeover {
     source: Option<NoteNumber>,
 }
 
+/// How far `key` sounds from equal temperament on `channel`, which plays by the
+/// tuning `selected` as (bank, program): that table's, and the channel's
+/// Scale/Octave offset. A Rhythm Channel is key-based and takes none, like the
+/// master tuning.
+fn key_offset(
+    tuning: &Store,
+    rhythm_channels: Set<MidiChannel>,
+    (bank, program): (U7, U7),
+    channel: MidiChannel,
+    key: NoteNumber,
+) -> Semitones {
+    if rhythm_channels.contains(channel) {
+        Semitones::new(0.0)
+    } else {
+        tuning.offset(bank, program, channel, key)
+    }
+}
+
 /// What a channel starts with: General MIDI 2's initial values, with a pitch wheel
 /// that spans `bend_range`.
 fn initial_values(bend_range: Semitones) -> InitialValues {
@@ -604,7 +624,7 @@ fn receiver_config(rules: VoiceConfig) -> Config {
     // Room for every key of every channel down beside the sounding notes, so a
     // key with no voice keeps its place.
     let notes = rules.polyphony.saturating_add(CHANNELS * KEYS);
-    Config::new(notes)
+    let channel_notes = channel_notes::Config::new(notes)
         .with_basic_channels(BasicChannels::Each {
             mono: rules.mode != Mode::Poly,
         })
@@ -614,17 +634,21 @@ fn receiver_config(rules: VoiceConfig) -> Config {
             Overlap::Legato
         })
         .with_sostenuto(rules.sostenuto)
-        .with_redamper(rules.redamper)
+        .with_redamper(rules.redamper);
+    Config::new(
+        channel_notes,
+        initial_values(rules.bend_range),
+        rules.per_note_bend_range,
+    )
 }
 
 /// Puts `channels` in Poly, with a Poly Mode On for each. For channels with no
 /// note, which it releases nothing of.
-fn make_polyphonic(
-    receiver: &mut Receiver<NoteId, Velocity>,
-    channels: impl Iterator<Item = MidiChannel>,
-) {
+fn make_polyphonic(receiver: &mut Receiver<NoteId>, channels: impl Iterator<Item = MidiChannel>) {
+    let poly = ChannelVoice::control_change(ControllerNumber::POLY_MODE_ON, ControlValue::MIN);
     for channel in channels {
-        receiver.control_change(channel, ControllerNumber::POLY_MODE_ON, U7::MIN);
+        // A Mode message strikes nothing, so the id is not used.
+        receiver.receive(channel, poly, NoteId::default(), |_| None);
     }
 }
 
@@ -632,57 +656,43 @@ fn make_polyphonic(
 #[derive(Debug)]
 pub struct VoiceAllocator {
     rules: VoiceConfig,
-    /// Which notes sound, and how each moves: the keys that are down, the
-    /// pedals, the modes and the switches, each note known by its strike's id.
-    receiver: Receiver<NoteId, Velocity>,
+    /// Which notes sound, and how each moves, what each channel has been told
+    /// and the per-note controllers, each note known by its strike's id.
+    receiver: Receiver<NoteId>,
     /// What the receiver said of the message being read.
-    received: Vec<Event<NoteId, Velocity>>,
+    received: Vec<Event<NoteId>>,
     /// Sorted by id: voices are appended as they start.
     notes: Vec<Note>,
-    /// What each channel has been told that outlives its notes.
-    channels: [ControllerState; CHANNELS],
     /// The device's own volume, balance and tuning (Universal Device Control).
     master: Master,
     /// The MIDI Tuning Standard's programs and the channels' octave offsets.
     tuning: Store,
     next: u64,
     strike: u64,
-    /// The per-note controllers (section 7.4), for this Group's channels.
-    per_note: PerNoteState<NoteId>,
-    /// The per-note id the next note takes.
+    /// The id the next strike takes.
     minted: NoteId,
-    /// What the per-note state said of the message being read.
-    events: Vec<NoteEvent<NoteId>>,
-    /// The per-note notes whose voices left the table in this step.
+    /// The notes whose voices left the table in this step.
     retired: Vec<Retired>,
-    /// The per-note id of the note being started, which the voices it starts
-    /// take.
+    /// The id of the note being started, which the voices it starts take.
     strike_note: NoteId,
-    /// The receiver's id of the note being started.
-    strike_receiver_id: NoteId,
     /// Whether a Note Off ends the note being started.
     strike_ends_at_note_off: bool,
     out: Vec<VoiceCommand>,
 }
 
-/// A note a voice left: where the per-note state has it, and the ids it and the
-/// receiver know it by.
+/// A note a voice left, and its channel.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Retired {
     channel: MidiChannel,
-    key: NoteNumber,
     note: NoteId,
-    receiver_id: NoteId,
 }
 
 impl Retired {
-    /// The per-note note `voice` sounds.
+    /// The note `voice` sounds.
     fn from_note(voice: &Note) -> Self {
         Self {
             channel: voice.channel,
-            key: voice.key,
             note: voice.note,
-            receiver_id: voice.receiver_id,
         }
     }
 }
@@ -698,17 +708,13 @@ impl Clone for VoiceAllocator {
             receiver: self.receiver.clone(),
             received: Vec::with_capacity(self.received.capacity()),
             notes,
-            channels: self.channels,
             master: self.master,
             tuning: self.tuning.clone(),
             next: self.next,
             strike: self.strike,
-            per_note: self.per_note.clone(),
             minted: self.minted,
-            events: Vec::with_capacity(self.events.capacity()),
             retired: Vec::with_capacity(self.retired.capacity()),
             strike_note: self.strike_note,
-            strike_receiver_id: self.strike_receiver_id,
             strike_ends_at_note_off: self.strike_ends_at_note_off,
             out: Vec::with_capacity(self.out.capacity()),
         }
@@ -721,27 +727,25 @@ impl VoiceAllocator {
     pub fn new(rules: VoiceConfig) -> Self {
         let polyphony = rules.polyphony.get();
         let config = receiver_config(rules);
-        let mut receiver = Receiver::new(config);
+        // The core serves one Group, and gives the receiver its messages alone.
+        let mut receiver = Receiver::new(Group::MIN, config);
         make_polyphonic(&mut receiver, rules.rhythm_channels.iter());
         Self {
             receiver,
             // The most events one message makes: one for every note the
-            // receiver keeps, and a start and an eviction.
-            received: Vec::with_capacity(config.notes.get() + 2),
+            // receiver keeps, a start and an eviction, a channel's pitch, and
+            // the most the per-note state says.
+            received: Vec::with_capacity(config.channel_notes.notes.get() + 3 + NOTE_EVENTS),
             notes: Vec::with_capacity(polyphony + 1),
             out: Vec::with_capacity(2 * polyphony + CHANNELS + MAX_SPECS * (2 + NOTE_CONTROLS)),
             rules,
-            channels: [ControllerState::new(initial_values(rules.bend_range)); CHANNELS],
             master: Master::new(),
             tuning: Store::new(rules.tuning),
             next: 1,
             strike: 0,
-            per_note: PerNoteState::new(GroupsSpanned::MIN, rules.per_note_bend_range),
             minted: NoteId::FIRST_MINTED,
-            events: Vec::with_capacity(NOTE_EVENTS),
             retired: Vec::with_capacity(2 * polyphony + MAX_SPECS + 2),
             strike_note: NoteId::default(),
-            strike_receiver_id: NoteId::default(),
             strike_ends_at_note_off: true,
         }
     }
@@ -751,8 +755,6 @@ impl VoiceAllocator {
     /// its pitches to centre. Ids are not reused.
     pub fn reset(&mut self) {
         self.forget_notes();
-        self.per_note.clear();
-        self.channels = [ControllerState::new(initial_values(self.rules.bend_range)); CHANNELS];
         self.reset_receiver();
         self.master = Master::new();
         self.tuning.clear_offsets();
@@ -764,9 +766,6 @@ impl VoiceAllocator {
     /// which outlives its notes.
     /// No command is returned; the instrument ends its voices.
     pub fn forget_notes(&mut self) {
-        for n in &self.notes {
-            self.per_note.end(Self::address(n.channel), n.key, n.note);
-        }
         self.notes.clear();
         self.receiver.forget_notes();
     }
@@ -778,11 +777,13 @@ impl VoiceAllocator {
     }
 
     /// Writes the state of every channel, as the messages that set it, for the
-    /// instrument that takes over: each channel's `ControllerState` as messages (the controllers, pressure, wheel and
-    /// registered controllers that differ from a fresh channel's), the damper,
-    /// Portamento On/Off and the Legato Footswitch that are down as Control
-    /// Changes at 127, a waiting Portamento Control, and a Mono or Poly mode other than the
-    /// rules' as its Mode message. Every message is a MIDI 2.0 Channel
+    /// instrument that takes over
+    /// ([`Receiver::chase`](tutti_ump::receiver::Receiver::chase)): each
+    /// channel's `ControllerState` as messages (the controllers, pressure, wheel
+    /// and registered controllers that differ from a fresh channel's), the
+    /// damper, Portamento On/Off, Hold 2 and the Legato Footswitch that are down
+    /// as Control Changes at 127, a waiting Portamento Control, and a Mono or
+    /// Poly mode other than the rules' as its Mode message. Every message is a MIDI 2.0 Channel
     /// Voice message in `group`, in channel order, and at most
     /// [`CHASE_MESSAGES`](Self::CHASE_MESSAGES) of them.
     ///
@@ -793,90 +794,46 @@ impl VoiceAllocator {
     /// channel message says). A program
     /// and bank are the instrument's, not the core's.
     pub fn chase(&self, group: Group, mut emit: impl FnMut(Ump)) {
-        let fresh = ControllerState::new(initial_values(self.rules.bend_range));
-        let fresh_mono = self.rules.mode != Mode::Poly;
-        for (state, channel) in self.channels.iter().zip(MidiChannel::all()) {
-            let address = Address { group, channel };
-            let mut send = |v: ChannelVoice| emit(Message::Midi2ChannelVoice(address, v).into());
-            let mono = matches!(
-                self.receiver.mode(channel),
-                channel_mode::Mode::OmniOnMono | channel_mode::Mode::OmniOffMono
-            );
+        self.receiver.chase(|ump| {
+            let Ok(Message::Midi2ChannelVoice(address, voice)) = ump.decode() else {
+                return;
+            };
             // A Rhythm Channel stays polyphonic, so it has no mode to carry.
-            if mono != fresh_mono && !self.rules.rhythm_channels.contains(channel) {
-                let (controller, value) = if mono {
-                    (
-                        ControllerNumber::MONO_MODE_ON,
-                        const { U7::new(1).unwrap() },
-                    )
-                } else {
-                    (ControllerNumber::POLY_MODE_ON, U7::MIN)
-                };
-                send(ChannelVoice::ControlChange {
-                    controller,
-                    value: ControlValue::from(value),
-                });
+            let is_mode = matches!(
+                voice,
+                ChannelVoice::ControlChange { controller, .. } if controller.is_channel_mode()
+            );
+            if is_mode && self.rules.rhythm_channels.contains(address.channel) {
+                return;
             }
-            state.chase(&fresh, &mut send);
-            for (on, controller) in [
-                (
-                    self.receiver.is_damper_down(channel),
-                    ControllerNumber::DAMPER_PEDAL,
-                ),
-                (
-                    self.receiver.is_portamento_on(channel),
-                    ControllerNumber::PORTAMENTO_ON_OFF,
-                ),
-                (
-                    self.receiver.is_legato_on(channel),
-                    ControllerNumber::LEGATO_FOOTSWITCH,
-                ),
-            ] {
-                if on {
-                    send(ChannelVoice::ControlChange {
-                        controller,
-                        value: ControlValue::MAX,
-                    });
-                }
-            }
-            if let Some(key) = self.receiver.portamento_source(channel) {
-                send(ChannelVoice::ControlChange {
-                    controller: ControllerNumber::PORTAMENTO_CONTROL,
-                    value: ControlValue::from(U7::masked(key.get())),
-                });
-            }
-        }
+            let address = Address {
+                group,
+                channel: address.channel,
+            };
+            emit(Message::Midi2ChannelVoice(address, voice).into());
+        });
     }
 
-    /// The most messages [`chase`](Self::chase) writes: every channel's
-    /// [`ControllerState::CHASE_MESSAGES`], its pedal, its two switches, its
-    /// Portamento Control and its mode.
-    pub const CHASE_MESSAGES: usize = CHANNELS * (ControllerState::CHASE_MESSAGES + 5);
+    /// The most messages [`chase`](Self::chase) writes
+    /// ([`Receiver::CHASE_MESSAGES`](tutti_ump::receiver::Receiver::CHASE_MESSAGES)).
+    pub const CHASE_MESSAGES: usize = Receiver::<NoteId>::CHASE_MESSAGES;
 
-    /// Data Increment or Decrement (CC 96 and 97) on registered parameter
-    /// `rpn` of `channel`, by RP-018. A MIDI 2.0 Protocol gives those
-    /// controllers no parameter function (M2-104 Appendix D.3.3), so
-    /// [`step`](Self::step) reads them as any other controller; a MIDI 1.0 input
-    /// calls this with the parameter its translator has selected
-    /// ([`Translator::selected_registered`](tutti_ump::translation::Translator::selected_registered)).
-    /// A parameter the channel keeps no value for changes nothing.
-    pub fn step_parameter(
+    /// Reads a MIDI 1.0 Channel Voice message of `channel` as the MIDI 2.0 one
+    /// [`step`](Self::step) takes, by the Default Translation (M2-104 Appendix
+    /// D.3): a Note On at velocity 0 is a Note Off, a Control Change 88 prefixes
+    /// the next velocity, and a registered parameter's Data Entry, Data
+    /// Increment and Decrement (RP-018) come back as the value they make. `None`
+    /// for a message that is part of a sequence not yet complete
+    /// ([`Receiver::translate`](tutti_ump::receiver::Receiver::translate)).
+    ///
+    /// The selected parameter is kept from message to message, so a MIDI 1.0
+    /// input gives this every message of its channel.
+    pub fn translate(
         &mut self,
         channel: MidiChannel,
-        rpn: Rpn,
-        step: DataStep,
-    ) -> &[VoiceCommand] {
-        self.out.clear();
-        self.events.clear();
-        if let Some(data) = self.channels[channel.index()].step_data(rpn, step) {
-            let value = ControlValue::from(data);
-            let message = ChannelVoice::RegisteredController {
-                controller: rpn,
-                value,
-            };
-            self.apply_registered_controller(channel, rpn, value, message);
-        }
-        &self.out
+        message: channel_voice::Message,
+    ) -> Option<ChannelVoice> {
+        self.receiver.translate(channel, message)
     }
 
     /// Where `channel`'s pitch stands now: its wheel over its sensitivity, and
@@ -889,8 +846,12 @@ impl VoiceAllocator {
 
     /// Every channel's [`ControllerState`], by channel number.
     #[must_use]
-    pub fn channels(&self) -> &[ControllerState; 16] {
-        &self.channels
+    pub fn channels(&self) -> [ControllerState; CHANNELS] {
+        let mut channels = [*self.receiver.channel(MidiChannel::MIN); CHANNELS];
+        for channel in MidiChannel::all() {
+            channels[channel.index()] = *self.receiver.channel(channel);
+        }
+        channels
     }
 
     /// What `channel` has been told apart from its notes: its controllers,
@@ -899,7 +860,7 @@ impl VoiceAllocator {
     /// expression) from it when it makes a block.
     #[must_use]
     pub fn channel(&self, channel: MidiChannel) -> &ControllerState {
-        &self.channels[channel.index()]
+        self.receiver.channel(channel)
     }
 
     /// What holds `id` open, if it is a voice the core knows and has not
@@ -909,7 +870,7 @@ impl VoiceAllocator {
     pub fn holds(&self, id: VoiceId) -> Option<Holds> {
         self.note(id)
             .filter(|n| !n.released)
-            .map(|n| self.gate(n.receiver_id))
+            .map(|n| self.gate(n.note))
     }
 
     /// What holds `id` open or whether it is released, if the core knows it.
@@ -918,7 +879,7 @@ impl VoiceAllocator {
         self.note(id).map(|n| {
             if n.released {
                 Phase::Releasing
-            } else if self.gate(n.receiver_id).is_key_down() {
+            } else if self.gate(n.note).is_key_down() {
                 Phase::Key
             } else {
                 Phase::Pedal
@@ -928,7 +889,10 @@ impl VoiceAllocator {
 
     /// What keeps the receiver's note `id`, which sounds and is not released.
     fn gate(&self, id: NoteId) -> Holds {
-        self.receiver.holds(id).unwrap_or(Holds::struck())
+        self.receiver
+            .channel_notes()
+            .holds(id)
+            .unwrap_or(Holds::struck())
     }
 
     fn note(&self, id: VoiceId) -> Option<&Note> {
@@ -960,7 +924,8 @@ impl VoiceAllocator {
     /// the specification leaves open, so a nudge up from the top stays at the
     /// top. Any other parameter and every Relative Assignable Controller have no
     /// value here to add to and are ignored, and Data Increment and Decrement
-    /// (CC 96 and 97) are not read. The per-note messages are [`PerNoteState`]'s.
+    /// (CC 96 and 97) are not read: a MIDI 1.0 input's are
+    /// [`translate`](Self::translate)'s.
     pub fn step<P: Patch + ?Sized>(
         &mut self,
         channel: MidiChannel,
@@ -970,45 +935,48 @@ impl VoiceAllocator {
     ) -> &[VoiceCommand] {
         let levels: Levels<'_> = &level;
         self.out.clear();
-        self.events.clear();
+        self.received.clear();
         self.retired.clear();
         match message {
             // A MIDI 2.0 Note On at velocity 0 is a Note On (M2-104 section
             // 7.4.2), played as quietly as there is. A MIDI 1.0 one is a Note
-            // Off, and `widen` has already made it one.
+            // Off, and `translate` makes it one.
             ChannelVoice::NoteOn {
                 note,
                 velocity,
                 attribute,
             } => {
-                self.begin(channel, note, attribute);
-                self.note_on(channel, note, velocity.max(Velocity::new(1)), patch, levels);
+                let message = ChannelVoice::NoteOn {
+                    note,
+                    velocity: velocity.max(Velocity::new(1)),
+                    attribute,
+                };
+                self.note_on(channel, note, message, patch, levels);
             }
-            ChannelVoice::NoteOff { note, velocity, .. } => {
-                self.note_off(channel, note, velocity, patch, levels);
+            ChannelVoice::NoteOff { note, .. } => {
+                self.note_off(channel, note, message, patch, levels);
             }
             ChannelVoice::ControlChange { controller, value } => {
                 self.apply_control_change(channel, controller, value);
             }
-            ChannelVoice::ChannelPressure(pressure) => self.apply_pressure(channel, pressure),
-            ChannelVoice::PitchBend(bend) => self.apply_wheel(channel, bend),
+            ChannelVoice::ChannelPressure(_) | ChannelVoice::PitchBend(_) => {
+                if !self.ignores_as_rhythm(channel) {
+                    self.pass(channel, message);
+                }
+            }
             // The channel's registered parameters: the pitch bend sensitivity
             // (RPN 0), the Channel Fine and Coarse Tuning (RP-022: RPN 1 and 2) and
             // the Modulation Depth Range (CA-026: RPN 5). The data is the MIDI
             // 1.0 pair zero-extended (M2-115 section 4.1): `MSB << 7 | LSB` in
             // the top 14 bits.
             ChannelVoice::RegisteredController { controller, value } => {
-                self.apply_registered_controller(channel, controller, value, message);
+                self.apply_registered_controller(channel, controller, value);
             }
-            // RPN 0/7 is `PerNoteState`'s, a relative change of it too.
+            // RPN 0/7 is the per-note state's, a relative change of it too.
             ChannelVoice::RelativeRegisteredController {
                 controller: Rpn::SENSITIVITY_OF_PER_NOTE_PITCH_BEND,
                 ..
-            } => {
-                let address = Self::address(channel);
-                self.events
-                    .extend_from_slice(self.per_note.step(address, message));
-            }
+            } => self.pass(channel, message),
             // A change of the same parameters (M2-104 section 7.4.8): a two's
             // complement delta added to the value now stored. The spec does not
             // say what happens at the ends of the range; this core saturates, so
@@ -1016,26 +984,64 @@ impl VoiceAllocator {
             // bottom. A parameter the channel state does not hold has no value
             // to add to, and the message is ignored.
             ChannelVoice::RelativeRegisteredController { controller, data } => {
-                if let Some(value) = self.channels[channel.index()].relative(controller, data) {
-                    self.apply_registered_controller(channel, controller, value, message);
+                let now = self.receiver.channel(channel);
+                if let Some(value) = now.relative(controller, data) {
+                    self.apply_registered_controller(channel, controller, value);
                 }
             }
-            // The per-note controllers, Per-Note Management and RPN 0/7 are
-            // `PerNoteState`'s; this core carries what it says to the voices.
+            // The per-note controllers and Per-Note Management are the
+            // receiver's per-note state's; this core carries what it says to the
+            // voices.
             ChannelVoice::RegisteredPerNoteController { .. }
             | ChannelVoice::AssignablePerNoteController { .. }
             | ChannelVoice::PerNotePitchBend { .. }
             | ChannelVoice::PolyPressure { .. }
-            | ChannelVoice::PerNoteManagement { .. } => {
-                let address = Self::address(channel);
-                self.events
-                    .extend_from_slice(self.per_note.step(address, message));
-            }
+            | ChannelVoice::PerNoteManagement { .. } => self.pass(channel, message),
             _ => {}
         }
         self.deliver();
-        self.end_retired();
+        self.end_silent_notes();
         &self.out
+    }
+
+    /// Gives the receiver `message`, keeping what it says in `received`.
+    fn receive(
+        &mut self,
+        channel: MidiChannel,
+        message: ChannelVoice,
+        id: NoteId,
+        choose: impl FnOnce(channel_notes::KeysDown<'_, NoteId, NoteData>) -> Option<NoteId>,
+    ) {
+        // The tuning each channel plays by, which no note message moves.
+        let mut selected = [(U7::MIN, U7::MIN); CHANNELS];
+        for c in MidiChannel::all() {
+            let state = self.receiver.channel(c);
+            selected[c.index()] = (state.tuning_bank(), state.tuning_program());
+        }
+        let (tuning, rhythm) = (&self.tuning, self.rules.rhythm_channels);
+        let received = self.receiver.receive_tuned(
+            channel,
+            message,
+            id,
+            |c, key| key_offset(tuning, rhythm, selected[c.index()], c, key),
+            choose,
+        );
+        self.received.clear();
+        self.received.extend_from_slice(received.events);
+    }
+
+    /// Gives the receiver a `message` that strikes and ends no key, and carries
+    /// out what it says of the notes and the channel's pitch.
+    fn pass(&mut self, channel: MidiChannel, message: ChannelVoice) {
+        self.receive(channel, message, NoteId::default(), |_| None);
+        for i in 0..self.received.len() {
+            match self.received[i] {
+                Event::Note(event) => self.gate_event(event),
+                Event::ChannelPitch { channel, .. } => self.retune(channel),
+                // Delivered once the message's voices are placed.
+                Event::PerNote(_) => {}
+            }
+        }
     }
 
     /// Reads one Universal System Exclusive message the instrument heard
@@ -1073,7 +1079,6 @@ impl VoiceAllocator {
     ///   on a wire the instrument does not own: no command.
     pub fn apply_universal(&mut self, heard: Addressed) -> &[VoiceCommand] {
         self.out.clear();
-        self.events.clear();
         self.retired.clear();
         match heard.message {
             Universal::RealTime(universal::RealTime::DeviceControl(message)) => {
@@ -1154,7 +1159,7 @@ impl VoiceAllocator {
     fn retune_notes(&mut self, part: Retuning, which: impl Fn(&Note, &ControllerState) -> bool) {
         for i in 0..self.notes.len() {
             let n = self.notes[i];
-            if !which(&n, &self.channels[n.channel.index()]) {
+            if !which(&n, self.receiver.channel(n.channel)) {
                 continue;
             }
             let now = self.key_tuning(n.channel, n.key);
@@ -1176,9 +1181,8 @@ impl VoiceAllocator {
     /// its strike that sound a bent pitch are told the new one, once, since the
     /// per-note state answers nothing for a tuning it already has.
     fn retune_per_note(&mut self, note: Note, tune: Semitones) {
-        let address = Self::address(note.channel);
-        let events = self.per_note.retune(address, note.key, note.note, tune);
-        let Some(&NoteEvent::Control { control, .. }) = events.first() else {
+        let events = self.receiver.retune(note.note, tune);
+        let Some(&Event::PerNote(NoteEvent::Control { control, .. })) = events.first() else {
             return;
         };
         for i in 0..self.notes.len() {
@@ -1191,7 +1195,7 @@ impl VoiceAllocator {
 
     /// [`tune_of`](Self::tune_of) in its two parts.
     fn key_tuning(&self, channel: MidiChannel, key: NoteNumber) -> KeyTuning {
-        let state = &self.channels[channel.index()];
+        let state = self.receiver.channel(channel);
         let table = self
             .tuning
             .table(state.tuning_bank(), state.tuning_program())
@@ -1206,16 +1210,18 @@ impl VoiceAllocator {
         }
     }
 
-    /// How far `key` sounds from equal temperament on `channel`: the table of
-    /// the channel's tuning bank and program, and its Scale/Octave offset. The
-    /// Rhythm Channel is key-based and takes none, like the master tuning.
+    /// How far `key` sounds from equal temperament on `channel`
+    /// ([`key_offset`] by the channel's selected tuning).
     fn tune_of(&self, channel: MidiChannel, key: NoteNumber) -> Semitones {
-        if self.rules.rhythm_channels.contains(channel) {
-            return Semitones::new(0.0);
-        }
-        let state = &self.channels[channel.index()];
-        self.tuning
-            .offset(state.tuning_bank(), state.tuning_program(), channel, key)
+        let state = self.receiver.channel(channel);
+        let selected = (state.tuning_bank(), state.tuning_program());
+        key_offset(
+            &self.tuning,
+            self.rules.rhythm_channels,
+            selected,
+            channel,
+            key,
+        )
     }
 
     /// Stores `table` as tuning program `program` of `bank`, replacing what it
@@ -1247,11 +1253,10 @@ impl VoiceAllocator {
     /// which changed nothing (a dump, a Single Note Tuning Change, or a Tuning
     /// Bank or Program Select; MTS: such a message is ignored), and the per-note
     /// values and notes [evicted](Losses::evicted) from a full table
-    /// ([`PerNoteState::losses`], [`Receiver::losses`]).
+    /// ([`Receiver::losses`](tutti_ump::receiver::Receiver::losses)).
     #[must_use]
     pub fn losses(&self) -> Losses {
         let mut losses = self.tuning.losses();
-        losses += self.per_note.losses();
         losses += self.receiver.losses();
         losses
     }
@@ -1291,64 +1296,57 @@ impl VoiceAllocator {
             self.push(VoiceCommand::Cut(id));
         }
         self.forget_notes();
-        self.per_note.clear();
-        self.channels = [ControllerState::new(initial_values(range)); CHANNELS];
         self.reset_receiver();
         if channel_mode == Mode::Poly {
             make_polyphonic(&mut self.receiver, MidiChannel::all());
+        }
+        // The receiver's reset leaves the instrument's own range.
+        if range != self.rules.bend_range {
+            let sensitivity = ChannelVoice::RegisteredController {
+                controller: Rpn::PITCH_BEND_SENSITIVITY,
+                value: DataEntry::from(pitch_bend_sensitivity::DEFAULT).into(),
+            };
+            for channel in MidiChannel::all() {
+                self.receiver
+                    .receive(channel, sensitivity, NoteId::default(), |_| None);
+            }
         }
         self.tuning.clear_offsets();
         general_midi_master::reset_to_initial_status(&mut self.master);
         self.retune_all();
     }
 
-    /// Carries out a Registered Controller's data word on `channel`; `message`
-    /// is what a parameter that is the per-note state's is read from.
-    fn apply_registered_controller(
-        &mut self,
-        channel: MidiChannel,
-        rpn: Rpn,
-        value: ControlValue,
-        message: ChannelVoice,
-    ) {
-        let data = DataEntry::from(value);
+    /// Carries out a Registered Controller's data word on `channel`.
+    fn apply_registered_controller(&mut self, channel: MidiChannel, rpn: Rpn, value: ControlValue) {
+        let message = ChannelVoice::RegisteredController {
+            controller: rpn,
+            value,
+        };
         match rpn {
             Rpn::PITCH_BEND_SENSITIVITY
             | Rpn::CHANNEL_FINE_TUNING
             | Rpn::CHANNEL_COARSE_TUNING
             | Rpn::MODULATION_DEPTH_RANGE => {
-                if self.ignores_as_rhythm(channel) {
-                    return;
-                }
-                if self.channels[channel.index()].set_registered(rpn, data) == Some(Changed::Pitch)
-                {
-                    self.retune(channel);
+                if !self.ignores_as_rhythm(channel) {
+                    self.pass(channel, message);
                 }
             }
             // Tuning Program and Bank Select (MTS): the channel's current
             // tuning, effective at once on its sounding notes. A number the core
             // holds nothing for is ignored.
             Rpn::TUNING_PROGRAM_SELECT | Rpn::TUNING_BANK_SELECT => {
-                let chosen = data.msb();
-                let state = &mut self.channels[channel.index()];
-                if rpn == Rpn::TUNING_PROGRAM_SELECT {
-                    if !self.tuning.select_program(chosen) {
-                        return;
-                    }
-                    state.set_tuning_program(chosen);
+                let chosen = DataEntry::from(value).msb();
+                let has_room = if rpn == Rpn::TUNING_PROGRAM_SELECT {
+                    self.tuning.select_program(chosen)
                 } else {
-                    if !self.tuning.select_bank(chosen) {
-                        return;
-                    }
-                    state.set_tuning_bank(chosen);
+                    self.tuning.select_bank(chosen)
+                };
+                if has_room {
+                    self.pass(channel, message);
+                    self.retune_notes(Retuning::Table, |n, _| n.channel == channel);
                 }
-                self.retune_notes(Retuning::Table, |n, _| n.channel == channel);
             }
-            _ => {
-                let address = Self::address(channel);
-                self.events
-                    .extend_from_slice(self.per_note.step(address, message));
-            }
+            _ => self.pass(channel, message),
         }
     }
 
@@ -1360,7 +1358,7 @@ impl VoiceAllocator {
         key: NoteNumber,
     ) -> Option<Glide> {
         let from = from?;
-        let steps = self.channels[channel.index()].portamento_time_steps();
+        let steps = self.receiver.channel(channel).portamento_time_steps();
         let time = portamento_time::glide_time_between(from, key, steps);
         let from_tune = self.tune_of(channel, from);
         Some(Glide {
@@ -1370,35 +1368,14 @@ impl VoiceAllocator {
         })
     }
 
-    /// The per-note state is one Group's, the first.
-    fn address(channel: MidiChannel) -> Address {
-        Address::from(channel)
-    }
-
-    /// Starts a note in the per-note state: its id is the one the voices this
-    /// message starts take, and what it holds is delivered after them.
-    fn begin(&mut self, channel: MidiChannel, key: NoteNumber, attribute: Attribute) {
-        self.strike_note = self.minted;
-        self.minted = self.minted.next_minted();
-        let tune = self.tune_of(channel, key);
-        let events = self.per_note.start_tuned(
-            Self::address(channel),
-            key,
-            attribute,
-            tune,
-            self.strike_note,
-        );
-        self.events.extend_from_slice(events);
-    }
-
     /// Turns what the per-note state said into commands for the voices of
     /// each note it names.
     fn deliver(&mut self) {
-        for e in 0..self.events.len() {
-            let (note, control) = match self.events[e] {
-                NoteEvent::Started { .. } => continue,
-                NoteEvent::Control { id, control, .. } => (id, Some(control)),
-                NoteEvent::Reset { id } => (id, None),
+        for e in 0..self.received.len() {
+            let (note, control) = match self.received[e] {
+                Event::PerNote(NoteEvent::Control { id, control, .. }) => (id, Some(control)),
+                Event::PerNote(NoteEvent::Reset { id }) => (id, None),
+                _ => continue,
             };
             for i in 0..self.notes.len() {
                 if self.notes[i].note == note {
@@ -1438,74 +1415,70 @@ impl VoiceAllocator {
         &mut self,
         channel: MidiChannel,
         key: NoteNumber,
-        velocity: Velocity,
+        message: ChannelVoice,
         patch: &P,
         levels: Levels<'_>,
     ) {
+        let id = self.minted;
+        self.minted = id.next_minted();
         self.strike += 1;
-        self.strike_receiver_id = self.strike_note;
+        self.strike_note = id;
         self.strike_ends_at_note_off = !self.rules.rhythm_channels.contains(channel)
             || patch.rhythm_note_ends_at_note_off(channel, key);
         self.reconcile(levels);
         // The receiver glides from it and uses it up; a Mono channel also needs
         // it, to know which releasing voice it moves.
-        let source = self.receiver.portamento_source(channel);
-        let received = self
-            .receiver
-            .note_on(channel, key, velocity, self.strike_receiver_id);
-        self.received.clear();
-        self.received.extend_from_slice(received.events);
-        let mono = self.receiver.is_mono(channel);
+        let source = self.receiver.channel_notes().portamento_source(channel);
+        self.receive(channel, message, id, |_| None);
+        let mono = self.receiver.channel_notes().is_mono(channel);
         for i in 0..self.received.len() {
-            match self.received[i] {
-                Event::Start(struck) if mono => {
+            let Event::Note(event) = self.received[i] else {
+                continue;
+            };
+            match event {
+                channel_notes::Event::Start(struck) if mono => {
                     let takeover = Takeover {
                         moving_from: None,
                         source,
                     };
                     self.play_mono(struck, takeover, patch, levels);
                 }
-                Event::Retrigger { to, .. } if mono => {
+                channel_notes::Event::Retrigger { to, .. } if mono => {
                     let takeover = Takeover {
                         moving_from: None,
                         source,
                     };
                     self.play_mono(to, takeover, patch, levels);
                 }
-                Event::Retarget { from, to } if mono => {
+                channel_notes::Event::Retarget { from, to } if mono => {
                     let takeover = Takeover {
                         moving_from: Some(from),
                         source,
                     };
                     self.play_mono(to, takeover, patch, levels);
                 }
-                Event::Start(struck) | Event::Retrigger { to: struck, .. } => {
+                channel_notes::Event::Start(struck)
+                | channel_notes::Event::Retrigger { to: struck, .. } => {
                     self.play_poly(struck, patch, levels);
                 }
                 // A Portamento Control names a key that sounds: its voices
                 // glide to the new one without re-attacking, and no new voice
                 // is assigned (M1 p.16).
-                Event::Retarget { from, to } => self.glide_voices(from, to),
+                channel_notes::Event::Retarget { from, to } => self.glide_voices(from, to),
                 event => self.gate_event(event),
             }
         }
-        let receiver_id = self.strike_receiver_id;
-        if !self.notes.iter().any(|n| n.receiver_id == receiver_id) {
-            self.end_sound(channel, receiver_id);
+        if !self.notes.iter().any(|n| n.note == id) {
+            self.end_sound(channel, id);
         }
     }
 
     /// The voices of a strike on a polyphonic channel.
-    fn play_poly<P: Patch + ?Sized>(
-        &mut self,
-        struck: Struck<NoteId, Velocity>,
-        patch: &P,
-        levels: Levels<'_>,
-    ) {
+    fn play_poly<P: Patch + ?Sized>(&mut self, struck: Struck, patch: &P, levels: Levels<'_>) {
         let Struck {
             channel,
             key,
-            velocity,
+            velocity: NoteData { velocity, .. },
             glide_from,
             ..
         } = struck;
@@ -1521,14 +1494,14 @@ impl VoiceAllocator {
     /// Releases every earlier strike of `key` on `channel`: its voices, and the
     /// receiver's note, so the next Note Off is for the new one.
     fn replace(&mut self, channel: MidiChannel, key: NoteNumber) {
-        let new = self.strike_receiver_id;
+        let new = self.strike_note;
         for i in 0..self.notes.len() {
             let n = &mut self.notes[i];
             if n.channel == channel && n.key == key && !n.released {
                 n.released = true;
                 n.recapturable = false;
-                let (id, receiver_id) = (n.id, n.receiver_id);
-                self.receiver.release(receiver_id);
+                let (id, note) = (n.id, n.note);
+                self.receiver.release(note);
                 self.push(VoiceCommand::Release {
                     id,
                     velocity: Velocity::CENTER,
@@ -1539,6 +1512,7 @@ impl VoiceAllocator {
         loop {
             let earlier = self
                 .receiver
+                .channel_notes()
                 .keys_down(channel)
                 .find(|down| down.key == key && down.id != new);
             let Some(earlier) = earlier else {
@@ -1551,8 +1525,8 @@ impl VoiceAllocator {
     /// Moves the voices of the receiver's note `from` to `to`, gliding, with no
     /// new attack: the open ones, else the releasing ones (M1 p.16: a currently
     /// sounding voice). A damped voice is being ended and is not moved.
-    fn glide_voices(&mut self, from: NoteId, to: Struck<NoteId, Velocity>) {
-        let of_source = |n: &Note| n.receiver_id == from && !n.damped;
+    fn glide_voices(&mut self, from: NoteId, to: Struck) {
+        let of_source = |n: &Note| n.note == from && !n.damped;
         let open = self.notes.iter().any(|n| of_source(n) && !n.released);
         for i in 0..self.notes.len() {
             let n = self.notes[i];
@@ -1563,7 +1537,7 @@ impl VoiceAllocator {
     }
 
     /// Moves the voice at `i` to the note `to` without a new attack.
-    fn move_voice(&mut self, i: usize, to: Struck<NoteId, Velocity>) {
+    fn move_voice(&mut self, i: usize, to: Struck) {
         let glide = self.glide(to.channel, to.glide_from, to.key);
         let tune = self.tune_of(to.channel, to.key);
         let tuning = self.key_tuning(to.channel, to.key);
@@ -1576,14 +1550,13 @@ impl VoiceAllocator {
         n.tuning = tuning;
         n.strike = self.strike;
         n.note = self.strike_note;
-        n.receiver_id = self.strike_receiver_id;
         let id = n.id;
         self.retire(old);
         self.push(VoiceCommand::Retarget {
             id,
             key: to.key,
             tune,
-            velocity: to.velocity,
+            velocity: to.velocity.velocity,
             glide,
         });
     }
@@ -1605,20 +1578,21 @@ impl VoiceAllocator {
         self.end_silent_notes();
     }
 
-    /// A voice left the table: its ids are ended once no voice has them
-    /// ([`end_retired`](Self::end_retired)).
+    /// A voice left the table: its note is ended once no voice has it
+    /// ([`end_silent_notes`](Self::end_silent_notes)).
     fn retire(&mut self, note: Retired) {
         if self.retired.len() < self.retired.capacity() && !self.retired.contains(&note) {
             self.retired.push(note);
         }
     }
 
-    /// Tells the receiver of every note whose voices have all left the table.
+    /// Ends in the receiver every note whose voices have all left the table, so
+    /// its number stops moving it.
     fn end_silent_notes(&mut self) {
         for i in 0..self.retired.len() {
             let gone = self.retired[i];
-            if !self.notes.iter().any(|n| n.receiver_id == gone.receiver_id) {
-                self.end_sound(gone.channel, gone.receiver_id);
+            if !self.notes.iter().any(|n| n.note == gone.note) {
+                self.end_sound(gone.channel, gone.note);
             }
         }
     }
@@ -1629,23 +1603,10 @@ impl VoiceAllocator {
     /// sounds, and a Rhythm Channel's note, which may take none, is not kept for
     /// good.
     fn end_sound(&mut self, channel: MidiChannel, id: NoteId) {
-        if !self.receiver.is_mono(channel) {
+        if !self.receiver.channel_notes().is_mono(channel) {
             self.receiver.release(id);
         }
         self.receiver.end(id);
-    }
-
-    /// Ends in the per-note state and in the receiver every note whose voices
-    /// have all left the table, so its number stops moving it.
-    fn end_retired(&mut self) {
-        self.end_silent_notes();
-        for i in 0..self.retired.len() {
-            let gone = self.retired[i];
-            if !self.notes.iter().any(|n| n.note == gone.note) {
-                self.per_note
-                    .end(Self::address(gone.channel), gone.key, gone.note);
-            }
-        }
     }
 
     /// A voice of an exclusive class ends the sounding voices of that class in
@@ -1670,20 +1631,23 @@ impl VoiceAllocator {
                 n.damped = true;
                 n.released = true;
                 n.recapturable = false;
-                let (id, channel, receiver_id) = (n.id, n.channel, n.receiver_id);
+                let (id, channel, note) = (n.id, n.channel, n.note);
                 self.push(VoiceCommand::Damp(id));
-                self.end_damped(channel, receiver_id);
+                self.fade_damped(channel, note);
             }
         }
     }
 
-    /// Ends the sound of a note whose voices are all damped: no pedal keeps it
-    /// and no Portamento Control names it.
-    fn end_damped(&mut self, channel: MidiChannel, id: NoteId) {
-        if id != self.strike_receiver_id
-            && !self.notes.iter().any(|n| n.receiver_id == id && !n.damped)
-        {
-            self.end_sound(channel, id);
+    /// A note whose voices are all damped fades: no pedal keeps it and no
+    /// Portamento Control names it, and it follows its number's per-note values
+    /// until the instrument no longer has a voice of it (M2-104 section 7.4.5,
+    /// p. 51). On a Mono channel its key stays down, to be returned to.
+    fn fade_damped(&mut self, channel: MidiChannel, id: NoteId) {
+        if id != self.strike_note && !self.notes.iter().any(|n| n.note == id && !n.damped) {
+            if !self.receiver.channel_notes().is_mono(channel) {
+                self.receiver.release(id);
+            }
+            self.receiver.fade(id);
         }
     }
 
@@ -1712,7 +1676,7 @@ impl VoiceAllocator {
     /// released (a released tail is cut, as on a monosynth).
     fn play_mono<P: Patch + ?Sized>(
         &mut self,
-        struck: Struck<NoteId, Velocity>,
+        struck: Struck,
         takeover: Takeover,
         patch: &P,
         levels: Levels<'_>,
@@ -1720,7 +1684,7 @@ impl VoiceAllocator {
         let Struck {
             channel,
             key,
-            velocity,
+            velocity: NoteData { velocity, .. },
             glide_from,
             ..
         } = struck;
@@ -1739,7 +1703,7 @@ impl VoiceAllocator {
                 .iter()
                 .enumerate()
                 .filter(|(_, n)| n.channel == channel && n.tag == spec.tag && n.strike != strike)
-                .min_by_key(|(_, n)| (moving_from != Some(n.receiver_id), n.released))
+                .min_by_key(|(_, n)| (moving_from != Some(n.note), n.released))
                 .map(|(i, _)| i);
             match prior {
                 // Legato moves a voice still open; a Portamento Control moves one
@@ -1747,7 +1711,7 @@ impl VoiceAllocator {
                 Some(i)
                     if moving_from.is_some_and(|from| {
                         let n = &self.notes[i];
-                        !n.damped && (n.receiver_id == from && !n.released || source == Some(n.key))
+                        !n.damped && (n.note == from && !n.released || source == Some(n.key))
                     }) =>
                 {
                     self.move_voice(i, struck);
@@ -1796,7 +1760,6 @@ impl VoiceAllocator {
         self.notes.push(Note {
             id,
             note: self.strike_note,
-            receiver_id: self.strike_receiver_id,
             strike: self.strike,
             channel,
             key,
@@ -1857,31 +1820,37 @@ impl VoiceAllocator {
         &mut self,
         channel: MidiChannel,
         key: NoteNumber,
-        velocity: Velocity,
+        message: ChannelVoice,
         patch: &P,
         levels: Levels<'_>,
     ) {
         self.reconcile(levels);
-        self.per_note.note_off(Self::address(channel), key);
         // A Rhythm Channel's note that takes no Note Off keeps its key down
         // until its voices end.
         let of_key = |n: &Note| n.channel == channel && n.key == key && !n.released;
         if self.notes.iter().any(|n| of_key(n) && !n.ends_at_note_off)
             && !self.notes.iter().any(|n| of_key(n) && n.ends_at_note_off)
         {
+            self.receiver.note_off_ignored(channel, key);
             return;
         }
-        // The last-note priority: the most recent key that is down returns.
-        let received = self.receiver.note_off(channel, key, velocity, |mut keys| {
+        // The last-note priority: the most recent key that is down returns. A
+        // Note Off strikes nothing, so the id is not used.
+        self.receive(channel, message, NoteId::default(), |mut keys| {
             keys.next_back().map(|down| down.id)
         });
-        self.received.clear();
-        self.received.extend_from_slice(received.events);
         for i in 0..self.received.len() {
-            match self.received[i] {
-                Event::Start(back) => self.return_to(back, None, patch, levels),
-                Event::Retrigger { to, .. } => self.return_to(to, None, patch, levels),
-                Event::Retarget { from, to } => self.return_to(to, Some(from), patch, levels),
+            let Event::Note(event) = self.received[i] else {
+                continue;
+            };
+            match event {
+                channel_notes::Event::Start(back) => self.return_to(back, None, patch, levels),
+                channel_notes::Event::Retrigger { to, .. } => {
+                    self.return_to(to, None, patch, levels);
+                }
+                channel_notes::Event::Retarget { from, to } => {
+                    self.return_to(to, Some(from), patch, levels);
+                }
                 event => self.gate_event(event),
             }
         }
@@ -1890,44 +1859,43 @@ impl VoiceAllocator {
     /// The sound of a Mono channel goes back to the key `back`, which is down.
     fn return_to<P: Patch + ?Sized>(
         &mut self,
-        back: Struck<NoteId, Velocity>,
+        back: Struck,
         moving_from: Option<NoteId>,
         patch: &P,
         levels: Levels<'_>,
     ) {
         self.strike += 1;
-        self.begin(back.channel, back.key, Attribute::NoAttributeData);
-        self.strike_receiver_id = back.id;
+        self.strike_note = back.id;
         self.strike_ends_at_note_off = true;
         let takeover = Takeover {
             moving_from,
             source: None,
         };
         self.play_mono(back, takeover, patch, levels);
-        if !self.notes.iter().any(|n| n.receiver_id == back.id) {
+        if !self.notes.iter().any(|n| n.note == back.id) {
             self.end_sound(back.channel, back.id);
         }
     }
 
     /// Carries out what the receiver says of a note that already sounds.
-    fn gate_event(&mut self, event: Event<NoteId, Velocity>) {
+    fn gate_event(&mut self, event: channel_notes::Event<NoteId, NoteData>) {
         match event {
-            Event::Release { id, velocity } => {
-                let velocity = velocity.unwrap_or(Velocity::CENTER);
+            channel_notes::Event::Release { id, velocity } => {
+                let velocity = velocity.map_or(Velocity::CENTER, |data| data.velocity);
                 for i in 0..self.notes.len() {
                     let n = &mut self.notes[i];
-                    if n.receiver_id == id && !n.released {
+                    if n.note == id && !n.released {
                         n.released = true;
                         let id = n.id;
                         self.push(VoiceCommand::Release { id, velocity });
                     }
                 }
             }
-            Event::Stop(id) => self.cut_where(|n| n.receiver_id == id),
-            Event::Recapture(id) => {
+            channel_notes::Event::Stop(id) => self.cut_where(|n| n.note == id),
+            channel_notes::Event::Recapture(id) => {
                 for i in 0..self.notes.len() {
                     let n = &mut self.notes[i];
-                    if n.receiver_id == id && n.released && n.recapturable {
+                    if n.note == id && n.released && n.recapturable {
                         n.released = false;
                         let id = n.id;
                         self.push(VoiceCommand::Recapture(id));
@@ -1935,7 +1903,9 @@ impl VoiceAllocator {
                 }
             }
             // A note that is given a sound is the note message's to place.
-            Event::Start(_) | Event::Retarget { .. } | Event::Retrigger { .. } => {}
+            channel_notes::Event::Start(_)
+            | channel_notes::Event::Retarget { .. }
+            | channel_notes::Event::Retrigger { .. } => {}
         }
     }
 
@@ -1954,125 +1924,53 @@ impl VoiceAllocator {
         }
     }
 
-    /// Reads a Control Change on the receiver and carries out what it says.
+    /// What a Control Change does to `channel`, after what a Rhythm Channel does
+    /// not respond to is kept from the receiver.
     ///
     /// The pedals and panics are their channel's alone: a zone's Manager Channel
     /// messages that M1-100 section 2.3.1 makes zone-wide arrive here already
     /// sent on each channel of the zone, whatever receives MPE having expanded
     /// them before it steps this.
-    fn gate_control(&mut self, channel: MidiChannel, controller: ControllerNumber, value: U7) {
-        let received = self.receiver.control_change(channel, controller, value);
-        self.received.clear();
-        self.received.extend_from_slice(received);
-        for i in 0..self.received.len() {
-            self.gate_event(self.received[i]);
-        }
-    }
-
-    /// Tells the per-note state of a Note Off for each key of `channel` that is
-    /// down.
-    fn note_off_keys_down(&mut self, channel: MidiChannel) {
-        let address = Self::address(channel);
-        for down in self.receiver.keys_down(channel) {
-            while self.per_note.note_off(address, down.key).is_some() {}
-        }
-    }
-
-    /// Reset All Controllers (RP-015): the pedals go up, the channel's state
-    /// returns ([`ControllerState::reset_all_controllers`]) and its pitch is
-    /// told again. Polyphonic pressure for all notes resets to 0 (RP-015): the
-    /// per-note state sets each stored Polyphonic Pressure of the channel to 0
-    /// (M2-104 Appendix B.2 leaves the new per-note controllers alone, and Poly
-    /// Pressure is not one of them). The parameter numbers go null in the
-    /// translator, which keeps the selection.
-    fn reset_all_controllers(&mut self, channel: MidiChannel) {
-        self.gate_control(channel, ControllerNumber::RESET_ALL_CONTROLLERS, U7::MIN);
-        self.channels[channel.index()].reset_all_controllers();
-        self.retune(channel);
-        let events = self.per_note.reset_pressure(Self::address(channel));
-        self.events.extend_from_slice(events);
-    }
-
-    /// What a Control Change does to `channel`: [`step`](Self::step)'s and a
-    /// Reset All Controllers's one path.
     fn apply_control_change(
         &mut self,
         channel: MidiChannel,
         controller: ControllerNumber,
         value: ControlValue,
     ) {
-        // A pedal and a Mode message read the 7 bits of MIDI 1.0; the channel's
-        // state keeps what the message carried.
-        let data = value.to_u7();
-        // What a Rhythm Channel does not respond to stays from the receiver
-        // too.
         let rhythm = self.rules.rhythm_channels.contains(channel);
-        match controller {
-            ControllerNumber::DAMPER_PEDAL | ControllerNumber::SOSTENUTO => {
-                if !self.ignores_as_rhythm(channel) {
-                    self.gate_control(channel, controller, data);
-                }
-            }
-            ControllerNumber::RESET_ALL_CONTROLLERS => self.reset_all_controllers(channel),
+        // Modulation Depth and Portamento On/Off (GM2 sections 3.3.2 and 3.3.8),
+        // and the pedals (sections 3.3.7 and 3.3.9).
+        let recommended_ignore = matches!(
+            controller,
+            ControllerNumber::DAMPER_PEDAL
+                | ControllerNumber::SOSTENUTO
+                | ControllerNumber::MODULATION_WHEEL
+                | ControllerNumber::PORTAMENTO_ON_OFF
+        ) || Some(controller) == ControllerNumber::MODULATION_WHEEL.lsb();
+        if recommended_ignore && self.ignores_as_rhythm(channel) {
+            return;
+        }
+        let controller = match controller {
             // GM2 section 2.5: a Mono Mode On for any M but 1 is ignored, its
             // All Notes Off with it.
-            ControllerNumber::MONO_MODE_ON if data.get() != 1 => {}
-            _ => match controller.stop() {
-                Some(Stop::Release) => {
-                    self.note_off_keys_down(channel);
-                    // A Rhythm Channel stays polyphonic: a Mono Mode On is its
-                    // All Notes Off alone.
-                    let controller = if rhythm && controller == ControllerNumber::MONO_MODE_ON {
-                        ControllerNumber::ALL_NOTES_OFF
-                    } else {
-                        controller
-                    };
-                    self.gate_control(channel, controller, data);
-                }
-                Some(Stop::Cut) => {
-                    // Every voice goes, a damped one and a tail too.
-                    self.cut_where(|n| n.channel == channel);
-                    self.gate_control(channel, controller, data);
-                }
-                None => {
-                    // Modulation Depth and Portamento On/Off (GM2 sections 3.3.2
-                    // and 3.3.8).
-                    let not_for_rhythm = matches!(
-                        controller,
-                        ControllerNumber::MODULATION_WHEEL | ControllerNumber::PORTAMENTO_ON_OFF
-                    ) || Some(controller)
-                        == ControllerNumber::MODULATION_WHEEL.lsb();
-                    if not_for_rhythm && self.ignores_as_rhythm(channel) {
-                        return;
-                    }
-                    self.channels[channel.index()].control(controller, value);
-                    if !(rhythm && controller == ControllerNumber::LEGATO_FOOTSWITCH) {
-                        self.gate_control(channel, controller, data);
-                    }
-                }
-            },
+            ControllerNumber::MONO_MODE_ON if value.to_u7().get() != 1 => return,
+            // A Rhythm Channel stays polyphonic: a Mono Mode On is its All
+            // Notes Off alone, and the Legato Footswitch is nothing.
+            ControllerNumber::MONO_MODE_ON if rhythm => ControllerNumber::ALL_NOTES_OFF,
+            ControllerNumber::LEGATO_FOOTSWITCH if rhythm => return,
+            controller => controller,
+        };
+        // All Sound Off: every voice goes, a damped one and a tail too.
+        if controller.stop() == Some(Stop::Cut) {
+            self.cut_where(|n| n.channel == channel);
         }
-    }
-
-    fn apply_pressure(&mut self, channel: MidiChannel, pressure: ControlValue) {
-        if self.ignores_as_rhythm(channel) {
-            return;
-        }
-        self.channels[channel.index()].set_pressure(Normalized::round_from(pressure));
-    }
-
-    fn apply_wheel(&mut self, channel: MidiChannel, bend: BendValue) {
-        if self.ignores_as_rhythm(channel) {
-            return;
-        }
-        self.channels[channel.index()].set_wheel(Bipolar::round_from(bend));
-        self.retune(channel);
+        self.pass(channel, ChannelVoice::control_change(controller, value));
     }
 
     /// Where `channel`'s pitch stands: its own wheel, and the device's master
     /// tuning (CA-025), which a Rhythm Channel does not take.
     fn pitch(&self, channel: MidiChannel) -> Semitones {
-        let own = self.channels[channel.index()].pitch();
+        let own = self.receiver.channel_pitch(channel);
         if self.rules.rhythm_channels.contains(channel) {
             own
         } else {
@@ -2098,13 +1996,10 @@ mod tests {
     use super::*;
     use tutti_general_midi::modulation_depth_range::modulation_depth;
     use tutti_midi1::U7;
-    use tutti_midi1::control_change::ChannelState as ResetState;
-    use tutti_midi1::parameter_number::Nrpn;
-    use tutti_ump::midi2::{PerNoteManagement, Pitch, RegisteredPerNoteController};
+    use tutti_ump::midi2::{Attribute, BendValue, Pitch, RegisteredPerNoteController};
     use tutti_ump::per_note::LIVE_NOTES;
     use tutti_ump::reserved::MaybeReserved;
     use tutti_units::Normalized;
-    use tutti_universal_sysex::tuning::{FrequencyData, KeyChange, KeyChanges};
 
     /// SplitMix64 from a fixed seed, for the random message tests.
     struct SplitMix64(u64);
@@ -2887,6 +2782,91 @@ mod tests {
         );
     }
 
+    /// M2-104 section 7.4.2: a note's attribute is its Note On's, so a key that
+    /// is down when a Mono channel returns to it starts with its Attribute Pitch
+    /// 7.9 again.
+    #[test]
+    fn a_key_returned_to_keeps_its_note_on_attribute() {
+        let pitch = Pitch::from_q7_9((72 << 9) | 256);
+        let mut s = Sim::new(MONO);
+        s.send(
+            0,
+            ChannelVoice::NoteOn {
+                note: NoteNumber::new(60).unwrap(),
+                velocity: Velocity::CENTER,
+                attribute: Attribute::Pitch7_9(pitch),
+            },
+            &One,
+        );
+        s.note_on(0, 62);
+        let back = s.note_off(0, 62);
+        assert!(
+            matches!(
+                back[..],
+                [
+                    VoiceCommand::Start { .. },
+                    VoiceCommand::Control {
+                        control: NoteControl::Pitch(told),
+                        ..
+                    }
+                ] if told.note_number() == Semitones::new(72.5)
+            ),
+            "{back:?}"
+        );
+    }
+
+    /// A MIDI 1.0 registered parameter is read by `translate` as the MIDI 2.0
+    /// message `step` takes (M2-104 Appendix D.3.3).
+    #[test]
+    fn a_translated_midi1_registered_parameter_retunes_its_channel() {
+        let mut s = Sim::new(POLY);
+        let channel = MidiChannel::MIN;
+        s.send(0, ChannelVoice::PitchBend(BendValue::MAX), &One);
+        // RPN 00/00, then its Data Entry MSB: 12 semitones.
+        let mut told = None;
+        for (number, value) in [(101, 0), (100, 0), (6, 12)] {
+            let message = channel_voice::Message::ControlChange {
+                controller: ControllerNumber::new(number).unwrap(),
+                value: U7::new(value).unwrap(),
+            };
+            if let Some(voice) = s.core.translate(channel, message) {
+                told = Some(s.send(0, voice, &One));
+            }
+        }
+        let retune = VoiceCommand::Retune {
+            channel,
+            bend: Semitones::new(12.0),
+        };
+        assert_eq!(told, Some(vec![retune]));
+    }
+
+    /// The chase is addressed to the Group asked for. A Rhythm Channel stays
+    /// polyphonic (GM2 section 2.5), so a monophonic instrument's chase carries
+    /// no mode for it.
+    #[test]
+    fn a_chase_is_addressed_to_its_group_and_carries_no_rhythm_channels_mode() {
+        let rules = MONO.with_rhythm_channels(drum_channels());
+        let mut s = Sim::new(rules);
+        let group = Group::new(3).unwrap();
+        let mut messages = Vec::new();
+        s.core.chase(group, |ump| messages.push(ump));
+        assert_eq!(messages, []);
+        s.send(9, ChannelVoice::ChannelPressure(ControlValue::MAX), &One);
+        s.send(0, ChannelVoice::ChannelPressure(ControlValue::MAX), &One);
+        s.core.chase(group, |ump| messages.push(ump));
+        let channels: Vec<(Group, u8)> = messages
+            .iter()
+            .map(|ump| match ump.decode() {
+                Ok(Message::Midi2ChannelVoice(address, _)) => {
+                    (address.group, address.channel.get())
+                }
+                other => panic!("MIDI 2.0 voice: {other:?}"),
+            })
+            .collect();
+        // Channel 9's pressure is ignored there, and it has nothing to chase.
+        assert_eq!(channels, [(group, 0)]);
+    }
+
     /// A MIDI 2.0 Note On at velocity 0 is a Note On (M2-104 section 7.4.2),
     /// played as quietly as there is.
     #[test]
@@ -3012,193 +2992,6 @@ mod tests {
     fn bend(v: u32) -> ChannelVoice {
         ChannelVoice::PitchBend(BendValue::new(v))
     }
-    fn retunes(c: &[VoiceCommand]) -> Vec<(u8, f64)> {
-        c.iter()
-            .filter_map(|x| match x {
-                VoiceCommand::Retune { channel, bend } => Some((channel.get(), bend.get())),
-                _ => None,
-            })
-            .collect()
-    }
-    fn rpn0(range_semitones: f32) -> ChannelVoice {
-        ChannelVoice::RegisteredController {
-            controller: Rpn::new(U7::MIN, U7::new(0).unwrap()),
-            value: ControlValue::new((range_semitones * (1u32 << 25) as f32) as u32),
-        }
-    }
-
-    /// `forget_notes` ends the notes, pedals and keys that are down and leaves the bends
-    /// where the channels put them; `reset` returns those too.
-    #[test]
-    fn forgetting_the_notes_keeps_the_bends() {
-        let mut s = Sim::new(POLY);
-        s.send(2, bend(u32::MAX), &One);
-        s.note_on(2, 60);
-        s.core.forget_notes();
-        assert_eq!(
-            s.core.channel_pitch(MidiChannel::new(2).unwrap()),
-            Semitones::new(2.0)
-        );
-        assert!(s.core.holds(voice_id(1)).is_none());
-        s.core.reset();
-        assert_eq!(
-            s.core.channel_pitch(MidiChannel::new(2).unwrap()),
-            Semitones::new(0.0)
-        );
-    }
-
-    /// RPN 0 is two fields, semitones then cents (RP-003, M2-115 section 4.1):
-    /// 12 semitones 50 cents is a range of 12.5, a full bend up retunes by it,
-    /// and the 18 low bits are unused. The fraction is decimal, not Q7.25's
-    /// binary one: cents 64 is 0.64, not 0.5.
-    #[test]
-    fn rpn0_cents_are_hundredths_of_a_semitone() {
-        let rpn = |semitones: u32, cents: u32, low: u32| ChannelVoice::RegisteredController {
-            controller: Rpn::new(U7::MIN, U7::new(0).unwrap()),
-            value: ControlValue::new(semitones << 25 | cents << 18 | low),
-        };
-        for (semitones, cents, low, want) in [
-            (12, 50, 0, 12.5f64),
-            (12, 64, 0, 12.64),
-            (2, 0, 0, 2.0),
-            (0, 99, 0x3_FFFF, 0.99),
-        ] {
-            let mut s = Sim::new(POLY);
-            s.send(1, rpn(semitones, cents, low), &One);
-            let up = s.send(1, bend(u32::MAX), &One);
-            assert!((retunes(&up)[0].1 - want).abs() < 1e-12, "{up:?} {want}");
-            assert_eq!(
-                s.core.channel_pitch(MidiChannel::new(1).unwrap()),
-                Semitones::new(retunes(&up)[0].1)
-            );
-        }
-    }
-
-    fn relative(rpn: u8, delta: i32) -> ChannelVoice {
-        ChannelVoice::RelativeRegisteredController {
-            controller: Rpn::new(U7::MIN, U7::new(rpn).unwrap()),
-            data: delta,
-        }
-    }
-
-    /// M2-104 section 7.4.8: a Relative Registered Controller adds its two's
-    /// complement delta to the value the parameter holds. RPN 0 holds 2
-    /// semitones until told otherwise, its semitones field is the top 7 bits,
-    /// so `+3 << 25` makes 5 and `-1 << 25` of that makes 4.
-    #[test]
-    fn a_relative_registered_controller_adds_to_the_stored_value() {
-        let mut s = Sim::new(POLY);
-        s.send(1, relative(0, 3 << 25), &One);
-        let up = s.send(1, bend(u32::MAX), &One);
-        assert_eq!(retunes(&up)[0].1, 5.0, "{up:?}");
-        s.send(1, relative(0, -(1 << 25)), &One);
-        let up = s.send(1, bend(u32::MAX), &One);
-        assert_eq!(retunes(&up)[0].1, 4.0, "{up:?}");
-        // Another channel holds its own.
-        let other = s.send(2, bend(u32::MAX), &One);
-        assert_eq!(retunes(&other)[0].1, 2.0);
-    }
-
-    /// The spec is silent at the ends of the range; this core saturates: a
-    /// delta past the top of the 32-bit word stays at the top (RPN 2, coarse
-    /// tuning, is the MSB centred at 64: its top is +63 semitones) and one
-    /// below zero stays at zero (-64).
-    #[test]
-    fn a_relative_delta_saturates_at_the_ends_of_the_word() {
-        let mut s = Sim::new(POLY);
-        s.send(0, relative(2, i32::MAX), &One);
-        s.send(0, relative(2, i32::MAX), &One);
-        assert_eq!(
-            s.core
-                .channel(MidiChannel::new(0).unwrap())
-                .registered_data(Rpn::CHANNEL_COARSE_TUNING),
-            Some(DataEntry::new(U7::new(127).unwrap(), U7::new(0).unwrap()))
-        );
-        s.send(0, relative(2, i32::MIN), &One);
-        s.send(0, relative(2, i32::MIN), &One);
-        s.send(0, relative(2, i32::MIN), &One);
-        assert_eq!(
-            s.core
-                .channel(MidiChannel::new(0).unwrap())
-                .registered_data(Rpn::CHANNEL_COARSE_TUNING),
-            Some(DataEntry::new(U7::new(0).unwrap(), U7::new(0).unwrap()))
-        );
-    }
-
-    /// A parameter the channel does not hold has no value to add to, and a
-    /// Relative Assignable Controller has no target here: neither does anything.
-    #[test]
-    fn a_relative_controller_with_nothing_to_change_is_ignored() {
-        let mut s = Sim::new(POLY);
-        assert!(s.send(0, relative(9, 1 << 25), &One).is_empty());
-        let nrpn = ChannelVoice::RelativeAssignableController {
-            controller: Nrpn::new(U7::MIN, U7::MIN),
-            data: 1 << 25,
-        };
-        assert!(s.send(0, nrpn, &One).is_empty());
-    }
-
-    /// MIDI 1.0 Pitch Bend: the wheel is a channel's, and full travel
-    /// spans the sensitivity, 2 semitones until RPN 0 says otherwise.
-    #[test]
-    fn a_bend_is_the_channels_and_spans_its_sensitivity() {
-        let mut s = Sim::new(POLY);
-        let up = s.send(3, bend(u32::MAX), &One);
-        assert_eq!(retunes(&up).len(), 1);
-        assert_eq!(retunes(&up)[0].0, 3);
-        assert_eq!(retunes(&up)[0].1, 2.0, "{up:?}");
-        let down = s.send(3, bend(0), &One);
-        assert_eq!(retunes(&down)[0].1, -2.0);
-        assert_eq!(retunes(&s.send(3, bend(1 << 31), &One)), [(3, 0.0)]);
-    }
-
-    #[test]
-    fn rpn_0_changes_the_range_and_the_pitch_with_it() {
-        let mut s = Sim::new(POLY);
-        s.send(0, bend(u32::MAX), &One);
-        let c = s.send(0, rpn0(12.0), &One);
-        assert_eq!(retunes(&c)[0].1, 12.0, "{c:?}");
-        let other = s.send(1, bend(u32::MAX), &One);
-        assert_eq!(retunes(&other)[0].1, 2.0, "channel 1 keeps its range");
-    }
-
-    /// Reset All Controllers centres the wheel and leaves the sensitivity
-    /// (RP-015).
-    #[test]
-    fn reset_centres_the_wheel_and_keeps_the_range() {
-        let mut s = Sim::new(POLY);
-        s.send(0, rpn0(12.0), &One);
-        s.send(0, bend(u32::MAX), &One);
-        assert_eq!(retunes(&s.control_change(0, 121, 0)), [(0, 0.0)]);
-        let again = s.send(0, bend(u32::MAX), &One);
-        assert_eq!(retunes(&again)[0].1, 12.0);
-    }
-
-    /// A channel's wheel and sensitivity are its own: whatever the instrument
-    /// sums over them (a zone's manager bend, which an MPE receiver copies
-    /// onto each member channel) arrives as that channel's own message.
-    #[test]
-    fn a_bend_and_its_range_move_only_their_own_channel() {
-        let mut s = Sim::new(POLY);
-        s.send(0, bend(u32::MAX), &One);
-        let c = s.send(2, bend(0x4000_0000), &One);
-        assert_eq!(retunes(&c), [(2, -1.0)]);
-        let c = s.send(0, rpn0(12.0), &One);
-        assert_eq!(retunes(&c), [(0, 12.0)]);
-        assert_eq!(retunes(&s.control_change(1, 121, 0)), [(1, 0.0)]);
-    }
-
-    /// `reset` returns the wheels and the sensitivities to the rules' own.
-    #[test]
-    fn reset_forgets_the_bends() {
-        let mut s = Sim::new(POLY);
-        s.send(0, rpn0(12.0), &One);
-        s.send(0, bend(u32::MAX), &One);
-        s.core.reset();
-        let c = s.send(0, bend(u32::MAX), &One);
-        assert_eq!(retunes(&c)[0].1, 2.0);
-    }
-
     // ---- a pedal or a panic is its channel's ----------------------------------
 
     // ---- liveness and cost -----------------------------------------------
@@ -3305,174 +3098,6 @@ mod tests {
         );
     }
 
-    fn per_note_bend(s: &mut Sim, c: u8, k: u8, value: u32) -> Vec<VoiceCommand> {
-        s.send(
-            c,
-            ChannelVoice::PerNotePitchBend {
-                note: NoteNumber::new(k).unwrap(),
-                value: BendValue::new(value),
-            },
-            &One,
-        )
-    }
-
-    fn management(s: &mut Sim, c: u8, k: u8, management: PerNoteManagement) -> Vec<VoiceCommand> {
-        s.send(
-            c,
-            ChannelVoice::PerNoteManagement {
-                note: NoteNumber::new(k).unwrap(),
-                management,
-            },
-            &One,
-        )
-    }
-
-    /// The mode a Mode message set is channel state: the chase carries it, and
-    /// a reset returns the rules' own.
-    #[test]
-    fn a_channels_mode_is_chased_and_reset() {
-        let mut a = Sim::new(POLY);
-        a.control_change(0, 126, 1);
-        let mut messages = Vec::new();
-        a.core.chase(Group::MIN, |u| messages.push(u));
-        let mut b = Sim::new(POLY);
-        for ump in messages {
-            let Ok(Message::Midi2ChannelVoice(address, voice)) = ump.decode() else {
-                panic!("MIDI 2.0 voice: {ump:?}");
-            };
-            b.send(address.channel.get(), voice, &One);
-        }
-        b.note_on(0, 60);
-        b.note_on(0, 62);
-        assert_eq!(b.core.notes.len(), 1);
-        b.core.reset();
-        b.note_on(0, 60);
-        b.note_on(0, 62);
-        assert_eq!(b.core.notes.len(), 2);
-    }
-
-    /// RP-018: a step moves the parameter the channel keeps, and the sounding
-    /// pitch follows. Control Change 96 alone does nothing.
-    ///
-    /// Spec: rp-018/rx/increment-and-decrement, mts/rx/program-step
-    #[test]
-    fn a_data_step_moves_the_parameter_it_names() {
-        let channel = MidiChannel::MIN;
-        let mut s = Sim::new(POLY);
-        s.control_change(0, 96, 0);
-        s.core
-            .step_parameter(channel, Rpn::PITCH_BEND_SENSITIVITY, DataStep::Increment);
-        s.send(0, ChannelVoice::PitchBend(BendValue::MAX), &One);
-        let pitch = s.core.channel_pitch(channel).get();
-        assert!((pitch - 2.01).abs() < 1e-9, "{pitch}");
-        s.core
-            .step_parameter(channel, Rpn::TUNING_PROGRAM_SELECT, DataStep::Increment);
-        assert_eq!(
-            s.core.channel(channel).tuning_program(),
-            U7::new(1).unwrap()
-        );
-    }
-
-    /// A per-note value that a full table pushes out is a loss the allocator
-    /// reports.
-    #[test]
-    fn a_per_note_value_pushed_out_is_counted() {
-        let mut s = Sim::new(POLY);
-        for controller in 0..=NOTE_CONTROLS as u8 {
-            assert_eq!(s.core.losses(), Losses::ZERO);
-            s.send(
-                0,
-                ChannelVoice::AssignablePerNoteController {
-                    note: NoteNumber::new(60).unwrap(),
-                    controller,
-                    value: ControlValue::MAX,
-                },
-                &One,
-            );
-        }
-        assert_eq!(s.core.losses(), Losses::evicted(1));
-    }
-
-    /// M2-104 section 7.4.15: a Per-Note Pitch Bend is an offset from the
-    /// pitch the key is tuned to, and follows a later tuning.
-    ///
-    /// Spec: m2-104/rx/pitch-offsets
-    #[test]
-    fn a_per_note_bend_is_added_to_the_keys_tuning() {
-        let pitches = |c: &[VoiceCommand]| -> Vec<f64> {
-            c.iter()
-                .filter_map(|c| match c {
-                    VoiceCommand::Control {
-                        control: NoteControl::Pitch(p),
-                        ..
-                    } => Some(p.note_number().get()),
-                    _ => None,
-                })
-                .collect()
-        };
-        let table = |pitch: f64| {
-            let mut table = KeyTable::equal_temperament();
-            table.set(
-                NoteNumber::new(60).unwrap(),
-                FrequencyData::nearest(Semitones::new(pitch)),
-            );
-            table
-        };
-        let mut s = Sim::new(POLY);
-        s.core.store_tuning(U7::MIN, U7::MIN, table(60.5)).unwrap();
-        s.note_on(0, 60);
-        // A quarter of the word above centre, of 48 semitones: +24.
-        let c = per_note_bend(&mut s, 0, 60, 0xC000_0000);
-        assert!((pitches(&c)[0] - 84.5).abs() < 1e-6, "{c:?}");
-
-        let change = KeyChange {
-            key: NoteNumber::new(60).unwrap(),
-            frequency: FrequencyData::nearest(Semitones::new(59.75)),
-        };
-        let mut changes = KeyChanges::new();
-        changes.push_within_capacity(change).unwrap();
-        let note_change = TuningNow::NoteChange {
-            program: U7::MIN,
-            changes,
-        };
-        let c = s
-            .core
-            .apply_universal(Addressed {
-                device_id: Recipient::AllCall,
-                message: Universal::RealTime(universal::RealTime::MidiTuningStandard(note_change)),
-            })
-            .to_vec();
-        assert!((pitches(&c)[0] - 83.75).abs() < 1e-6, "{c:?}");
-    }
-
-    /// M2-104 section 7.4.15.2 and Appendix C.3 (Method 1): Per-Note
-    /// Management, then PNCC#3 Set Pitch 60.0, then a Note On sounding at
-    /// pitch 60.0. A
-    /// Pitch 7.25 that arrives before its Note On, with no voice to address,
-    /// is the state the note starts with: the Note On is followed by the
-    /// controller, for the voice it started.
-    #[test]
-    fn a_pitch_sent_before_its_note_on_is_what_the_note_starts_with() {
-        let mut s = Sim::new(POLY);
-        management(&mut s, 0, 0, PerNoteManagement::DetachAndReset);
-        per_note_controller(
-            &mut s,
-            0,
-            0,
-            RegisteredPerNoteController::Pitch7_25,
-            PITCH_60,
-        );
-        let c = s.note_on(0, 0);
-        assert!(matches!(c[0], VoiceCommand::Start { .. }), "{c:?}");
-        assert_eq!(
-            c[1..],
-            [VoiceCommand::Control {
-                id: voice_id(1),
-                control: NoteControl::Pitch(Pitch::from_q7_25(PITCH_60)),
-            }]
-        );
-    }
-
     fn controlled_voices(c: &[VoiceCommand]) -> Vec<VoiceId> {
         c.iter()
             .filter_map(|c| match c {
@@ -3502,201 +3127,6 @@ mod tests {
         );
     }
 
-    /// A Registered Per-Note Controller number Appendix A reserves (M2-104
-    /// §7.4.4) means nothing to a receiver: it moves no note, and a note that
-    /// starts after it is told nothing.
-    #[test]
-    fn a_reserved_per_note_controller_number_moves_no_note() {
-        let reserved = |number: u8| {
-            let word =
-                0x4002_0000 | u32::from(NoteNumber::new(5).unwrap().get()) << 8 | u32::from(number);
-            match Ump::masked([word, 1 << 30, 0, 0]).decode() {
-                Ok(Message::Midi2ChannelVoice(_, voice)) => voice,
-                other => panic!("{other:?}"),
-            }
-        };
-        let mut s = Sim::new(POLY);
-        let c = s.note_on(0, 5);
-        assert!(matches!(c[0], VoiceCommand::Start { .. }), "{c:?}");
-        for number in [0u8, 4, 9, 13, 69, 80, 96, 255] {
-            let c = s.send(0, reserved(number), &One);
-            assert_eq!(controlled_voices(&c), vec![], "{number}: {c:?}");
-        }
-        s.note_off(0, 5);
-        let c = s.note_on(0, 5);
-        assert_eq!(controlled_voices(&c), vec![], "{c:?}");
-    }
-
-    /// M2-104 section 7.4.5: only a Detach makes previous notes on the
-    /// referenced Note Number stop responding, so until then the tail of the
-    /// first strike (released by the second on the same key) follows a value
-    /// with the second; after the Detach neither does.
-    /// Spec: m2-104/7.4.5#1
-    #[test]
-    fn a_tail_follows_a_per_note_value_until_a_detach() {
-        let mut s = Sim::new(POLY);
-        s.note_on(0, 5);
-        s.note_on(0, 5);
-        assert!(
-            s.core
-                .phase(voice_id(1))
-                .is_some_and(|p| p == Phase::Releasing)
-        );
-        let c = per_note_bend(&mut s, 0, 5, 0xC000_0000);
-        assert_eq!(
-            controlled_voices(&c),
-            vec![voice_id(1), voice_id(2)],
-            "{c:?}"
-        );
-        management(&mut s, 0, 5, PerNoteManagement::Detach);
-        let c = per_note_bend(&mut s, 0, 5, 0x4000_0000);
-        assert_eq!(controlled_voices(&c), vec![], "{c:?}");
-    }
-
-    /// A voice the instrument freed has ended its note, and the number's room
-    /// for responding notes (`LIVE_NOTES`) is not spent on it: a tail still
-    /// sounding keeps following the number's values after more strikes than
-    /// the bound, as long as the strikes' voices were freed.
-    #[test]
-    fn freed_voices_leave_room_for_a_tail_that_still_sounds() {
-        let mut s = Sim::new(POLY);
-        s.note_on(0, 5);
-        for n in 2..=(LIVE_NOTES as u64 + 2) {
-            s.note_on(0, 5);
-            s.end(voice_id(n));
-        }
-        s.note_on(0, 5);
-        let c = per_note_bend(&mut s, 0, 5, 0xC000_0000);
-        let told = controlled_voices(&c);
-        assert!(told.contains(&voice_id(1)), "{told:?}");
-    }
-
-    /// `reset` is a fresh start, and what a Note Number was told goes with the
-    /// rest (it clears the per-note state in place); `forget_notes` keeps it,
-    /// as it keeps the bends.
-    #[test]
-    fn reset_forgets_the_per_note_values_and_forgetting_the_notes_keeps_them() {
-        let mut s = Sim::new(POLY);
-        per_note_controller(
-            &mut s,
-            0,
-            5,
-            RegisteredPerNoteController::Pitch7_25,
-            PITCH_60,
-        );
-        s.core.forget_notes();
-        let c = s.note_on(0, 5);
-        assert!(
-            matches!(c.last(), Some(VoiceCommand::Control { .. })),
-            "{c:?}"
-        );
-        s.core.reset();
-        s.voices.clear();
-        let c = s.note_on(0, 5);
-        assert!(
-            !c.iter().any(|c| matches!(c, VoiceCommand::Control { .. })),
-            "{c:?}"
-        );
-    }
-
-    /// M2-104 section 7.4.5, Detach: all currently playing notes and previous
-    /// notes on the referenced Note Number no longer respond to Per-Note
-    /// Controllers, and later changes apply to future notes only.
-    /// Detach, then Pitch, then Note On on the same number: the Pitch reaches
-    /// the new voice (2) and never the detached one (1).
-    /// Spec: m2-104/7.4.5#5
-    #[test]
-    fn after_a_detach_the_next_pitch_is_for_the_next_note_alone() {
-        let mut s = Sim::new(POLY);
-        s.note_on(0, 5);
-        assert_eq!(management(&mut s, 0, 5, PerNoteManagement::Detach), vec![]);
-        // No voice responds: the value is only stored.
-        per_note_controller(
-            &mut s,
-            0,
-            5,
-            RegisteredPerNoteController::Pitch7_25,
-            PITCH_60,
-        );
-        let c = s.note_on(0, 5);
-        let pitch = NoteControl::Pitch(Pitch::from_q7_25(PITCH_60));
-        assert_eq!(
-            c.last(),
-            Some(&VoiceCommand::Control {
-                id: voice_id(2),
-                control: pitch
-            })
-        );
-        // Later changes reach voice 2 and not voice 1.
-        let c = per_note_bend(&mut s, 0, 5, 0xC000_0000);
-        assert!(
-            matches!(c[..], [VoiceCommand::Control { id: v, .. }] if v == voice_id(2)),
-            "{c:?}"
-        );
-    }
-
-    /// M2-104 section 7.4.5: with D=1 and S=1 the device first processes the
-    /// Detach function, then performs the Reset function: the playing note
-    /// keeps its values (it is told nothing), and the defaults apply to the
-    /// next note, which starts with no per-note controller.
-    /// Spec: m2-104/7.4.5#2, m2-104/7.4.5#4
-    #[test]
-    fn detach_and_reset_together_freeze_the_note_and_default_the_next() {
-        let mut s = Sim::new(POLY);
-        s.note_on(0, 5);
-        per_note_bend(&mut s, 0, 5, 0xC000_0000);
-        assert_eq!(
-            management(&mut s, 0, 5, PerNoteManagement::DetachAndReset),
-            vec![]
-        );
-        let c = s.note_on(0, 5);
-        assert!(
-            c.iter().any(|c| matches!(c, VoiceCommand::Start { .. }))
-                && !c.iter().any(|c| matches!(c, VoiceCommand::Control { .. })),
-            "no controller follows the start: {c:?}"
-        );
-    }
-
-    /// M2-104 section 7.4.5, Reset: all Per-Note Controllers on the referenced
-    /// Note Number are reset to their default values. Without Detach the
-    /// playing note is reset too, and the next note starts at the defaults.
-    /// Spec: m2-104/7.4.5#3, m2-104/7.4.5#5
-    #[test]
-    fn a_reset_returns_the_playing_note_and_the_next_one_to_defaults() {
-        let mut s = Sim::new(POLY);
-        per_note_controller(&mut s, 0, 5, RegisteredPerNoteController::Volume, 1 << 30);
-        s.note_on(0, 5);
-        assert_eq!(
-            management(&mut s, 0, 5, PerNoteManagement::Reset),
-            vec![VoiceCommand::ResetControls(voice_id(1))]
-        );
-        let c = s.note_on(0, 5);
-        assert!(
-            !c.iter().any(|c| matches!(c, VoiceCommand::Control { .. })),
-            "{c:?}"
-        );
-    }
-
-    /// M2-104 Appendix B.2: Reset All Controllers does not reset per-note
-    /// controllers.
-    #[test]
-    fn reset_all_controllers_leaves_per_note_controllers() {
-        let mut s = Sim::new(POLY);
-        per_note_controller(
-            &mut s,
-            0,
-            5,
-            RegisteredPerNoteController::Pitch7_25,
-            PITCH_60,
-        );
-        s.control_change(0, 121, 0);
-        let c = s.note_on(0, 5);
-        assert!(
-            matches!(c.last(), Some(VoiceCommand::Control { .. })),
-            "{c:?}"
-        );
-    }
-
     // ---- channel controllers, glide and legato -----------------------------
 
     fn glide_of(c: &[VoiceCommand]) -> Option<Glide> {
@@ -3704,27 +3134,6 @@ mod tests {
             VoiceCommand::Start { glide, .. } | VoiceCommand::Retarget { glide, .. } => *glide,
             _ => None,
         })
-    }
-
-    /// M2-104 section 7.4.8: a relative change of RPN 0/7, which the channel
-    /// state does not keep, reaches the per-note state and moves the voice.
-    #[test]
-    fn a_relative_per_note_sensitivity_moves_the_bent_voice() {
-        let mut s = Sim::new(POLY);
-        s.note_on(0, 60);
-        s.send(
-            0,
-            ChannelVoice::PerNotePitchBend {
-                note: NoteNumber::new(60).unwrap(),
-                value: BendValue::new(0xC000_0000),
-            },
-            &One,
-        );
-        let relative = ChannelVoice::RelativeRegisteredController {
-            controller: Rpn::SENSITIVITY_OF_PER_NOTE_PITCH_BEND,
-            data: -(24 << 25),
-        };
-        assert!(!s.send(0, relative, &One).is_empty());
     }
 
     fn registered(index: u8, value: u32) -> ChannelVoice {
@@ -3761,199 +3170,6 @@ mod tests {
         assert_eq!(g.time, Seconds::new(0.0012), "{g:?}");
     }
 
-    /// RP-022: RPN 01 is Channel Fine Tuning and RPN 02 Channel Coarse Tuning;
-    /// the channel's notes sound that far from their keys (M1 RPN table: fine is
-    /// 14 bits centred at 2000H over 100 cents, coarse an MSB of semitones centred
-    /// at 64), and a bend adds to it.
-    #[test]
-    fn channel_tuning_retunes_the_channel() {
-        let mut s = Sim::new(POLY);
-        // Coarse: MSB 65 is one semitone up.
-        assert_eq!(
-            retunes(&s.send(2, registered(2, 65 << 25), &One)),
-            [(2, 1.0)]
-        );
-        // Fine: 0x3000 is half way between 0x2000 and 0x4000, 50 cents up.
-        let r = retunes(&s.send(2, registered(1, 0x3000 << 18), &One));
-        assert_eq!(r[0].1, 1.5, "{r:?}");
-        // Full bend up at range 2 adds 2.
-        let r = retunes(&s.send(2, bend(u32::MAX), &One));
-        assert_eq!(r[0].1, 3.5, "{r:?}");
-        // Another channel is untouched.
-        assert!(s.core.channel_pitch(MidiChannel::new(3).unwrap()).get() == 0.0);
-    }
-
-    /// Channel Coarse Tuning (RPN 2) carries its semitones in the top 7 bits of
-    /// the data and ignores the 25 below (M2-104 section 7.4.7.1), and so does
-    /// Portamento Control (CC 84, section 7.4.6.1), whose source key is the
-    /// top 7 bits of the Control Change value.
-    /// Spec: m2-104/7.4.7.1#2, m2-104/7.4.6.1#1
-    #[test]
-    fn coarse_tuning_and_portamento_control_ignore_the_low_25_bits() {
-        for below in [0, 1, 0x01FF_FFFF] {
-            let mut s = Sim::new(POLY);
-            assert_eq!(
-                retunes(&s.send(2, registered(2, 65 << 25 | below), &One)),
-                [(2, 1.0)],
-                "{below:#x}"
-            );
-            let mut s = Sim::new(POLY);
-            s.send(
-                0,
-                ChannelVoice::ControlChange {
-                    controller: ControllerNumber::PORTAMENTO_CONTROL,
-                    value: ControlValue::new(60 << 25 | below),
-                },
-                &One,
-            );
-            let glide = glide_of(&s.note_on(0, 64)).expect("the note glides");
-            assert_eq!(glide.from, NoteNumber::new(60).unwrap(), "{below:#x}");
-        }
-    }
-
-    /// RP-015: Expression (#11) goes to 127, Modulation (#1) to 0, the pedals
-    /// (#64, #65, #66, #67) to 0 and channel pressure to 0; Volume (#7), Pan
-    /// (#10) and the registered and non-registered parameters (the Modulation
-    /// Depth Range, the tuning and the sensitivity) are not reset; and it is
-    /// the channel's own.
-    #[test]
-    fn reset_all_controllers_follows_rp_015_on_its_channel() {
-        let mut s = Sim::new(POLY);
-        for c in [0, 1] {
-            s.control_change(c, 1, 100);
-            s.control_change(c, 7, 50);
-            s.control_change(c, 10, 20);
-            s.control_change(c, 11, 30);
-            s.control_change(c, 65, 127);
-            s.send(c, ChannelVoice::ChannelPressure(ControlValue::MAX), &One);
-            s.send(c, registered(5, 1 << 25), &One);
-            s.send(c, registered(2, 66 << 25), &One);
-        }
-        s.control_change(0, 121, 0);
-        let ch = s.core.channel(MidiChannel::new(0).unwrap());
-        // A default or reset value is the 14-bit MIDI 1.0 MSB with a zero
-        // LSB; a value the test sends is the 32-bit word of its Control Change.
-        let reset_to = |cc: u8| Normalized::clamped(f64::from(cc) * 128.0 / 16383.0);
-        let sent =
-            |cc: u8| Normalized::clamped(f64::from(u32::from(cc) << 25) / f64::from(u32::MAX));
-        assert_eq!(ch.expression(), reset_to(127));
-        assert_eq!(ch.modulation(), Normalized::MIN);
-        assert_eq!(ch.pressure(), Normalized::MIN);
-        assert!(
-            !s.core
-                .receiver
-                .is_portamento_on(MidiChannel::new(0).unwrap())
-        );
-        assert_eq!(ch.volume(), sent(50));
-        assert_eq!(ch.pan_steps(), {
-            let mut probe = Sim::new(POLY);
-            probe.control_change(0, 10, 20);
-            probe.core.channel(MidiChannel::new(0).unwrap()).pan_steps()
-        });
-        assert_eq!(ch.modulation_range(), tutti_units::Cents::new(100.0));
-        assert_eq!(
-            s.core.channel_pitch(MidiChannel::new(0).unwrap()).get(),
-            2.0
-        );
-        // Channel 1 heard none of it.
-        let other = s.core.channel(MidiChannel::new(1).unwrap());
-        assert_eq!(other.modulation(), sent(100));
-        assert_eq!(other.expression(), sent(30));
-        assert_eq!(other.pressure(), Normalized::MAX);
-        assert!(
-            s.core
-                .receiver
-                .is_portamento_on(MidiChannel::new(1).unwrap())
-        );
-    }
-
-    /// RP-015: **Reset All Controllers returns every state of
-    /// `RESET_ALL_CONTROLLERS` to a fresh channel's**: each one is disturbed
-    /// by the message that sets it, and after CC 121 the channel equals a
-    /// fresh one (Volume and Pan, which the list leaves out, stay as they were)
-    /// and the pedals the list names are up, so a note released under the
-    /// sustain pedal ends at once.
-    #[test]
-    fn reset_all_controllers_returns_every_listed_state_and_keeps_the_rest() {
-        let mut s = Sim::new(POLY);
-        let fresh = *s.core.channel(MidiChannel::new(0).unwrap());
-        s.control_change(0, 7, 90);
-        s.control_change(0, 10, 30);
-        let volume_and_pan = |s: &Sim| {
-            let c = s.core.channel(MidiChannel::new(0).unwrap());
-            (c.volume(), c.pan_steps())
-        };
-        assert_ne!(volume_and_pan(&s), (fresh.volume(), fresh.pan_steps()));
-        for state in ResetState::RESET_ALL_CONTROLLERS {
-            let disturbed = match state {
-                ResetState::Controller(c) if c == ControllerNumber::EXPRESSION => {
-                    ChannelVoice::control_change(c, ControlValue::new(0x4000_0000))
-                }
-                ResetState::Controller(c) => {
-                    ChannelVoice::control_change(c, ControlValue::new(0xC000_0000))
-                }
-                ResetState::ChannelPressure => ChannelVoice::ChannelPressure(ControlValue::MAX),
-                ResetState::PitchBend => bend(u32::MAX),
-                other => panic!("{other:?} is not in the list"),
-            };
-            s.send(0, disturbed, &One);
-        }
-        s.note_on(0, 60);
-        assert_eq!(s.note_off(0, 60), [], "the pedal holds it");
-        assert_ne!(*s.core.channel(MidiChannel::new(0).unwrap()), fresh);
-        let reset = s.control_change(0, 121, 0);
-        assert!(reset.contains(&release(1)), "the pedal went up: {reset:?}");
-        // The same notes and Volume and Pan, nothing disturbed.
-        let mut untouched = Sim::new(POLY);
-        untouched.control_change(0, 7, 90);
-        untouched.control_change(0, 10, 30);
-        untouched.note_on(0, 60);
-        untouched.note_off(0, 60);
-        assert_eq!(
-            s.core.channel(MidiChannel::new(0).unwrap()),
-            untouched.core.channel(MidiChannel::new(0).unwrap())
-        );
-    }
-
-    /// RP-015: polyphonic pressure for all notes resets to 0. The Registered
-    /// and Assignable Per-Note Controllers and Per-Note Pitch Bend are the ones
-    /// M2-104 Appendix B.2 says are not reset.
-    #[test]
-    fn reset_all_controllers_zeroes_poly_pressure_and_leaves_the_other_per_note_values() {
-        let mut s = Sim::new(POLY);
-        s.send(
-            0,
-            ChannelVoice::PolyPressure {
-                note: NoteNumber::new(60).unwrap(),
-                value: ControlValue::new(1 << 31),
-            },
-            &One,
-        );
-        per_note_controller(&mut s, 0, 60, RegisteredPerNoteController::Volume, 1 << 30);
-        s.note_on(0, 60);
-        let c = s.control_change(0, 121, 0);
-        assert!(
-            c.iter().any(|x| matches!(
-                x,
-                VoiceCommand::Control {
-                    control: NoteControl::Pressure(ControlValue::MIN),
-                    ..
-                }
-            )),
-            "{c:?}"
-        );
-        assert!(
-            !c.iter().any(|x| matches!(
-                x,
-                VoiceCommand::Control {
-                    control: NoteControl::Registered(..),
-                    ..
-                }
-            )),
-            "{c:?}"
-        );
-    }
-
     /// CA-026: RPN 5 scales Control Change 1; GM2 section 3.3.2 has the depth of
     /// change at the maximum value be the Modulation Depth Range, section 3.4.4:
     /// default +/-50 cents, and MSB 01H with LSB 00H is one semitone.
@@ -3969,51 +3185,6 @@ mod tests {
         assert_eq!(depth(&s), 50.0);
         s.send(0, registered(5, 1 << 25), &One);
         assert_eq!(depth(&s), 100.0);
-    }
-
-    /// M2-104 section 7.4.6: a MIDI 2.0 Control Change has a 32-bit value,
-    /// and the channel's state keeps all of it, so full scale reads 1.
-    #[test]
-    fn a_midi2_controller_reaches_the_channel_state_at_full_resolution() {
-        let mut s = Sim::new(POLY);
-        for controller in [
-            ControllerNumber::MODULATION_WHEEL,
-            ControllerNumber::CHANNEL_VOLUME,
-            ControllerNumber::EXPRESSION,
-        ] {
-            s.send(
-                0,
-                ChannelVoice::control_change(controller, ControlValue::MAX),
-                &One,
-            );
-        }
-        let ch = s.core.channel(MidiChannel::new(0).unwrap());
-        assert_eq!(
-            (ch.modulation(), ch.volume(), ch.expression()),
-            (Normalized::MAX, Normalized::MAX, Normalized::MAX)
-        );
-    }
-
-    /// M1 Channel Pressure is per channel: the value is the channel's own.
-    #[test]
-    fn channel_pressure_is_per_channel() {
-        let mut s = Sim::new(POLY);
-        s.send(
-            3,
-            ChannelVoice::ChannelPressure(ControlValue::new(1 << 31)),
-            &One,
-        );
-        assert_eq!(
-            s.core
-                .channel(MidiChannel::new(3).unwrap())
-                .pressure()
-                .get(),
-            f64::from(1_u32 << 31) / f64::from(u32::MAX)
-        );
-        assert_eq!(
-            s.core.channel(MidiChannel::new(0).unwrap()).pressure(),
-            Normalized::MIN
-        );
     }
 
     // ---- random streams ------------------------------------------------
@@ -4201,6 +3372,7 @@ mod tests {
                         let keys: Vec<u8> = s
                             .core
                             .receiver
+                            .channel_notes()
                             .keys_down(MidiChannel::new(channel_number).unwrap())
                             .map(|down| down.key.get())
                             .collect();
@@ -4261,165 +3433,12 @@ mod tests {
         }
     }
 
-    /// Random streams of pitch bends, RPN 0 and resets against a model that
-    /// keeps the wheel and the sensitivity of each channel: every `Retune`
-    /// says the model's figure, and a bend always retunes its own channel.
-    #[test]
-    fn random_bend_streams_match_the_model() {
-        for stream in 0..200u64 {
-            let mut rng = SplitMix64::new(
-                0xA5A5_1234_5678_9ABC ^ (stream + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15),
-            );
-            let mut s = Sim::new(POLY);
-            let mut pos = [0.0f64; 16];
-            let mut range = [2.0f64; 16];
-            for _ in 0..40 {
-                let c = random_below(&mut rng, 16) as u8;
-                let channel_index = usize::from(c);
-                let (commands, bent) = match random_below(&mut rng, 4) {
-                    0 | 1 => {
-                        let raw = (random_below(&mut rng, 1 << 32)) as u32;
-                        pos[channel_index] = (f64::from(raw) - 2147483648.0) / 2147483648.0;
-                        (s.send(c, bend(raw), &One), true)
-                    }
-                    2 => {
-                        let r = random_below(&mut rng, 24) as f32;
-                        range[channel_index] = f64::from(r);
-                        (s.send(c, rpn0(r), &One), true)
-                    }
-                    _ => {
-                        pos[channel_index] = 0.0;
-                        (s.control_change(c, 121, 0), true)
-                    }
-                };
-                for (ch, got) in retunes(&commands) {
-                    let chu = usize::from(ch);
-                    let want = pos[chu] * range[chu];
-                    assert!(
-                        (got - want).abs() < 1e-3,
-                        "stream {stream}: channel {ch} retuned to {got}, the model says {want}"
-                    );
-                }
-                if bent {
-                    assert!(
-                        retunes(&commands).iter().any(|r| r.0 == c),
-                        "stream {stream}: a message on channel {c} did not retune it"
-                    );
-                }
-            }
-        }
-    }
-
     fn starts_in(commands: &[VoiceCommand], v: VoiceId) -> bool {
         commands
             .iter()
             .any(|c| matches!(c, VoiceCommand::Start { id, .. } if *id == v))
     }
     // ---- the chase ------------------------------------------------------
-
-    /// A channel's state, whatever a performer set, as a successor reads it
-    /// from the chase: feeding `chase`'s messages to a fresh core leaves every
-    /// channel's [`ControllerState`] equal to the original's (the spec of a
-    /// chase: it sets what was set).
-    #[test]
-    fn a_fresh_core_fed_the_chase_holds_the_same_channel_state() {
-        let mut a = Sim::new(POLY);
-        for (c, n, v) in [
-            (0, 7, 33),
-            (0, 39, 5),
-            (0, 10, 100),
-            (0, 11, 60),
-            (0, 1, 90),
-            (0, 33, 17),
-            (0, 5, 40),
-            (0, 65, 127),
-            (0, 68, 127),
-            (0, 64, 127),
-            (0, 84, 61),
-            (3, 7, 12),
-            (15, 42, 99),
-        ] {
-            a.control_change(c, n, v);
-        }
-        let registered = |index: u8, value: u32| ChannelVoice::RegisteredController {
-            controller: Rpn::new(U7::MIN, U7::new(index).unwrap()),
-            value: ControlValue::new(value),
-        };
-        a.send(2, registered(0, (7 << 25) | (25 << 18)), &One);
-        a.send(2, registered(1, 0x1234 << 18), &One);
-        a.send(2, registered(2, 70 << 25), &One);
-        a.send(2, registered(5, (3 << 25) | (64 << 18)), &One);
-        a.send(
-            2,
-            ChannelVoice::PitchBend(BendValue::new(0xC000_0000)),
-            &One,
-        );
-        a.send(
-            2,
-            ChannelVoice::ChannelPressure(ControlValue::new(0x4000_0000)),
-            &One,
-        );
-
-        let mut messages = Vec::new();
-        a.core.chase(Group::new(2).unwrap(), |u| messages.push(u));
-        assert!(messages.len() <= VoiceAllocator::CHASE_MESSAGES);
-        // A 7-bit value goes out widened to the corners of 32 bits (M2-115):
-        // the portamento switch at 127 is the full-scale word.
-        let switch = messages.iter().find_map(|ump| match ump.decode() {
-            Ok(Message::Midi2ChannelVoice(
-                _,
-                ChannelVoice::ControlChange { controller, value },
-            )) if controller == ControllerNumber::PORTAMENTO_ON_OFF => Some(value),
-            _ => None,
-        });
-        assert_eq!(switch, Some(ControlValue::MAX));
-
-        let mut b = Sim::new(POLY);
-        for ump in messages {
-            let Ok(Message::Midi2ChannelVoice(address, voice)) = ump.decode() else {
-                panic!("a chase message is MIDI 2.0 channel voice: {ump:?}");
-            };
-            assert_eq!(address.group, Group::new(2).unwrap());
-            b.core.step(address.channel, voice, &One, |_| None);
-        }
-        assert_eq!(b.core.channels(), a.core.channels());
-        // The pedal too: lifting it releases a note that only it holds.
-        let struck = b.note_on(0, 60);
-        assert!(starts_in(&struck, voice_id(1)));
-        b.note_off(0, 60);
-        let up = b.control_change(0, 64, 0);
-        assert!(
-            up.contains(&release(1)),
-            "the chased pedal kept the note: {up:?}"
-        );
-    }
-
-    /// A core nobody touched has nothing to chase.
-    #[test]
-    fn a_fresh_core_chases_nothing() {
-        let mut n = 0;
-        VoiceAllocator::new(POLY).chase(Group::MIN, |_| n += 1);
-        assert_eq!(n, 0);
-    }
-
-    /// A Note Off is the per-note state's too: the tail it releases, pushed out
-    /// by later strikes of its number, is no loss (M2-104 section 7.4.5: a
-    /// previous note responds until then). All Notes Off is the same for the
-    /// keys that are down (M1 p.24).
-    #[test]
-    fn a_released_strike_the_per_note_state_evicts_is_no_loss() {
-        let rules = POLY.with_polyphony(NonZeroUsize::new(16).unwrap());
-        let mut by_note_off = Sim::new(rules);
-        let mut by_all_notes_off = Sim::new(rules);
-        for _ in 0..=LIVE_NOTES {
-            by_note_off.note_on(0, 60);
-            by_note_off.note_off(0, 60);
-            by_all_notes_off.note_on(0, 60);
-            by_all_notes_off.control_change(0, 123, 0);
-        }
-        assert_eq!(by_note_off.core.losses(), Losses::ZERO);
-        assert_eq!(by_all_notes_off.core.losses(), Losses::ZERO);
-    }
 
     /// A Note Off ends one strike, and with it every voice of the strike.
     #[test]
@@ -4445,6 +3464,105 @@ mod tests {
             assert_eq!(s.control_change(0, 126, m), [], "M = {m}");
             s.note_on(0, 62);
             assert_eq!(s.core.notes.len(), 2, "still Poly, M = {m}");
+        }
+    }
+
+    /// A Per-Note Pitch Bend of `key`.
+    fn per_note_bend(key: u8, value: u32) -> ChannelVoice {
+        ChannelVoice::PerNotePitchBend {
+            note: NoteNumber::new(key).unwrap(),
+            value: BendValue::new(value),
+        }
+    }
+
+    /// The voices told a per-note value.
+    fn controlled(commands: &[VoiceCommand]) -> Vec<VoiceId> {
+        commands
+            .iter()
+            .filter_map(|command| match command {
+                VoiceCommand::Control { id, .. } => Some(*id),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A damped voice still sounds, so it follows its number's per-note values
+    /// (M2-104 section 7.4.5, p. 51) until the instrument no longer has it. It
+    /// is no Portamento Control's source: the note that names its key starts.
+    #[test]
+    fn a_damped_voice_follows_its_per_note_values_until_it_ends() {
+        let mut s = Sim::new(POLY.with_exclusive_groups(true));
+        let class = Grouped { scope: 0 };
+        s.note_on_with(0, 60, &class);
+        let damped = s.note_on_with(0, 62, &class);
+        assert_eq!(damped[0], VoiceCommand::Damp(voice_id(1)));
+        let bent = s.send(0, per_note_bend(60, 0xC000_0000), &One);
+        assert_eq!(controlled(&bent), [voice_id(1)]);
+        s.control_change(0, 84, 60);
+        let next = s.note_on(0, 64);
+        assert!(
+            matches!(next[0], VoiceCommand::Start { glide: Some(_), .. }),
+            "{next:?}"
+        );
+        s.end(voice_id(1));
+        s.note_on(0, 65);
+        let bent = s.send(0, per_note_bend(60, 0x4000_0000), &One);
+        assert_eq!(controlled(&bent), []);
+    }
+
+    /// Two layers on the keys below 62, one above.
+    struct Split;
+    impl Patch for Split {
+        fn voices(
+            &self,
+            _: MidiChannel,
+            key: NoteNumber,
+            _: Velocity,
+            spec: &mut dyn FnMut(VoiceSpec),
+        ) {
+            for tag in 0..if key.get() < 62 { 2 } else { 1 } {
+                spec(VoiceSpec {
+                    group: None,
+                    scope: 0,
+                    tag,
+                });
+            }
+        }
+    }
+
+    /// A layer the new key of a mono or legato channel lacks is released and
+    /// still sounds, so it follows the per-note values of the number it was
+    /// struck on (M2-104 section 7.4.5, p. 51).
+    #[test]
+    fn a_released_layer_follows_the_per_note_values_of_its_number() {
+        for rules in [MONO, LEGATO] {
+            let mut s = Sim::new(rules);
+            s.note_on_with(0, 60, &Split);
+            s.note_on_with(0, 62, &Split);
+            let bent = s.send(0, per_note_bend(60, 0xC000_0000), &Split);
+            assert_eq!(controlled(&bent), [voice_id(2)], "{:?}", rules.mode);
+        }
+    }
+
+    /// A Rhythm Channel ignores a Note Off, which has come all the same: a hit
+    /// that goes on sounding, or has ended by itself, is no loss when later
+    /// hits of its number take its room (M2-104 section 7.4.5, p. 51).
+    #[test]
+    fn a_rhythm_hit_past_its_ignored_note_off_is_no_loss() {
+        let rules = rhythm()
+            .with_retrigger(Retrigger::Layer)
+            .with_polyphony(NonZeroUsize::new(16).unwrap());
+        let drums = DrumSet(88);
+        for ends in [false, true] {
+            let mut s = Sim::new(rules);
+            for n in 1..=(LIVE_NOTES as u64 + 1) {
+                s.note_on_with(9, 38, &drums);
+                assert_eq!(s.note_off_with(9, 38, &drums), []);
+                if ends {
+                    s.end(voice_id(n));
+                }
+            }
+            assert_eq!(s.core.losses(), Losses::ZERO, "ends: {ends}");
         }
     }
 
