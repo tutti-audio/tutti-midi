@@ -426,6 +426,45 @@ fn a_thread_that_does_not_end_times_out_the_close() {
     release.send(()).unwrap();
 }
 
+/// A join that reached the bound keeps the thread: the next one waits for it again, and `Ok` says
+/// the thread has ended.
+#[test]
+fn a_join_after_a_timeout_still_waits_for_the_thread() {
+    let (release, released) = mpsc::channel::<()>();
+    let (hand_over, handed) = mpsc::channel();
+    let ended = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let body_ended = Arc::clone(&ended);
+    let client = Builder::new()
+        .close_timeout(std::time::Duration::from_millis(20))
+        .custom(move |context: Context| {
+            let thread = Arc::new(context.spawn("stuck", move |_stop| {
+                let _ = released.recv();
+                body_ended.store(true, Ordering::SeqCst);
+                Ok(())
+            })?);
+            let _ = hand_over.send(Arc::clone(&thread));
+            Ok(SpawnsThread(thread))
+        })
+        .open()
+        .unwrap();
+    let thread = handed
+        .recv_timeout(HANG_GUARD)
+        .expect("the thread's handle");
+    assert!(matches!(thread.join(), Err(Error::TimedOut { .. })));
+    assert!(
+        matches!(thread.join(), Err(Error::TimedOut { .. })),
+        "the thread is still running"
+    );
+    release.send(()).unwrap();
+    let guard = web_time::Instant::now() + HANG_GUARD;
+    while thread.join().is_err() {
+        assert!(web_time::Instant::now() < guard, "the thread ends");
+    }
+    assert!(ended.load(Ordering::SeqCst));
+    assert!(thread.join().is_ok(), "and stays joined");
+    client.close();
+}
+
 /// A backend whose close panics is contained: the client ends with `Panicked`.
 #[test]
 fn a_close_that_panics_ends_the_client_with_panicked() {

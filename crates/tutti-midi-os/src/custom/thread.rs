@@ -1,7 +1,8 @@
 //! [`SpawnedThread`] and [`Stop`]: a thread a backend starts and the signal that ends it.
 
 use std::sync::Arc;
-use std::thread::JoinHandle;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread::{JoinHandle, ThreadId};
 use std::time::Duration;
 
 use tutti_rt_lock::Mutex;
@@ -42,61 +43,70 @@ impl Stop {
 /// `SpawnedThread` is `Send` and `Sync`.
 #[derive(Debug)]
 pub struct SpawnedThread {
+    /// The handle, until a join that saw the thread end takes it.
     handle: Mutex<Option<JoinHandle<()>>>,
+    id: ThreadId,
     ended: Arc<OneShot<()>>,
     bound: Duration,
+    /// Whether a join reached the bound.
+    timed_out: AtomicBool,
 }
 
 impl SpawnedThread {
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub(super) fn new(handle: JoinHandle<()>, ended: Arc<OneShot<()>>, bound: Duration) -> Self {
         Self {
+            id: handle.thread().id(),
             handle: Mutex::new(Some(handle)),
             ended,
             bound,
+            timed_out: AtomicBool::new(false),
         }
     }
 
-    /// Waits for the thread to end, for at most [`Settings::close_timeout`](crate::custom::Settings::close_timeout). It does nothing the
-    /// second time, and does nothing when called from the thread itself (a function set with `Builder::notify` that closes the
-    /// client runs on the backend's thread), so a thread never waits for itself; a later call
-    /// from another thread still waits.
+    /// Waits for the thread to end, for at most [`Settings::close_timeout`](crate::custom::Settings::close_timeout). It returns at once
+    /// for a thread that has ended, and does nothing when called from the thread itself (a function set with `Builder::notify` that
+    /// closes the client runs on the backend's thread), so a thread never waits for itself; a call from another thread still waits.
     ///
     /// The thread ends when the client is closed and the backend has woken it, or when it waits
     /// on its [`Stop`].
     ///
     /// # Errors
     ///
-    /// [`Error::TimedOut`] if the thread has not ended at the bound. It is left to end on its own,
-    /// and a later `join` finds nothing to wait for.
+    /// [`Error::TimedOut`] if the thread has not ended at the bound. It is left running, and a later
+    /// `join` waits for it again.
     pub fn join(&self) -> Result<(), Error> {
-        let handle = {
-            let mut slot = self.handle.lock();
-            // From the thread itself nothing is taken, so a join from another thread still waits.
-            if slot
-                .as_ref()
-                .is_some_and(|handle| handle.thread().id() == std::thread::current().id())
-            {
-                return Ok(());
-            }
-            slot.take()
-        };
-        let Some(handle) = handle else {
+        self.join_within(self.bound)
+    }
+
+    fn join_within(&self, bound: Duration) -> Result<(), Error> {
+        if self.id == std::thread::current().id() {
             return Ok(());
-        };
-        if self.ended.wait(self.bound).is_some() {
+        }
+        if self.ended.wait(bound).is_none() {
+            self.timed_out.store(true, Ordering::Relaxed);
+            return Err(Error::timed_out("a thread of the backend to end"));
+        }
+        // The lock stays taken across the join, so a second call returns after the thread is gone.
+        let mut handle = self.handle.lock();
+        if let Some(handle) = handle.take() {
             // A panic of the body was caught and recorded as the client's error.
             let _ = handle.join();
-            Ok(())
-        } else {
-            Err(Error::timed_out("a thread of the backend to end"))
         }
+        Ok(())
     }
 }
 
 impl Drop for SpawnedThread {
-    /// Joins the thread, for at most the close timeout: a backend wakes it first.
+    /// Joins the thread, for at most the close timeout: a backend wakes it first. After a
+    /// [`join`](Self::join) that reached the bound it does not wait that long again: it joins a
+    /// thread that has ended since and leaves one that has not.
     fn drop(&mut self) {
-        let _ = self.join();
+        let bound = if self.timed_out.load(Ordering::Relaxed) {
+            Duration::ZERO
+        } else {
+            self.bound
+        };
+        let _ = self.join_within(bound);
     }
 }
