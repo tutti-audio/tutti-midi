@@ -64,12 +64,12 @@ fn an_endpoint_keeps_its_handle_and_the_ends_of_a_pair_have_two() {
     let rig = Rig::open(Backend::MidiServices, "handle");
     rig.ready();
     let pair = Pair::new("handle");
-    let a = rig.port(&pair.first_name, |_| true);
-    let b = rig.port(&pair.second_name, |_| true);
-    assert_ne!(a.id, b.id);
-    assert_ne!(endpoint_id(&a), endpoint_id(&b));
+    let first = rig.port(&pair.first_name, |_| true);
+    let second = rig.port(&pair.second_name, |_| true);
+    assert_ne!(first.id, second.id);
+    assert_ne!(endpoint_id(&first), endpoint_id(&second));
     let again = rig.port(&pair.first_name, |_| true);
-    assert_eq!(again.id, a.id);
+    assert_eq!(again.id, first.id);
 }
 
 /// A handle that is not listed opens nothing, and a stale one never opens another device.

@@ -18,7 +18,7 @@ use super::client::Shared;
 use super::error::{self, os_error};
 use super::outgoing::{Closing, Outgoing, Refusal};
 use super::sending::Sending;
-use super::sysex::sysex_bound;
+use super::sysex::sysex_timeout;
 use crate::custom::{Context, OutputInterface, OutputSink};
 use crate::{Error, Port};
 
@@ -27,7 +27,7 @@ const LONG_POLL: Duration = Duration::from_millis(1);
 
 /// What a poll of an output tells the thread: `Continue` with how long it may wait for what is due
 /// next (`None`: for nothing), or `Break` when the port is released and the output is gone.
-pub(super) type Poll = ControlFlow<(), Option<Duration>>;
+pub(super) type Step = ControlFlow<(), Option<Duration>>;
 
 /// An output as the thread owns it: the port, the joiner of SysEx7 packets, and what is under way.
 #[derive(Debug)]
@@ -48,7 +48,7 @@ pub(super) struct ThreadOutput {
 impl ThreadOutput {
     /// Writes to the driver what is due at `now`, `moment` being the same time on the thread's own
     /// clock, and says how long the thread may wait.
-    pub(super) fn poll(&mut self, now: Instant, moment: web_time::Instant) -> Poll {
+    pub(super) fn poll(&mut self, now: Instant, moment: web_time::Instant) -> Step {
         if self.outgoing.closing() == Some(Closing::Now) {
             return self.finish();
         }
@@ -90,8 +90,8 @@ impl ThreadOutput {
 
     /// Sends every packet that is due, and stops at a System Exclusive message the driver holds.
     /// Returns what to wait for if it stopped there.
-    fn send_due(&mut self, now: Instant, moment: web_time::Instant) -> Option<Poll> {
-        while let Some(ump) = self.sending.next(now) {
+    fn send_due(&mut self, now: Instant, moment: web_time::Instant) -> Option<Step> {
+        while let Some(ump) = self.sending.next_packet(now) {
             if let Some(bound) = self.send(ump) {
                 self.sending
                     .await_return(moment.checked_add(bound).unwrap_or(moment));
@@ -112,7 +112,7 @@ impl ThreadOutput {
             Wire::ChannelVoice(channel, message) => port.send_channel_voice(channel, &message),
             Wire::System(message) => port.send_system(&message),
             Wire::SysEx(payload) => {
-                bound = Some(sysex_bound(system_exclusive(payload.bytes()).len()));
+                bound = Some(sysex_timeout(system_exclusive(payload.bytes()).len()));
                 self.sysex.clear();
                 self.sysex.extend(payload.data());
                 port.send_sysex(&self.sysex)
@@ -149,7 +149,7 @@ impl ThreadOutput {
 
     /// Discards what is waiting, counts it lost, and closes the port. The release is given to the
     /// handle that waits for it.
-    fn finish(&mut self) -> Poll {
+    fn finish(&mut self) -> Step {
         let waiting = self.outgoing.discard();
         let current = self.sending.abandon();
         // The packets of a System Exclusive message not whole yet are taken and not sent.
@@ -175,7 +175,7 @@ impl Drop for ThreadOutput {
     /// answers the handle that waits.
     fn drop(&mut self) {
         if self.port.is_some() {
-            self.outgoing.request(Closing::Now);
+            self.outgoing.request_close(Closing::Now);
             let _ = self.finish();
         }
     }
@@ -233,13 +233,13 @@ impl OutputInterface for Output {
     fn close(&self) -> Result<(), Error> {
         let timeout = self.context.settings().close_timeout;
         let lost_before = self.outgoing.lost();
-        self.outgoing.request(Closing::AfterSending);
+        self.outgoing.request_close(Closing::AfterSending);
         self.shared.wake();
         match self.outgoing.wait_released(timeout) {
             Some(result) => result,
             None => {
                 // The thread discards what is left and counts it; the count is read once it has.
-                self.outgoing.request(Closing::Now);
+                self.outgoing.request_close(Closing::Now);
                 self.shared.wake();
                 let _ = self.outgoing.wait_released(timeout);
                 let lost = self.outgoing.lost().saturating_sub(lost_before);
@@ -253,7 +253,7 @@ impl Drop for Output {
     /// Has the thread discard what is scheduled and release the port, without waiting for it. The
     /// thread counts what it discarded, which is not readable after a drop; `close` reports it.
     fn drop(&mut self) {
-        self.outgoing.request(Closing::Now);
+        self.outgoing.request_close(Closing::Now);
         self.shared.wake();
     }
 }
@@ -276,7 +276,7 @@ pub(super) fn open_output(
         // The list moved between the look and the open: look again, once, and open what the port
         // is now.
         Err(tutti_winmm::Error::PortMoved { .. }) => {
-            shared.look(context);
+            shared.relist(context);
             let port = shared.output_port(handle).ok_or(Error::NotFound(handle))?;
             tutti_winmm::Output::open(&port)
         }

@@ -34,7 +34,7 @@ pub(crate) struct Output {
 
 /// The most a call to the service carries, in words: what the service says now, or the error that
 /// ends the output if it will not say.
-fn limit(connection: &Connection) -> Result<usize, Error> {
+fn max_words(connection: &Connection) -> Result<usize, Error> {
     connection
         .max_words_per_transmission()
         .map(|words| usize::try_from(words).unwrap_or(usize::MAX))
@@ -52,8 +52,8 @@ impl Output {
         let Some(connection) = guard.as_ref() else {
             return Err(ScheduleError::Closed);
         };
-        let limit = limit(connection).map_err(ScheduleError::Failed)?;
-        if packets.iter().map(words).sum::<usize>() > limit {
+        let max_words = max_words(connection).map_err(ScheduleError::Failed)?;
+        if packets.iter().map(words).sum::<usize>() > max_words {
             return Err(ScheduleError::Full);
         }
         let now = self.context.now();
@@ -125,10 +125,10 @@ impl OutputInterface for Output {
     fn send(&self, packets: &[Ump]) -> Result<(), Error> {
         let guard = self.connection.read();
         let connection = guard.as_ref().ok_or(Error::Closed)?;
-        let limit = limit(connection)?;
+        let max_words = max_words(connection)?;
         let mut taken = 0;
         while taken < packets.len() {
-            let call = whole_messages(&packets[taken..], limit, words);
+            let call = whole_messages(&packets[taken..], max_words, words);
             if call == 0 {
                 // A message longer than one transmission can never be sent.
                 return Err(Error::from_os_call(
@@ -203,9 +203,9 @@ impl OutputInterface for Output {
     fn release(&self) {
         let connection = self.connection.write().take();
         if connection.is_some() {
-            let ahead = self.scheduled.lock().ahead(self.context.now());
-            if ahead > 0 {
-                self.sink.lose(Losses::lost(ahead as u64));
+            let pending = self.scheduled.lock().pending(self.context.now());
+            if pending > 0 {
+                self.sink.lose(Losses::lost(pending as u64));
             }
         }
         drop(connection);

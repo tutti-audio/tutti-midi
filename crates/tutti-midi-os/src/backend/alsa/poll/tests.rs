@@ -6,7 +6,7 @@ use super::*;
 /// Long enough to be a failure of the wait to end, not a race: only guards a hang.
 const HANG_GUARD: Duration = Duration::from_secs(30);
 
-fn found(poller: &mut Poller, timeout: Option<Duration>) -> Vec<(u64, Readiness)> {
+fn ready_tokens(poller: &mut Poller, timeout: Option<Duration>) -> Vec<(u64, Readiness)> {
     poller.wait(timeout).unwrap().collect()
 }
 
@@ -32,8 +32,8 @@ fn a_descriptor_is_broken_before_it_is_ready() {
 /// A timeout is whole seconds and the nanoseconds past them, saturating.
 #[test]
 fn a_timeout_is_seconds_and_nanoseconds() {
-    let t = timespec(Duration::new(3, 250));
-    assert_eq!((t.tv_sec, t.tv_nsec), (3, 250));
+    let converted = timespec(Duration::new(3, 250));
+    assert_eq!((converted.tv_sec, converted.tv_nsec), (3, 250));
     assert_eq!(timespec(Duration::MAX).tv_sec, i64::MAX);
 }
 
@@ -51,28 +51,28 @@ fn the_wait_reports_each_descriptor_under_its_token() {
     poller.add(&seq_rx, FIRST_INPUT).unwrap();
     poller.add(&other_rx, FIRST_INPUT + 1).unwrap();
 
-    assert!(found(&mut poller, Some(Duration::from_millis(5))).is_empty());
+    assert!(ready_tokens(&mut poller, Some(Duration::from_millis(5))).is_empty());
     assert!(
-        found(&mut poller, Some(Duration::ZERO)).is_empty(),
+        ready_tokens(&mut poller, Some(Duration::ZERO)).is_empty(),
         "a zero wait does not wait"
     );
 
     seq_tx.write_all(b"x").unwrap();
     assert_eq!(
-        found(&mut poller, Some(HANG_GUARD)),
+        ready_tokens(&mut poller, Some(HANG_GUARD)),
         [(FIRST_INPUT, Readiness::Ready)]
     );
     poller.remove(&seq_rx);
     wake_tx.write_all(b"x").unwrap();
     assert_eq!(
-        found(&mut poller, Some(HANG_GUARD)),
+        ready_tokens(&mut poller, Some(HANG_GUARD)),
         [(WAKE, Readiness::Ready)]
     );
     drain_wake(&wake_rx);
 
     drop(other_tx);
     assert_eq!(
-        found(&mut poller, Some(HANG_GUARD)),
+        ready_tokens(&mut poller, Some(HANG_GUARD)),
         [(FIRST_INPUT + 1, Readiness::Broken)]
     );
 }
@@ -88,5 +88,5 @@ fn the_wake_socket_is_drained() {
         tx.write_all(&[1; 10]).unwrap();
     }
     drain_wake(&rx);
-    assert!(found(&mut poller, Some(Duration::from_millis(5))).is_empty());
+    assert!(ready_tokens(&mut poller, Some(Duration::from_millis(5))).is_empty());
 }

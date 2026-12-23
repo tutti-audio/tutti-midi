@@ -23,7 +23,7 @@ fn an_endpoint_has_no_version_where_core_midi_gives_none() {
         product_instance_id: None,
         blocks: Vec::new(),
     };
-    let info = endpoint_info_of(&reported);
+    let info = from_binding(&reported);
     assert_eq!(info.version, None);
     assert_eq!(info.protocols, Some(Protocols::Both));
     assert!(info.has_static_function_blocks);

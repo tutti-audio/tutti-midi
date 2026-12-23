@@ -125,14 +125,14 @@ fn handles_end_when_their_port_goes() {
     let pair = Pair::new("gone");
     wait_listed(&rig, &pair.first_name);
     wait_listed(&rig, &pair.second_name);
-    let b = rig.port(&pair.second_name, |port| port.direction.is_input());
-    let a = rig.port(&pair.first_name, |port| port.direction.is_output());
-    let input = rig.client.open_input(&b).expect("an input");
-    let output = rig.client.open_output(&a).expect("an output");
+    let second = rig.port(&pair.second_name, |port| port.direction.is_input());
+    let first = rig.port(&pair.first_name, |port| port.direction.is_output());
+    let input = rig.client.open_input(&second).expect("an input");
+    let output = rig.client.open_output(&first).expect("an output");
     drop(pair);
     rig.wait_until(|| input.is_closed() && output.is_closed());
-    assert!(matches!(input.error(), Some(Error::NotFound(handle)) if handle == b.id));
-    assert!(matches!(output.error(), Some(Error::NotFound(handle)) if handle == a.id));
+    assert!(matches!(input.error(), Some(Error::NotFound(handle)) if handle == second.id));
+    assert!(matches!(output.error(), Some(Error::NotFound(handle)) if handle == first.id));
     assert!(matches!(output.send(&[note_on()]), Err(Error::Closed)));
 }
 

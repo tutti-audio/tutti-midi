@@ -18,7 +18,7 @@ fn output(packets: &[Ump]) -> Sending {
 }
 
 fn drain(sending: &mut Sending, now: Instant) -> Vec<Ump> {
-    std::iter::from_fn(|| sending.next(now)).collect()
+    std::iter::from_fn(|| sending.next_packet(now)).collect()
 }
 
 /// A message the driver holds holds back that output's later packets and no other output's: in the
@@ -32,14 +32,14 @@ fn a_message_in_flight_holds_back_only_its_own_outputs_packets() {
     let now = instant(10);
 
     // The first writes a packet that hands the driver a System Exclusive message.
-    assert_eq!(first.next(now), Some(note(1)));
+    assert_eq!(first.next_packet(now), Some(note(1)));
     first.await_return(web_time::Instant::now() + Duration::from_secs(1));
     assert!(first.return_deadline().is_some());
 
     // In the same turn the first sends nothing more, and the second sends everything due.
-    assert_eq!(first.next(now), None);
+    assert_eq!(first.next_packet(now), None);
     assert_eq!(drain(&mut second, now), [note(4), note(5)]);
-    assert_eq!(first.next(now), None, "still waiting");
+    assert_eq!(first.next_packet(now), None, "still waiting");
     assert!(!first.is_idle(), "what waits is still to send");
 
     // The driver gives the message back: the rest goes out in order.
@@ -58,10 +58,10 @@ fn packets_go_by_time_and_entries_of_one_time_in_the_order_pushed() {
     outgoing.push(instant(10), &[note(1)]).unwrap();
     outgoing.push(instant(10), &[note(2)]).unwrap();
     let mut sending = Sending::new(outgoing);
-    assert_eq!(sending.next(instant(9)), None);
+    assert_eq!(sending.next_packet(instant(9)), None);
     assert_eq!(drain(&mut sending, instant(10)), [note(1), note(2)]);
-    assert_eq!(sending.next(instant(29)), None);
-    assert_eq!(sending.next(instant(30)), Some(note(3)));
+    assert_eq!(sending.next_packet(instant(29)), None);
+    assert_eq!(sending.next_packet(instant(30)), Some(note(3)));
 }
 
 /// Giving up the entry under way says how many of its packets were not sent, and the outgoing
@@ -69,7 +69,7 @@ fn packets_go_by_time_and_entries_of_one_time_in_the_order_pushed() {
 #[test]
 fn abandoning_the_entry_counts_what_was_not_sent() {
     let mut sending = output(&[note(1), note(2), note(3)]);
-    assert_eq!(sending.next(instant(10)), Some(note(1)));
+    assert_eq!(sending.next_packet(instant(10)), Some(note(1)));
     assert_eq!(
         sending.outgoing.len(),
         2,

@@ -147,23 +147,23 @@ fn room(rig: &Rig, tag: &str) -> usize {
 }
 
 /// A destination with no room takes a prefix and says how many: a batch to a destination that has
-/// room for `n` packets takes `n`, as one packet at a time does.
+/// room for `pool` packets takes `pool`, as one packet at a time does.
 #[test]
 fn a_full_destination_returns_would_block_with_the_packets_taken() {
     let _slot = crate::support::slot();
     let rig = Rig::open("full");
-    let n = room(&rig, "measure");
-    assert!(n > 0, "a destination has some room");
+    let pool = room(&rig, "measure");
+    assert!(pool > 0, "a destination has some room");
 
     let device = Device::ump("batch", MidiVersion::Midi1, sink());
     let output = rig
         .client
         .open_output(&rig.listed(&device.listed_as()))
         .expect("an output");
-    let batch = vec![midi1_note_on(); 3 * n];
+    let batch = vec![midi1_note_on(); 3 * pool];
     assert!(matches!(
         output.send(&batch),
-        Err(Error::WouldBlock { taken }) if taken == n
+        Err(Error::WouldBlock { taken }) if taken == pool
     ));
     assert_eq!(output.unsent().lost, 0, "no message was cut");
     // The destination is full, so the next call takes none.
@@ -179,7 +179,7 @@ fn a_full_destination_returns_would_block_with_the_packets_taken() {
 fn a_message_the_destination_fills_inside_is_cut_and_its_tail_counted() {
     let _slot = crate::support::slot();
     let rig = Rig::open("cut");
-    let n = room(&rig, "measure");
+    let pool = room(&rig, "measure");
     let device = Device::ump("cut", MidiVersion::Midi1, sink());
     let output = rig
         .client
@@ -191,13 +191,18 @@ fn a_message_the_destination_fills_inside_is_cut_and_its_tail_counted() {
         Ump::masked([0x3026_0708, 0x090A_0B0C, 0, 0]),
         Ump::masked([0x3033_0D0E, 0x0F00_0000, 0, 0]),
     ];
-    let batch: Vec<Ump> = message.iter().copied().cycle().take(3 * (n + 3)).collect();
-    // The destination has room for `n` packets: the message that holds the `n`th is cut there.
-    let cut = n % 3;
+    let batch: Vec<Ump> = message
+        .iter()
+        .copied()
+        .cycle()
+        .take(3 * (pool + 3))
+        .collect();
+    // The destination has room for `pool` packets: the message that holds the `pool`th is cut there.
+    let cut = pool % 3;
     let expected_lost = if cut == 0 { 0 } else { 3 - cut };
     assert!(matches!(
         output.send(&batch),
-        Err(Error::WouldBlock { taken }) if taken == n + expected_lost
+        Err(Error::WouldBlock { taken }) if taken == pool + expected_lost
     ));
     assert_eq!(output.unsent().lost, expected_lost as u64);
 }
@@ -208,7 +213,7 @@ fn a_message_the_destination_fills_inside_is_cut_and_its_tail_counted() {
 fn a_cut_final_message_is_taken_and_its_tail_counted() {
     let _slot = crate::support::slot();
     let rig = Rig::open("cutlast");
-    let n = room(&rig, "measure");
+    let pool = room(&rig, "measure");
     let device = Device::ump("cutlast", MidiVersion::Midi1, sink());
     let output = rig
         .client
@@ -222,13 +227,13 @@ fn a_cut_final_message_is_taken_and_its_tail_counted() {
     ];
     // Single packets, then whole messages, then one message that has room for its first packet
     // only: it is the last of the call.
-    let singles = (n + 3 - 1) % 3;
-    let wholes = (n - singles - 1) / 3;
+    let singles = (pool + 3 - 1) % 3;
+    let wholes = (pool - singles - 1) / 3;
     let mut batch = vec![midi1_note_on(); singles];
     for _ in 0..=wholes {
         batch.extend_from_slice(&message);
     }
-    assert_eq!(batch.len(), n + 2);
+    assert_eq!(batch.len(), pool + 2);
     assert!(
         output.send(&batch).is_ok(),
         "the call took every packet, the last one cut"

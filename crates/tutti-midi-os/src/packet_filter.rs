@@ -1,4 +1,4 @@
-//! [`Takes`]: what a port takes. A port's agreed Protocol decides which message types it carries
+//! [`PacketFilter`]: which packets a port takes. A port's agreed Protocol decides which message types it carries
 //! (M2-104 sections 3.2, 3.2.1 and 3.3.1); a port on a MIDI 1.0 byte stream also carries only what
 //! has bytes there (section 6.2).
 
@@ -30,12 +30,12 @@ impl Refusal {
 /// one whose wire is a MIDI 1.0 byte stream takes only what has bytes there. A port whose
 /// Protocol is not agreed (`None`) is refused nothing by its Protocol.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Takes {
+pub(crate) struct PacketFilter {
     protocol: Option<Protocol>,
     byte_stream: bool,
 }
 
-impl Takes {
+impl PacketFilter {
     pub(crate) const fn new(protocol: Option<Protocol>, byte_stream: bool) -> Self {
         Self {
             protocol,

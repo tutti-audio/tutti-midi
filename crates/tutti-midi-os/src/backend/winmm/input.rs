@@ -149,7 +149,7 @@ pub(super) fn open_input(
         // The list moved between the look and the open: look again, once, and open what the port
         // is now.
         Err(tutti_winmm::Error::PortMoved { .. }) => {
-            shared.look(context);
+            shared.relist(context);
             let port = shared.input_port(handle).ok_or(Error::NotFound(handle))?;
             tutti_winmm::Input::open(&port, delivery())
         }

@@ -71,11 +71,11 @@ fn a_ports_protocols_are_the_ones_its_endpoint_supports() {
 /// their names; an empty name is none.
 #[test]
 fn what_the_service_reports_is_carried_unchecked() {
-    let info = endpoint_info_of("Name", binding_info(Some(Protocol::Midi2)));
+    let info = from_binding("Name", binding_info(Some(Protocol::Midi2)));
     assert_eq!(info.name.as_deref(), Some("Name"));
     assert_eq!(info.protocol, Some(MaybeReserved::Value(Protocol::Midi2)));
     assert_eq!(info.blocks.len(), 1);
     assert_eq!(info.blocks[0].name.as_deref(), Some("Block"));
-    assert_eq!(endpoint_info_of("", binding_info(None)).name, None);
-    assert_eq!(endpoint_info_of("x", binding_info(None)).protocol, None);
+    assert_eq!(from_binding("", binding_info(None)).name, None);
+    assert_eq!(from_binding("x", binding_info(None)).protocol, None);
 }

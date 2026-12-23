@@ -94,7 +94,7 @@ fn a_deadline_is_earlier_than_none_and_than_a_later_one_but_not_than_an_equal_or
 fn a_call_wakes_the_thread_only_when_the_deadline_moves_earlier() {
     let link = unstarted_link();
     let set = |after: Option<Duration>| {
-        link.with(|probe, now| probe.due = after.map(|after| now + after))
+        link.with_endpoint(|probe, now| probe.due = after.map(|after| now + after))
             .unwrap();
         wakes(&link)
     };
@@ -103,7 +103,7 @@ fn a_call_wakes_the_thread_only_when_the_deadline_moves_earlier() {
     assert_eq!(set(Some(3 * second)), 0, "later");
     assert_eq!(set(Some(second)), 1, "earlier");
     assert_eq!(set(None), 0, "the deadline went away");
-    link.with(|probe, _| probe.queue(1)).unwrap();
+    link.with_endpoint(|probe, _| probe.queue(1)).unwrap();
     assert_eq!(wakes(&link), 0, "no deadline moved");
 }
 
@@ -147,7 +147,10 @@ fn a_send_the_socket_cannot_make_is_a_socket_error() {
         settings(None),
     );
     // The Invitation cannot be sent either; the endpoint has still invited.
-    assert!(link.with(|client, now| client.connect(now)).is_err());
+    assert!(
+        link.with_endpoint(|client, now| client.connect(now))
+            .is_err()
+    );
 
     // A Host answers an Invitation made by a twin Client, and the link's Client hears the answer.
     let mut host = Host::new(
@@ -171,10 +174,10 @@ fn a_send_the_socket_cannot_make_is_a_socket_error() {
     host.on_udp_packet(client_addr, &invitation.udp_packet, Instant::from_micros(1));
     let reply = host.next_transmit().unwrap();
     // The link's Client sends nothing in answer; the reply establishes its Session.
-    link.with(|client, now| client.on_udp_packet(host_addr, &reply.udp_packet, now))
+    link.with_endpoint(|client, now| client.on_udp_packet(host_addr, &reply.udp_packet, now))
         .unwrap();
     assert_eq!(
-        link.with(|client, _| client.state()).unwrap(),
+        link.with_endpoint(|client, _| client.state()).unwrap(),
         tutti_network_midi::session::State::EstablishedSession
     );
 
@@ -267,7 +270,8 @@ fn udp_packets_queued_by_concurrent_calls_are_sent_in_the_order_they_were_queued
             std::thread::spawn(move || {
                 for call in 0..CALLS {
                     // One to three UDP packets a call, so calls differ in size.
-                    link.with(|e, _| e.queue(1 + (call + thread) % 3)).unwrap();
+                    link.with_endpoint(|e, _| e.queue(1 + (call + thread) % 3))
+                        .unwrap();
                 }
             })
         })

@@ -53,7 +53,7 @@ pub(super) fn ports(
         .into_iter()
         .zip(names)
         .map(|((identity, occurrence), name)| Port {
-            id: ids.id((identity.clone(), occurrence)),
+            id: ids.id_for((identity.clone(), occurrence)),
             identity,
             name,
             direction,

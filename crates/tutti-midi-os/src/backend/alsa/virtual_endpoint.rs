@@ -15,7 +15,7 @@ use tutti_rt_lock::Mutex;
 use super::client::Shared;
 use super::error::os_error;
 use super::input::{Input, ThreadInput};
-use super::listing::id_of;
+use super::listing::port_id;
 use super::output::Output;
 use super::own::client_name;
 use super::seq_client::{SeqClient, version_for};
@@ -60,7 +60,7 @@ pub(super) fn publish(
         client.rename(name).map_err(os_error)?;
     }
     let queue = client.set_port_timestamping(port).map_err(os_error)?;
-    let handle = id_of(Address::new(client.id(), port));
+    let handle = port_id(Address::new(client.id(), port));
     let descriptors = super::announce::descriptors_of(&client)?;
     let released = Arc::new(OneShot::<()>::default());
     let seq = Arc::new(Mutex::new(SeqClient::new(

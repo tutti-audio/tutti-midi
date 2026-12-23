@@ -95,7 +95,7 @@ impl WebOutput {
     }
 
     /// The `DOMHighResTimeStamp` of the client's instant `at`, by a pairing of the two clocks read now.
-    fn time_of(&self, at: Instant) -> Option<f64> {
+    fn departure_timestamp(&self, at: Instant) -> Option<f64> {
         let pairing = Pairing::try_measure(
             || self.context.now(),
             || performance_now().map(reading).ok_or(()),
@@ -115,7 +115,7 @@ impl OutputInterface for WebOutput {
     /// Hands `packets` to the browser for `at`. A page with no `performance` has no time to give, and
     /// the browser sends them now.
     fn send_at(&self, at: Instant, packets: &[Ump]) -> Result<(), TrySendError<()>> {
-        self.transmit(packets, self.time_of(at))
+        self.transmit(packets, self.departure_timestamp(at))
             .map_err(|_| TrySendError::Disconnected(()))
     }
 

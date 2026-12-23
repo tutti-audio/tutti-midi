@@ -17,7 +17,7 @@ use tutti_ump::{Instant, Ump};
 use super::client::Shared;
 use super::clock::pair;
 use super::error::os_error;
-use super::listing::{address_of, live_identity};
+use super::listing::{live_identity, port_address};
 use super::own::client_name;
 use super::seq_client::{SeqClient, version_for};
 use crate::custom::{Context, OutputInterface, OutputSink};
@@ -221,7 +221,7 @@ pub(super) fn open_output(
     port: &Port,
     sink: OutputSink,
 ) -> Result<Output, Error> {
-    let dest = address_of(port.id).ok_or(Error::NotFound(port.id))?;
+    let dest = port_address(port.id).ok_or(Error::NotFound(port.id))?;
     let name = &context.settings().name;
     // The client speaks the destination's protocol, so the kernel converts nothing the port
     // speaks natively. Whether the kernel converts for a legacy destination is the receiver's

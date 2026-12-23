@@ -33,7 +33,7 @@ fn port(
 ) -> Port {
     let shown = display_name(name.as_deref(), manufacturer.as_deref(), &id);
     Port::new(
-        ids.id((direction, id.clone())),
+        ids.id_for((direction, id.clone())),
         OsPortIdentity::WebMidi(id),
         shown,
         direction,
@@ -44,7 +44,10 @@ fn port(
 }
 
 /// The connected ports of `access`: its inputs as input ports and its outputs as output ports.
-pub(super) fn look(access: &MidiAccess, ids: &mut PortIds<(PortDirection, String)>) -> Listing {
+pub(super) fn list_ports(
+    access: &MidiAccess,
+    ids: &mut PortIds<(PortDirection, String)>,
+) -> Listing {
     let mut ports = Vec::new();
     for input in values::<MidiInput>(access.inputs().values()) {
         if input.state() == MidiPortDeviceState::Connected {

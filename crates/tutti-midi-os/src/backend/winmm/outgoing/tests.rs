@@ -64,7 +64,7 @@ fn what_the_thread_holds_is_still_scheduled() {
 fn an_ending_output_takes_no_packet() {
     let outgoing = Outgoing::new(4);
     outgoing.push(instant(10), &[note(1)]).unwrap();
-    outgoing.request(Closing::AfterSending);
+    outgoing.request_close(Closing::AfterSending);
     assert_eq!(outgoing.closing(), Some(Closing::AfterSending));
     assert_eq!(outgoing.push(instant(10), &[note(2)]), Err(Refusal::Ended));
     assert_eq!(
@@ -84,10 +84,10 @@ fn an_ending_output_takes_no_packet() {
 fn a_discard_overrides_a_drain_and_counts_what_waited() {
     let outgoing = Outgoing::new(4);
     outgoing.push(instant(10), &[note(1), note(2)]).unwrap();
-    outgoing.request(Closing::AfterSending);
-    outgoing.request(Closing::Now);
+    outgoing.request_close(Closing::AfterSending);
+    outgoing.request_close(Closing::Now);
     assert_eq!(outgoing.closing(), Some(Closing::Now));
-    outgoing.request(Closing::AfterSending);
+    outgoing.request_close(Closing::AfterSending);
     assert_eq!(
         outgoing.closing(),
         Some(Closing::Now),

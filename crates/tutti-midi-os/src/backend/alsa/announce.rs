@@ -9,7 +9,7 @@
 //! can be taken again (`seq_free_client1`, `snd_seq_delete_all_ports`), and posts the new
 //! owner's `CLIENT_START` before it can create a port or set a name (`snd_seq_open`). Only the
 //! old owner's `CLIENT_EXIT` can come late. So the announce client reads the queue again after each
-//! listing and lists again while it finds events ([`look_until_quiet`]): a quiet read proves every
+//! listing and lists again while it finds events ([`list_until_quiet`]): a quiet read proves every
 //! `CLIENT_START` queued before the listing has been read. A `CLIENT_START` read for an id
 //! the announce client has already reported is then a new owner of that number, and the id is
 //! reported gone and present even when the new port is identical.
@@ -42,19 +42,19 @@ use rustix::io::dup;
 use tutti_alsa::{Client, ClientId, Event, MidiVersion, Notification, PortCaps, PortType};
 
 use super::error::os_error;
-use super::listing::{address_of, id_of};
+use super::listing::{port_address, port_id};
 use super::read_failures::ReadFailures;
 use crate::custom::Listing;
 use crate::{Error, OsPortIdentity, Port, PortId};
 
-/// Looks `look_until_quiet` takes after the first before it reports the last one.
+/// Looks `list_until_quiet` takes after the first before it reports the last one.
 const MAX_RELOOKS: usize = 8;
 
 /// Announcements kept while no look succeeds. Past it they are dropped as an overrun drops them,
 /// and the next look is the truth.
 const MAX_PENDING: usize = 4096;
 
-/// Announcements one read of the port takes before it lets the look_until_quiet look.
+/// Announcements one read of the port takes before it lets the list_until_quiet look.
 const MAX_ANNOUNCEMENTS_READ: usize = 4096;
 
 /// What one read of the announce queue found.
@@ -68,7 +68,7 @@ pub(super) struct Announcements {
 }
 
 impl Announcements {
-    /// Whether the read has taken [`MAX_ANNOUNCEMENTS_READ`]; it stops there, and the look_until_quiet reads
+    /// Whether the read has taken [`MAX_ANNOUNCEMENTS_READ`]; it stops there, and the list_until_quiet reads
     /// again.
     fn is_full(&self) -> bool {
         self.events.len() >= MAX_ANNOUNCEMENTS_READ
@@ -80,9 +80,9 @@ impl Announcements {
     }
 }
 
-/// What a look_until_quiet found.
+/// What a list_until_quiet found.
 #[derive(Debug)]
-struct Looked<T> {
+struct Listed<T> {
     /// The last look, if one succeeded.
     seen: Option<T>,
     /// Every announcement read on the way.
@@ -98,13 +98,13 @@ struct Looked<T> {
 /// look and the announcements read before it agree. A read that finds events looks again, up to
 /// [`MAX_RELOOKS`] times: a sequencer that never quiets reports the last look, not quiet. A look
 /// that fails (`None`: the listing was cut short) is not a look, and is retried the same way.
-fn look_until_quiet<T>(
+fn list_until_quiet<T>(
     first: Announcements,
     mut read_announcements: impl FnMut() -> Announcements,
-    look: impl Fn() -> Option<T>,
-) -> Looked<T> {
+    list_ports: impl Fn() -> Option<T>,
+) -> Listed<T> {
     let mut events = first.events;
-    let mut seen = look();
+    let mut seen = list_ports();
     let mut quiet = false;
     for _ in 0..MAX_RELOOKS {
         if seen.is_some() {
@@ -115,9 +115,9 @@ fn look_until_quiet<T>(
             }
             events.extend(more.events);
         }
-        seen = look();
+        seen = list_ports();
     }
-    Looked {
+    Listed {
         seen,
         events,
         quiet,
@@ -139,7 +139,7 @@ pub(super) struct PortReports {
     known: BTreeMap<PortId, OsPortIdentity>,
     /// The ids of the last look reported.
     last: BTreeSet<PortId>,
-    /// Ids first listed by a look whose look_until_quiet did not quiet, so their client's start may not
+    /// Ids first listed by a look whose list_until_quiet did not quiet, so their client's start may not
     /// have been read yet: the first start read for one confirms it and is no new owner. A
     /// id listed by a quiet look is not here, because the quiet read proves its client's
     /// start has been read.
@@ -164,7 +164,7 @@ pub(super) struct PortReports {
 }
 
 /// The ids of `kept` and of `listed` that `ids` still lists.
-fn carried(
+fn carry_over(
     kept: BTreeSet<PortId>,
     listed: impl Iterator<Item = PortId>,
     ids: &BTreeSet<PortId>,
@@ -177,7 +177,7 @@ fn carried(
 
 /// Whether `notification` is about the client `client`.
 fn is_on_client(id: PortId, client: ClientId) -> bool {
-    address_of(id).is_some_and(|at| at.client() == client)
+    port_address(id).is_some_and(|at| at.client() == client)
 }
 
 impl PortReports {
@@ -193,7 +193,7 @@ impl PortReports {
     }
 
     /// Keeps `events` for the next look, within [`MAX_PENDING`].
-    fn keep(&mut self, mut events: Vec<Notification>) {
+    fn defer(&mut self, mut events: Vec<Notification>) {
         self.failures = self.failures.saturating_add(1);
         if events.len() > MAX_PENDING {
             events.clear();
@@ -220,22 +220,22 @@ impl PortReports {
     pub(super) fn first_report(
         &mut self,
         read_announcements: impl FnMut() -> Announcements,
-        look: impl Fn() -> Option<Vec<Port>>,
+        list_ports: impl Fn() -> Option<Vec<Port>>,
     ) -> Option<Listing> {
-        let looked = look_until_quiet(Announcements::default(), read_announcements, look);
-        let Some(present) = looked.seen else {
-            self.keep(looked.events);
+        let listed = list_until_quiet(Announcements::default(), read_announcements, list_ports);
+        let Some(present) = listed.seen else {
+            self.defer(listed.events);
             return None;
         };
-        self.unquiet = !looked.quiet;
+        self.unquiet = !listed.quiet;
         let ids = present.iter().map(|port| port.id).collect();
         self.start_unread = Self::start_unread_after(
             BTreeSet::new(),
             &BTreeSet::new(),
             &BTreeSet::new(),
             &ids,
-            &looked.events,
-            looked.quiet,
+            &listed.events,
+            listed.quiet,
         );
         // A seeded port's start was read above, or came before the announce client did and never will. The
         // one still to come, for a port made in the instant between, would flap a port nobody has
@@ -258,16 +258,16 @@ impl PortReports {
         &mut self,
         first: Announcements,
         read_announcements: impl FnMut() -> Announcements,
-        look: impl Fn() -> Option<Vec<Port>>,
+        list_ports: impl Fn() -> Option<Vec<Port>>,
     ) -> Option<Listing> {
-        let Looked {
+        let Listed {
             seen,
             mut events,
             quiet,
-        } = look_until_quiet(first, read_announcements, look);
+        } = list_until_quiet(first, read_announcements, list_ports);
         events.splice(0..0, self.pending.drain(..));
         let Some(present) = seen else {
-            self.keep(events);
+            self.defer(events);
             return None;
         };
         self.failures = 0;
@@ -321,7 +321,7 @@ impl PortReports {
             return BTreeSet::new();
         }
         let started = |id: PortId| {
-            address_of(id).is_some_and(|at| {
+            port_address(id).is_some_and(|at| {
                 events.iter().any(|&event| {
                     event == Notification::ClientStart(at.client())
                         || event == Notification::PortStart(at)
@@ -336,14 +336,14 @@ impl PortReports {
                     && Self::change_of(id, events) != Some(Change::Renamed)
             })
             .copied();
-        carried(kept, listed_first, ids)
+        carry_over(kept, listed_first, ids)
     }
 
     /// What the first announcement in `events` about `id`'s owner says, if it says: a
     /// change is a rename of the owner, and the exit of its port or the start of its client a
     /// replacement (the exit is posted before the number is free).
     fn change_of(id: PortId, events: &[Notification]) -> Option<Change> {
-        let at = address_of(id)?;
+        let at = port_address(id)?;
         events.iter().find_map(|&event| match event {
             Notification::ClientChange(client) if client == at.client() => Some(Change::Renamed),
             Notification::PortChange(address) if address == at => Some(Change::Renamed),
@@ -368,7 +368,7 @@ impl PortReports {
                 last.contains(&id) && changed.contains(&id) && Self::change_of(id, events).is_none()
             })
             .copied();
-        carried(kept, listed, ids)
+        carry_over(kept, listed, ids)
     }
 
     /// The ids whose own `PORT_START` may be unread after a look: those that were and still
@@ -380,13 +380,13 @@ impl PortReports {
         events: &[Notification],
     ) -> BTreeSet<PortId> {
         let started = |id: PortId| {
-            address_of(id).is_some_and(|at| events.contains(&Notification::PortStart(at)))
+            port_address(id).is_some_and(|at| events.contains(&Notification::PortStart(at)))
         };
         let listed_first = ids
             .iter()
             .filter(|&&id| !last.contains(&id) && !started(id))
             .copied();
-        carried(kept, listed_first, ids)
+        carry_over(kept, listed_first, ids)
     }
 
     /// What the starts in `events` say about the reported ids.
@@ -415,7 +415,7 @@ impl PortReports {
                     }
                 }
                 Notification::PortStart(at) => {
-                    let id = id_of(at);
+                    let id = port_id(at);
                     if self.last.contains(&id) {
                         fold.start_unread.remove(&id);
                         if !fold.port_start_unread.remove(&id) {
@@ -424,7 +424,7 @@ impl PortReports {
                     }
                 }
                 Notification::PortChange(at) => {
-                    let id = id_of(at);
+                    let id = port_id(at);
                     if fold.renamed_or_replaced.remove(&id) {
                         fold.start_unread.remove(&id);
                     }
@@ -437,7 +437,7 @@ impl PortReports {
                     }
                 }
                 Notification::PortExit(at) => {
-                    fold.renamed_or_replaced.remove(&id_of(at));
+                    fold.renamed_or_replaced.remove(&port_id(at));
                 }
                 // A client's exit says nothing about the owner a look shows; a subscription
                 // and a change of the Endpoint's record are no start, exit or rename.
@@ -521,7 +521,7 @@ impl AnnounceClient {
                 }
                 Err(_) => {
                     // An overrun drops announcements and is not a quiet read: it makes the
-                    // look_until_quiet look again. A descriptor that keeps failing ends the read.
+                    // list_until_quiet look again. A descriptor that keeps failing ends the read.
                     found.record_failure();
                     if failures.record_failure() {
                         return found;

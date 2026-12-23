@@ -15,7 +15,7 @@ use std::time::Duration;
 use super::announce::AnnounceClient;
 use super::client::{Shared, ThreadState};
 use super::input::{MAX_READ_EVENTS, ThreadInput};
-use super::listing::look;
+use super::listing::list_ports;
 use super::poll::{ANNOUNCE, FIRST_INPUT, Poller, Readiness, WAKE, drain_wake};
 use crate::Error;
 use crate::custom::Context;
@@ -26,7 +26,7 @@ use crate::custom::Context;
 ///
 /// What ends the client: a failed wait or a failed descriptor of the announce client.
 pub(super) fn run(context: &Context, shared: &Shared, state: ThreadState) -> Result<(), Error> {
-    let (announce, wake, own) = state.into_thread();
+    let (announce, wake, own) = state.into_parts();
     let result = run_loop(context, shared, announce, &wake);
     // The announce client is closed when `run_loop` returns: only then is it not this crate's.
     drop(own);
@@ -61,7 +61,7 @@ fn run_loop(
         } = &mut announce;
         reports.first_report(
             || AnnounceClient::read_announcements(client),
-            || look(client, |id| shared.is_own(id)),
+            || list_ports(client, |id| shared.is_own(id)),
         )
     };
     if let Some(report) = first {
@@ -127,9 +127,9 @@ fn run_loop(
                     std::io::Error::other("the descriptor of the sequencer's announce port failed"),
                 ));
             }
-            Readiness::Ready => look_again(context, shared, &mut announce, true),
+            Readiness::Ready => relist(context, shared, &mut announce, true),
             Readiness::Idle if !found && !buffered && retry.is_some() => {
-                look_again(context, shared, &mut announce, false);
+                relist(context, shared, &mut announce, false);
             }
             Readiness::Idle => {}
         }
@@ -148,7 +148,7 @@ fn run_loop(
 
 /// One look at the ports and what it reports, after a wake that read the announce port
 /// (`announced`) or a retry timer.
-fn look_again(context: &Context, shared: &Shared, announce: &mut AnnounceClient, announced: bool) {
+fn relist(context: &Context, shared: &Shared, announce: &mut AnnounceClient, announced: bool) {
     let AnnounceClient {
         client, reports, ..
     } = announce;
@@ -160,7 +160,7 @@ fn look_again(context: &Context, shared: &Shared, announce: &mut AnnounceClient,
     let report = reports.next_report(
         first,
         || AnnounceClient::read_announcements(client),
-        || look(client, |id| shared.is_own(id)),
+        || list_ports(client, |id| shared.is_own(id)),
     );
     if let Some(report) = report {
         context.list(report);

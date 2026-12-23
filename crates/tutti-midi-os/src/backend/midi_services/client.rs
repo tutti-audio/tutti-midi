@@ -130,7 +130,7 @@ pub(crate) fn open(context: Context) -> Result<Arc<dyn ClientInterface>, Error> 
     let worker = {
         let (thread_context, shared) = (context.clone(), shared.clone());
         let body = move |_stop| {
-            let result = contained(|| start_service(&thread_context, &shared));
+            let result = catch_panic(|| start_service(&thread_context, &shared));
             shared.0.reported.set(result);
             Ok(())
         };
@@ -139,7 +139,7 @@ pub(crate) fn open(context: Context) -> Result<Arc<dyn ClientInterface>, Error> 
     let wait = {
         let (thread_context, shared) = (context.clone(), shared.clone());
         let body = move |_stop| {
-            wait_for(&thread_context, &shared, start);
+            wait_for_start(&thread_context, &shared, start);
             Ok(())
         };
         context.spawn(THREAD_NAME, body)
@@ -162,7 +162,7 @@ pub(crate) fn open(context: Context) -> Result<Arc<dyn ClientInterface>, Error> 
 }
 
 /// Waits for the start, and ends the client if it fails or is late.
-fn wait_for(context: &Context, shared: &Shared, start: Start) {
+fn wait_for_start(context: &Context, shared: &Shared, start: Start) {
     let mut waited = start.progress(web_time::Instant::now(), None);
     loop {
         let Progress::Waiting(left) = waited else {
@@ -184,7 +184,7 @@ fn wait_for(context: &Context, shared: &Shared, start: Start) {
 
 /// Runs the start, which a panic does not take down unseen: it is reported as [`Error::Panicked`] at
 /// once, not left for the bound to end as a time out.
-fn contained(start: impl FnOnce() -> Result<(), Error>) -> Result<(), Error> {
+fn catch_panic(start: impl FnOnce() -> Result<(), Error>) -> Result<(), Error> {
     catch(start).unwrap_or(Err(Error::Panicked))
 }
 

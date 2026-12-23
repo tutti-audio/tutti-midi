@@ -11,7 +11,7 @@ fn note(key: u32) -> Ump {
 }
 
 /// A Note On of MIDI 1.0 in UMP: one word.
-fn note1(key: u32) -> Ump {
+fn midi1_note(key: u32) -> Ump {
     Ump::masked([0x2090_0000 | (key << 8) | 0x40, 0, 0, 0])
 }
 
@@ -32,7 +32,7 @@ fn sysex(form: Form, data: &[u8]) -> Ump {
 /// What one packet takes: its words and the header of its place in the list.
 #[test]
 fn a_packet_takes_its_words_and_a_header() {
-    assert_eq!(list_words(&note1(60)), 1 + PACKET_HEADER_WORDS);
+    assert_eq!(list_words(&midi1_note(60)), 1 + PACKET_HEADER_WORDS);
     assert_eq!(list_words(&note(60)), 2 + PACKET_HEADER_WORDS);
 }
 
@@ -40,12 +40,12 @@ fn a_packet_takes_its_words_and_a_header() {
 /// whole batch.
 #[test]
 fn a_batch_is_cut_into_lists_that_each_fit_and_that_add_up() {
-    let batch: Vec<Ump> = (0..10_000).map(|n| note1(n % 128)).collect();
+    let batch: Vec<Ump> = (0..10_000).map(|n| midi1_note(n % 128)).collect();
     let per_list = MAX_LIST_WORDS / (1 + PACKET_HEADER_WORDS);
     let mut taken = 0;
     let mut lists = Vec::new();
     while taken < batch.len() {
-        let call = prefix(&batch[taken..]);
+        let call = list_prefix_len(&batch[taken..]);
         assert!(call > 0);
         assert!(
             batch[taken..taken + call]
@@ -65,7 +65,7 @@ fn a_batch_is_cut_into_lists_that_each_fit_and_that_add_up() {
 #[test]
 fn the_prefix_is_the_most_that_fit() {
     let batch: Vec<Ump> = (0..5_000).map(|n| note(n % 128)).collect();
-    let call = prefix(&batch);
+    let call = list_prefix_len(&batch);
     assert_eq!(call, MAX_LIST_WORDS / (2 + PACKET_HEADER_WORDS));
     assert!(batch[..call].iter().map(list_words).sum::<usize>() <= MAX_LIST_WORDS);
     assert!(batch[..=call].iter().map(list_words).sum::<usize>() > MAX_LIST_WORDS);
@@ -76,19 +76,19 @@ fn the_prefix_is_the_most_that_fit() {
 fn a_message_of_several_packets_is_not_cut() {
     let per_packet = 1 + PACKET_HEADER_WORDS;
     let mut batch: Vec<Ump> = (0..MAX_LIST_WORDS / per_packet - 1)
-        .map(|_| note1(60))
+        .map(|_| midi1_note(60))
         .collect();
     let singles = batch.len();
     // Two packets of one message do not fit in the room that is left, which is one packet's worth
     // plus the header.
     batch.push(sysex(Form::Start, &[1, 2, 3, 4, 5, 6]));
     batch.push(sysex(Form::End, &[7]));
-    let call = prefix(&batch);
+    let call = list_prefix_len(&batch);
     assert_eq!(
         call, singles,
         "the message that does not fit waits for the next list"
     );
-    assert!(prefix(&batch[call..]) == 2, "and goes in whole");
+    assert!(list_prefix_len(&batch[call..]) == 2, "and goes in whole");
 }
 
 /// A message longer than one list is named by its first packet, and a call of messages that each fit
@@ -96,8 +96,8 @@ fn a_message_of_several_packets_is_not_cut() {
 #[test]
 fn a_message_longer_than_one_list_is_named() {
     assert_eq!(first_too_long(&[]), None);
-    assert_eq!(first_too_long(&[note1(60), note(61)]), None);
-    let mut batch = vec![note1(60), sysex(Form::Start, &[1, 2, 3, 4, 5, 6])];
+    assert_eq!(first_too_long(&[midi1_note(60), note(61)]), None);
+    let mut batch = vec![midi1_note(60), sysex(Form::Start, &[1, 2, 3, 4, 5, 6])];
     batch.extend((0..MAX_LIST_WORDS / 2).map(|_| sysex(Form::Continue, &[1, 2, 3, 4, 5, 6])));
     batch.push(sysex(Form::End, &[7]));
     assert_eq!(first_too_long(&batch), Some(1));
@@ -109,11 +109,11 @@ fn a_message_longer_than_one_list_is_named() {
 #[test]
 fn a_call_fits_one_list_up_to_the_limit() {
     let at_most: Vec<Ump> = (0..MAX_LIST_WORDS / (1 + PACKET_HEADER_WORDS))
-        .map(|_| note1(1))
+        .map(|_| midi1_note(1))
         .collect();
     assert!(fits(&at_most));
     let mut over = at_most;
-    over.push(note1(1));
+    over.push(midi1_note(1));
     assert!(!fits(&over));
     assert!(fits(&[]));
 }

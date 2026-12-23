@@ -17,7 +17,7 @@ fn port(handle: u64, name: &str) -> Port {
 }
 
 /// A short description of events: `+name` for Present, `-handle` for Gone, `ready`.
-fn shape(events: &[Event]) -> Vec<String> {
+fn event_lines(events: &[Event]) -> Vec<String> {
     events
         .iter()
         .map(|event| match event {
@@ -28,7 +28,7 @@ fn shape(events: &[Event]) -> Vec<String> {
         .collect()
 }
 
-fn never(_: PortId) -> bool {
+fn none_replaced(_: PortId) -> bool {
     false
 }
 
@@ -40,8 +40,8 @@ fn the_first_listing_is_a_present_per_port_then_ready() {
         table.port(PortId::from(1), PortDirection::Input),
         Err(Error::NotReady)
     ));
-    let events = table.update(vec![port(2, "b"), port(1, "a")], never);
-    assert_eq!(shape(&events), ["+a", "+b"]);
+    let events = table.update(vec![port(2, "b"), port(1, "a")], none_replaced);
+    assert_eq!(event_lines(&events), ["+a", "+b"]);
     assert!(matches!(table.finish_listing(), Some(Event::Ready)));
     assert!(table.finish_listing().is_none(), "Ready is reported once");
     assert!(table.port(PortId::from(1), PortDirection::Input).is_ok());
@@ -52,25 +52,34 @@ fn the_first_listing_is_a_present_per_port_then_ready() {
 #[test]
 fn an_unchanged_repeat_reports_nothing() {
     let mut table = PortTable::default();
-    table.update(vec![port(1, "a")], never);
-    assert!(table.update(vec![port(1, "a")], never).is_empty());
+    table.update(vec![port(1, "a")], none_replaced);
+    assert!(table.update(vec![port(1, "a")], none_replaced).is_empty());
 }
 
 /// A name, a protocol, a direction or an endpoint that changes is a Present with no Gone.
 #[test]
 fn a_changed_port_is_present_again_without_gone() {
     let mut table = PortTable::default();
-    table.update(vec![port(1, "a")], never);
+    table.update(vec![port(1, "a")], none_replaced);
     table.finish_listing();
     let mut renamed = port(1, "a");
     renamed.name = "A renamed".to_owned();
-    assert_eq!(shape(&table.update(vec![renamed], never)), ["+A renamed"]);
+    assert_eq!(
+        event_lines(&table.update(vec![renamed], none_replaced)),
+        ["+A renamed"]
+    );
     let mut midi2 = port(1, "a");
     midi2.protocols = Some(Protocols::Midi2);
     midi2.protocol = Some(Protocol::Midi2);
-    assert_eq!(shape(&table.update(vec![midi2.clone()], never)), ["+a"]);
+    assert_eq!(
+        event_lines(&table.update(vec![midi2.clone()], none_replaced)),
+        ["+a"]
+    );
     midi2.direction = PortDirection::Bidirectional;
-    assert_eq!(shape(&table.update(vec![midi2.clone()], never)), ["+a"]);
+    assert_eq!(
+        event_lines(&table.update(vec![midi2.clone()], none_replaced)),
+        ["+a"]
+    );
     assert_eq!(
         table
             .port(PortId::from(1), PortDirection::Bidirectional)
@@ -83,9 +92,12 @@ fn a_changed_port_is_present_again_without_gone() {
 #[test]
 fn a_removed_port_is_gone() {
     let mut table = PortTable::default();
-    table.update(vec![port(1, "a"), port(2, "b")], never);
-    assert_eq!(shape(&table.update(vec![port(2, "b")], never)), ["-1"]);
-    assert!(!table.has(PortId::from(1)));
+    table.update(vec![port(1, "a"), port(2, "b")], none_replaced);
+    assert_eq!(
+        event_lines(&table.update(vec![port(2, "b")], none_replaced)),
+        ["-1"]
+    );
+    assert!(!table.contains(PortId::from(1)));
     assert_eq!(table.ports().len(), 1);
 }
 
@@ -93,9 +105,9 @@ fn a_removed_port_is_gone() {
 #[test]
 fn a_handle_under_another_identity_is_gone_then_present() {
     let mut table = PortTable::default();
-    table.update(vec![port(1, "a")], never);
+    table.update(vec![port(1, "a")], none_replaced);
     assert_eq!(
-        shape(&table.update(vec![port(1, "other")], never)),
+        event_lines(&table.update(vec![port(1, "other")], none_replaced)),
         ["-1", "+other"]
     );
 }
@@ -105,11 +117,11 @@ fn a_handle_under_another_identity_is_gone_then_present() {
 #[test]
 fn a_departed_port_is_gone_then_present_though_identical() {
     let mut table = PortTable::default();
-    table.update(vec![port(1, "a"), port(2, "b")], never);
+    table.update(vec![port(1, "a"), port(2, "b")], none_replaced);
     let events = table.update(vec![port(1, "a"), port(2, "b")], |handle| {
         handle == PortId::from(1)
     });
-    assert_eq!(shape(&events), ["-1", "+a"]);
+    assert_eq!(event_lines(&events), ["-1", "+a"]);
 }
 
 /// Gone events come before the Present events, so a reader that applies them in order never has
@@ -117,9 +129,9 @@ fn a_departed_port_is_gone_then_present_though_identical() {
 #[test]
 fn gone_comes_before_present() {
     let mut table = PortTable::default();
-    table.update(vec![port(1, "a"), port(2, "b")], never);
-    let events = table.update(vec![port(1, "other"), port(3, "c")], never);
-    assert_eq!(shape(&events), ["-1", "-2", "+other", "+c"]);
+    table.update(vec![port(1, "a"), port(2, "b")], none_replaced);
+    let events = table.update(vec![port(1, "other"), port(3, "c")], none_replaced);
+    assert_eq!(event_lines(&events), ["-1", "-2", "+other", "+c"]);
 }
 
 /// The kept list is what the events say: replaying them over the old list gives the new one.
@@ -127,13 +139,13 @@ fn gone_comes_before_present() {
 fn the_events_replayed_over_the_old_list_give_the_new_list() {
     let mut table = PortTable::default();
     let mut replayed: BTreeMap<PortId, Port> = BTreeMap::new();
-    for look in [
+    for present in [
         vec![port(1, "a"), port(2, "b")],
         vec![port(2, "b"), port(3, "c")],
         vec![port(2, "renamed"), port(3, "other"), port(4, "d")],
         vec![],
     ] {
-        for event in table.update(look, never) {
+        for event in table.update(present, none_replaced) {
             match event {
                 Event::Present(port) => {
                     replayed.insert(port.id, port);
@@ -155,7 +167,7 @@ fn the_events_replayed_over_the_old_list_give_the_new_list() {
 fn a_port_opens_only_when_listed_ready_and_allowing_the_direction() {
     let mut table = PortTable::default();
     let handle = PortId::from(1);
-    table.update(vec![port(1, "a")], never);
+    table.update(vec![port(1, "a")], none_replaced);
     assert!(
         matches!(
             table.port(handle, PortDirection::Input),
@@ -175,7 +187,7 @@ fn a_port_opens_only_when_listed_ready_and_allowing_the_direction() {
     ));
     let mut duplex = port(3, "b");
     duplex.direction = PortDirection::Bidirectional;
-    table.update(vec![duplex], never);
+    table.update(vec![duplex], none_replaced);
     for direction in [PortDirection::Input, PortDirection::Output] {
         assert!(table.port(PortId::from(3), direction).is_ok());
     }

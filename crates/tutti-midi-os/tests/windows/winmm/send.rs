@@ -56,23 +56,24 @@ fn note_got(key: u8) -> Got {
 #[test]
 fn send_reaches_the_peer() {
     let _slot = slot();
-    let w = wired("send", |builder| builder);
-    assert_eq!(w.output.protocol(), Some(Protocol::Midi1));
-    w.output.send(&[]).expect("nothing is sent");
-    w.output
+    let wired = wired("send", |builder| builder);
+    assert_eq!(wired.output.protocol(), Some(Protocol::Midi1));
+    wired.output.send(&[]).expect("nothing is sent");
+    wired
+        .output
         .send(&[
             note_on(),
             Ump::masked([0x10F8_0000, 0, 0, 0]),
             Ump::masked([0x20C3_0A00, 0, 0, 0]),
         ])
         .expect("a send");
-    assert_eq!(w.received.next(), note_got(60));
+    assert_eq!(wired.received.next(), note_got(60));
     assert_eq!(
-        w.received.next(),
+        wired.received.next(),
         Got::System(system::Message::RealTime(RealTime::TimingClock))
     );
     assert!(
-        matches!(w.received.next(), Got::ChannelVoice(channel, Message::ProgramChange(_)) if channel == MidiChannel::new(3).unwrap())
+        matches!(wired.received.next(), Got::ChannelVoice(channel, Message::ProgramChange(_)) if channel == MidiChannel::new(3).unwrap())
     );
 }
 
@@ -82,21 +83,21 @@ fn send_reaches_the_peer() {
 #[test]
 fn sysex_packets_are_sent_as_one_message_each() {
     let _slot = slot();
-    let w = wired("sysex", |builder| builder);
+    let wired = wired("sysex", |builder| builder);
     let (first, second) = (payload(10), payload(5000));
     let mut packets = sysex_packets(&first);
     packets.push(note_on());
     packets.extend(sysex_packets(&second));
-    w.output.send(&packets).expect("a send");
+    wired.output.send(&packets).expect("a send");
     let framed = |body: &[u8]| {
         let mut message = vec![0xF0];
         message.extend_from_slice(body);
         message.push(0xF7);
         message
     };
-    assert_eq!(w.received.sysex(), framed(&first));
-    assert_eq!(w.received.next(), note_got(60));
-    assert_eq!(w.received.sysex(), framed(&second));
+    assert_eq!(wired.received.sysex(), framed(&first));
+    assert_eq!(wired.received.next(), note_got(60));
+    assert_eq!(wired.received.sysex(), framed(&second));
 }
 
 /// A packet the MIDI 1.0 Protocol does not use (Type 0x4), or that has no bytes on the byte stream
@@ -105,25 +106,27 @@ fn sysex_packets_are_sent_as_one_message_each() {
 #[test]
 fn a_packet_without_bytes_is_refused() {
     let _slot = slot();
-    let w = wired("form", |builder| builder);
+    let wired = wired("form", |builder| builder);
     assert!(matches!(
-        w.output.send(&[note_on(), NOTE_ON_2]),
+        wired.output.send(&[note_on(), NOTE_ON_2]),
         Err(Error::NotInProtocol {
             index: 1,
             protocol: Protocol::Midi1
         })
     ));
     assert!(matches!(
-        w.output
+        wired
+            .output
             .send(&[note_on(), Ump::masked([0xD010_0000, 0x02FA_F080, 0, 0])]),
         Err(Error::NoByteStreamForm { index: 1 })
     ));
-    w.output
-        .send_at(w.rig.client.now(), &[NOTE_ON_2, note(7)])
+    wired
+        .output
+        .send_at(wired.rig.client.now(), &[NOTE_ON_2, note(7)])
         .expect("the call is taken");
-    assert_eq!(w.output.unsent().refused, 1);
+    assert_eq!(wired.output.unsent().refused, 1);
     assert_eq!(
-        w.received.next(),
+        wired.received.next(),
         note_got(7),
         "nothing of the refused call was sent first"
     );
@@ -135,22 +138,25 @@ fn a_packet_without_bytes_is_refused() {
 #[test]
 fn send_at_holds_the_packets_and_delivers_them_in_the_order_of_the_times() {
     let _slot = slot();
-    let w = wired("order", |builder| builder);
-    let now = w.rig.client.now();
-    w.output
+    let wired = wired("order", |builder| builder);
+    let now = wired.rig.client.now();
+    wired
+        .output
         .send_at(now + Duration::from_millis(600), &[note(2), note(3)])
         .expect("the later");
-    w.output
+    wired
+        .output
         .send_at(now + Duration::from_millis(300), &[note(1)])
         .expect("the earlier");
-    assert_eq!(w.output.scheduled(), 3, "what the crate holds");
-    w.output
+    assert_eq!(wired.output.scheduled(), 3, "what the crate holds");
+    wired
+        .output
         .send_at(Instant::from_micros(0), &[note(0)])
         .expect("a time already past");
     for key in 0..4 {
-        assert_eq!(w.received.next(), note_got(key));
+        assert_eq!(wired.received.next(), note_got(key));
     }
-    w.rig.wait_until(|| w.output.scheduled() == 0);
+    wired.rig.wait_until(|| wired.output.scheduled() == 0);
 }
 
 /// A schedule that has no room for a call refuses it whole and returns every packet; `send`
@@ -158,26 +164,26 @@ fn send_at_holds_the_packets_and_delivers_them_in_the_order_of_the_times() {
 #[test]
 fn a_full_schedule_refuses_whole_and_send_takes_the_prefix() {
     let _slot = slot();
-    let w = wired("room", |builder| builder.scheduled_capacity(3));
-    let later = w.rig.client.now() + Duration::from_secs(30);
+    let wired = wired("room", |builder| builder.scheduled_capacity(3));
+    let later = wired.rig.client.now() + Duration::from_secs(30);
     let calls = [note(1), note(2)];
-    w.output.send_at(later, &calls).expect("two of three");
+    wired.output.send_at(later, &calls).expect("two of three");
     let more = [note(3), note(4)];
-    match w.output.send_at(later, &more) {
+    match wired.output.send_at(later, &more) {
         Err(TrySendError::Full(returned)) => assert_eq!(returned, more),
         other => panic!("{other:?}"),
     }
     assert_eq!(
-        w.output.scheduled(),
+        wired.output.scheduled(),
         2,
         "nothing of the refused call is kept"
     );
     // One place is left: a send of three packets takes one and says so.
     assert!(matches!(
-        w.output.send(&[note(5), note(6), note(7)]),
+        wired.output.send(&[note(5), note(6), note(7)]),
         Err(Error::WouldBlock { taken: 1 })
     ));
-    assert_eq!(w.received.next(), note_got(5));
+    assert_eq!(wired.received.next(), note_got(5));
 }
 
 /// `close` waits for what `send_at` scheduled to be written, and a close that reaches its bound says
@@ -185,30 +191,32 @@ fn a_full_schedule_refuses_whole_and_send_takes_the_prefix() {
 #[test]
 fn close_waits_for_the_scheduled_packets_and_names_a_wait_that_gives_up() {
     let _slot = slot();
-    let w = wired("close", |builder| {
+    let waiting = wired("close", |builder| {
         builder.close_timeout(Duration::from_secs(5))
     });
-    let now = w.rig.client.now();
-    w.output
+    let now = waiting.rig.client.now();
+    waiting
+        .output
         .send_at(now + Duration::from_millis(300), &[note(1)])
         .expect("scheduled");
-    w.output.close().expect("a close that waited");
+    waiting.output.close().expect("a close that waited");
     assert_eq!(
-        w.received.next(),
+        waiting.received.next(),
         note_got(1),
         "what was scheduled was not discarded"
     );
 
-    let w = wired("giveup", |builder| {
+    let giving_up = wired("giveup", |builder| {
         builder.close_timeout(Duration::from_millis(50))
     });
-    let now = w.rig.client.now();
-    w.output
+    let now = giving_up.rig.client.now();
+    giving_up
+        .output
         .send_at(now + Duration::from_secs(60), &[note(1)])
         .expect("scheduled");
     // The packet it gave up on is lost with the output, and the error says so.
     assert!(matches!(
-        w.output.close(),
+        giving_up.output.close(),
         Err(Error::TimedOut { unsent, .. }) if unsent == Losses::lost(1)
     ));
 }

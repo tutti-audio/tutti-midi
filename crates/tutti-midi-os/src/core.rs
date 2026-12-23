@@ -92,7 +92,7 @@ impl Core {
     ///
     /// [`Error::NotFound`] if the port is not listed any more: it went away before the handle was
     /// noted, so no report of it would end the handle.
-    pub(crate) fn opened_on(&self, handle: PortId, status: &Arc<Status>) -> Result<(), Error> {
+    pub(crate) fn register_open(&self, handle: PortId, status: &Arc<Status>) -> Result<(), Error> {
         {
             let mut open = self.open_handles.lock();
             open.retain(|(_, status)| status.strong_count() > 0);
@@ -100,7 +100,7 @@ impl Core {
         }
         // After noting the handle: a report that removes the port either follows the note, and
         // ends the handle, or came before it, and the list has lost the port.
-        if self.table.lock().has(handle) {
+        if self.table.lock().contains(handle) {
             Ok(())
         } else {
             Err(Error::NotFound(handle))
@@ -225,17 +225,17 @@ impl Core {
         }
     }
 
-    /// Makes the listing `look` returns the list `ports` returns, and queues the events that say what
+    /// Makes the listing `list_ports` returns the list `ports` returns, and queues the events that say what
     /// changed, then `Ready` if this is the first complete listing. The look and the update are one
     /// step under the table's lock. Calls the hook if any event was queued, with no lock taken. It
     /// does nothing once the client has ended.
-    pub(crate) fn list_with(&self, look: impl FnOnce() -> Listing) {
+    pub(crate) fn list_with(&self, list_ports: impl FnOnce() -> Listing) {
         if self.is_closed() {
             return;
         }
         let queued = {
             let mut table = self.table.lock();
-            let Listing { ports, replaced } = look();
+            let Listing { ports, replaced } = list_ports();
             if self.is_closed() {
                 return;
             }

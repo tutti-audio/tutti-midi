@@ -64,19 +64,19 @@ impl Context {
         self.core.list_with(|| listing);
     }
 
-    /// Looks at the system with `look`, and makes what it returns the client's list, as
+    /// Lists the system with `list_ports`, and makes what it returns the client's list, as
     /// [`list`](Self::list) does, with the look and the update as one step: no other listing is
     /// applied between them, so a listing never replaces a newer look with an older one, however
     /// many threads list.
     ///
     /// # Deadlocks
     ///
-    /// `look` runs while this crate holds the lock on the list of ports, so it must be quick. If it
+    /// `list_ports` runs while this crate holds the lock on the list of ports, so it must be quick. If it
     /// calls [`Client::ports`](crate::Client::ports) or [`list`](Self::list), which take that lock,
     /// or waits for another thread's listing, the call never returns. The function set with
     /// [`Builder::notify`](crate::Builder::notify) is called after the lock is released.
-    pub fn list_with(&self, look: impl FnOnce() -> Listing) {
-        self.core.list_with(look);
+    pub fn list_with(&self, list_ports: impl FnOnce() -> Listing) {
+        self.core.list_with(list_ports);
     }
 
     /// Ends the client with `error`: [`Client::error`](crate::Client::error) returns the first one,

@@ -12,11 +12,11 @@ fn instant(micros: u64) -> Instant {
 #[test]
 fn packets_ahead_of_the_clock_are_counted() {
     let mut scheduled = Scheduled::new(100);
-    assert_eq!(scheduled.ahead(instant(0)), 0);
+    assert_eq!(scheduled.pending(instant(0)), 0);
     assert!(scheduled.reserve(instant(100), 2, instant(0)));
     assert!(scheduled.reserve(instant(100), 3, instant(0)));
     assert!(scheduled.reserve(instant(300), 1, instant(0)));
-    assert_eq!(scheduled.ahead(instant(0)), 6);
+    assert_eq!(scheduled.pending(instant(0)), 6);
     assert_eq!(scheduled.latest(instant(0)), Some(instant(300)));
 }
 
@@ -27,10 +27,10 @@ fn a_time_that_has_come_is_forgotten() {
     let mut scheduled = Scheduled::new(100);
     assert!(scheduled.reserve(instant(100), 2, instant(0)));
     assert!(scheduled.reserve(instant(300), 1, instant(0)));
-    assert_eq!(scheduled.ahead(instant(99)), 3);
-    assert_eq!(scheduled.ahead(instant(100)), 1);
+    assert_eq!(scheduled.pending(instant(99)), 3);
+    assert_eq!(scheduled.pending(instant(100)), 1);
     assert_eq!(scheduled.latest(instant(100)), Some(instant(300)));
-    assert_eq!(scheduled.ahead(instant(300)), 0);
+    assert_eq!(scheduled.pending(instant(300)), 0);
     assert_eq!(scheduled.latest(instant(300)), None);
 }
 
@@ -40,7 +40,7 @@ fn a_time_already_come_is_not_noted() {
     let mut scheduled = Scheduled::new(100);
     assert!(scheduled.reserve(instant(50), 4, instant(60)));
     assert!(scheduled.reserve(instant(60), 4, instant(60)));
-    assert_eq!(scheduled.ahead(instant(0)), 0);
+    assert_eq!(scheduled.pending(instant(0)), 0);
 }
 
 /// What the capacity cannot hold is refused whole and not noted; packets released free their room,
@@ -54,7 +54,7 @@ fn the_packets_ahead_are_bounded_by_the_capacity() {
         "3 and 3 pass 5"
     );
     assert_eq!(
-        scheduled.ahead(instant(0)),
+        scheduled.pending(instant(0)),
         3,
         "the refused call was not noted"
     );
@@ -68,7 +68,7 @@ fn the_packets_ahead_are_bounded_by_the_capacity() {
         "a time that has come is not noted"
     );
     scheduled.release(instant(100), 3);
-    assert_eq!(scheduled.ahead(instant(0)), 2);
+    assert_eq!(scheduled.pending(instant(0)), 2);
     assert_eq!(scheduled.latest(instant(0)), Some(instant(200)));
     assert!(scheduled.reserve(instant(300), 3, instant(0)));
     // What has been delivered makes room again.

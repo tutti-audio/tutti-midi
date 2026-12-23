@@ -6,7 +6,9 @@ use super::*;
 fn next_event_does_not_wait_for_an_event() {
     let rig = Rig::new(Probe::new(), A_MINUTE);
     assert!(rig.link.next_event().is_none());
-    rig.link.with(|probe, now| probe.raise(1, now)).unwrap();
+    rig.link
+        .with_endpoint(|probe, now| probe.raise(1, now))
+        .unwrap();
     assert!(rig.link.next_event().is_some());
     assert!(
         rig.link.next_event().is_none(),
@@ -21,7 +23,7 @@ fn a_deadline_that_passes_raises_its_event() {
     alarm.rings = true;
     let rig = Rig::new(alarm, MAX_WAIT);
     rig.link
-        .with(|probe, now| probe.due = Some(now + Duration::from_millis(30)))
+        .with_endpoint(|probe, now| probe.due = Some(now + Duration::from_millis(30)))
         .unwrap();
     assert_eq!(rig.wait_for(session_reset_peer), RING.parse().unwrap());
 }

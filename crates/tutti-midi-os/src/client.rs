@@ -15,8 +15,8 @@ use crate::custom::{
 use crate::input_state::InputState;
 use crate::notify::Notify;
 use crate::output_state::OutputState;
+use crate::packet_filter::PacketFilter;
 use crate::status::Status;
-use crate::takes::Takes;
 use crate::{
     Backend, Builder, Capabilities, Error, Event, Input, Output, Port, PortDirection, PortId,
     VirtualEndpoint, backend,
@@ -228,11 +228,11 @@ impl Client {
         let state = Arc::new(InputState::new(
             core.settings.event_capacity,
             Arc::new(Status::default()),
-            Takes::new(port.protocol, self.capabilities().is_byte_stream()),
+            PacketFilter::new(port.protocol, self.capabilities().is_byte_stream()),
         ));
         // Before the backend connects: a report that removes the port while it does ends the
         // input.
-        core.opened_on(port.id, &state.status)?;
+        core.register_open(port.id, &state.status)?;
         let sink = InputSink::new(Arc::clone(core), Arc::clone(&state));
         let handle = self
             .owner
@@ -286,7 +286,7 @@ impl Client {
         let core = &self.owner.core;
         let port = core.port(port.into(), PortDirection::Output)?;
         let state = Arc::new(OutputState::new(Arc::new(Status::default())));
-        core.opened_on(port.id, &state.status)?;
+        core.register_open(port.id, &state.status)?;
         let sink = OutputSink::new(Arc::clone(core), Arc::clone(&state));
         let handle = self
             .owner

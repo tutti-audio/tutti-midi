@@ -15,7 +15,7 @@ pub(super) const fn list_words(ump: &Ump) -> usize {
 
 /// How many packets of `packets`, from the first, go into one event list: whole messages, at most
 /// [`MAX_LIST_WORDS`]. Zero only if the first message alone does not fit.
-pub(super) fn prefix(packets: &[Ump]) -> usize {
+pub(super) fn list_prefix_len(packets: &[Ump]) -> usize {
     whole_messages(packets, MAX_LIST_WORDS, list_words)
 }
 
@@ -24,7 +24,7 @@ pub(super) fn prefix(packets: &[Ump]) -> usize {
 pub(super) fn first_too_long(packets: &[Ump]) -> Option<usize> {
     let mut at = 0;
     while at < packets.len() {
-        match prefix(&packets[at..]) {
+        match list_prefix_len(&packets[at..]) {
             0 => return Some(at),
             call => at += call,
         }

@@ -84,7 +84,7 @@ impl PortTable {
     }
 
     /// Whether `id` is listed.
-    pub(crate) fn has(&self, handle: PortId) -> bool {
+    pub(crate) fn contains(&self, handle: PortId) -> bool {
         self.kept.contains_key(&handle)
     }
 

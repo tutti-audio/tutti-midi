@@ -41,7 +41,7 @@ impl Sending {
     /// The packet to write next at `now`: the next of the entry under way, or the first of the
     /// earliest entry that is due. `None` when nothing is due, and while the driver holds a message
     /// of this output, whatever is due.
-    pub(super) fn next(&mut self, now: Instant) -> Option<Ump> {
+    pub(super) fn next_packet(&mut self, now: Instant) -> Option<Ump> {
         if self.return_deadline.is_some() {
             return None;
         }

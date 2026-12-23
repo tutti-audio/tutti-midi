@@ -101,9 +101,9 @@ fn a_handle_names_the_address_it_came_from() {
         ClientId::new(14).unwrap(),
         tutti_alsa::PortId::new(2).unwrap(),
     );
-    let handle = id_of(address);
+    let handle = port_id(address);
     assert_eq!(u64::from(handle), (14 << 32) | 2);
-    assert_eq!(address_of(handle), Some(address));
-    assert_eq!(address_of(PortId::from(1 << 40)), None);
-    assert_eq!(address_of(PortId::from(0x1_0000_0000 * 300)), None);
+    assert_eq!(port_address(handle), Some(address));
+    assert_eq!(port_address(PortId::from(1 << 40)), None);
+    assert_eq!(port_address(PortId::from(0x1_0000_0000 * 300)), None);
 }

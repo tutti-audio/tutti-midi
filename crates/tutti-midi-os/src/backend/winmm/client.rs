@@ -120,8 +120,8 @@ impl Shared {
     /// queued an event. The look and the update are one step ([`Context::list_with`]), so the
     /// thread's look and a retried open's are applied in the order they were made, and no lock of
     /// this backend is taken while the hook runs.
-    pub(super) fn look(&self, context: &Context) {
-        context.list_with(|| Listing::new(self.0.lister.lock().look()));
+    pub(super) fn relist(&self, context: &Context) {
+        context.list_with(|| Listing::new(self.0.lister.lock().list_ports()));
     }
 
     /// The binding's input port `port` names, as the last look found it.

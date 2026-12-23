@@ -124,17 +124,17 @@ fn a_hook_may_call_the_client_from_inside_fail() {
 fn concurrent_listings_are_applied_in_the_order_they_were_looked_at() {
     let (client, _shared) = reentrant(Vec::new(), |_| {});
     let context = client.as_custom::<Loopback>().unwrap().context.clone();
-    let looked = Arc::new(AtomicUsize::new(0));
+    let listings = Arc::new(AtomicUsize::new(0));
     let threads: Vec<_> = (0..4)
         .map(|_| {
-            let (context, looked) = (context.clone(), Arc::clone(&looked));
+            let (context, listings) = (context.clone(), Arc::clone(&listings));
             std::thread::spawn(move || {
                 for _ in 0..200 {
-                    let looked = Arc::clone(&looked);
+                    let listings = Arc::clone(&listings);
                     // The look reads the counter: a later look has a larger number, and the list is
                     // the one port that number names.
                     context.list_with(move || {
-                        let number = looked.fetch_add(1, Ordering::SeqCst) as u64;
+                        let number = listings.fetch_add(1, Ordering::SeqCst) as u64;
                         Listing::new(vec![port(number % 7, PortDirection::Input)])
                     });
                 }
@@ -144,7 +144,7 @@ fn concurrent_listings_are_applied_in_the_order_they_were_looked_at() {
     for thread in threads {
         thread.join().unwrap();
     }
-    let last = (looked.load(Ordering::SeqCst) as u64 - 1) % 7;
+    let last = (listings.load(Ordering::SeqCst) as u64 - 1) % 7;
     assert_eq!(
         client
             .ports()

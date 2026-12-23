@@ -131,7 +131,7 @@
 //! - Hold a lock of its own while it calls [`Context::list`], [`Context::notify`],
 //!   [`Context::fail`] or a sink's `notify` or `fail`: they call the application's function, which
 //!   must be free to call the client. [`Context::list_with`] orders the look at the system and the
-//!   update without holding one; its `look` must not call the client.
+//!   update without holding one; its `list_ports` must not call the client.
 //! - Call the application's function any other way, block in `send` or `send_at`, or block a
 //!   thread of the system's that delivers.
 //! - Keep a [`Context`] or a sink after the client has closed. They keep the shared state alive,

@@ -13,7 +13,7 @@ use web_sys::{Event, MidiAccess, MidiPortDeviceState};
 
 use super::access::request;
 use super::input::open_input;
-use super::listing::look;
+use super::listing::list_ports;
 use super::open_ports::OpenPorts;
 use super::output::open_output;
 use crate::custom::{ClientInterface, Context, InputHandle, OpenInput, OpenOutput, OutputHandle};
@@ -75,7 +75,7 @@ impl State {
             return;
         };
         self.context
-            .list_with(|| look(&access, &mut self.ids.borrow_mut()));
+            .list_with(|| list_ports(&access, &mut self.ids.borrow_mut()));
     }
 
     /// The access, if the browser gave it and the client is open.

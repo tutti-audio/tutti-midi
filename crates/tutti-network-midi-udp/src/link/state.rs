@@ -82,7 +82,7 @@ impl<E: Role> Locked<E> {
     /// Lets time pass to `now`: runs the endpoint's timers, then hands it the scheduled packets whose
     /// time has come, earliest first. A scheduled send the endpoint refuses is counted in `unsent`.
     /// Returns whether a timer was due, which can queue an event.
-    pub(super) fn turn(&mut self, now: Instant) -> bool {
+    pub(super) fn handle_due(&mut self, now: Instant) -> bool {
         let fired = self.endpoint.deadline().is_some_and(|due| due <= now);
         self.endpoint.on_timeout(now);
         while let Some(entry) = self.scheduled.take_due(now) {

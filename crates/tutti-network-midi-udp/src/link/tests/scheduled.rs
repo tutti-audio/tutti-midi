@@ -17,22 +17,22 @@ fn scheduled_packets_reach_the_endpoint_at_their_time_and_not_before() {
         .unwrap();
     assert_eq!(locked.due(), Some(instant(100)));
 
-    locked.turn(instant(99));
+    locked.handle_due(instant(99));
     assert!(locked.endpoint.sent.is_empty(), "before the first time");
     assert_eq!(locked.scheduled.len(), 3);
 
-    locked.turn(instant(100));
+    locked.handle_due(instant(100));
     assert_eq!(
         locked.endpoint.sent,
         [(instant(100), None, vec![note(1), note(2)])]
     );
     assert_eq!(locked.due(), Some(instant(300)));
 
-    locked.turn(instant(299));
+    locked.handle_due(instant(299));
     assert_eq!(locked.endpoint.sent.len(), 1, "before the second time");
 
     // A turn that comes late sends what fell due, the endpoint told the turn's time.
-    locked.turn(instant(1_000));
+    locked.handle_due(instant(1_000));
     assert_eq!(
         locked.endpoint.sent[1],
         (instant(1_000), peer, vec![note(3)])
@@ -47,7 +47,7 @@ fn scheduled_packets_reach_the_endpoint_at_their_time_and_not_before() {
 fn scheduled_packets_of_a_past_time_are_sent_at_the_next_turn() {
     let mut locked = Locked::new(Probe::new(), SCHEDULED);
     locked.scheduled.push(instant(5), None, &[note(1)]).unwrap();
-    locked.turn(instant(1_000_000));
+    locked.handle_due(instant(1_000_000));
     assert_eq!(locked.endpoint.sent.len(), 1);
 }
 
@@ -80,7 +80,7 @@ fn scheduled_packets_the_endpoint_refuses_are_counted_unsent() {
         .push(instant(1), None, &[note(1), note(2)])
         .unwrap();
     locked.scheduled.push(instant(2), None, &[note(3)]).unwrap();
-    locked.turn(instant(10));
+    locked.handle_due(instant(10));
     assert_eq!(locked.unsent, Losses::lost(3));
     assert!(locked.endpoint.sent.is_empty());
     assert_eq!(
@@ -90,14 +90,14 @@ fn scheduled_packets_the_endpoint_refuses_are_counted_unsent() {
     );
 }
 
-/// `turn` reports a timer that was due, and only that.
+/// `handle_due` reports a timer that was due, and only that.
 #[test]
 fn a_turn_reports_whether_a_timer_fell_due() {
     let mut locked = Locked::new(Probe::new(), SCHEDULED);
-    assert!(!locked.turn(instant(10)), "no timer");
+    assert!(!locked.handle_due(instant(10)), "no timer");
     locked.endpoint.due = Some(instant(50));
-    assert!(!locked.turn(instant(49)));
-    assert!(locked.turn(instant(50)));
+    assert!(!locked.handle_due(instant(49)));
+    assert!(locked.handle_due(instant(50)));
 }
 
 /// Packets still scheduled when the thread ends are never sent: they are counted in `unsent` and
@@ -137,7 +137,10 @@ fn send_at_a_time_already_past_sends_now() {
     let len = receiver.recv(&mut buffer).expect("the packet is sent");
     assert_eq!(len, 4);
     assert_eq!(rig.link.scheduled(), 0);
-    let sent = rig.link.with(|probe, _| probe.sent.clone()).unwrap();
+    let sent = rig
+        .link
+        .with_endpoint(|probe, _| probe.sent.clone())
+        .unwrap();
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].2, [note]);
 }

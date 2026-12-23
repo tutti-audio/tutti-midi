@@ -103,7 +103,7 @@ fn process() -> &'static Process {
 }
 
 /// Notes the ids of an Endpoint the process published.
-pub(super) fn own(ids: &[i32]) {
+pub(super) fn add_own(ids: &[i32]) {
     OWN.lock().extend(ids.iter().map(|id| (*id, false)));
 }
 
@@ -202,6 +202,6 @@ fn notify(notification: Notification) {
     }
     let shared = process().sink.lock().as_ref().and_then(Weak::upgrade);
     if let Some(shared) = shared {
-        shared.changed();
+        shared.mark_changed();
     }
 }

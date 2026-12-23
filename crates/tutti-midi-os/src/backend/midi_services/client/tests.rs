@@ -3,9 +3,9 @@ use super::*;
 /// A start that returns is what it returns, an error included.
 #[test]
 fn a_start_reports_what_it_returns() {
-    assert!(contained(|| Ok(())).is_ok());
+    assert!(catch_panic(|| Ok(())).is_ok());
     assert!(matches!(
-        contained(|| Err(Error::Closed)),
+        catch_panic(|| Err(Error::Closed)),
         Err(Error::Closed)
     ));
 }
@@ -15,7 +15,7 @@ fn a_start_reports_what_it_returns() {
 #[test]
 fn a_start_that_panics_is_reported_as_panicked() {
     assert!(matches!(
-        contained(|| panic!("the start panics")),
+        catch_panic(|| panic!("the start panics")),
         Err(Error::Panicked)
     ));
 }

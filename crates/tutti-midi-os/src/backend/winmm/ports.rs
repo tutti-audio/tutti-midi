@@ -23,7 +23,7 @@ pub(super) struct Lister {
 }
 
 /// What names `port`'s device: the interface path the driver gives, else its name and ids.
-fn device<D: tutti_winmm::Direction>(port: &Bound<D>) -> WinMmPort {
+fn winmm_port<D: tutti_winmm::Direction>(port: &Bound<D>) -> WinMmPort {
     match port.interface() {
         Some(path) => WinMmPort::Interface(path.to_owned()),
         None => {
@@ -37,9 +37,9 @@ fn device<D: tutti_winmm::Direction>(port: &Bound<D>) -> WinMmPort {
     }
 }
 
-fn described<D: tutti_winmm::Direction>(port: &Bound<D>) -> listing::Reported {
+fn reported<D: tutti_winmm::Direction>(port: &Bound<D>) -> listing::Reported {
     listing::Reported {
-        device: device(port),
+        device: winmm_port(port),
         name: port.name().to_owned(),
         driver_name: port.caps().name.clone(),
     }
@@ -55,14 +55,14 @@ impl Lister {
 
     /// Asks winmm for its ports, keeps them as the binding opens them, and returns them as this
     /// crate lists them: inputs, then outputs.
-    pub(super) fn look(&mut self) -> Vec<Port> {
+    pub(super) fn list_ports(&mut self) -> Vec<Port> {
         let inputs = ports::<Input>();
         let outputs = ports::<Output>();
-        let described_inputs: Vec<_> = inputs.iter().map(described).collect();
-        let described_outputs: Vec<_> = outputs.iter().map(described).collect();
-        let mut present = listing::ports(PortDirection::Input, &mut self.ids, &described_inputs);
+        let reported_inputs: Vec<_> = inputs.iter().map(reported).collect();
+        let reported_outputs: Vec<_> = outputs.iter().map(reported).collect();
+        let mut present = listing::ports(PortDirection::Input, &mut self.ids, &reported_inputs);
         let listed_outputs =
-            listing::ports(PortDirection::Output, &mut self.ids, &described_outputs);
+            listing::ports(PortDirection::Output, &mut self.ids, &reported_outputs);
         self.kept = present
             .iter()
             .zip(inputs)

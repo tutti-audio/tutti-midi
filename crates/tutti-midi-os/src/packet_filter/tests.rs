@@ -22,9 +22,9 @@ const STREAM: u32 = 0xF000_0000;
 /// use Utility, SysEx 8, Flex Data and UMP Stream.
 #[test]
 fn a_midi1_port_refuses_type_4_and_takes_the_rest() {
-    let takes = Takes::new(Some(Protocol::Midi1), false);
+    let filter = PacketFilter::new(Some(Protocol::Midi1), false);
     assert_eq!(
-        takes.refusal(ump(MIDI2_NOTE)),
+        filter.refusal(ump(MIDI2_NOTE)),
         Some(Refusal::NotInProtocol(Protocol::Midi1))
     );
     for first in [
@@ -37,7 +37,7 @@ fn a_midi1_port_refuses_type_4_and_takes_the_rest() {
         FLEX_DATA,
         STREAM,
     ] {
-        assert_eq!(takes.refusal(ump(first)), None, "{first:#010x}");
+        assert_eq!(filter.refusal(ump(first)), None, "{first:#010x}");
     }
 }
 
@@ -45,9 +45,9 @@ fn a_midi1_port_refuses_type_4_and_takes_the_rest() {
 /// (section 3.3.1).
 #[test]
 fn a_midi2_port_refuses_type_2_and_takes_the_rest() {
-    let takes = Takes::new(Some(Protocol::Midi2), false);
+    let filter = PacketFilter::new(Some(Protocol::Midi2), false);
     assert_eq!(
-        takes.refusal(ump(MIDI1_NOTE)),
+        filter.refusal(ump(MIDI1_NOTE)),
         Some(Refusal::NotInProtocol(Protocol::Midi2))
     );
     for first in [
@@ -60,16 +60,16 @@ fn a_midi2_port_refuses_type_2_and_takes_the_rest() {
         FLEX_DATA,
         STREAM,
     ] {
-        assert_eq!(takes.refusal(ump(first)), None, "{first:#010x}");
+        assert_eq!(filter.refusal(ump(first)), None, "{first:#010x}");
     }
 }
 
 /// A port whose Protocol is not agreed refuses nothing by its Protocol.
 #[test]
 fn a_port_with_no_protocol_refuses_nothing() {
-    let takes = Takes::new(None, false);
+    let filter = PacketFilter::new(None, false);
     for first in [MIDI1_NOTE, MIDI2_NOTE, SYSEX8, FLEX_DATA, STREAM] {
-        assert_eq!(takes.refusal(ump(first)), None, "{first:#010x}");
+        assert_eq!(filter.refusal(ump(first)), None, "{first:#010x}");
     }
 }
 
@@ -77,20 +77,20 @@ fn a_port_with_no_protocol_refuses_nothing() {
 /// passes a MIDI 1.0 Protocol UMP port and not a byte stream.
 #[test]
 fn a_byte_stream_refuses_what_has_no_bytes() {
-    let takes = Takes::new(Some(Protocol::Midi1), true);
+    let filter = PacketFilter::new(Some(Protocol::Midi1), true);
     for first in [MIDI1_NOTE, TIMING_CLOCK, SYSEX7, NOOP] {
-        assert_eq!(takes.refusal(ump(first)), None, "{first:#010x}");
+        assert_eq!(filter.refusal(ump(first)), None, "{first:#010x}");
     }
     for first in [JR_TIMESTAMP, SYSEX8, FLEX_DATA, STREAM] {
         assert_eq!(
-            takes.refusal(ump(first)),
+            filter.refusal(ump(first)),
             Some(Refusal::NoByteStreamForm),
             "{first:#010x}"
         );
     }
     // The Protocol is asked first.
     assert_eq!(
-        takes.refusal(ump(MIDI2_NOTE)),
+        filter.refusal(ump(MIDI2_NOTE)),
         Some(Refusal::NotInProtocol(Protocol::Midi1))
     );
 }
@@ -98,7 +98,7 @@ fn a_byte_stream_refuses_what_has_no_bytes() {
 /// The position named is the first of the packets that is refused.
 #[test]
 fn the_first_packet_refused_is_named() {
-    let takes = Takes::new(Some(Protocol::Midi1), false);
+    let filter = PacketFilter::new(Some(Protocol::Midi1), false);
     let packets = [
         ump(MIDI1_NOTE),
         ump(FLEX_DATA),
@@ -106,9 +106,9 @@ fn the_first_packet_refused_is_named() {
         ump(MIDI2_NOTE),
     ];
     assert_eq!(
-        takes.first_refused(&packets),
+        filter.first_refused(&packets),
         Some((2, Refusal::NotInProtocol(Protocol::Midi1)))
     );
-    assert_eq!(takes.first_refused(&[]), None);
-    assert_eq!(takes.first_refused(&packets[..2]), None);
+    assert_eq!(filter.first_refused(&[]), None);
+    assert_eq!(filter.first_refused(&packets[..2]), None);
 }

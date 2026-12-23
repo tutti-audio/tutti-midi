@@ -123,7 +123,7 @@ pub(super) fn serve<E: Role>(shared: &Shared<E>) -> io::Result<()> {
             locked.endpoint.on_udp_packet(from, &buffer[..read], now);
             arrived = true;
         }
-        let fired = locked.turn(now);
+        let fired = locked.handle_due(now);
         let sent = locked.send_all(|t| socket.send_to(&t.udp_packet, t.destination).map(drop));
         drop(locked);
         // After the unlock, so the hook may call the link.

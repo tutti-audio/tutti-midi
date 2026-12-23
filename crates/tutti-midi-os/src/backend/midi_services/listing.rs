@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use tutti_midi_services::{Endpoint, Error as Binding, Notification, Operation};
 
-use super::endpoint_info::{endpoint_info_of, protocol_of, protocols_of};
+use super::endpoint_info::{from_binding, protocol_of, protocols_of};
 use super::error::os_error;
 use crate::custom::Context;
 use crate::port_ids::PortIds;
@@ -95,7 +95,7 @@ impl Listing {
     /// The port of `endpoint`: one port that reads and writes it, under the handle its id has.
     fn port(&mut self, endpoint: Endpoint) -> Port {
         let (protocols, protocol) = (protocols_of(&endpoint), protocol_of(&endpoint));
-        let id = self.ids.id(endpoint.id.clone());
+        let id = self.ids.id_for(endpoint.id.clone());
         let name = endpoint.name;
         Port {
             id,
@@ -103,7 +103,7 @@ impl Listing {
             direction: PortDirection::Bidirectional,
             protocols,
             protocol,
-            endpoint: endpoint.info.ok().map(|info| endpoint_info_of(&name, info)),
+            endpoint: endpoint.info.ok().map(|info| from_binding(&name, info)),
             name,
         }
     }

@@ -19,7 +19,7 @@ pub(super) fn unique_id(id: PortId) -> Option<UniqueId> {
 
 /// The ports Core MIDI lists now: each source an input and each destination an output, never one
 /// port of both.
-pub(super) fn look() -> Listing {
+pub(super) fn list_ports() -> Listing {
     // Not while an Endpoint of this process is being made: its ports are the process's own.
     let _publishing = super::process::PUBLISHING.lock();
     // A failed read of the Endpoints is no Endpoint: the ports are listed without.
@@ -81,13 +81,13 @@ fn port<K: EndpointKind>(
     );
     port.protocols = info.and_then(|info| info.protocols);
     port.protocol = protocol;
-    port.endpoint = info.map(endpoint_info_of);
+    port.endpoint = info.map(from_binding);
     port
 }
 
 /// The UMP Endpoint Core MIDI reports, as this crate's `EndpointInfo`. Core MIDI does not report the
 /// UMP version of an Endpoint, so it has none here.
-fn endpoint_info_of(info: &tutti_core_midi::EndpointInfo) -> EndpointInfo {
+fn from_binding(info: &tutti_core_midi::EndpointInfo) -> EndpointInfo {
     EndpointInfo {
         name: info.name.clone(),
         version: None,

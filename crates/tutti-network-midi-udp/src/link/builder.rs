@@ -288,7 +288,7 @@ impl Builder {
             .ok_or_else(|| no_address("host_addr"))?;
         let socket = match self.socket {
             Some(socket) => socket,
-            None => UdpSocket::bind(SocketAddr::new(unspecified_of(host_addr), 0))
+            None => UdpSocket::bind(SocketAddr::new(unspecified_ip_for(host_addr), 0))
                 .map_err(Error::socket)?,
         };
         let clock = Clock::new();
@@ -301,7 +301,7 @@ impl Builder {
             clock.now(),
         );
         let link = NetworkLink::with_socket(socket, clock, client, settings);
-        link.with(|client, now| client.connect(now))?;
+        link.with_endpoint(|client, now| client.connect(now))?;
         link.start()
     }
 
@@ -401,7 +401,7 @@ fn no_address(setting: &'static str) -> Error {
 
 /// The unspecified address of `addr`'s family, which a socket binds to take whichever local
 /// address the route to `addr` uses.
-const fn unspecified_of(addr: SocketAddr) -> IpAddr {
+const fn unspecified_ip_for(addr: SocketAddr) -> IpAddr {
     match addr {
         SocketAddr::V4(_) => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
         SocketAddr::V6(_) => IpAddr::V6(Ipv6Addr::UNSPECIFIED),

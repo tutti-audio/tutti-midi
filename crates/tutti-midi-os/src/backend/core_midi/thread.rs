@@ -35,7 +35,7 @@ struct Wake {
 
 impl Shared {
     /// Notes that the ports changed, and wakes the thread to list them.
-    pub(super) fn changed(&self) {
+    pub(super) fn mark_changed(&self) {
         self.wake.lock().dirty = true;
         self.changed.notify_all();
     }
@@ -98,7 +98,7 @@ pub(super) fn run(context: &Context, shared: &Arc<Shared>, stop: &Stop) -> Resul
 
 /// Lists the ports into the client's list, and reports the inputs.
 fn list(context: &Context, shared: &Shared) {
-    context.list_with(listing::look);
+    context.list_with(listing::list_ports);
     shared.report_inputs();
 }
 

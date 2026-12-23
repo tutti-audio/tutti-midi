@@ -166,7 +166,7 @@ impl NetworkLink<Client> {
     /// # }
     /// ```
     pub fn send(&self, packets: &[Ump]) -> Result<(), Error> {
-        self.with(|client, now| client.send(now, packets))?
+        self.with_endpoint(|client, now| client.send(now, packets))?
             .map_err(Error::Endpoint)
     }
 
@@ -243,7 +243,7 @@ impl NetworkLink<Client> {
     /// [`Error::Closed`] if the link is closed, and [`Error::Socket`] if the socket failed to
     /// send.
     pub fn close_session(&self) -> Result<(), Error> {
-        self.with(|client, now| {
+        self.with_endpoint(|client, now| {
             client.close(now, bye::Reason::UserTerminatedSession);
         })
     }
@@ -256,7 +256,7 @@ impl NetworkLink<Client> {
     /// [`Error::Closed`] if the link is closed, and [`Error::Socket`] if the socket failed to
     /// send.
     pub fn session_reset(&self) -> Result<(), Error> {
-        self.with(|client, now| client.session_reset(now))
+        self.with_endpoint(|client, now| client.session_reset(now))
     }
 }
 
@@ -309,7 +309,7 @@ impl NetworkLink<Host> {
     /// link is closed, and [`Error::Socket`] if the socket failed to send. When both the Session
     /// and the socket fail the socket's error is returned.
     pub fn send(&self, peer: SocketAddr, packets: &[Ump]) -> Result<(), Error> {
-        self.with(|host, now| host.send(now, peer, packets))?
+        self.with_endpoint(|host, now| host.send(now, peer, packets))?
             .map_err(Error::Endpoint)
     }
 
@@ -343,7 +343,7 @@ impl NetworkLink<Host> {
     ///
     /// See [`NetworkLink::host`].
     pub fn accept(&self, peer: SocketAddr) -> Result<(), Error> {
-        self.with(|host, now| host.accept(now, peer))
+        self.with_endpoint(|host, now| host.accept(now, peer))
     }
 
     /// Declines the Invitation of the Client at `peer`, which was reported as an
@@ -354,7 +354,7 @@ impl NetworkLink<Host> {
     /// [`Error::Closed`] if the link is closed, and [`Error::Socket`] if the socket failed to
     /// send.
     pub fn reject(&self, peer: SocketAddr) -> Result<(), Error> {
-        self.with(|host, now| host.reject(now, peer))
+        self.with_endpoint(|host, now| host.reject(now, peer))
     }
 
     /// Ends the Session with the Client at `peer` with a Bye whose reason is "User terminated
@@ -368,7 +368,7 @@ impl NetworkLink<Host> {
     /// [`Error::Closed`] if the link is closed, and [`Error::Socket`] if the socket failed to
     /// send.
     pub fn close_session(&self, peer: SocketAddr) -> Result<(), Error> {
-        self.with(|host, now| host.close(now, peer, bye::Reason::UserTerminatedSession))
+        self.with_endpoint(|host, now| host.close(now, peer, bye::Reason::UserTerminatedSession))
     }
 
     /// Returns the Session State with respect to the Client at `peer` (M2-124 section 6.1);
@@ -411,7 +411,7 @@ impl NetworkLink<Host> {
     /// [`Error::Closed`] if the link is closed, and [`Error::Socket`] if the socket failed to
     /// send.
     pub fn session_reset(&self, peer: SocketAddr) -> Result<(), Error> {
-        self.with(|host, now| host.session_reset(now, peer))
+        self.with_endpoint(|host, now| host.session_reset(now, peer))
     }
 }
 
@@ -485,14 +485,14 @@ impl<E: Role> NetworkLink<E> {
     ///
     /// `f` runs while the link's lock is taken; calling another method of this link from inside
     /// `f` deadlocks.
-    fn with<R>(&self, f: impl FnOnce(&mut E, Instant) -> R) -> Result<R, Error> {
+    fn with_endpoint<R>(&self, call: impl FnOnce(&mut E, Instant) -> R) -> Result<R, Error> {
         let mut locked = self.shared.lock();
         if locked.closed {
             return Err(Error::Closed);
         }
         let before = locked.due();
         let now = self.shared.clock.now();
-        let result = f(&mut locked.endpoint, now);
+        let result = call(&mut locked.endpoint, now);
         let sent = locked.send_all(|t| {
             self.shared
                 .socket

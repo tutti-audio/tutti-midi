@@ -10,7 +10,7 @@ use crate::EndpointInfo;
 /// The info the binding read of an endpoint, and its name where the service has one. The Group
 /// Terminal Blocks and whether discovery completed are not carried: an endpoint whose discovery has not completed
 /// is reported again when it does.
-pub(super) fn endpoint_info_of(name: &str, binding_info: binding::EndpointInfo) -> EndpointInfo {
+pub(super) fn from_binding(name: &str, binding_info: binding::EndpointInfo) -> EndpointInfo {
     EndpointInfo {
         name: Some(name.to_owned()).filter(|name| !name.is_empty()),
         version: Some(binding_info.info.version),

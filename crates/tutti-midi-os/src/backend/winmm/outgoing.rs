@@ -123,7 +123,7 @@ impl Outgoing {
     }
 
     /// Asks the output to end as `end`. A close that is draining does not undo a discard.
-    pub(super) fn request(&self, end: Closing) {
+    pub(super) fn request_close(&self, end: Closing) {
         let mut locked = self.locked.lock();
         if end == Closing::AfterSending {
             locked.accepting = false;

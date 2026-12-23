@@ -365,7 +365,9 @@ fn a_repeat_delay_override_reaches_the_client() {
         .repeat_delay(MS(700))
         .connect("127.0.0.1:9", identity("Laptop", "CLIENT-1"))
         .unwrap();
-    let (deadline, now) = link.with(|client, now| (client.deadline(), now)).unwrap();
+    let (deadline, now) = link
+        .with_endpoint(|client, now| (client.deadline(), now))
+        .unwrap();
     let deadline = deadline.expect("the Invitation is repeated");
     assert!(deadline.as_micros() >= 700_000);
     assert!(deadline.as_micros() <= now.as_micros() + 700_000);
@@ -466,7 +468,10 @@ fn connect_sends_the_invitation_before_it_returns() {
 fn a_default_host_binds_its_address_and_has_no_session() {
     let link = NetworkLink::host("127.0.0.1:0", identity("Studio", "HOST-1")).unwrap();
     assert!(link.local_addr().unwrap().ip().is_loopback());
-    assert_eq!(link.with(|host, _| host.session_count()).unwrap(), 0);
+    assert_eq!(
+        link.with_endpoint(|host, _| host.session_count()).unwrap(),
+        0
+    );
 }
 
 fn identity(name: &str, id: &str) -> EndpointIdentity {

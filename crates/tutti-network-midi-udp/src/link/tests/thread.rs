@@ -5,7 +5,7 @@ use super::super::serve::read_result;
 use super::*;
 
 /// A zero-length UDP packet from another port reaches the endpoint; the link's own wake-up, which
-/// a deadline set through `with` sends, does not.
+/// a deadline set through `with_endpoint` sends, does not.
 #[test]
 fn a_zero_length_udp_packet_from_another_port_reaches_the_endpoint_but_the_wakes_do_not() {
     let mut echo = Probe::new();
@@ -18,9 +18,11 @@ fn a_zero_length_udp_packet_from_another_port_reaches_the_endpoint_but_the_wakes
     other.send_to(&[], to).unwrap();
     assert_eq!(rig.wait_for(session_reset_peer), other_addr);
 
-    // The wake goes out inside `with`, before the next UDP packet is sent, and loopback keeps their
+    // The wake goes out inside `with_endpoint`, before the next UDP packet is sent, and loopback keeps their
     // order: were the wake fed to the endpoint, its event would come first.
-    rig.link.with(|probe, now| probe.due = Some(now)).unwrap();
+    rig.link
+        .with_endpoint(|probe, now| probe.due = Some(now))
+        .unwrap();
     other.send_to(b"x", to).unwrap();
     assert_eq!(rig.wait_for(session_reset_peer), other_addr);
 }
@@ -60,7 +62,7 @@ fn a_deadline_set_while_the_thread_waits_a_minute_wakes_it() {
         other.local_addr().unwrap()
     );
     rig.link
-        .with(|probe, now| probe.due = Some(now + Duration::from_millis(30)))
+        .with_endpoint(|probe, now| probe.due = Some(now + Duration::from_millis(30)))
         .unwrap();
     assert_eq!(rig.wait_for(session_reset_peer), RING.parse().unwrap());
 }
@@ -139,7 +141,7 @@ fn a_thread_that_fails_reports_its_error_and_calls_the_hook() {
 fn a_panic_of_the_thread_is_contained_and_reported_as_panicked() {
     let rig = Rig::new(Probe::new(), MAX_WAIT);
     rig.link
-        .with(|probe, now| {
+        .with_endpoint(|probe, now| {
             probe.panics = true;
             probe.due = Some(now);
         })
@@ -171,7 +173,8 @@ fn a_panic_of_the_hook_ends_the_link_as_panicked() {
     )
     .start()
     .unwrap();
-    link.with(|probe, now| probe.due = Some(now)).unwrap();
+    link.with_endpoint(|probe, now| probe.due = Some(now))
+        .unwrap();
     wait_until(|| link.error().is_some());
     assert!(matches!(link.error(), Some(Error::Panicked)));
     link.close();
@@ -202,7 +205,7 @@ fn a_closed_link_hears_its_peer_until_the_session_ends() {
         peer.send_to(b"x", to).unwrap();
         assert_eq!(rig.wait_for(session_reset_peer), peer.local_addr().unwrap());
         assert!(!closer.is_finished(), "a Session is still open");
-        // `with` refuses a closed link, so the test reaches the endpoint under the lock itself.
+        // `with_endpoint` refuses a closed link, so the test reaches the endpoint under the lock itself.
         rig.link.shared.lock().endpoint.session = None;
         closer.join().unwrap();
     });

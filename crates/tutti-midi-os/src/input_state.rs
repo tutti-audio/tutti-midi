@@ -7,9 +7,9 @@ use tutti_ump::Instant;
 use tutti_ump::tutti_units::Losses;
 
 use crate::Arrival;
+use crate::packet_filter::PacketFilter;
 use crate::queue::LossyQueue;
 use crate::status::Status;
-use crate::takes::Takes;
 
 /// What an input and its backend share: the arrivals, and whether it is closed.
 #[derive(Debug)]
@@ -19,7 +19,7 @@ pub(crate) struct InputState {
     pub(crate) arrivals: LossyQueue<Arrival>,
     pub(crate) status: Arc<Status>,
     /// What the input takes: a packet it does not take is counted lost.
-    takes: Takes,
+    filter: PacketFilter,
     /// The instant of the last arrival queued: the next is never before it. Kept locked across the push, so
     /// two threads that push keep the order of the queue.
     last: Mutex<Instant>,
@@ -29,11 +29,11 @@ impl InputState {
     /// The state of an input whose queue holds `capacity` arrivals and which takes what `takes`
     /// says; `status` is shared with the output half of a
     /// [`VirtualEndpoint`](crate::VirtualEndpoint).
-    pub(crate) fn new(capacity: usize, status: Arc<Status>, takes: Takes) -> Self {
+    pub(crate) fn new(capacity: usize, status: Arc<Status>, filter: PacketFilter) -> Self {
         Self {
             arrivals: LossyQueue::new(capacity),
             status,
-            takes,
+            filter,
             last: Mutex::new_initialized(Instant::from_micros(0)),
         }
     }
@@ -41,7 +41,7 @@ impl InputState {
     /// Queues `arrival` at an instant within `[the last queued, now]`; a packet the input does not
     /// take is counted lost instead.
     pub(crate) fn push(&self, arrival: Arrival, now: Instant) {
-        if self.takes.refuses(arrival.ump) {
+        if self.filter.refuses(arrival.ump) {
             self.lose(Losses::lost(1));
             return;
         }

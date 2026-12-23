@@ -9,8 +9,8 @@ use crate::custom::{Context, InputSink, OutputSink};
 use crate::input_state::InputState;
 use crate::notify::Notify;
 use crate::output_state::OutputState;
+use crate::packet_filter::PacketFilter;
 use crate::status::Status;
-use crate::takes::Takes;
 use tutti_midi_time::Clock;
 use tutti_ump::stream::Protocol;
 
@@ -40,7 +40,7 @@ impl Fixture {
         let state = Arc::new(InputState::new(
             self.core.settings.event_capacity,
             Arc::new(Status::default()),
-            Takes::new(Some(Protocol::Midi1), false),
+            PacketFilter::new(Some(Protocol::Midi1), false),
         ));
         (
             InputSink::new(Arc::clone(&self.core), Arc::clone(&state)),

@@ -19,18 +19,18 @@ fn close_is_idempotent_and_closes_every_handle() {
     let rig = Rig::open(Backend::MidiServices, "close");
     rig.ready();
     let pair = Pair::new("close");
-    let b = rig.port(&pair.second_name, |_| true);
-    let a = rig.port(&pair.first_name, |_| true);
-    let input = rig.client.open_input(&b).expect("an input");
-    let output = rig.client.open_output(&a).expect("an output");
+    let second = rig.port(&pair.second_name, |_| true);
+    let first = rig.port(&pair.first_name, |_| true);
+    let input = rig.client.open_input(&second).expect("an input");
+    let output = rig.client.open_output(&first).expect("an output");
     assert!(!rig.client.is_closed());
     rig.client.close();
     rig.client.close();
     assert!(rig.client.is_closed());
     assert!(input.is_closed() && output.is_closed());
     assert!(rig.client.error().is_none(), "closing is not an error");
-    assert!(matches!(rig.client.open_input(&b), Err(Error::Closed)));
-    assert!(matches!(rig.client.open_output(&a), Err(Error::Closed)));
+    assert!(matches!(rig.client.open_input(&second), Err(Error::Closed)));
+    assert!(matches!(rig.client.open_output(&first), Err(Error::Closed)));
     assert!(matches!(output.send(&[note_on()]), Err(Error::Closed)));
     assert!(matches!(
         output.send_at(Instant::from_micros(0), &[note_on()]),
@@ -46,15 +46,15 @@ fn an_input_outlives_the_client_value() {
     let rig = Rig::open(Backend::MidiServices, "outlive");
     rig.ready();
     let pair = Pair::new("outlive");
-    let (a, b) = (
+    let (first, second) = (
         rig.port(&pair.first_name, |_| true),
         rig.port(&pair.second_name, |_| true),
     );
-    let input = rig.client.open_input(&b).expect("an input");
+    let input = rig.client.open_input(&second).expect("an input");
     let (client, woken) = rig.split();
     drop(client);
     let peer = Peer::open("outlive peer");
-    peer.sender(&endpoint_id(&a))
+    peer.sender(&endpoint_id(&first))
         .send(&note_on())
         .expect("a send");
     let arrival = loop {
@@ -130,16 +130,16 @@ fn handles_end_when_their_endpoint_goes() {
     let rig = Rig::open(Backend::MidiServices, "gone");
     rig.ready();
     let pair = Pair::new("gone");
-    let (a, b) = (
+    let (first, second) = (
         rig.port(&pair.first_name, |_| true),
         rig.port(&pair.second_name, |_| true),
     );
-    let input = rig.client.open_input(&b).expect("an input");
-    let output = rig.client.open_output(&a).expect("an output");
+    let input = rig.client.open_input(&second).expect("an input");
+    let output = rig.client.open_output(&first).expect("an output");
     drop(pair);
     rig.wait_until(|| input.is_closed() && output.is_closed());
-    assert!(matches!(input.error(), Some(Error::NotFound(handle)) if handle == b.id));
-    assert!(matches!(output.error(), Some(Error::NotFound(handle)) if handle == a.id));
+    assert!(matches!(input.error(), Some(Error::NotFound(handle)) if handle == second.id));
+    assert!(matches!(output.error(), Some(Error::NotFound(handle)) if handle == first.id));
     assert!(matches!(output.send(&[note_on()]), Err(Error::Closed)));
     assert!(matches!(
         output.send_at(Instant::from_micros(0), &[note_on()]),
@@ -155,16 +155,16 @@ fn a_clients_close_lets_go_of_its_inputs() {
     let rig = Rig::open(Backend::MidiServices, "release");
     rig.ready();
     let pair = Pair::new("release");
-    let (a, b) = (
+    let (first, second) = (
         rig.port(&pair.first_name, |_| true),
         rig.port(&pair.second_name, |_| true),
     );
-    let input = rig.client.open_input(&b).expect("an input");
+    let input = rig.client.open_input(&second).expect("an input");
     let peer = Peer::open("release peer");
-    let (_receiver, received) = peer.receiver(&endpoint_id(&b));
+    let (_receiver, received) = peer.receiver(&endpoint_id(&second));
     rig.client.close();
     let calls = rig.hook_calls();
-    let sender = peer.sender(&endpoint_id(&a));
+    let sender = peer.sender(&endpoint_id(&first));
     for key in 0..3 {
         sender.send(&crate::support::note(key)).expect("a send");
     }

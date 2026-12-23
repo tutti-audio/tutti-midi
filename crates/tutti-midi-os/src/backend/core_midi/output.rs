@@ -10,7 +10,7 @@ use tutti_ump::tutti_units::Losses;
 use tutti_ump::{Instant, Ump};
 
 use super::client::os_error;
-use super::event_list::{first_too_long, fits, prefix};
+use super::event_list::{first_too_long, fits, list_prefix_len};
 use super::input::{not_found_or_os, protocol_of};
 use super::listing::unique_id;
 use crate::custom::{Context, OutputInterface, OutputSink};
@@ -71,8 +71,8 @@ pub(super) fn open_output(
 
 impl CoreMidiOutput {
     /// The host time of the client's instant `at`: the time Core MIDI is asked to send at.
-    fn host_time(&self, at: Instant) -> HostTime {
-        host_time(&self.context, &self.timebase, at)
+    fn to_host_time(&self, at: Instant) -> HostTime {
+        to_host_time(&self.context, &self.timebase, at)
     }
 
     /// Unschedules what the destination holds for a future time, and counts what was ahead as lost.
@@ -82,12 +82,12 @@ impl CoreMidiOutput {
     /// scheduled to the same destination is cancelled with ours. It is called only when this output has
     /// packets ahead.
     fn unschedule(&self) {
-        let ahead = self.scheduled.lock().ahead(self.context.now());
-        if ahead > 0 {
+        let pending = self.scheduled.lock().pending(self.context.now());
+        if pending > 0 {
             // A flush that fails leaves them scheduled: they are counted lost all the same, since
             // the output is going.
             let _ = self.destination.flush_output();
-            self.sink.lose(Losses::lost(ahead as u64));
+            self.sink.lose(Losses::lost(pending as u64));
         }
     }
 }
@@ -106,7 +106,7 @@ impl OutputInterface for CoreMidiOutput {
         }
         let mut taken = 0;
         while taken < packets.len() {
-            let call = prefix(&packets[taken..]);
+            let call = list_prefix_len(&packets[taken..]);
             port.send(
                 &self.destination,
                 self.protocol,
@@ -124,7 +124,7 @@ impl OutputInterface for CoreMidiOutput {
         if !fits(packets) {
             return Err(TrySendError::Full(()));
         }
-        let host = self.host_time(at);
+        let host = self.to_host_time(at);
         let now = self.context.now();
         if !self.scheduled.lock().reserve(at, packets.len(), now) {
             return Err(TrySendError::Full(()));
@@ -194,7 +194,7 @@ impl Drop for CoreMidiOutput {
 
 /// The host time of the client's instant `at`, by a pairing of the host clock with the client's read
 /// now: the time Core MIDI is asked to send at.
-pub(super) fn host_time(context: &Context, timebase: &Timebase, at: Instant) -> HostTime {
+pub(super) fn to_host_time(context: &Context, timebase: &Timebase, at: Instant) -> HostTime {
     let pairing = Pairing::measure(|| context.now(), || timebase.to_duration(HostTime::now()));
     timebase.to_host_time(pairing.departure(at))
 }

@@ -11,7 +11,7 @@ use super::announce::descriptors_of;
 use super::client::Shared;
 use super::clock::pair;
 use super::error::os_error;
-use super::listing::{address_of, live_identity};
+use super::listing::{live_identity, port_address};
 use super::own::client_name;
 use super::poll::{Poller, Readiness};
 use super::read_failures::ReadFailures;
@@ -194,7 +194,7 @@ pub(super) fn open_input(
     port: &Port,
     sink: InputSink,
 ) -> Result<Input, Error> {
-    let source = address_of(port.id).ok_or(Error::NotFound(port.id))?;
+    let source = port_address(port.id).ok_or(Error::NotFound(port.id))?;
     let client = Client::open(
         &client_name(&context.settings().name, " in"),
         version_for(port.protocol),

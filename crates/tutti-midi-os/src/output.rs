@@ -12,7 +12,7 @@ use tutti_ump::{Instant, Ump};
 use crate::core::Owner;
 use crate::custom::OutputInterface;
 use crate::output_state::OutputState;
-use crate::takes::Takes;
+use crate::packet_filter::PacketFilter;
 use crate::{Error, PortId};
 
 /// A port opened for writing: the packets sent here go to the port.
@@ -80,7 +80,7 @@ pub struct Output {
     backend: Arc<dyn OutputInterface>,
     port: PortId,
     protocol: Option<Protocol>,
-    takes: Takes,
+    filter: PacketFilter,
 }
 
 impl Output {
@@ -91,14 +91,14 @@ impl Output {
         port: PortId,
         protocol: Option<Protocol>,
     ) -> Self {
-        let takes = Takes::new(protocol, owner.interface.capabilities().is_byte_stream());
+        let filter = PacketFilter::new(protocol, owner.interface.capabilities().is_byte_stream());
         Self {
             owner,
             state,
             backend,
             port,
             protocol,
-            takes,
+            filter,
         }
     }
 
@@ -153,7 +153,7 @@ impl Output {
         if self.is_closed() {
             return Err(Error::Closed);
         }
-        if let Some((index, refusal)) = self.takes.first_refused(packets) {
+        if let Some((index, refusal)) = self.filter.first_refused(packets) {
             return Err(refusal.error(index));
         }
         if packets.is_empty() {
@@ -223,7 +223,7 @@ impl Output {
         // otherwise accepted.
         let refused = packets
             .iter()
-            .filter(|ump| self.takes.refuses(**ump))
+            .filter(|ump| self.filter.refuses(**ump))
             .count();
         let kept: Cow<'_, [Ump]> = if refused == 0 {
             Cow::Borrowed(packets)
@@ -232,7 +232,7 @@ impl Output {
                 packets
                     .iter()
                     .copied()
-                    .filter(|ump| !self.takes.refuses(*ump))
+                    .filter(|ump| !self.filter.refuses(*ump))
                     .collect(),
             )
         };

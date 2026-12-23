@@ -39,7 +39,7 @@ impl<K: Ord> PortIds<K> {
 
     /// The id of the port `key` names: the one it had, or a new one. A key that disappears and
     /// comes back keeps its id, and no id is given to two keys.
-    pub(crate) fn id(&mut self, key: K) -> PortId {
+    pub(crate) fn id_for(&mut self, key: K) -> PortId {
         let next = &mut self.next;
         *self.ids.entry(key).or_insert_with(|| {
             let handle = PortId::from(*next);

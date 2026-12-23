@@ -9,12 +9,12 @@ use super::endpoint_info::from_record;
 use crate::{EndpointInfo, OsPortIdentity, Port, PortDirection, PortId};
 
 /// The id a port is listed under: its sequencer address.
-pub(super) fn id_of(address: Address) -> PortId {
+pub(super) fn port_id(address: Address) -> PortId {
     PortId::from(u64::from(address))
 }
 
 /// The address an id names; `None` for an id no port here made.
-pub(super) fn address_of(id: PortId) -> Option<Address> {
+pub(super) fn port_address(id: PortId) -> Option<Address> {
     Address::try_from(u64::from(id)).ok()
 }
 
@@ -88,7 +88,7 @@ pub(super) fn live_identity(client: &Client, address: Address) -> Option<OsPortI
 /// `None` when a query failed, so the list may be short: a short list reported as a look would
 /// remove ports that are still there. `-ENOENT` is the end of a query and not a failure;
 /// `-ENXIO` (a client that exits during the walk) is.
-pub(super) fn look(seq: &Client, is_own: impl Fn(ClientId) -> bool) -> Option<Vec<Port>> {
+pub(super) fn list_ports(seq: &Client, is_own: impl Fn(ClientId) -> bool) -> Option<Vec<Port>> {
     let mut ports = Vec::new();
     for client in seq.clients().ok()? {
         let client = client.ok()?;
@@ -112,7 +112,7 @@ pub(super) fn look(seq: &Client, is_own: impl Fn(ClientId) -> bool) -> Option<Ve
         );
         for (port, direction) in listed {
             ports.push(Port {
-                id: id_of(port.address),
+                id: port_id(port.address),
                 identity: OsPortIdentity::alsa(client.name.as_str(), port.name.as_str()),
                 name: display_name(&client.name, &port.name),
                 direction,

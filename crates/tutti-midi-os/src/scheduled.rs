@@ -41,8 +41,8 @@ impl Scheduled {
         if at <= now {
             return true;
         }
-        let ahead: usize = self.due.values().sum();
-        if packets > self.capacity.saturating_sub(ahead) {
+        let pending: usize = self.due.values().sum();
+        if packets > self.capacity.saturating_sub(pending) {
             return false;
         }
         *self.due.entry(at).or_insert(0) += packets;
@@ -65,7 +65,7 @@ impl Scheduled {
     }
 
     /// How many packets are scheduled for after `now`.
-    pub(super) fn ahead(&mut self, now: Instant) -> usize {
+    pub(super) fn pending(&mut self, now: Instant) -> usize {
         self.forget(now);
         self.due.values().sum()
     }
@@ -101,9 +101,9 @@ pub(crate) fn wait_for_schedule(
     if due <= timeout {
         return Ok(());
     }
-    let ahead = scheduled.lock().ahead(context.now());
+    let pending = scheduled.lock().pending(context.now());
     unschedule();
-    let lost = Losses::lost(ahead as u64);
+    let lost = Losses::lost(pending as u64);
     sink.lose(lost);
     Err(Error::timed_out("the scheduled packets to be delivered").with_unsent(lost))
 }

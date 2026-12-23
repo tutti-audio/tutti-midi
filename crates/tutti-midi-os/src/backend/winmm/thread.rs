@@ -45,7 +45,7 @@ fn run_loop(context: &Context, shared: &Shared, outputs: &mut Vec<ThreadOutput>)
         let moment = web_time::Instant::now();
         outputs.extend(shared.take_outputs());
         if moment >= next_look {
-            shared.look(context);
+            shared.relist(context);
             next_look = moment.checked_add(interval).unwrap_or(moment);
         }
         let now = context.now();

@@ -16,8 +16,8 @@ use crate::core::Owner;
 use crate::custom::{InputSink, OutputSink, Publish, VirtualEndpointInterface};
 use crate::input_state::InputState;
 use crate::output_state::OutputState;
+use crate::packet_filter::PacketFilter;
 use crate::status::Status;
-use crate::takes::Takes;
 use crate::virtual_endpoint::{Receiver, Sender};
 use crate::{Arrival, Error, Output, PortId};
 
@@ -123,7 +123,7 @@ impl VirtualEndpoint {
         let input = Arc::new(InputState::new(
             core.settings.event_capacity,
             Arc::clone(&status),
-            Takes::new(
+            PacketFilter::new(
                 Some(protocol),
                 owner.interface.capabilities().is_byte_stream(),
             ),

@@ -15,7 +15,7 @@ fn endpoint(id: &str, name: &str) -> Endpoint {
     }
 }
 
-fn list(applied: Applied) -> Vec<Port> {
+fn listed_ports(applied: Applied) -> Vec<Port> {
     match applied {
         Applied::List(ports) => ports,
         other => panic!("the list: {other:?}"),
@@ -43,7 +43,7 @@ fn the_list_is_given_when_the_first_pass_is_done_and_ready_follows_the_ports() {
         listing.apply(Ok(Notification::Added(endpoint("b", "B")))),
         Applied::Unchanged
     ));
-    let ports = list(listing.apply(Ok(Notification::EnumerationCompleted)));
+    let ports = listed_ports(listing.apply(Ok(Notification::EnumerationCompleted)));
     assert_eq!(ports.len(), 2);
     let mut table = PortTable::default();
     let reported = events(&mut table, ports);
@@ -66,13 +66,13 @@ fn a_change_after_the_first_pass_gives_the_list_and_a_removal_is_gone() {
     let mut table = PortTable::default();
     events(
         &mut table,
-        list(listing.apply(Ok(Notification::EnumerationCompleted))),
+        listed_ports(listing.apply(Ok(Notification::EnumerationCompleted))),
     );
-    let renamed = list(listing.apply(Ok(Notification::Updated(endpoint("a", "A2")))));
+    let renamed = listed_ports(listing.apply(Ok(Notification::Updated(endpoint("a", "A2")))));
     let reported = events(&mut table, renamed);
     assert!(matches!(&reported[..], [Event::Present(port)] if port.name == "A2"));
     let handle = table.ports()[0].id;
-    let removed = list(listing.apply(Ok(Notification::Removed("a".to_owned()))));
+    let removed = listed_ports(listing.apply(Ok(Notification::Removed("a".to_owned()))));
     assert!(removed.is_empty());
     assert!(matches!(&events(&mut table, removed)[..], [Event::Gone(gone)] if *gone == handle));
     assert!(matches!(
@@ -91,12 +91,12 @@ fn an_endpoint_that_comes_back_has_its_handle() {
         listing.apply(Ok(Notification::Removed("a".to_owned()))),
         Applied::Unchanged
     ));
-    let first = list(listing.apply(Ok(Notification::EnumerationCompleted)));
+    let first = listed_ports(listing.apply(Ok(Notification::EnumerationCompleted)));
     assert!(first.is_empty());
-    let back = list(listing.apply(Ok(Notification::Added(endpoint("a", "A")))));
-    let gone = list(listing.apply(Ok(Notification::Removed("a".to_owned()))));
+    let back = listed_ports(listing.apply(Ok(Notification::Added(endpoint("a", "A")))));
+    let gone = listed_ports(listing.apply(Ok(Notification::Removed("a".to_owned()))));
     assert!(gone.is_empty());
-    let again = list(listing.apply(Ok(Notification::Added(endpoint("a", "A")))));
+    let again = listed_ports(listing.apply(Ok(Notification::Added(endpoint("a", "A")))));
     assert_eq!(back[0].id, again[0].id);
 }
 

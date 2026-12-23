@@ -14,8 +14,8 @@ const TICK: Duration = Duration::from_micros(15_625);
 /// wake ends it at once.
 #[test]
 fn with_nothing_due_it_parks_until_the_look() {
-    for look in [Duration::ZERO, millis(1), millis(500)] {
-        assert_eq!(Pause::new(None, look), Pause::Park(look));
+    for until_listing in [Duration::ZERO, millis(1), millis(500)] {
+        assert_eq!(Pause::new(None, until_listing), Pause::Park(until_listing));
     }
 }
 
@@ -53,12 +53,15 @@ fn a_wait_ends_at_the_look() {
         Pause::new(Some(millis(400)), millis(30)),
         Pause::Park(millis(30))
     );
-    let look = Duration::from_micros(200);
-    assert_eq!(Pause::new(Some(millis(5)), look), Pause::Sleep(look));
+    let until_listing = Duration::from_micros(200);
+    assert_eq!(
+        Pause::new(Some(millis(5)), until_listing),
+        Pause::Sleep(until_listing)
+    );
 }
 
 /// Runs `body` on a thread of its own and waits for it to end. The bound only guards a hang.
-fn ends(body: impl FnOnce() + Send + 'static) {
+fn finishes_on_a_thread(body: impl FnOnce() + Send + 'static) {
     let (done, ended) = mpsc::channel();
     std::thread::spawn(move || {
         body();
@@ -76,7 +79,7 @@ const FOREVER: Duration = Duration::from_secs(3600);
 /// the next wait.
 #[test]
 fn a_wake_whose_token_another_park_took_still_ends_the_wait() {
-    ends(|| {
+    finishes_on_a_thread(|| {
         let waker = Waker::default();
         waker.set_running(std::thread::current());
         waker.wake();
@@ -89,7 +92,7 @@ fn a_wake_whose_token_another_park_took_still_ends_the_wait() {
 /// A wake that comes before the thread has noted itself has no thread to unpark.
 #[test]
 fn a_wake_before_the_thread_is_noted_ends_the_first_wait() {
-    ends(|| {
+    finishes_on_a_thread(|| {
         let waker = Waker::default();
         waker.wake();
         waker.set_running(std::thread::current());
@@ -101,7 +104,7 @@ fn a_wake_before_the_thread_is_noted_ends_the_first_wait() {
 /// thread.
 #[test]
 fn a_wait_after_an_answered_wake_parks_until_the_next() {
-    ends(|| {
+    finishes_on_a_thread(|| {
         let waker = Arc::new(Waker::default());
         waker.set_running(std::thread::current());
         waker.wake();

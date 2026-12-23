@@ -29,7 +29,7 @@ use web_time::Instant as Clock;
 use super::client::os_error;
 use super::input::{arrive, pairing};
 use super::listing::port_id;
-use super::output::host_time;
+use super::output::to_host_time;
 use crate::Error;
 use crate::custom::{
     Context, InputSink, OutputInterface, OutputSink, Publish, VirtualEndpointHandle,
@@ -65,7 +65,10 @@ pub(super) fn publish(
         || context.settings().name.clone(),
         |name| name.as_str().to_owned(),
     );
-    let identity = endpoint.identity().copied().unwrap_or_else(unidentified);
+    let identity = endpoint
+        .identity()
+        .copied()
+        .unwrap_or_else(unidentified_identity);
     let blocks: Vec<_> = endpoint.function_block_infos().collect();
 
     // No listing while the Endpoint is made: its ports are the client's own.
@@ -104,7 +107,7 @@ pub(super) fn publish(
     )?;
     let ids = vec![source.id().get(), destination.id().get()];
     // Everything that can fail has: nothing is added before this.
-    super::process::own(&ids);
+    super::process::add_own(&ids);
     drop(publishing);
 
     let port = port_id(source.id());
@@ -129,7 +132,7 @@ pub(super) fn publish(
 /// What the Endpoint is identified as when the application gave no Device Identity: the MIDI 2.0
 /// non-commercial manufacturer id, which M2-101 Appendix D gives for UMP Endpoint Discovery, with no
 /// family, member or revision.
-fn unidentified() -> IdentityReply {
+fn unidentified_identity() -> IdentityReply {
     let zero = U7::MIN;
     IdentityReply {
         manufacturer: ManufacturerId::MIDI2_NON_COMMERCIAL,
@@ -227,8 +230,8 @@ struct EndpointOutput {
 
 impl EndpointOutput {
     /// The host time of the client's instant `at`.
-    fn host_time(&self, at: Instant) -> HostTime {
-        host_time(&self.context, &self.timebase, at)
+    fn to_host_time(&self, at: Instant) -> HostTime {
+        to_host_time(&self.context, &self.timebase, at)
     }
 }
 
@@ -254,7 +257,7 @@ impl OutputInterface for EndpointOutput {
     /// returns, so `close` waits for them, and the packets after the one that failed are counted
     /// lost.
     fn send_at(&self, at: Instant, packets: &[Ump]) -> Result<(), TrySendError<()>> {
-        let host = self.host_time(at);
+        let host = self.to_host_time(at);
         let now = self.context.now();
         if !self.scheduled.lock().reserve(at, packets.len(), now) {
             return Err(TrySendError::Full(()));

@@ -38,7 +38,7 @@ pub(crate) fn run(args: &[String]) {
     if let [kind, name] = args
         && (kind == "reader" || kind == "writer")
     {
-        other(kind, name);
+        run_other_client(kind, name);
         return;
     }
     let [kind, name, protocol_text] = args else {
@@ -82,7 +82,7 @@ pub(crate) fn run(args: &[String]) {
 }
 
 /// A reader of the source, or a writer to the destination, whose name contains `name`.
-fn other(kind: &str, name: &str) {
+fn run_other_client(kind: &str, name: &str) {
     let client = Client::new("tutti-midi-os-peer", |_| {}).expect("the peer's client");
     // A bound that only guards a hang: the endpoint is listed already when the peer starts.
     let guard = std::time::Instant::now() + std::time::Duration::from_secs(30);

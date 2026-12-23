@@ -27,7 +27,7 @@ fn notify_fires_when_a_timer_raises_an_event() {
     alarm.rings = true;
     let rig = Rig::new(alarm, A_MINUTE);
     rig.link
-        .with(|probe, now| probe.due = Some(now + Duration::from_millis(10)))
+        .with_endpoint(|probe, now| probe.due = Some(now + Duration::from_millis(10)))
         .unwrap();
     rig.woken();
     assert_eq!(
