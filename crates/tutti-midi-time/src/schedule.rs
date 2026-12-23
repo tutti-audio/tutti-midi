@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use tutti_ump::{Instant, Ump};
 
 /// UMP packets that go out together at `due_at`, with the tag they were scheduled with.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct Entry<P> {
     /// When they are sent.
@@ -36,7 +36,7 @@ pub struct Entry<P> {
 /// assert_eq!(schedule.take_due(Instant::from_micros(25)).unwrap().tag, "first");
 /// assert_eq!(schedule.take_due(Instant::from_micros(25)).unwrap().tag, "second");
 /// ```
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Schedule<P = ()> {
     entries: VecDeque<Entry<P>>,
     packets: usize,

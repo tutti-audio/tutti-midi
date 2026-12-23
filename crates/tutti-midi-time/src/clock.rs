@@ -15,7 +15,7 @@ use tutti_ump::Instant;
 /// let first = clock.now();
 /// assert!(clock.now() >= first);
 /// ```
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Clock {
     origin: web_time::Instant,
 }
