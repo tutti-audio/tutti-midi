@@ -69,15 +69,15 @@ use alloc::vec::Vec;
 use core::num::{NonZeroU16, NonZeroUsize};
 
 use tutti_general_midi::INITIAL_VALUES;
-use tutti_general_midi::{pitch_bend_sensitivity, portamento_time};
+use tutti_general_midi::{master, pitch_bend_sensitivity, portamento_time};
 use tutti_midi_set::Set;
 use tutti_midi1::MidiChannel;
+use tutti_midi1::U7;
 use tutti_midi1::channel_voice;
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_midi1::control_change::{ControllerNumber, Stop};
 use tutti_midi1::parameter_number::{DataEntry, Rpn};
 use tutti_midi1::receiver::{self as channel_notes, BasicChannels, Overlap};
-use tutti_midi1::{U7, U14};
 use tutti_ump::controller_state::{ControllerState, InitialValues};
 use tutti_ump::midi2::{ChannelVoice, ControlValue, Velocity};
 use tutti_ump::per_note::{MAX_EVENTS as NOTE_EVENTS, NOTE_CONTROLS, NoteEvent};
@@ -86,9 +86,7 @@ use tutti_ump::{Address, Group, Message, Ump};
 use tutti_units::{Amplitude, Losses, Seconds, Semitones};
 use tutti_universal_sysex::receiver::{Config, Event, Receiver};
 use tutti_universal_sysex::tuning::{Capacity, KeyTable, NoSuchTuning};
-use tutti_universal_sysex::{
-    Addressed, DeviceId, Recipient, Universal, device_control, gm, universal,
-};
+use tutti_universal_sysex::{Addressed, Universal, gm, universal};
 
 use crate::master::MasterGain;
 use crate::{Holds, NoteControl, NoteId, Phase};
@@ -591,8 +589,7 @@ fn receiver_config(rules: VoiceConfig) -> Config {
         } else {
             Overlap::Legato
         })
-        .with_sostenuto(rules.sostenuto)
-        .with_redamper(rules.redamper);
+        .with_sostenuto(rules.sostenuto);
     let channel_voice_config = ump_receiver::Config::new(
         channel_notes,
         initial_values(rules.bend_range),
@@ -723,10 +720,6 @@ impl VoiceAllocator {
     pub fn reset(&mut self) {
         self.forget_notes();
         self.reset_receiver();
-        // The receiver's reset keeps the volumes and balances, so the messages
-        // that set them say the defaults again.
-        self.restore_master_levels(Recipient::AllCall);
-        self.restore_master_levels(Recipient::Device(DeviceId::DEFAULT));
     }
 
     /// Forgets every note, pedal and key that is down, and keeps the channels'
@@ -739,26 +732,11 @@ impl VoiceAllocator {
         self.receiver.forget_notes();
     }
 
-    /// Resets the receiver, which keeps its tuning programs, its Master Volume
-    /// and Balance and which channels it tunes.
+    /// Resets the receiver, which keeps its tuning programs and which channels
+    /// it tunes.
     fn reset_receiver(&mut self) {
         self.receiver.reset();
         make_polyphonic(&mut self.receiver, self.rules.rhythm_channels.iter());
-    }
-
-    /// Full Master Volume and centred Balance, as sent to `recipient` (the
-    /// device's own levels are kept apart from the all-call ones, M1 p.57).
-    fn restore_master_levels(&mut self, recipient: Recipient) {
-        for message in [
-            device_control::Message::MasterVolume(U14::MAX),
-            device_control::Message::MasterBalance(U14::CENTER),
-        ] {
-            // A volume or balance moves no note, so there is nothing to carry out.
-            self.receiver.receive_universal(Addressed {
-                device_id: recipient,
-                message: Universal::RealTime(universal::RealTime::DeviceControl(message)),
-            });
-        }
     }
 
     /// Writes the state of every channel, as the messages that set it, for the
@@ -1087,9 +1065,9 @@ impl VoiceAllocator {
         if let Universal::NonRealTime(universal::NonRealTime::GeneralMidi(mode)) = heard.message {
             self.apply_general_midi(mode);
         } else {
-            let events = self.receiver.receive_universal(heard);
+            let response = self.receiver.receive_universal(heard);
             self.received.clear();
-            self.received.extend_from_slice(events);
+            self.received.extend_from_slice(response.events);
             self.carry_out();
             self.deliver();
         }
@@ -1155,7 +1133,12 @@ impl VoiceAllocator {
             self.push(VoiceCommand::Cut(id));
         }
         self.forget_notes();
+        // The device's own Master levels are its knob's, not a status (M1 p.57).
+        let mut kept = *self.receiver.master();
+        master::reset_to_initial_status(&mut kept);
         self.reset_receiver();
+        // No note sounds and the tuning is at its default, so no pitch moves.
+        let _ = self.receiver.set_master(kept);
         if channel_mode == Mode::Poly {
             make_polyphonic(&mut self.receiver, MidiChannel::all());
         }
@@ -1170,11 +1153,6 @@ impl VoiceAllocator {
                     .receive(channel, sensitivity, NoteId::default(), |_| None);
             }
         }
-        // What General MIDI's initial status keeps of the master: what the
-        // all-call messages set returns to its default (the tuning with the
-        // receiver's reset), the device's own levels stay (GM2 sections 4.1 to
-        // 4.3).
-        self.restore_master_levels(Recipient::AllCall);
         for channel in MidiChannel::all() {
             if self.receiver.tuned_channels().contains(channel) {
                 self.retune(channel);
@@ -1817,7 +1795,19 @@ impl VoiceAllocator {
         if controller.stop() == Some(Stop::Cut) {
             self.cut_where(|n| n.channel == channel);
         }
+        // The receiver's re-damper is asked for: the damper pressed just after
+        // the keys are let go takes their releasing notes again.
+        let redamp = self.rules.redamper
+            && controller == ControllerNumber::DAMPER_PEDAL
+            && value.to_u7().is_on()
+            && !self.channel_notes().is_damper_down(channel);
         self.pass(channel, ChannelVoice::control_change(controller, value));
+        if redamp {
+            let events = self.receiver.recapture(channel);
+            self.received.clear();
+            self.received.extend_from_slice(events);
+            self.carry_out();
+        }
     }
 
     /// Whether `channel` is a Rhythm Channel ignoring what GM2 recommends it not

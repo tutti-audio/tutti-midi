@@ -1055,7 +1055,7 @@ dependencies = [
 [[package]]
 name = "tutti-alsa"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-midi-platform?rev=bf457a4cc6cb40cf80cb7dc63ded3b3e761bd105#bf457a4cc6cb40cf80cb7dc63ded3b3e761bd105"
+source = "git+https://github.com/tutti-audio/tutti-midi-platform?rev=81ff59885fa18f84f2fa4bd68539a8a535b3f83e#81ff59885fa18f84f2fa4bd68539a8a535b3f83e"
 dependencies = [
  "libc",
  "pkg-config",
@@ -1068,7 +1068,7 @@ dependencies = [
 [[package]]
 name = "tutti-core-midi"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-midi-platform?rev=bf457a4cc6cb40cf80cb7dc63ded3b3e761bd105#bf457a4cc6cb40cf80cb7dc63ded3b3e761bd105"
+source = "git+https://github.com/tutti-audio/tutti-midi-platform?rev=81ff59885fa18f84f2fa4bd68539a8a535b3f83e#81ff59885fa18f84f2fa4bd68539a8a535b3f83e"
 dependencies = [
  "block2",
  "core-foundation",
@@ -1090,7 +1090,7 @@ dependencies = [
 [[package]]
 name = "tutti-general-midi"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=b222a99ec66130fb30a66e6e11054e9ed5af6aad#b222a99ec66130fb30a66e6e11054e9ed5af6aad"
+source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=c54fdba5ad2df63e21c5eb623baebaa973349a89#c54fdba5ad2df63e21c5eb623baebaa973349a89"
 dependencies = [
  "libm",
  "tutti-midi1",
@@ -1102,7 +1102,7 @@ dependencies = [
 [[package]]
 name = "tutti-midi-ci"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=b222a99ec66130fb30a66e6e11054e9ed5af6aad#b222a99ec66130fb30a66e6e11054e9ed5af6aad"
+source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=c54fdba5ad2df63e21c5eb623baebaa973349a89#c54fdba5ad2df63e21c5eb623baebaa973349a89"
 dependencies = [
  "bitflags",
  "thiserror",
@@ -1117,7 +1117,7 @@ dependencies = [
 [[package]]
 name = "tutti-midi-ci-profiles"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=b222a99ec66130fb30a66e6e11054e9ed5af6aad#b222a99ec66130fb30a66e6e11054e9ed5af6aad"
+source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=c54fdba5ad2df63e21c5eb623baebaa973349a89#c54fdba5ad2df63e21c5eb623baebaa973349a89"
 dependencies = [
  "thiserror",
  "tutti-general-midi",
@@ -1134,7 +1134,7 @@ dependencies = [
 [[package]]
 name = "tutti-midi-derive"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=b222a99ec66130fb30a66e6e11054e9ed5af6aad#b222a99ec66130fb30a66e6e11054e9ed5af6aad"
+source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=c54fdba5ad2df63e21c5eb623baebaa973349a89#c54fdba5ad2df63e21c5eb623baebaa973349a89"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1171,7 +1171,7 @@ dependencies = [
 [[package]]
 name = "tutti-midi-services"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-midi-platform?rev=bf457a4cc6cb40cf80cb7dc63ded3b3e761bd105#bf457a4cc6cb40cf80cb7dc63ded3b3e761bd105"
+source = "git+https://github.com/tutti-audio/tutti-midi-platform?rev=81ff59885fa18f84f2fa4bd68539a8a535b3f83e#81ff59885fa18f84f2fa4bd68539a8a535b3f83e"
 dependencies = [
  "thiserror",
  "tutti-rt-lock",
@@ -1187,12 +1187,12 @@ dependencies = [
 [[package]]
 name = "tutti-midi-set"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=b222a99ec66130fb30a66e6e11054e9ed5af6aad#b222a99ec66130fb30a66e6e11054e9ed5af6aad"
+source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=c54fdba5ad2df63e21c5eb623baebaa973349a89#c54fdba5ad2df63e21c5eb623baebaa973349a89"
 
 [[package]]
 name = "tutti-midi-testing"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=b222a99ec66130fb30a66e6e11054e9ed5af6aad#b222a99ec66130fb30a66e6e11054e9ed5af6aad"
+source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=c54fdba5ad2df63e21c5eb623baebaa973349a89#c54fdba5ad2df63e21c5eb623baebaa973349a89"
 dependencies = [
  "proptest",
  "tutti-midi1",
@@ -1210,7 +1210,7 @@ dependencies = [
 [[package]]
 name = "tutti-midi1"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=b222a99ec66130fb30a66e6e11054e9ed5af6aad#b222a99ec66130fb30a66e6e11054e9ed5af6aad"
+source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=c54fdba5ad2df63e21c5eb623baebaa973349a89#c54fdba5ad2df63e21c5eb623baebaa973349a89"
 dependencies = [
  "bytemuck",
  "libm",
@@ -1224,7 +1224,7 @@ dependencies = [
 [[package]]
 name = "tutti-mpe"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=b222a99ec66130fb30a66e6e11054e9ed5af6aad#b222a99ec66130fb30a66e6e11054e9ed5af6aad"
+source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=c54fdba5ad2df63e21c5eb623baebaa973349a89#c54fdba5ad2df63e21c5eb623baebaa973349a89"
 dependencies = [
  "thiserror",
  "tutti-midi-set",
@@ -1247,7 +1247,7 @@ dependencies = [
 [[package]]
 name = "tutti-network-midi"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=b222a99ec66130fb30a66e6e11054e9ed5af6aad#b222a99ec66130fb30a66e6e11054e9ed5af6aad"
+source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=c54fdba5ad2df63e21c5eb623baebaa973349a89#c54fdba5ad2df63e21c5eb623baebaa973349a89"
 dependencies = [
  "bitflags",
  "sha2",
@@ -1323,7 +1323,7 @@ source = "git+https://github.com/tutti-audio/tutti-rt?rev=c90818439e3319179ac7ba
 [[package]]
 name = "tutti-ump"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=b222a99ec66130fb30a66e6e11054e9ed5af6aad#b222a99ec66130fb30a66e6e11054e9ed5af6aad"
+source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=c54fdba5ad2df63e21c5eb623baebaa973349a89#c54fdba5ad2df63e21c5eb623baebaa973349a89"
 dependencies = [
  "bytemuck",
  "libm",
@@ -1362,7 +1362,7 @@ dependencies = [
 [[package]]
 name = "tutti-universal-sysex"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=b222a99ec66130fb30a66e6e11054e9ed5af6aad#b222a99ec66130fb30a66e6e11054e9ed5af6aad"
+source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=c54fdba5ad2df63e21c5eb623baebaa973349a89#c54fdba5ad2df63e21c5eb623baebaa973349a89"
 dependencies = [
  "bytemuck",
  "thiserror",
@@ -1393,7 +1393,7 @@ dependencies = [
 [[package]]
 name = "tutti-winmm"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-midi-platform?rev=bf457a4cc6cb40cf80cb7dc63ded3b3e761bd105#bf457a4cc6cb40cf80cb7dc63ded3b3e761bd105"
+source = "git+https://github.com/tutti-audio/tutti-midi-platform?rev=81ff59885fa18f84f2fa4bd68539a8a535b3f83e#81ff59885fa18f84f2fa4bd68539a8a535b3f83e"
 dependencies = [
  "loom",
  "thiserror",
