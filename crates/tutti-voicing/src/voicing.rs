@@ -506,6 +506,31 @@ pub enum VoiceCommand {
     },
 }
 
+/// What a key sounds from equal temperament, in the two parts that the tuning
+/// messages move apart: a real-time message updates the sounding notes with what
+/// it carries, and not with what a non-real-time one stored before (MTS, CA-020
+/// and CA-021).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct KeyTuning {
+    /// The tuning program's.
+    table: Semitones,
+    /// The channel's Scale/Octave offset.
+    octave: Semitones,
+}
+
+impl KeyTuning {
+    fn total(self) -> Semitones {
+        self.table + self.octave
+    }
+}
+
+/// Which part of the sounding notes' tuning a message updates.
+#[derive(Debug, Clone, Copy)]
+enum Retuning {
+    Table,
+    Octave,
+}
+
 #[derive(Debug, Clone, Copy)]
 struct Note {
     id: VoiceId,
@@ -517,7 +542,7 @@ struct Note {
     channel: MidiChannel,
     key: NoteNumber,
     /// What the key sounds from equal temperament: what the voice was last told.
-    tune: Semitones,
+    tuning: KeyTuning,
     group: Option<NonZeroU16>,
     scope: u32,
     tag: u32,
@@ -1051,31 +1076,49 @@ impl VoiceAllocator {
     }
 
     /// A Real Time MIDI Tuning Standard message: what it stores, the sounding
-    /// notes it reaches follow.
+    /// notes it names follow.
     fn apply_real_time_tuning(&mut self, message: &TuningNow) {
         match self.tuning.apply_real_time(message) {
             Some(Stored::Program { bank, program }) => {
-                self.retune_notes(|_, c| c.tuning_bank() == bank && c.tuning_program() == program);
+                let changes = match message {
+                    TuningNow::NoteChange { changes, .. } => changes,
+                    TuningNow::SingleNoteTuningChangeWithBank(change) => &change.changes,
+                    // A Scale/Octave message stores channel offsets.
+                    TuningNow::ScaleOctaveTuning1Byte(_) | TuningNow::ScaleOctaveTuning2Byte(_) => {
+                        return;
+                    }
+                };
+                self.retune_notes(Retuning::Table, |n, c| {
+                    c.tuning_bank() == bank
+                        && c.tuning_program() == program
+                        && changes.as_slice().iter().any(|change| change.key == n.key)
+                });
             }
             Some(Stored::Channels(channels)) => {
-                self.retune_notes(|n, _| channels.contains(n.channel));
+                self.retune_notes(Retuning::Octave, |n, _| channels.contains(n.channel));
             }
             None => {}
         }
     }
 
     /// Re-tunes the sounding notes `which` picks (with the state of their
-    /// channel) to what their keys now sound, telling the instrument of each that
-    /// moved.
-    fn retune_notes(&mut self, which: impl Fn(&Note, &ControllerState) -> bool) {
+    /// channel) to what their keys now sound in the `part` a message updated,
+    /// telling the instrument of each that moved.
+    fn retune_notes(&mut self, part: Retuning, which: impl Fn(&Note, &ControllerState) -> bool) {
         for i in 0..self.notes.len() {
             let n = self.notes[i];
             if !which(&n, &self.channels[n.channel.index()]) {
                 continue;
             }
-            let tune = self.tune_of(n.channel, n.key);
-            if tune != n.tune {
-                self.notes[i].tune = tune;
+            let now = self.key_tuning(n.channel, n.key);
+            let mut tuning = n.tuning;
+            match part {
+                Retuning::Table => tuning.table = now.table,
+                Retuning::Octave => tuning.octave = now.octave,
+            }
+            self.notes[i].tuning = tuning;
+            let tune = tuning.total();
+            if tune != n.tuning.total() {
                 self.push(VoiceCommand::Tune { id: n.id, tune });
                 self.retune_per_note(n, tune);
             }
@@ -1096,6 +1139,23 @@ impl VoiceAllocator {
                 let id = self.notes[i].id;
                 self.push(VoiceCommand::Control { id, control });
             }
+        }
+    }
+
+    /// [`tune_of`](Self::tune_of) in its two parts.
+    fn key_tuning(&self, channel: MidiChannel, key: NoteNumber) -> KeyTuning {
+        let state = &self.channels[channel.index()];
+        let table = self
+            .tuning
+            .table(state.tuning_bank(), state.tuning_program())
+            .filter(|_| self.rules.percussion != Some(channel))
+            .and_then(|table| table.get(key).pitch())
+            .map_or(Semitones::new(0.0), |pitch| {
+                pitch - Semitones::new(f64::from(key.get()))
+            });
+        KeyTuning {
+            table,
+            octave: self.tune_of(channel, key) - table,
         }
     }
 
@@ -1228,7 +1288,7 @@ impl VoiceAllocator {
                     }
                     state.set_tuning_bank(chosen);
                 }
-                self.retune_notes(|n, _| n.channel == channel);
+                self.retune_notes(Retuning::Table, |n, _| n.channel == channel);
             }
             _ => {
                 let address = Self::address(channel);
@@ -1437,6 +1497,7 @@ impl VoiceAllocator {
     ) -> bool {
         let glide = self.glide(channel, Some(from), key);
         let tune = self.tune_of(channel, key);
+        let tuning = self.key_tuning(channel, key);
         let strike = self.strike;
         let of_source = |n: &Note| n.channel == channel && n.key == from && !n.damped;
         let open = self.notes.iter().any(|n| of_source(n) && !n.released);
@@ -1454,7 +1515,7 @@ impl VoiceAllocator {
                 n.strike_again();
                 let old = Retired::from_note(n);
                 n.key = key;
-                n.tune = tune;
+                n.tuning = tuning;
                 n.strike = strike;
                 let id = n.id;
                 n.note = self.strike_note;
@@ -1613,7 +1674,7 @@ impl VoiceAllocator {
                     let moved = Retired::from_note(&self.notes[i]);
                     self.notes[i].strike_again();
                     self.notes[i].key = key;
-                    self.notes[i].tune = tune;
+                    self.notes[i].tuning = self.key_tuning(channel, key);
                     self.notes[i].strike = strike;
                     self.notes[i].note = self.strike_note;
                     self.retire(moved);
@@ -1661,7 +1722,7 @@ impl VoiceAllocator {
             strike: self.strike,
             channel,
             key,
-            tune,
+            tuning: self.key_tuning(channel, key),
             group: spec.group,
             scope: spec.scope,
             tag: spec.tag,

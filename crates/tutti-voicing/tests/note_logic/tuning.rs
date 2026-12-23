@@ -369,6 +369,71 @@ fn non_real_time_scale_octave_leaves_the_sounding_notes() {
     assert!((start_tune(&start_note(&mut core, 0, 60)) - 0.10).abs() < 1e-6);
 }
 
+/// CA-020 (MTS p.5): a non-real-time change "will NOT update the currently
+/// sounding notes". A later real-time message updates what it names, and leaves
+/// a sounding note where it was for everything else: another key of the program,
+/// or the channel's Scale/Octave offset.
+#[test]
+fn a_later_real_time_message_does_not_bring_a_non_real_time_change_to_a_sounding_note() {
+    let non_real_time_key_60 = || {
+        note_change(
+            Timing::NonRealTime,
+            Some(0),
+            0,
+            &[key_change(60, frequency_data(62, 0))],
+        )
+    };
+    let real_time_key_64 = note_change(
+        Timing::RealTime,
+        Some(0),
+        0,
+        &[key_change(64, frequency_data(65, 0))],
+    );
+
+    let mut core = VoiceAllocator::new(SAMPLE);
+    start_note(&mut core, 0, 60);
+    start_note(&mut core, 0, 64);
+    apply_to_all(&mut core, non_real_time_key_60());
+    let out = apply_to_all(&mut core, real_time_key_64);
+    assert_eq!(tunes(&out), [(2, 1.0)], "key 64 alone");
+
+    // A real-time Scale/Octave moves the sounding note by its offset alone.
+    let mut core = VoiceAllocator::new(SAMPLE);
+    start_note(&mut core, 0, 60);
+    apply_to_all(&mut core, non_real_time_key_60());
+    let out = apply_to_all(
+        &mut core,
+        octave(Timing::RealTime, 0xFFFF, cents(&[(0, 50)])),
+    );
+    assert_eq!(tunes(&out).len(), 1);
+    assert!((tunes(&out)[0].1 - 0.5).abs() < 1e-6, "{out:?}");
+}
+
+/// CA-021: a non-real-time Scale/Octave is a setup message too: a real-time
+/// change of a sounding key moves it to the key's new tuning without the offset,
+/// which the next Note On has.
+#[test]
+fn a_real_time_key_change_does_not_bring_a_non_real_time_offset_to_a_sounding_note() {
+    let mut core = VoiceAllocator::new(SAMPLE);
+    start_note(&mut core, 0, 60);
+    apply_to_all(
+        &mut core,
+        octave(Timing::NonRealTime, 0xFFFF, cents(&[(0, 50)])),
+    );
+    let out = apply_to_all(
+        &mut core,
+        note_change(
+            Timing::RealTime,
+            None,
+            0,
+            &[key_change(60, frequency_data(62, 0))],
+        ),
+    );
+    assert_eq!(tunes(&out), [(1, 2.0)]);
+    let next = start_tune(&start_note(&mut core, 0, 60));
+    assert!((next - 2.5).abs() < 1e-6, "{next}");
+}
+
 /// The percussion channel is key-based: its keys are sounds, not pitches, so
 /// no tuning of a key reaches it (as the master tuning does not).
 #[test]
