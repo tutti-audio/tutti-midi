@@ -202,7 +202,10 @@ fn general_midi_on_mutes_and_returns_every_channel_to_its_defaults() {
     assert_eq!(c.modulation(), Normalized::MIN);
     assert_eq!(c.volume(), Normalized::clamped(100.0 * 128.0 / 16383.0));
     assert_eq!(c.expression(), Normalized::clamped(127.0 * 128.0 / 16383.0));
-    assert_eq!(c.pan(), core.channel(MidiChannel::new(7).unwrap()).pan());
+    assert_eq!(
+        c.pan_steps(),
+        core.channel(MidiChannel::new(7).unwrap()).pan_steps()
+    );
     // The range is General MIDI's, not the 12 the instrument was built with
     // nor the 24 a message set: a full wheel is 2 semitones.
     let bend = step(&mut core, 0, ChannelVoice::PitchBend(BendValue::MAX));

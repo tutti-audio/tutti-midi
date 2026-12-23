@@ -1,16 +1,17 @@
 //! Which Member Channel an MPE output gives a new note: [`IdleLongest`], a
-//! [`MemberChoice`] for [`Sender`](tutti_midi_ci_profiles::mpe::Sender).
+//! [`MemberChoice`] for [`Sender`](tutti_mpe::sender::Sender).
 //!
 //! ```
-//! use tutti_midi_ci_profiles::mpe::Sender;
+//! use tutti_mpe::Zones;
+//! use tutti_mpe::sender::Sender;
 //! use tutti_voicing::mpe::IdleLongest;
 //!
-//! let _sender = Sender::with_choice(IdleLongest);
+//! let _sender = Sender::<Zones, _>::with_choice(IdleLongest);
 //! ```
 
 use core::cmp::Reverse;
 
-use tutti_midi_ci_profiles::mpe::{Candidate, MemberChoice};
+use tutti_mpe::sender::{Candidate, MemberChoice};
 
 /// **A note takes a Member Channel of its own** while one plays none: the one
 /// idle longest. With none idle it shares one that does not play its key, if

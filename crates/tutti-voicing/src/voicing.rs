@@ -54,13 +54,14 @@
 use alloc::vec::Vec;
 use core::num::{NonZeroU16, NonZeroUsize};
 
+use tutti_general_midi::{INITIAL_VALUES, master as general_midi_master};
+use tutti_general_midi::{pitch_bend_sensitivity, portamento_time};
 use tutti_midi1::MidiChannel;
 use tutti_midi1::U7;
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_midi1::control_change::{ControllerNumber, Stop};
-use tutti_midi1::gm2;
 use tutti_midi1::parameter_number::{DataEntry, DataStep, Rpn};
-use tutti_ump::controller_state::{Changed, ControllerState};
+use tutti_ump::controller_state::{Changed, ControllerState, InitialValues};
 use tutti_ump::function_block::GroupsSpanned;
 use tutti_ump::midi2::{Attribute, BendValue, ChannelVoice, ControlValue, Velocity};
 use tutti_ump::{Address, Group, Message, Ump};
@@ -565,6 +566,15 @@ impl KeyStack {
     }
 }
 
+/// What a channel starts with: General MIDI 2's initial values, with a pitch wheel
+/// that spans `bend_range`.
+fn initial_values(bend_range: Semitones) -> InitialValues {
+    InitialValues {
+        bend_range,
+        ..INITIAL_VALUES
+    }
+}
+
 /// The note logic. See the module docs.
 #[derive(Debug)]
 pub struct VoiceAllocator {
@@ -672,7 +682,7 @@ impl VoiceAllocator {
             sustain: [false; CHANNELS],
             sostenuto: [SostenutoPedal::default(); CHANNELS],
             modes: fresh_modes(rules.mode),
-            channels: [ControllerState::new(rules.bend_range); CHANNELS],
+            channels: [ControllerState::new(initial_values(rules.bend_range)); CHANNELS],
             master: Master::new(),
             tuning: Store::new(rules.tuning),
             next: 1,
@@ -692,7 +702,7 @@ impl VoiceAllocator {
     pub fn reset(&mut self) {
         self.forget_notes();
         self.per_note.clear();
-        self.channels = [ControllerState::new(self.rules.bend_range); CHANNELS];
+        self.channels = [ControllerState::new(initial_values(self.rules.bend_range)); CHANNELS];
         self.modes = fresh_modes(self.rules.mode);
         self.master = Master::new();
         self.tuning.clear_offsets();
@@ -728,7 +738,7 @@ impl VoiceAllocator {
     /// channel message says). A program
     /// and bank are the instrument's, not the core's.
     pub fn chase(&self, group: Group, mut emit: impl FnMut(Ump)) {
-        let fresh = ControllerState::new(self.rules.bend_range);
+        let fresh = ControllerState::new(initial_values(self.rules.bend_range));
         let modes = fresh_modes(self.rules.mode);
         for ((i, state), channel) in self.channels.iter().enumerate().zip(MidiChannel::all()) {
             let address = Address { group, channel };
@@ -956,7 +966,7 @@ impl VoiceAllocator {
     ///   GM2 section 4.9): all
     ///   currently sounding notes mute immediately ([`VoiceCommand::Cut`] for each),
     ///   and the device returns to its initial status: each channel's
-    ///   controllers back to their defaults ([`ControllerState::new`], which is
+    ///   controllers back to their defaults ([`INITIAL_VALUES`], which is
     ///   RP-015's reset and more: volume 100, pan centre, no registered
     ///   parameter kept), the pedals up, the keys that are down forgotten, and the master
     ///   tuning, volume and balance sent to all devices back to their defaults. On
@@ -1148,7 +1158,9 @@ impl VoiceAllocator {
         let range = match mode {
             // GM2 section 4.9.1: Level 2's initial status, whose Pitch Bend
             // range is Level 1's.
-            gm::Mode::SystemOn | gm::Mode::Level2SystemOn => gm2::DEFAULT_BEND_RANGE.range(),
+            gm::Mode::SystemOn | gm::Mode::Level2SystemOn => {
+                pitch_bend_sensitivity::DEFAULT.range()
+            }
             gm::Mode::SystemOff => self.rules.bend_range,
         };
         for i in 0..self.notes.len() {
@@ -1157,10 +1169,10 @@ impl VoiceAllocator {
         }
         self.forget_notes();
         self.per_note.clear();
-        self.channels = [ControllerState::new(range); CHANNELS];
+        self.channels = [ControllerState::new(initial_values(range)); CHANNELS];
         self.modes = fresh_modes(self.rules.mode);
         self.tuning.clear_offsets();
-        self.master.reset_to_general_midi();
+        general_midi_master::reset_to_initial_status(&mut self.master);
         self.retune_all();
     }
 
@@ -1291,7 +1303,8 @@ impl VoiceAllocator {
         key: NoteNumber,
     ) -> Option<Glide> {
         let from = from.filter(|&f| f != key)?;
-        let time = self.channels[channel.index()].glide_time(from, key);
+        let steps = self.channels[channel.index()].portamento_time_steps();
+        let time = portamento_time::glide_time_between(from, key, steps);
         let from_tune = self.tune_of(channel, from);
         Some(Glide {
             from,
@@ -1870,6 +1883,7 @@ impl VoiceAllocator {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tutti_general_midi::modulation_depth_range::modulation_depth;
     use tutti_midi1::control_change::ChannelState as ResetState;
     use tutti_midi1::parameter_number::Nrpn;
     use tutti_midi1::{U7, channel_voice::Message as Midi1};
@@ -3965,10 +3979,10 @@ mod tests {
         assert_eq!(ch.pressure(), Normalized::MIN);
         assert!(!ch.is_portamento_on());
         assert_eq!(ch.volume(), sent(50));
-        assert_eq!(ch.pan(), {
+        assert_eq!(ch.pan_steps(), {
             let mut probe = Sim::new(POLY);
             probe.control_change(0, 10, 20);
-            probe.core.channel(MidiChannel::new(0).unwrap()).pan()
+            probe.core.channel(MidiChannel::new(0).unwrap()).pan_steps()
         });
         assert_eq!(ch.modulation_range(), tutti_units::Cents::new(100.0));
         assert_eq!(
@@ -3997,9 +4011,9 @@ mod tests {
         s.control_change(0, 10, 30);
         let volume_and_pan = |s: &Sim| {
             let c = s.core.channel(MidiChannel::new(0).unwrap());
-            (c.volume(), c.pan())
+            (c.volume(), c.pan_steps())
         };
-        assert_ne!(volume_and_pan(&s), (fresh.volume(), fresh.pan()));
+        assert_ne!(volume_and_pan(&s), (fresh.volume(), fresh.pan_steps()));
         for state in ResetState::RESET_ALL_CONTROLLERS {
             let disturbed = match state {
                 ResetState::Controller(c) if c == ControllerNumber::EXPRESSION => {
@@ -4079,10 +4093,8 @@ mod tests {
         s.control_change(0, 1, 127);
         s.control_change(0, 33, 127);
         let depth = |s: &Sim| {
-            s.core
-                .channel(MidiChannel::new(0).unwrap())
-                .modulation_depth()
-                .get()
+            let c = s.core.channel(MidiChannel::new(0).unwrap());
+            modulation_depth(c.modulation(), c.modulation_range()).get()
         };
         assert_eq!(depth(&s), 50.0);
         s.send(0, registered(5, 1 << 25), &One);

@@ -1,9 +1,10 @@
 //! [`IdleLongest`] in the MPE sender. Channels are indices: Ch1 is 0.
 
-use tutti_midi_ci_profiles::mpe::{Sender, Zone as ProfileZone, ZoneSet};
+use tutti_midi_ci_profiles::mpe::{Zone as ProfileZone, ZoneSet};
 use tutti_midi1::MidiChannel;
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_mpe::profile::Zone as Span;
+use tutti_mpe::sender::Sender;
 use tutti_mpe::zone::MemberCount;
 use tutti_ump::midi2::{Attribute, ChannelVoice, Velocity};
 use tutti_ump::{Address, Group, Message};
@@ -17,14 +18,14 @@ fn zone(manager: u8, members: u8) -> ProfileZone {
 }
 
 /// A sender with one zone: the Manager Ch1 and `members` Members from Ch2.
-fn sender(members: u8) -> Sender<IdleLongest> {
+fn sender(members: u8) -> Sender<ZoneSet<ProfileZone>, IdleLongest> {
     let mut sender = Sender::with_choice(IdleLongest);
-    sender.set_profile(Group::MIN, Some(ZoneSet::single(zone(0, members))));
+    sender.set_layout(Group::MIN, Some(ZoneSet::single(zone(0, members))));
     sender
 }
 
 /// One with its first note played and ended, so the range is sent.
-fn started(members: u8) -> Sender<IdleLongest> {
+fn started(members: u8) -> Sender<ZoneSet<ProfileZone>, IdleLongest> {
     let mut sender = sender(members);
     feed(&mut sender, 0, note_on(0));
     feed(&mut sender, 0, note_off(0));
@@ -32,7 +33,7 @@ fn started(members: u8) -> Sender<IdleLongest> {
 }
 
 fn feed(
-    sender: &mut Sender<IdleLongest>,
+    sender: &mut Sender<ZoneSet<ProfileZone>, IdleLongest>,
     channel: u8,
     voice: ChannelVoice,
 ) -> Vec<(u8, ChannelVoice)> {

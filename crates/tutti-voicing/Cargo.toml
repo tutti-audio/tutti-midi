@@ -18,13 +18,14 @@ workspace = true
 tutti-ump = { workspace = true }
 tutti-midi1 = { workspace = true }
 tutti-universal-sysex = { workspace = true }
-tutti-midi-ci-profiles = { workspace = true }
+tutti-general-midi = { workspace = true }
+tutti-mpe = { workspace = true, features = ["sender"] }
 tutti-units = { workspace = true }
 
 [dev-dependencies]
 assert_no_alloc = { workspace = true }
+tutti-midi-ci-profiles = { workspace = true }
 tutti-midi-set = { workspace = true }
-tutti-mpe = { workspace = true }
 
 [package.metadata.docs.rs]
 all-features = true
