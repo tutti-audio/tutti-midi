@@ -7,10 +7,10 @@ use super::*;
 fn a_reading_is_the_microseconds_since_the_origin() {
     let clock = Clock::new();
     let origin = clock.origin;
-    assert_eq!(clock.instant_of(origin).as_micros(), 0);
+    assert_eq!(clock.to_instant(origin).as_micros(), 0);
     assert_eq!(
         clock
-            .instant_of(origin + Duration::from_millis(3))
+            .to_instant(origin + Duration::from_millis(3))
             .as_micros(),
         3_000
     );
@@ -21,7 +21,7 @@ fn a_reading_is_the_microseconds_since_the_origin() {
 fn a_reading_before_the_origin_is_the_origin() {
     let before = web_time::Instant::now();
     let clock = Clock::new();
-    assert_eq!(clock.instant_of(before).as_micros(), 0);
+    assert_eq!(clock.to_instant(before).as_micros(), 0);
 }
 
 /// The clock does not run backward.
@@ -46,12 +46,12 @@ fn a_reading_past_the_range_of_an_instant_saturates() {
         .origin
         .checked_add(Duration::from_secs(20_000_000_000_000))
         .expect("the program clock holds 20 trillion seconds");
-    assert_eq!(clock.instant_of(far).as_micros(), u64::MAX);
+    assert_eq!(clock.to_instant(far).as_micros(), u64::MAX);
     let last = clock
         .origin
         .checked_add(Duration::from_micros(u64::MAX))
         .expect("the program clock holds u64::MAX microseconds");
-    assert_eq!(clock.instant_of(last).as_micros(), u64::MAX);
+    assert_eq!(clock.to_instant(last).as_micros(), u64::MAX);
     let before = clock.origin + Duration::from_micros(u64::MAX - 1);
-    assert_eq!(clock.instant_of(before).as_micros(), u64::MAX - 1);
+    assert_eq!(clock.to_instant(before).as_micros(), u64::MAX - 1);
 }

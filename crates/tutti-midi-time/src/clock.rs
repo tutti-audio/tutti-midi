@@ -29,17 +29,17 @@ impl Clock {
         }
     }
 
-    /// The current instant: [`instant_of`](Self::instant_of) the program clock's reading now.
+    /// The current instant: [`to_instant`](Self::to_instant) the program clock's reading now.
     #[must_use]
     pub fn now(self) -> Instant {
-        self.instant_of(web_time::Instant::now())
+        self.to_instant(web_time::Instant::now())
     }
 
     /// The instant of a reading of the program clock; one before the origin is the origin, and
     /// one more than `u64::MAX` microseconds (about 584,942 years) past it saturates there. A
     /// reading of the running program clock is never that far.
     #[must_use]
-    pub fn instant_of(self, reading: web_time::Instant) -> Instant {
+    pub fn to_instant(self, reading: web_time::Instant) -> Instant {
         let micros = reading.saturating_duration_since(self.origin).as_micros();
         Instant::from_micros(u64::try_from(micros).unwrap_or(u64::MAX))
     }
