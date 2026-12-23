@@ -50,8 +50,9 @@ use tutti_midi_time::Clock;
 ///
 /// Dropping the last of them waits for what the thread is doing, which can be a call of the
 /// system's driver (WinMM's `midiOutShortMsg` may not return until the device has the message) or,
-/// on Windows MIDI Services, the start of the service, which Windows ends. Do not drop it on a
-/// thread that must not block, such as an audio callback.
+/// on Windows MIDI Services, the start of the service. The wait for a thread is at most
+/// [`Builder::close_timeout`](crate::Builder::close_timeout): a call still in progress then is left
+/// on its thread. Do not drop it on a thread that must not block, such as an audio callback.
 ///
 /// # Thread safety
 ///
@@ -471,9 +472,10 @@ impl Client {
     /// that [`Output::send_at`] scheduled and the system has not delivered are lost, so close each
     /// output first to have them delivered.
     ///
-    /// The join waits for what the thread is doing, which can be a call of the system's driver. On
-    /// Windows MIDI Services a start of the service that is already in progress cannot be
-    /// cancelled, and `close` waits until Windows ends it.
+    /// The join waits for what the thread is doing, which can be a call of the system's driver, for
+    /// at most [`Builder::close_timeout`](crate::Builder::close_timeout). On Windows MIDI Services a
+    /// start of the service that is already in progress cannot be cancelled: at the bound its thread
+    /// is left to end when the call returns, and [`error`](Self::error) is [`Error::TimedOut`].
     ///
     /// Closing a closed client does nothing. Called from the [`Builder::notify`] function it does
     /// not join the thread it is running on. Dropping the last of the client and its handles

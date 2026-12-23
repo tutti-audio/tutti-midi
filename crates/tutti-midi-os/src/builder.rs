@@ -193,8 +193,8 @@ impl Builder {
     ///
     /// If the start takes longer, the client ends with [`Error::TimedOut`], which
     /// [`Client::error`] returns and the [`notify`](Self::notify) function reports. The call to
-    /// the operating system cannot be cancelled, so [`Client::close`] and dropping the client still
-    /// wait until it returns.
+    /// the operating system cannot be cancelled: [`Client::close`] and dropping the client wait for
+    /// it for at most [`close_timeout`](Self::close_timeout), then leave it on its thread.
     ///
     /// [`open`](Self::open) returns [`Error::InvalidInput`] for zero.
     pub fn start_timeout(mut self, timeout: Duration) -> Self {

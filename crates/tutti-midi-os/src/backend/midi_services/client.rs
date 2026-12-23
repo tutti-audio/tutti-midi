@@ -51,8 +51,14 @@ impl ClientInterface for MidiServices {
             .with_sysex(true)
     }
 
-    /// Stops the monitor and ends the wait of a start, then waits for the threads. A start that is
-    /// still inside the system's call is waited for: Windows ends it.
+    /// Stops the monitor and ends the wait of a start, then waits for each thread, for at most the
+    /// close timeout.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::TimedOut`] if a thread has not ended at the bound. A start that is still inside the
+    /// system's call, which cannot be cancelled, is then left on its thread, which ends when the
+    /// call returns.
     fn close(&self) -> Result<(), Error> {
         self.shared.stop();
         let waited = self.wait.join();
@@ -114,8 +120,9 @@ impl Shared {
 ///   [`Event::Ready`](crate::Event::Ready).
 /// - The thread the client owns (`tutti-midi-os`) waits for the start for
 ///   [`Builder::start_timeout`](crate::Builder::start_timeout). A start that fails, or is not done
-///   by then, ends the client (`error()` and the hook). The client's close joins both threads, so
-///   it waits for a start that is still in its call, which Windows ends.
+///   by then, ends the client (`error()` and the hook). The client's close joins both threads, each
+///   for at most [`Builder::close_timeout`](crate::Builder::close_timeout): a start that is still in
+///   its call by then is left on its thread, and the close reports [`Error::TimedOut`].
 ///
 /// # Errors
 ///
