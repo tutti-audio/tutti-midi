@@ -18,7 +18,7 @@ mod session;
 use super::state::{Settings, Waits};
 use super::{NetworkLink, Notify};
 use crate::{Error, OsNonceSource};
-use authentication::Admit;
+use authentication::{Admit, Secret};
 use session::{checked, non_zero};
 use tutti_midi_time::Clock;
 
@@ -108,8 +108,8 @@ pub struct Builder {
     retransmit_buffer: Option<usize>,
     retransmit_request_limit: Option<u8>,
     event_capacity: usize,
-    secret: Option<String>,
-    user: Option<(String, String)>,
+    secret: Option<Secret>,
+    user: Option<(String, Secret)>,
     admit: Admit,
     max_sessions: usize,
     max_auth_failures: u8,

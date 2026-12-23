@@ -477,3 +477,22 @@ fn a_default_host_binds_its_address_and_has_no_session() {
 fn identity(name: &str, id: &str) -> EndpointIdentity {
     EndpointIdentity::new(name, id).unwrap()
 }
+
+/// A builder's secrets and passwords are not in its `Debug`.
+#[test]
+fn a_builders_debug_keeps_its_secrets() {
+    let builder = Builder::new()
+        .secret("client-secret")
+        .user("alice", "client-password");
+    let shared = Builder::new().shared_secret("host-secret");
+    let users = Builder::new().users([("bob", "host-password")]);
+    let printed = format!("{builder:?}{shared:?}{users:?}");
+    for secret in [
+        "client-secret",
+        "client-password",
+        "host-secret",
+        "host-password",
+    ] {
+        assert!(!printed.contains(secret), "{secret} is printed");
+    }
+}

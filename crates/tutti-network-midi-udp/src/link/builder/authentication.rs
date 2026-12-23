@@ -1,6 +1,7 @@
 //! The settings of admission: how a Host decides whether an Invitation becomes a Session, and what
 //! a Client gives to be admitted.
 
+use std::fmt;
 use std::time::Duration;
 use tutti_network_midi::authentication::{Admission, Credentials, Username};
 use tutti_ump::unicode::BoundedTextError;
@@ -16,12 +17,28 @@ pub(super) fn username(setting: &'static str, text: &str) -> Result<Username, Er
 }
 
 /// How a Host decides whether an Invitation becomes a Session, as the strings the application gave.
+/// A shared secret or a password. Its `Debug` does not print it, so neither does a
+/// [`Builder`]'s.
+pub(super) struct Secret(String);
+
+impl fmt::Debug for Secret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Secret(..)")
+    }
+}
+
+impl From<&str> for Secret {
+    fn from(text: &str) -> Self {
+        Self(text.to_owned())
+    }
+}
+
 #[derive(Debug)]
 pub(super) enum Admit {
     Invitation,
     All,
-    SharedSecret(String),
-    Users(Vec<(String, String)>),
+    SharedSecret(Secret),
+    Users(Vec<(String, Secret)>),
 }
 
 impl Builder {
@@ -34,7 +51,7 @@ impl Builder {
     /// the Host sends. By default the Client has no secret and cannot answer a challenge.
     #[must_use]
     pub fn secret(mut self, secret: &str) -> Self {
-        self.secret = Some(secret.to_owned());
+        self.secret = Some(secret.into());
         self
     }
 
@@ -45,7 +62,7 @@ impl Builder {
     /// bytes is refused where the link is made. By default the Client has no user.
     #[must_use]
     pub fn user(mut self, username: &str, password: &str) -> Self {
-        self.user = Some((username.to_owned(), password.to_owned()));
+        self.user = Some((username.to_owned(), password.into()));
         self
     }
 
@@ -70,7 +87,7 @@ impl Builder {
     /// The last of [`admit_all`](Self::admit_all), this and [`users`](Self::users) wins.
     #[must_use]
     pub fn shared_secret(mut self, secret: &str) -> Self {
-        self.admit = Admit::SharedSecret(secret.to_owned());
+        self.admit = Admit::SharedSecret(secret.into());
         self
     }
 
@@ -87,7 +104,7 @@ impl Builder {
         self.admit = Admit::Users(
             users
                 .into_iter()
-                .map(|(username, password)| (username.to_owned(), password.to_owned()))
+                .map(|(username, password)| (username.to_owned(), password.into()))
                 .collect(),
         );
         self
@@ -132,10 +149,10 @@ impl Builder {
     pub(super) fn credentials(&self) -> Result<Credentials, Error> {
         let mut credentials = Credentials::default();
         if let Some(secret) = &self.secret {
-            credentials = credentials.secret(secret.as_str());
+            credentials = credentials.secret(secret.0.as_str());
         }
         if let Some((name, password)) = &self.user {
-            credentials = credentials.user(username("user", name)?, password.as_str());
+            credentials = credentials.user(username("user", name)?, password.0.as_str());
         }
         Ok(credentials)
     }
@@ -145,11 +162,11 @@ impl Builder {
         Ok(match &self.admit {
             Admit::Invitation => Admission::Invitation,
             Admit::All => Admission::Open,
-            Admit::SharedSecret(secret) => Admission::SharedSecret(secret.as_str().into()),
+            Admit::SharedSecret(secret) => Admission::SharedSecret(secret.0.as_str().into()),
             Admit::Users(users) => Admission::Users(
                 users
                     .iter()
-                    .map(|(name, password)| Ok((username("users", name)?, password.clone())))
+                    .map(|(name, password)| Ok((username("users", name)?, password.0.clone())))
                     .collect::<Result<Vec<_>, Error>>()?
                     .into(),
             ),
