@@ -1,14 +1,18 @@
 //! `VoiceTable`: the allocator's commands carried out on preallocated slots.
 
 use std::num::NonZeroUsize;
+use std::time::Duration;
 
 use assert_no_alloc::assert_no_alloc;
 use tutti_midi1::MidiChannel;
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_midi1::control_change::ControllerNumber;
+use tutti_mpe::zone::{Configuration, Kind, MemberCount};
 use tutti_ump::midi2::{Attribute, ChannelVoice, ControlValue, Velocity};
 use tutti_units::{Amplitude, Semitones};
-use tutti_voicing::{Glide, NoteStart, NoteVoice, Order, Steal, VoiceConfig, VoiceTable};
+use tutti_voicing::{
+    Glide, Instant, NoteStart, NoteVoice, Order, Steal, VoiceConfig, VoiceTable, Zones,
+};
 
 use super::support::{One, note_on};
 
@@ -182,4 +186,32 @@ fn a_fork_has_no_sounding_voice_and_plays_on_its_own() {
     send(&mut fork, note_on(64));
     assert_eq!(keys(&fork), [64]);
     assert_eq!(keys(&table), [60]);
+}
+
+/// The zones and the Active Sensing timeout reach the table's voices: a
+/// configuration cuts the voice of a channel that enters the zone, and a silence
+/// releases the rest.
+#[test]
+fn zones_and_a_timeout_reach_the_voices() {
+    let mut table = table(4, Steal::Never);
+    let member = MidiChannel::new(1).unwrap();
+    table.step(member, note_on(60), &One, &());
+    send(&mut table, note_on(62));
+    let count = MemberCount::new(1).unwrap();
+    let zone = Zones::from_zone(Configuration::new(Kind::Upper, count).into());
+    table.set_layout(Some(zone), &());
+    assert_eq!(keys(&table), [60, 62]);
+    let zone = Zones::from_zone(Configuration::new(Kind::Lower, count).into());
+    table.set_layout(Some(zone), &());
+    assert_eq!(keys(&table), [] as [u8; 0]);
+
+    table.step(member, note_on(64), &One, &());
+    let start = Instant::from_micros(0);
+    table.receive_active_sensing(start, &());
+    table.receive_other(start + Duration::from_millis(100), &());
+    table.on_timeout(start + Duration::from_millis(331), &());
+    assert!(table.iter().all(|v| !v.released));
+    table.on_timeout(table.allocator().deadline().unwrap(), &());
+    assert!(table.iter().all(|v| v.released));
+    assert_eq!(keys(&table), [64]);
 }

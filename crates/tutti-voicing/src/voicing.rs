@@ -28,8 +28,8 @@
 //! # What the receiver decides
 //!
 //! Which notes sound, how each moves, what each channel has been told and what
-//! a number's per-note messages reach is a General MIDI 2 receiver's
-//! ([`tutti_general_midi::receiver::Receiver`]): Note Off, the damper and
+//! a number's per-note messages reach is a General MIDI 2 receiver's with MPE
+//! zones ([`tutti_general_midi::mpe::Receiver`]): Note Off, the damper and
 //! Sostenuto, the all-off messages, Reset All Controllers, Mono and Poly, the
 //! Legato Footswitch, Portamento and Portamento Control, the
 //! [`ControllerState`] of each channel and the per-note state; which channels
@@ -39,6 +39,37 @@
 //! message moves, and the General MIDI System messages. A note is a strike
 //! there, named by a [`NoteId`]; this crate gives each its voices and carries
 //! what the receiver says to them.
+//!
+//! # MPE zones
+//!
+//! A channel is in a zone once an MPE Configuration Message
+//! ([`step`](VoiceAllocator::step) reads it) or
+//! [`VoiceAllocator::set_layout`] puts it there; a channel in none behaves as
+//! without this section. The zones' own rules are the receiver's
+//! ([`tutti_general_midi::mpe`]). What reaches the instrument:
+//!
+//! - **A zone note's pitch, pressure and third dimension** are
+//!   [`VoiceCommand::Control`]s: [`NoteControl::Pitch`], [`NoteControl::Pressure`]
+//!   and the registered Per-Note Controller Sound Controller 5. Each is the
+//!   Member Channel's and the Manager Channel's together. The pitch is the whole
+//!   of it: it replaces the key and its tune, and the channel adds nothing (a
+//!   zone channel's [`channel_pitch`](VoiceAllocator::channel_pitch) is zero). A
+//!   note told none sounds at its key and tune, with no pressure and a centred
+//!   third dimension.
+//! - **What a Manager Channel says of the zone** (the pedals, the all-off
+//!   messages, its controllers) reaches every channel of the zone.
+//! - **A Program Change** is the instrument's to apply, to the channels
+//!   [`scope`](VoiceAllocator::scope) says it reaches.
+//! - **A change of zones** cuts the voices of each channel that enters, leaves or
+//!   moves, and sends its [`VoiceCommand::Retune`].
+//!
+//! # Active Sensing
+//!
+//! The core reads no clock. The caller passes the time of each Active Sensing
+//! ([`VoiceAllocator::receive_active_sensing`]) and of any other input
+//! ([`VoiceAllocator::receive_other`]), and calls
+//! [`VoiceAllocator::on_timeout`] at [`VoiceAllocator::deadline`]; a silence of
+//! over 330 ms turns every voice off.
 //!
 //! # Rules of this crate's own
 //!
@@ -68,14 +99,17 @@ use alloc::vec::Vec;
 use core::num::{NonZeroU16, NonZeroUsize};
 
 use tutti_general_midi::channel::Role;
-use tutti_general_midi::receiver::{Config, Event, InitializedMode, Receiver};
+use tutti_general_midi::mpe::{Event, Receiver, Scope};
+use tutti_general_midi::receiver::{Config, Event as Plain, InitializedMode};
 use tutti_general_midi::{INITIAL_VALUES, portamento_time};
 use tutti_midi_set::Set;
+use tutti_midi1::active_sensing::Monitor;
 use tutti_midi1::channel_voice;
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_midi1::control_change::Stop;
 use tutti_midi1::receiver::{self as channel_notes, Overlap};
-use tutti_midi1::{MidiChannel, U7};
+use tutti_midi1::{Instant, MidiChannel, U7};
+use tutti_mpe::{Layout, Zones};
 use tutti_ump::controller_state::{ControllerState, InitialValues};
 use tutti_ump::midi2::{ChannelVoice, Velocity};
 use tutti_ump::per_note::{NOTE_CONTROLS, NoteEvent};
@@ -546,6 +580,8 @@ pub enum VoiceCommand {
     /// section 7.4): sent when the message arrives, for each voice of that note
     /// that has not been detached, and when a voice starts, for each value the
     /// note already holds (a controller is persistent state, section 7.4.15.2).
+    /// A zone note's pitch, pressure and third dimension come this way too, when
+    /// they move (see the module docs).
     Control {
         /// The voice.
         id: VoiceId,
@@ -567,7 +603,8 @@ pub enum VoiceCommand {
         tune: Semitones,
     },
     /// A channel's pitch moved: its notes sound `bend` away from their keys.
-    /// Sent for each channel a bend, its sensitivity or a reset reaches.
+    /// Sent for each channel a bend, its sensitivity or a reset reaches, and for
+    /// each a change of zones moves; a channel of a zone has no `bend`.
     Retune {
         /// The channel.
         channel: MidiChannel,
@@ -656,14 +693,18 @@ fn receiver_config(rules: VoiceConfig) -> Config {
         })
 }
 
-/// The note logic. See the module docs.
+/// The note logic, under the zones' rules `L`. See the module docs.
 #[derive(Debug)]
-pub struct VoiceAllocator {
+pub struct VoiceAllocator<L = Zones> {
     rules: VoiceConfig,
     /// Which notes sound, and how each moves, what each channel has been told
     /// and is, the per-note controllers, the tuning programs and the Master
     /// settings, each note known by its strike's id.
-    receiver: Receiver<NoteId>,
+    receiver: Receiver<NoteId, L>,
+    /// What the last message [`step`](Self::step) read reaches.
+    scope: Option<Scope>,
+    /// The Active Sensing of the input.
+    sensing: Monitor,
     /// What the receiver said of the message being read.
     received: Vec<Event<NoteId>>,
     /// Sorted by id: voices are appended as they start.
@@ -696,7 +737,7 @@ impl Retired {
     }
 }
 
-impl Clone for VoiceAllocator {
+impl<L: Layout> Clone for VoiceAllocator<L> {
     /// A copy with its tables as roomy as the original's: a derived clone
     /// would shrink them to their length, and `step` must never grow them.
     fn clone(&self) -> Self {
@@ -705,6 +746,8 @@ impl Clone for VoiceAllocator {
         Self {
             rules: self.rules,
             receiver: self.receiver.clone(),
+            scope: self.scope,
+            sensing: self.sensing,
             received: Vec::with_capacity(self.received.capacity()),
             notes,
             next: self.next,
@@ -718,18 +761,41 @@ impl Clone for VoiceAllocator {
 }
 
 impl VoiceAllocator {
-    /// A core for `rules`. Allocates its tables; `step` never does.
+    /// A core for `rules`, in no zone, whose zones are MPE 1.1's. Allocates its
+    /// tables; `step` never does.
     #[must_use]
     pub fn new(rules: VoiceConfig) -> Self {
+        Self::with_layout(rules, None)
+    }
+
+    /// The most packets [`chase`](Self::chase) writes
+    /// ([`Receiver::CHASE_MESSAGES`](tutti_general_midi::mpe::Receiver::CHASE_MESSAGES)),
+    /// under any zones' rules.
+    pub const CHASE_MESSAGES: usize = Receiver::<NoteId, Zones>::CHASE_MESSAGES;
+}
+
+impl<L: Layout> VoiceAllocator<L> {
+    /// A core for `rules` with `layout` as its zones, `None` for no zone:
+    /// [`new`](VoiceAllocator::new) for other zones' rules than MPE 1.1's, such
+    /// as the MIDI-CI MPE Profile's. Allocates its tables; `step` never does.
+    #[must_use]
+    pub fn with_layout(rules: VoiceConfig, layout: Option<L>) -> Self {
         let polyphony = rules.polyphony.get();
         let config = receiver_config(rules);
+        // The core serves one Group, and gives the receiver its messages alone.
+        let mut receiver = Receiver::new(Group::MIN, config);
+        // No note sounds yet, so the zones say nothing to carry out.
+        receiver.set_layout(layout);
         Self {
-            // The core serves one Group, and gives the receiver its messages
-            // alone.
-            receiver: Receiver::new(Group::MIN, config),
-            received: Vec::with_capacity(config.max_events()),
+            receiver,
+            scope: None,
+            sensing: Monitor::new(),
+            received: Vec::with_capacity(Receiver::<NoteId, L>::max_events(&config)),
             notes: Vec::with_capacity(polyphony + 1),
-            out: Vec::with_capacity(2 * polyphony + CHANNELS + MAX_SPECS * (2 + NOTE_CONTROLS)),
+            // A change of a whole zone says each voice's pitch from its Member
+            // and Manager Channels, its pressure and its third dimension, and
+            // each channel's pitch.
+            out: Vec::with_capacity(5 * polyphony + 3 * CHANNELS + MAX_SPECS * (2 + NOTE_CONTROLS)),
             rules,
             next: 1,
             strike: 0,
@@ -740,13 +806,16 @@ impl VoiceAllocator {
     }
 
     /// Forgets every note, pedal, controller, bend, key that is down and per-note
-    /// controller, returns each channel to its role and mode in the instrument's
-    /// own mode and the Master Volume, Balance and Tuning to their defaults: a
-    /// fresh start, which keeps the tuning programs. No command is returned; the
-    /// instrument returns its pitches to centre. Ids are not reused.
+    /// controller, returns each channel to no zone and to its role and mode in the
+    /// instrument's own mode, forgets the Active Sensing, and returns the Master
+    /// Volume, Balance and Tuning to their defaults: a fresh start, which keeps the
+    /// tuning programs. No command is returned; the instrument returns its pitches
+    /// to centre. Ids are not reused.
     pub fn reset(&mut self) {
         self.notes.clear();
         self.receiver.reset();
+        self.scope = None;
+        self.sensing = Monitor::new();
     }
 
     /// Forgets every note, pedal and key that is down, and keeps the channels'
@@ -765,16 +834,24 @@ impl VoiceAllocator {
     /// Every packet is on `group`, and there are at most
     /// [`CHASE_MESSAGES`](Self::CHASE_MESSAGES) of them:
     ///
+    /// - an MPE Configuration Message for each zone, first, since entering one
+    ///   resets a channel (zones no such message configures are given to the
+    ///   successor with [`set_layout`](Self::set_layout) before the first
+    ///   packet);
     /// - when a General MIDI System On is what the core last read (no System
-    ///   Off or [`reset`](Self::reset) since), that message first, as a SysEx7
+    ///   Off or [`reset`](Self::reset) since), that message, as a SysEx7
     ///   packet to all devices;
-    /// - then MIDI 2.0 Channel Voice messages: each channel's `ControllerState`
+    /// - among these, as SysEx7 packets, the effects, Controller Destination
+    ///   Settings and Key-Based Instrument Controls that are not as they start;
+    /// - MIDI 2.0 Channel Voice messages: each channel's `ControllerState`
     ///   (the controllers, pressure, wheel and registered controllers that
     ///   differ from that status's), the damper, Portamento On/Off, Hold 2 and
     ///   the Legato Footswitch that are down as Control Changes at 127, a waiting
     ///   Portamento Control, a Mono or Poly mode other than the status's as its
     ///   Mode message, and a Program Change with its bank for each channel whose
-    ///   role or Drum Set the successor would not otherwise have.
+    ///   role or Drum Set the successor would not otherwise have;
+    /// - each zone channel's Pitch Bend Sensitivity, mode, Pitch Bend, Channel
+    ///   Pressure and CC 74.
     ///
     /// Feed the successor every packet in order: a Channel Voice message to
     /// [`step`](Self::step), and a SysEx7 packet through a
@@ -803,17 +880,13 @@ impl VoiceAllocator {
         });
     }
 
-    /// The most packets [`chase`](Self::chase) writes
-    /// ([`Receiver::CHASE_MESSAGES`](tutti_general_midi::receiver::Receiver::CHASE_MESSAGES)).
-    pub const CHASE_MESSAGES: usize = Receiver::<NoteId>::CHASE_MESSAGES;
-
     /// Reads a MIDI 1.0 Channel Voice message of `channel` as the MIDI 2.0 one
     /// [`step`](Self::step) takes, by the Default Translation (M2-104 Appendix
     /// D.3): a Note On at velocity 0 is a Note Off, a Control Change 88 prefixes
     /// the next velocity, and a registered parameter's Data Entry, Data
     /// Increment and Decrement (RP-018) come back as the value they make. `None`
     /// for a message that is part of a sequence not yet complete
-    /// ([`Receiver::translate`](tutti_general_midi::receiver::Receiver::translate)).
+    /// ([`Receiver::translate`](tutti_general_midi::mpe::Receiver::translate)).
     ///
     /// The selected parameter is kept from message to message, so a MIDI 1.0
     /// input gives this every message of its channel.
@@ -827,16 +900,134 @@ impl VoiceAllocator {
 
     /// Where `channel`'s pitch stands now: its wheel over its sensitivity, and
     /// the device's master tuning. What the last
-    /// [`VoiceCommand::Retune`] for it said.
+    /// [`VoiceCommand::Retune`] for it said. Zero for a channel of a zone, whose
+    /// notes are each told their whole pitch.
     #[must_use]
     pub fn channel_pitch(&self, channel: MidiChannel) -> Semitones {
-        self.channel_voice().channel_pitch(channel)
+        if self.manager_of(channel).is_some() {
+            Semitones::new(0.0)
+        } else {
+            self.channel_voice().channel_pitch(channel)
+        }
+    }
+
+    /// The zones in force, with the Pitch Bend Sensitivities the messages have
+    /// set, or `None` for no zone.
+    #[must_use]
+    pub fn layout(&self) -> Option<&L> {
+        self.receiver.zones().layout()
+    }
+
+    /// The channels the message of the last [`step`](Self::step) reaches:
+    /// [`Scope::Conventional`] for a channel in no zone, [`Scope::Zone`] for a
+    /// Manager Channel's (every channel whose [`layout`](Self::layout) gives
+    /// that Manager), [`Scope::Member`] for a Member Channel's own, and `None`
+    /// when the zone ignores it. An instrument that applies a message itself, a
+    /// Program Change or a controller of its own, applies it to these.
+    #[must_use]
+    pub fn scope(&self) -> Option<Scope> {
+        self.scope
+    }
+
+    /// Takes `layout` as the zones, `None` for no zone: what the instrument
+    /// configured, or what the MPE Profile enabled. The voices of each channel
+    /// that enters or leaves a zone, or moves to another, are cut, and its pitch
+    /// told. The slice is valid until the next call.
+    pub fn set_layout(&mut self, layout: Option<L>) -> &[VoiceCommand] {
+        self.begin();
+        let before = self.managers();
+        let events = self.receiver.set_layout(layout);
+        self.received.extend_from_slice(events);
+        self.carry_out();
+        self.retune_moved(before);
+        self.finish();
+        &self.out
+    }
+
+    /// An Active Sensing (`FEH`) arrived at `now`: from here input is expected
+    /// before [`deadline`](Self::deadline). Returns the commands that turn every
+    /// voice off when the silence before it was already too long.
+    pub fn receive_active_sensing(&mut self, now: Instant) -> &[VoiceCommand] {
+        let timed_out = self.sensing.receive_active_sensing(now);
+        self.turn_voices_off(timed_out)
+    }
+
+    /// Any other input arrived at `now`: call it before [`step`](Self::step)
+    /// or [`apply_universal`](Self::apply_universal) reads it. Returns the
+    /// commands that turn every voice off when the silence before it was too
+    /// long.
+    pub fn receive_other(&mut self, now: Instant) -> &[VoiceCommand] {
+        let timed_out = self.sensing.receive_other(now);
+        self.turn_voices_off(timed_out)
+    }
+
+    /// When to call [`on_timeout`](Self::on_timeout), if no input arrives
+    /// before. `None` while no Active Sensing has arrived, and after a timeout.
+    #[must_use]
+    pub fn deadline(&self) -> Option<Instant> {
+        self.sensing.deadline()
+    }
+
+    /// Turns every voice off when the input has been silent too long at `now`,
+    /// as General MIDI 2 section 5.1 asks: each voice is released and the pedals
+    /// come up. Nothing before the [`deadline`](Self::deadline).
+    pub fn on_timeout(&mut self, now: Instant) -> &[VoiceCommand] {
+        let timed_out = self.sensing.on_timeout(now);
+        self.turn_voices_off(timed_out)
+    }
+
+    fn turn_voices_off(&mut self, timed_out: bool) -> &[VoiceCommand] {
+        self.begin();
+        if timed_out {
+            let events = self.receiver.turn_voices_off();
+            self.received.extend_from_slice(events);
+            self.carry_out();
+            self.finish();
+        }
+        &self.out
+    }
+
+    /// Empties what the last call left.
+    fn begin(&mut self) {
+        self.out.clear();
+        self.received.clear();
+        self.retired.clear();
+    }
+
+    /// Delivers the notes' values once their voices are placed, and ends the
+    /// notes no voice has.
+    fn finish(&mut self) {
+        self.deliver();
+        self.end_silent_notes();
+    }
+
+    fn manager_of(&self, channel: MidiChannel) -> Option<MidiChannel> {
+        self.layout()?.manager_of(channel)
+    }
+
+    /// Each channel's Manager Channel, by channel number.
+    fn managers(&self) -> [Option<MidiChannel>; CHANNELS] {
+        let mut managers = [None; CHANNELS];
+        for channel in MidiChannel::all() {
+            managers[channel.index()] = self.manager_of(channel);
+        }
+        managers
+    }
+
+    /// Tells the pitch of each channel whose zone is not what it was.
+    fn retune_moved(&mut self, before: [Option<MidiChannel>; CHANNELS]) {
+        let after = self.managers();
+        for channel in MidiChannel::all() {
+            if before[channel.index()] != after[channel.index()] {
+                self.retune(channel);
+            }
+        }
     }
 
     /// Whether `channel` is a Melody or a Rhythm Channel now.
     #[must_use]
     pub fn role(&self, channel: MidiChannel) -> Role {
-        self.receiver.role(channel)
+        self.receiver.general_midi().role(channel)
     }
 
     /// Whether `channel` is a Rhythm Channel that does not respond to `message`
@@ -845,7 +1036,7 @@ impl VoiceAllocator {
     /// the Soft pedal or a Sound Controller (CC 67, 71 to 78), asks here first.
     #[must_use]
     pub fn ignores(&self, channel: MidiChannel, message: &ChannelVoice) -> bool {
-        self.receiver.ignores(channel, message)
+        self.receiver.general_midi().ignores(channel, message)
     }
 
     /// Every channel's [`ControllerState`], by channel number.
@@ -893,7 +1084,7 @@ impl VoiceAllocator {
 
     /// The tuning, the Master settings, and under them the channels and notes.
     fn universal(&self) -> &universal_receiver::Receiver<NoteId> {
-        self.receiver.universal_receiver()
+        self.receiver.general_midi().universal_receiver()
     }
 
     /// Each channel's controllers, and every note's and channel's pitch.
@@ -950,9 +1141,7 @@ impl VoiceAllocator {
         level: impl Fn(VoiceId) -> Option<Amplitude>,
     ) -> &[VoiceCommand] {
         let levels: Levels<'_> = &level;
-        self.out.clear();
-        self.received.clear();
-        self.retired.clear();
+        self.begin();
         match message {
             // A MIDI 2.0 Note On at velocity 0 is a Note On (M2-104 section
             // 7.4.2), played as quietly as there is. A MIDI 1.0 one is a Note
@@ -972,33 +1161,12 @@ impl VoiceAllocator {
             ChannelVoice::NoteOff { .. } => {
                 self.note_off(channel, message, patch, levels);
             }
-            ChannelVoice::ControlChange { controller, .. } => {
-                // All Sound Off: every voice goes, a damped one and a tail too.
-                // A zone's Manager Channel messages that M1-100 section 2.3.1
-                // makes zone-wide arrive here already sent on each channel of
-                // the zone, whatever receives MPE having expanded them.
-                if controller.stop() == Some(Stop::Cut) {
-                    self.cut_where(|n| n.channel == channel);
-                }
-                self.pass(channel, message);
-            }
-            // The channel's controllers, pressure, wheel, registered parameters
-            // and program, and the per-note state: the receiver's, and this
+            // The channel's controllers, pressure, wheel, registered parameters,
+            // program and zones, and the per-note state: the receiver's, and this
             // core carries what it says to the voices.
-            ChannelVoice::ChannelPressure(_)
-            | ChannelVoice::PitchBend(_)
-            | ChannelVoice::RegisteredController { .. }
-            | ChannelVoice::RelativeRegisteredController { .. }
-            | ChannelVoice::ProgramChange { .. }
-            | ChannelVoice::RegisteredPerNoteController { .. }
-            | ChannelVoice::AssignablePerNoteController { .. }
-            | ChannelVoice::PerNotePitchBend { .. }
-            | ChannelVoice::PolyPressure { .. }
-            | ChannelVoice::PerNoteManagement { .. } => self.pass(channel, message),
-            _ => {}
+            _ => self.pass(channel, message),
         }
-        self.deliver();
-        self.end_silent_notes();
+        self.finish();
         &self.out
     }
 
@@ -1011,15 +1179,27 @@ impl VoiceAllocator {
         choose: impl FnOnce(channel_notes::KeysDown<'_, NoteId, NoteData>) -> Option<NoteId>,
     ) {
         let received = self.receiver.receive(channel, message, id, choose);
+        self.scope = received.scope;
         self.received.clear();
         self.received.extend_from_slice(received.events);
     }
 
     /// Gives the receiver a `message` that strikes and ends no key, and carries
-    /// out what it says of the notes and the channel's pitch.
+    /// out what it says of the notes, the channel's pitch and the zones.
     fn pass(&mut self, channel: MidiChannel, message: ChannelVoice) {
+        let before = self.managers();
         self.receive(channel, message, NoteId::default(), |_| None);
+        // All Sound Off: every voice of the channel goes, a damped one too, which
+        // the receiver only follows as fading. In a zone the receiver stops each
+        // note itself, those included.
+        if self.scope == Some(Scope::Conventional)
+            && let ChannelVoice::ControlChange { controller, .. } = message
+            && controller.stop() == Some(Stop::Cut)
+        {
+            self.cut_where(|n| n.channel == channel);
+        }
         self.carry_out();
+        self.retune_moved(before);
     }
 
     /// Carries out what the receiver said, but for the per-note values, which
@@ -1028,16 +1208,20 @@ impl VoiceAllocator {
     fn carry_out(&mut self) {
         for i in 0..self.received.len() {
             match self.received[i] {
-                Event::Universal(Heard::ChannelVoice(event)) => match event {
+                Event::GeneralMidi(Plain::Universal(Heard::ChannelVoice(event))) => match event {
                     ump_receiver::Event::Note(event) => self.gate_event(event),
                     ump_receiver::Event::ChannelPitch { channel, .. } => self.retune(channel),
                     ump_receiver::Event::PerNote(_) => {}
                 },
-                Event::Universal(Heard::Retune { id, tuning }) => self.tune_voices(id, tuning),
-                Event::Role { channel, role } => {
+                Event::GeneralMidi(Plain::Universal(Heard::Retune { id, tuning })) => {
+                    self.tune_voices(id, tuning);
+                }
+                Event::GeneralMidi(Plain::Role { channel, role }) => {
                     self.push(VoiceCommand::Role { channel, role });
                 }
-                Event::Reset(_) => self.mute_all(),
+                Event::GeneralMidi(Plain::Reset(_)) => self.mute_all(),
+                // A zone note's values, delivered with the per-note ones.
+                Event::Expression(_) => {}
             }
         }
     }
@@ -1109,14 +1293,15 @@ impl VoiceAllocator {
     ///   the core has no room for is ignored and counted ([`losses`](Self::losses)).
     ///   A Bulk Tuning Dump Request for this device ([`VoiceConfig::device`]) or all devices
     ///   is answered by [`Response::reply`], the dump for the instrument to send.
+    /// - **The effects, Controller Destination Setting and Key-Based Instrument
+    ///   Control** are kept; a destination that moves a channel's pitch sends its
+    ///   [`VoiceCommand::Retune`].
     /// - Identity Request and Reply are the device inquiry's (M1 p.40), a message
     ///   on a wire the instrument does not own: no command.
     pub fn apply_universal(&mut self, heard: Addressed) -> Response<'_> {
-        self.out.clear();
-        self.retired.clear();
+        self.begin();
         let response = self.receiver.receive_universal(heard);
         let reply = response.reply;
-        self.received.clear();
         self.received.extend_from_slice(response.events);
         self.carry_out();
         self.deliver();
@@ -1155,7 +1340,7 @@ impl VoiceAllocator {
     /// which changed nothing (a dump, a Single Note Tuning Change, or a Tuning
     /// Bank or Program Select; MTS: such a message is ignored), and the per-note
     /// values and notes [evicted](Losses::evicted) from a full table
-    /// ([`Receiver::losses`](tutti_general_midi::receiver::Receiver::losses)).
+    /// ([`Receiver::losses`](tutti_general_midi::mpe::Receiver::losses)).
     #[must_use]
     pub fn losses(&self) -> Losses {
         self.receiver.losses()
@@ -1187,12 +1372,14 @@ impl VoiceAllocator {
         })
     }
 
-    /// Turns what the per-note state said into commands for the voices of
-    /// each note it names.
+    /// Turns what the per-note state and the zones said of notes' values into
+    /// commands for the voices of each note named.
     fn deliver(&mut self) {
         for e in 0..self.received.len() {
-            let Event::Universal(Heard::ChannelVoice(ump_receiver::Event::PerNote(event))) =
-                self.received[e]
+            let (Event::GeneralMidi(Plain::Universal(Heard::ChannelVoice(
+                ump_receiver::Event::PerNote(event),
+            )))
+            | Event::Expression(event)) = self.received[e]
             else {
                 continue;
             };
@@ -1254,7 +1441,9 @@ impl VoiceAllocator {
         let mono = self.channel_notes().is_mono(channel);
         for i in 0..self.received.len() {
             let event = match self.received[i] {
-                Event::Universal(Heard::ChannelVoice(ump_receiver::Event::Note(event))) => event,
+                Event::GeneralMidi(Plain::Universal(Heard::ChannelVoice(
+                    ump_receiver::Event::Note(event),
+                ))) => event,
                 _ => continue,
             };
             match event {
@@ -1647,7 +1836,9 @@ impl VoiceAllocator {
         });
         for i in 0..self.received.len() {
             let event = match self.received[i] {
-                Event::Universal(Heard::ChannelVoice(ump_receiver::Event::Note(event))) => event,
+                Event::GeneralMidi(Plain::Universal(Heard::ChannelVoice(
+                    ump_receiver::Event::Note(event),
+                ))) => event,
                 _ => continue,
             };
             match event {

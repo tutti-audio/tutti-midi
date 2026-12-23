@@ -31,13 +31,16 @@
 //!   rides the same door: the tuning programs ([`Capacity`]), RPN 3 and 4 and
 //!   Scale/Octave Tuning reach a voice as the key's tuning (`VoiceCommand::Start`'s `tune`,
 //!   [`VoiceCommand::Tune`]).
+//! - [`VoiceAllocator::set_layout`], [`Zones`] and [`Scope`]: MPE zones, whose
+//!   notes are each told their pitch, pressure and third dimension.
+//! - [`VoiceAllocator::on_timeout`]: Active Sensing, over the caller's [`Instant`]s.
 //! - [`VoiceTable`]: the voices an instrument sounds ([`NoteVoice`]), in the slots
 //!   the allocator decides, with its commands carried out in order.
 //! - [`Holds`]: the note gate (key, sustain, sostenuto) of
 //!   [`VoiceAllocator::holds`].
 //! - [`Phase`]: what keeps a voice open.
 //! - [`NoteId`]: the id a strike takes, which the channel note receiver
-//!   ([`tutti_general_midi::receiver::Receiver`]) knows its note, per-note values and
+//!   ([`tutti_general_midi::mpe::Receiver`]) knows its note, per-note values and
 //!   key tuning by.
 //! - [`Role`]: whether a channel is a Melody or a Rhythm Channel
 //!   ([`VoiceAllocator::role`]).
@@ -60,7 +63,10 @@ pub use note_id::NoteId;
 pub use phase::Phase;
 pub use table::{NoteStart, NoteVoice, VoiceTable};
 pub use tutti_general_midi::channel::Role;
+pub use tutti_general_midi::mpe::Scope;
+pub use tutti_midi1::Instant;
 pub use tutti_midi1::holds::{Holds, Release};
+pub use tutti_mpe::{Layout, Zones};
 pub use tutti_ump::controller_state::ControllerState;
 pub use tutti_ump::per_note::NoteControl;
 pub use tutti_universal_sysex::DeviceId;
