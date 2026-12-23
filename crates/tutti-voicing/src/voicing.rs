@@ -1723,6 +1723,7 @@ impl VoiceAllocator {
     ) {
         let ch = channel.index();
         self.reconcile(levels);
+        self.per_note.note_off(Self::address(channel), key);
         if self.mode(channel) != Mode::Poly {
             let was_top = self.keys_down[ch].top().map(|k| k.0) == Some(key);
             if self.keys_down[ch].remove(key) {
@@ -1804,6 +1805,7 @@ impl VoiceAllocator {
         match stop {
             // All Notes Off releases, and a pedal still holds what it holds.
             Stop::Release => {
+                self.note_off_keys_down(channel);
                 let pedal = self.sustain[channel.index()];
                 self.each_note(|n| n.channel == channel, |n| n.holds.key_up(pedal).is_now());
             }
@@ -1819,6 +1821,17 @@ impl VoiceAllocator {
                         i += 1;
                     }
                 }
+            }
+        }
+    }
+
+    /// Tells the per-note state of a Note Off for each strike of `channel` whose
+    /// key is down.
+    fn note_off_keys_down(&mut self, channel: MidiChannel) {
+        let address = Self::address(channel);
+        for n in &self.notes {
+            if n.channel == channel && n.holds.is_key_down() {
+                while self.per_note.note_off(address, n.key).is_some() {}
             }
         }
     }
@@ -4611,5 +4624,24 @@ mod tests {
                 assert_eq!(s.note_off(0, 64), [release(1)], "{:?}", rules.mode);
             }
         }
+    }
+
+    /// A Note Off is the per-note state's too: the tail it releases, pushed out
+    /// by later strikes of its number, is no loss (M2-104 section 7.4.5: a
+    /// previous note responds until then). All Notes Off is the same for the
+    /// keys that are down (M1 p.24).
+    #[test]
+    fn a_released_strike_the_per_note_state_evicts_is_no_loss() {
+        let rules = POLY.with_polyphony(NonZeroUsize::new(16).unwrap());
+        let mut by_note_off = Sim::new(rules);
+        let mut by_all_notes_off = Sim::new(rules);
+        for _ in 0..=LIVE_NOTES {
+            by_note_off.note_on(0, 60);
+            by_note_off.note_off(0, 60);
+            by_all_notes_off.note_on(0, 60);
+            by_all_notes_off.control_change(0, 123, 0);
+        }
+        assert_eq!(by_note_off.core.losses(), Losses::ZERO);
+        assert_eq!(by_all_notes_off.core.losses(), Losses::ZERO);
     }
 }
