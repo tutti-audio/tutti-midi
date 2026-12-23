@@ -73,10 +73,11 @@ impl<E: Role> Locked<E> {
     /// The earliest time the thread has work at: the endpoint's deadline or the time of the
     /// earliest scheduled packets.
     pub(super) fn due(&self) -> Option<Instant> {
-        match (self.endpoint.deadline(), self.scheduled.next_due()) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        }
+        self.endpoint
+            .deadline()
+            .into_iter()
+            .chain(self.scheduled.next_due())
+            .min()
     }
 
     /// Lets time pass to `now`: runs the endpoint's timers, then hands it the scheduled packets whose

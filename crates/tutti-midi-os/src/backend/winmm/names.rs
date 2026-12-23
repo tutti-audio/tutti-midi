@@ -35,8 +35,8 @@ pub(super) fn distinct(listed: &[PortNames<'_>]) -> Vec<String> {
         .iter()
         .map(|port| (count(port.name) == 1).then(|| port.name.to_owned()))
         .collect();
-    for (at, port) in listed.iter().enumerate() {
-        if names[at].is_some() {
+    for (given, port) in names.iter_mut().zip(listed) {
+        if given.is_some() {
             continue;
         }
         let Some(driver) = port.driver() else {
@@ -51,7 +51,7 @@ pub(super) fn distinct(listed: &[PortNames<'_>]) -> Vec<String> {
             .iter()
             .any(|other| other.name != port.name && other.name == driver);
         if alone && !another_ports_name {
-            names[at] = Some(driver.to_owned());
+            *given = Some(driver.to_owned());
         }
     }
     for (at, port) in listed.iter().enumerate() {

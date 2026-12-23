@@ -28,6 +28,15 @@ pub(crate) use notify::Notify;
 use state::{Locked, Settings, Shared, has_moved_earlier};
 pub use tutti_network_midi::Arrival;
 
+/// How the link's thread ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ending {
+    /// Once every Session has its Bye Reply or has timed out.
+    AwaitByeReplies,
+    /// Without waiting for a Bye Reply.
+    Abandon,
+}
+
 /// One end of a Network MIDI 2.0 connection over a UDP socket.
 ///
 /// [`NetworkLink::connect`] makes a Client and [`NetworkLink::host`] a Host, each with the
@@ -618,12 +627,13 @@ impl<E: Role> NetworkLink<E> {
     /// # }
     /// ```
     pub fn close(&self) {
-        self.end(false);
+        self.end(Ending::AwaitByeReplies);
     }
 
-    /// Sends the Byes if the link is still open, then stops the thread and joins it; with
-    /// `abandon` the thread ends without waiting for Bye Replies.
-    fn end(&self, abandon: bool) {
+    /// Sends the Byes if the link is still open, then stops the thread and joins it, as `ending`
+    /// says.
+    fn end(&self, ending: Ending) {
+        let abandon = ending == Ending::Abandon;
         let mut locked = self.shared.lock();
         let newly = !locked.closed;
         if newly {
@@ -663,7 +673,7 @@ impl<E: Role> Drop for NetworkLink<E> {
     /// Bye ends the Session by its own timeout; use [`close`](NetworkLink::close) to repeat the
     /// Bye until it is answered.
     fn drop(&mut self) {
-        self.end(true);
+        self.end(Ending::Abandon);
     }
 }
 

@@ -517,18 +517,15 @@ impl Drop for Browser {
     /// when the daemon does, and is not joined.
     fn drop(&mut self) {
         self.shared.state.lock().closing = true;
-        let mut stopped = false;
-        for _ in 0..SHUTDOWN_ATTEMPTS {
-            match self.daemon.shutdown() {
-                // The daemon's command queue is full for now: it is draining it.
-                Err(mdns_sd::Error::Again) => std::thread::yield_now(),
-                // Asked to stop, or already stopped: the thread's reads end either way.
-                _ => {
-                    stopped = true;
-                    break;
-                }
+        let stopped = (0..SHUTDOWN_ATTEMPTS).any(|_| match self.daemon.shutdown() {
+            // The daemon's command queue is full for now: it is draining it.
+            Err(mdns_sd::Error::Again) => {
+                std::thread::yield_now();
+                false
             }
-        }
+            // Asked to stop, or already stopped: the thread's reads end either way.
+            _ => true,
+        });
         // A daemon that never took the command keeps the thread reading: leave it, not join it.
         if let Some(thread) = self.thread.take()
             && stopped

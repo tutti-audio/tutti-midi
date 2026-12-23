@@ -12,7 +12,7 @@
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
-use super::announce::AnnounceClient;
+use super::announce::{AnnounceClient, Announcements};
 use super::client::{Shared, ThreadState};
 use super::input::{MAX_READ_EVENTS, ThreadInput};
 use super::listing::list_ports;
@@ -127,9 +127,12 @@ fn run_loop(
                     std::io::Error::other("the descriptor of the sequencer's announce port failed"),
                 ));
             }
-            Readiness::Ready => relist(context, shared, &mut announce, true),
+            Readiness::Ready => {
+                let read = AnnounceClient::read_announcements(&announce.client);
+                relist(context, shared, &mut announce, read);
+            }
             Readiness::Idle if !found && !buffered && retry.is_some() => {
-                relist(context, shared, &mut announce, false);
+                relist(context, shared, &mut announce, Announcements::default());
             }
             Readiness::Idle => {}
         }
@@ -146,17 +149,12 @@ fn run_loop(
     }
 }
 
-/// One look at the ports and what it reports, after a wake that read the announce port
-/// (`announced`) or a retry timer.
-fn relist(context: &Context, shared: &Shared, announce: &mut AnnounceClient, announced: bool) {
+/// One look at the ports and what it reports. `first` is what the wake read from the announce port:
+/// nothing for a retry timer.
+fn relist(context: &Context, shared: &Shared, announce: &mut AnnounceClient, first: Announcements) {
     let AnnounceClient {
         client, reports, ..
     } = announce;
-    let first = if announced {
-        AnnounceClient::read_announcements(client)
-    } else {
-        Default::default()
-    };
     let report = reports.next_report(
         first,
         || AnnounceClient::read_announcements(client),
