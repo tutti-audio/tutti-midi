@@ -134,7 +134,8 @@ pub enum Mode {
 pub enum Retrigger {
     /// Releases the earlier strike's voices at once, whatever holds them.
     Replace,
-    /// Leaves them sounding.
+    /// Leaves them sounding. Each Note Off then ends one strike, the oldest
+    /// first.
     Layer,
 }
 
@@ -1747,9 +1748,17 @@ impl VoiceAllocator {
                 }
             }
         }
+        // A Note Off ends one strike: the oldest of the key's whose key is down
+        // (M1 p.A-4: a transmitter sends one for each Note On).
+        let open =
+            |n: &Note| n.channel == channel && n.key == key && !n.released && n.holds.is_key_down();
+        let strikes = self.notes.iter().filter(|n| open(n)).map(|n| n.strike);
+        let Some(strike) = strikes.min() else {
+            return;
+        };
         let pedal = self.sustain[ch];
         self.each_note(
-            |n| n.channel == channel && n.key == key,
+            |n| open(n) && n.strike == strike,
             |n| {
                 n.off_velocity = velocity;
                 n.holds.key_up(pedal).is_now()
@@ -2365,8 +2374,9 @@ mod tests {
         let c = s.note_on(0, 60);
         assert_eq!(c.len(), 1);
         assert!(matches!(c[0], VoiceCommand::Start { .. }));
-        // A note-off then ends both layers.
-        assert_eq!(s.note_off(0, 60), [release(1), release(2)]);
+        // A note-off each then ends the two strikes, the oldest first.
+        assert_eq!(s.note_off(0, 60), [release(1)]);
+        assert_eq!(s.note_off(0, 60), [release(2)]);
     }
 
     #[test]
@@ -4643,5 +4653,29 @@ mod tests {
         }
         assert_eq!(by_note_off.core.losses(), Losses::ZERO);
         assert_eq!(by_all_notes_off.core.losses(), Losses::ZERO);
+    }
+
+    /// M1 p.A-4: a transmitter sends a Note Off for every Note On, and a receiver
+    /// may sound two Note Ons of a key on two voices. So each Note Off ends one
+    /// of the layered strikes, all of its voices, the oldest first, as
+    /// `PerNoteState` matches them.
+    #[test]
+    fn each_note_off_ends_the_oldest_layered_strike() {
+        let pair = Pair { group: 0, scope: 0 };
+        let mut s = Sim::new(POLY.with_retrigger(Retrigger::Layer));
+        s.note_on_with(0, 60, &pair);
+        s.note_on_with(0, 60, &pair);
+        assert_eq!(s.note_off(0, 60), [release(1), release(2)]);
+        assert_eq!(s.note_off(0, 60), [release(3), release(4)]);
+        assert_eq!(s.note_off(0, 60), []);
+        // A strike the damper keeps has had its Note Off: the next one is for
+        // the strike whose key is down.
+        let mut s = Sim::new(POLY.with_retrigger(Retrigger::Layer));
+        s.control_change(0, 64, 127);
+        s.note_on(0, 60);
+        s.note_off(0, 60);
+        s.note_on(0, 60);
+        s.note_off(0, 60);
+        assert_eq!(s.control_change(0, 64, 0), [release(1), release(2)]);
     }
 }
