@@ -1012,9 +1012,10 @@ impl VoiceAllocator {
     ///   RP-015's reset and more: volume 100, pan centre, no registered
     ///   parameter kept), the pedals up, the keys that are down forgotten, and the master
     ///   tuning, volume and balance sent to all devices back to their defaults. On
-    ///   is General MIDI's initial status, a wheel that spans 2 semitones
-    ///   (RP-003); Off is the instrument's own initialized mode, the
-    ///   [`VoiceConfig::bend_range`] it was built with. A [`VoiceCommand::Retune`] follows for
+    ///   is General MIDI's initial status, every channel polyphonic (GM2 section
+    ///   2.5) and a wheel that spans 2 semitones (RP-003); Off is the instrument's
+    ///   own initialized mode, the
+    ///   [`VoiceConfig::mode`] and [`VoiceConfig::bend_range`] it was built with. A [`VoiceCommand::Retune`] follows for
     ///   every channel.
     /// - **The MIDI Tuning Standard** (`08`; tables: [`Capacity`]): a Single Note
     ///   Tuning Change and a dump store into the tuning program they name (bank 0 when
@@ -1232,13 +1233,14 @@ impl VoiceAllocator {
 
     /// General MIDI System On or Off (see [`apply_universal`](Self::apply_universal)).
     fn apply_general_midi(&mut self, mode: gm::Mode) {
-        let range = match mode {
-            // GM2 section 4.9.1: Level 2's initial status, whose Pitch Bend
-            // range is Level 1's.
+        // GM2 section 4.9.1: the initial status, whose channels are in Mode 3
+        // (section 2.5); its Pitch Bend range is Level 1's. Off returns to the
+        // instrument's own.
+        let (range, channel_mode) = match mode {
             gm::Mode::SystemOn | gm::Mode::Level2SystemOn => {
-                pitch_bend_sensitivity::DEFAULT.range()
+                (pitch_bend_sensitivity::DEFAULT.range(), Mode::Poly)
             }
-            gm::Mode::SystemOff => self.rules.bend_range,
+            gm::Mode::SystemOff => (self.rules.bend_range, self.rules.mode),
         };
         for i in 0..self.notes.len() {
             let id = self.notes[i].id;
@@ -1247,7 +1249,7 @@ impl VoiceAllocator {
         self.forget_notes();
         self.per_note.clear();
         self.channels = [ControllerState::new(initial_values(range)); CHANNELS];
-        self.modes = fresh_modes(self.rules.mode);
+        self.modes = fresh_modes(channel_mode);
         self.tuning.clear_offsets();
         general_midi_master::reset_to_initial_status(&mut self.master);
         self.retune_all();
@@ -3511,7 +3513,7 @@ mod tests {
     }
 
     /// The mode a Mode message set is channel state: the chase carries it, and
-    /// General MIDI System On returns the rules' own.
+    /// a reset returns the rules' own.
     #[test]
     fn a_channels_mode_is_chased_and_reset() {
         let mut a = Sim::new(POLY);

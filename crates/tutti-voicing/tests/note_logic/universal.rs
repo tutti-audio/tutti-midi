@@ -294,3 +294,34 @@ fn general_midi_2_on_returns_every_channel_to_its_defaults() {
     let bend = step(&mut core, 0, ChannelVoice::PitchBend(BendValue::MAX));
     assert!((retunes(&bend)[0].1 - 2.0).abs() < 1e-3);
 }
+
+/// GM2 sections 2.5 and 4.9: System On puts the device in its initial status,
+/// where every channel is in Mode 3 (Omni Off, Poly), whatever mode the
+/// instrument was built with. System Off returns it to that one (section
+/// 4.9.3).
+///
+/// Spec: gm2/rx/initial-mode, gm2/rx/system-on
+#[test]
+fn general_midi_on_puts_a_monophonic_instrument_in_mode_3() {
+    for rules in [VoiceConfig::mono(), VoiceConfig::legato()] {
+        for mode in [gm::Mode::SystemOn, gm::Mode::Level2SystemOn] {
+            let mut core = VoiceAllocator::new(rules);
+            apply_universal(&mut core, ALL, general_midi(mode));
+            step(&mut core, 0, note_on(60));
+            let second = step(&mut core, 0, note_on(62));
+            assert!(
+                matches!(second[..], [VoiceCommand::Start { steal: None, .. }]),
+                "{:?} after {mode:?}: {second:?}",
+                rules.mode
+            );
+            apply_universal(&mut core, ALL, general_midi(gm::Mode::SystemOff));
+            step(&mut core, 0, note_on(60));
+            let second = step(&mut core, 0, note_on(62));
+            assert!(
+                !matches!(second[..], [VoiceCommand::Start { steal: None, .. }]),
+                "{:?}: {second:?}",
+                rules.mode
+            );
+        }
+    }
+}
