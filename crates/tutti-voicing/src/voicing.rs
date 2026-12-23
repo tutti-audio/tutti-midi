@@ -1918,7 +1918,6 @@ impl VoiceAllocator {
         self.set_sostenuto(channel, false);
         self.channels[channel.index()].reset_all_controllers();
         self.retune(channel);
-        self.keys_down[channel.index()] = KeyStack::NONE;
         let events = self.per_note.reset_pressure(Self::address(channel));
         self.events.extend_from_slice(events);
     }
@@ -2982,10 +2981,10 @@ mod tests {
         assert_eq!(s.control_change(0, 64, 0), [release(1)]);
     }
 
-    /// CC 120, 121 and 123 to 127 forget the keys that are down, as does `reset`.
+    /// CC 120 and 123 to 127 forget the keys that are down, as does `reset`.
     #[test]
     fn the_panics_and_reset_forget_the_keys_that_are_down() {
-        for n in [120, 121, 123, 124, 125, 126, 127] {
+        for n in [120, 123, 124, 125, 126, 127] {
             let mut s = Sim::new(MONO);
             s.note_on(0, 60);
             s.note_on(0, 64);
@@ -4374,7 +4373,6 @@ mod tests {
                         s.control_change(c, number, u8::from(number == 126))
                     }
                     11 => {
-                        order[channel_index].clear();
                         pedal[channel_index] = false;
                         sostenuto_down[channel_index] = false;
                         s.control_change(c, 121, 0)
@@ -4773,6 +4771,28 @@ mod tests {
             assert_eq!(s.control_change(0, 126, m), [], "M = {m}");
             s.note_on(0, 62);
             assert_eq!(s.core.notes.len(), 2, "still Poly, M = {m}");
+        }
+    }
+
+    /// RP-015 lists what Reset All Controllers resets: controllers, pedals,
+    /// parameter numbers, pitch bend and pressures. The keys that are down are
+    /// none of them, so a Mono or Legato channel still returns to one.
+    ///
+    /// Spec: rp-015/rx/keeps
+    #[test]
+    fn reset_all_controllers_keeps_the_keys_that_are_down() {
+        for rules in [MONO, LEGATO] {
+            let mut s = Sim::new(rules);
+            s.note_on(0, 60);
+            s.note_on(0, 64);
+            s.control_change(0, 121, 0);
+            let c = s.note_off(0, 64);
+            assert!(
+                matches!(c[..], [VoiceCommand::Start { key, .. } | VoiceCommand::Retarget { key, .. }]
+                    if key == NoteNumber::new(60).unwrap()),
+                "{:?}: {c:?}",
+                rules.mode
+            );
         }
     }
 }
