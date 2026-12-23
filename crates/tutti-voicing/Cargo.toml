@@ -18,7 +18,7 @@ workspace = true
 tutti-ump = { workspace = true, features = ["receiver"] }
 tutti-midi1 = { workspace = true, features = ["receiver"] }
 tutti-midi-set = { workspace = true }
-tutti-universal-sysex = { workspace = true }
+tutti-universal-sysex = { workspace = true, features = ["receiver"] }
 tutti-general-midi = { workspace = true }
 tutti-mpe = { workspace = true, features = ["sender"] }
 tutti-units = { workspace = true }

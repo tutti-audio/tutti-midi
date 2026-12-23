@@ -45,12 +45,6 @@ pub(crate) fn balance(value: u16) -> Universal {
     ))
 }
 
-pub(crate) fn fine_tuning(value: u16) -> Universal {
-    device_control_message(device_control::Message::MasterFineTuning(
-        U14::new(value).unwrap(),
-    ))
-}
-
 pub(crate) fn coarse_tuning(value: u8) -> Universal {
     device_control_message(device_control::Message::MasterCoarseTuning(
         U7::new(value).unwrap(),

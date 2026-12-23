@@ -36,7 +36,8 @@
 //!   [`VoiceAllocator::holds`].
 //! - [`Phase`]: what keeps a voice open.
 //! - [`NoteId`]: the id a strike takes, which the channel note receiver
-//!   ([`tutti_ump::receiver::Receiver`]) knows its note and per-note values by.
+//!   ([`tutti_universal_sysex::receiver::Receiver`]) knows its note, per-note values and
+//!   key tuning by.
 //! - [`mpe::IdleLongest`]: the Member Channel each note of an MPE output takes.
 
 #![cfg_attr(not(test), no_std)]

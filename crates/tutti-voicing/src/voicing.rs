@@ -37,6 +37,10 @@
 //! says to them. On the Rhythm Channels ([`VoiceConfig::rhythm_channels`]) it
 //! keeps from the receiver what General MIDI 2 has them ignore.
 //!
+//! That receiver is inside [`tutti_universal_sysex::receiver::Receiver`], which
+//! also keeps the MIDI Tuning Standard's programs and the Master settings, and
+//! says which sounding notes a tuning message moves.
+//!
 //! # Rules of this crate's own
 //!
 //! MIDI 1.0 does not say what a repeated key, a full pool, or a mono
@@ -64,31 +68,30 @@
 use alloc::vec::Vec;
 use core::num::{NonZeroU16, NonZeroUsize};
 
-use tutti_general_midi::{INITIAL_VALUES, master as general_midi_master};
+use tutti_general_midi::INITIAL_VALUES;
 use tutti_general_midi::{pitch_bend_sensitivity, portamento_time};
 use tutti_midi_set::Set;
 use tutti_midi1::MidiChannel;
-use tutti_midi1::U7;
 use tutti_midi1::channel_voice;
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_midi1::control_change::{ControllerNumber, Stop};
 use tutti_midi1::parameter_number::{DataEntry, Rpn};
 use tutti_midi1::receiver::{self as channel_notes, BasicChannels, Overlap};
+use tutti_midi1::{U7, U14};
 use tutti_ump::controller_state::{ControllerState, InitialValues};
 use tutti_ump::midi2::{ChannelVoice, ControlValue, Velocity};
 use tutti_ump::per_note::{MAX_EVENTS as NOTE_EVENTS, NOTE_CONTROLS, NoteEvent};
-use tutti_ump::receiver::{Config, Event, NoteData, Receiver};
+use tutti_ump::receiver::{self as ump_receiver, NoteData};
 use tutti_ump::{Address, Group, Message, Ump};
 use tutti_units::{Amplitude, Losses, Seconds, Semitones};
-use tutti_universal_sysex::tuning::{
-    Capacity, Changed as Stored, KeyTable, NoSuchTuning, NonRealTime as TuningSetup,
-    RealTime as TuningNow, Store,
+use tutti_universal_sysex::receiver::{Config, Event, Receiver};
+use tutti_universal_sysex::tuning::{Capacity, KeyTable, NoSuchTuning};
+use tutti_universal_sysex::{
+    Addressed, DeviceId, Recipient, Universal, device_control, gm, universal,
 };
-use tutti_universal_sysex::{Addressed, Recipient, Universal, device_control, gm, universal};
 
 use crate::master::MasterGain;
 use crate::{Holds, NoteControl, NoteId, Phase};
-use tutti_universal_sysex::device_control::master::Master;
 
 const CHANNELS: usize = 16;
 
@@ -533,31 +536,6 @@ pub enum VoiceCommand {
     },
 }
 
-/// What a key sounds from equal temperament, in the two parts that the tuning
-/// messages move apart: a real-time message updates the sounding notes with what
-/// it carries, and not with what a non-real-time one stored before (MTS, CA-020
-/// and CA-021).
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct KeyTuning {
-    /// The tuning program's.
-    table: Semitones,
-    /// The channel's Scale/Octave offset.
-    octave: Semitones,
-}
-
-impl KeyTuning {
-    fn total(self) -> Semitones {
-        self.table + self.octave
-    }
-}
-
-/// Which part of the sounding notes' tuning a message updates.
-#[derive(Debug, Clone, Copy)]
-enum Retuning {
-    Table,
-    Octave,
-}
-
 #[derive(Debug, Clone, Copy)]
 struct Note {
     id: VoiceId,
@@ -568,8 +546,6 @@ struct Note {
     strike: u64,
     channel: MidiChannel,
     key: NoteNumber,
-    /// What the key sounds from equal temperament: what the voice was last told.
-    tuning: KeyTuning,
     group: Option<NonZeroU16>,
     scope: u32,
     tag: u32,
@@ -590,24 +566,6 @@ struct Takeover {
     moving_from: Option<NoteId>,
     /// The Portamento Control's source key, which moves a releasing voice too.
     source: Option<NoteNumber>,
-}
-
-/// How far `key` sounds from equal temperament on `channel`, which plays by the
-/// tuning `selected` as (bank, program): that table's, and the channel's
-/// Scale/Octave offset. A Rhythm Channel is key-based and takes none, like the
-/// master tuning.
-fn key_offset(
-    tuning: &Store,
-    rhythm_channels: Set<MidiChannel>,
-    (bank, program): (U7, U7),
-    channel: MidiChannel,
-    key: NoteNumber,
-) -> Semitones {
-    if rhythm_channels.contains(channel) {
-        Semitones::new(0.0)
-    } else {
-        tuning.offset(bank, program, channel, key)
-    }
 }
 
 /// What a channel starts with: General MIDI 2's initial values, with a pitch wheel
@@ -635,11 +593,20 @@ fn receiver_config(rules: VoiceConfig) -> Config {
         })
         .with_sostenuto(rules.sostenuto)
         .with_redamper(rules.redamper);
-    Config::new(
+    let channel_voice_config = ump_receiver::Config::new(
         channel_notes,
         initial_values(rules.bend_range),
         rules.per_note_bend_range,
-    )
+    );
+    Config::new(channel_voice_config, rules.tuning)
+}
+
+/// The most events one call of the receiver reports for `notes` notes, as it
+/// sizes its own: one for every note, a start, an eviction, a channel's pitch
+/// for each channel and the per-note state's, and a new tuning and per-note
+/// pitch for each of twice as many notes.
+const fn event_capacity(notes: usize) -> usize {
+    5 * notes + 2 + CHANNELS + NOTE_EVENTS
 }
 
 /// Puts `channels` in Poly, with a Poly Mode On for each. For channels with no
@@ -656,17 +623,14 @@ fn make_polyphonic(receiver: &mut Receiver<NoteId>, channels: impl Iterator<Item
 #[derive(Debug)]
 pub struct VoiceAllocator {
     rules: VoiceConfig,
-    /// Which notes sound, and how each moves, what each channel has been told
-    /// and the per-note controllers, each note known by its strike's id.
+    /// Which notes sound, and how each moves, what each channel has been told,
+    /// the per-note controllers, the tuning programs and the Master settings,
+    /// each note known by its strike's id.
     receiver: Receiver<NoteId>,
     /// What the receiver said of the message being read.
     received: Vec<Event<NoteId>>,
     /// Sorted by id: voices are appended as they start.
     notes: Vec<Note>,
-    /// The device's own volume, balance and tuning (Universal Device Control).
-    master: Master,
-    /// The MIDI Tuning Standard's programs and the channels' octave offsets.
-    tuning: Store,
     next: u64,
     strike: u64,
     /// The id the next strike takes.
@@ -708,8 +672,6 @@ impl Clone for VoiceAllocator {
             receiver: self.receiver.clone(),
             received: Vec::with_capacity(self.received.capacity()),
             notes,
-            master: self.master,
-            tuning: self.tuning.clone(),
             next: self.next,
             strike: self.strike,
             minted: self.minted,
@@ -729,18 +691,21 @@ impl VoiceAllocator {
         let config = receiver_config(rules);
         // The core serves one Group, and gives the receiver its messages alone.
         let mut receiver = Receiver::new(Group::MIN, config);
+        // A Rhythm Channel's keys are sounds, not pitches. No note sounds yet,
+        // so nothing is told.
+        let tuned = MidiChannel::all()
+            .filter(|&channel| !rules.rhythm_channels.contains(channel))
+            .collect();
+        receiver.set_tuned_channels(tuned);
         make_polyphonic(&mut receiver, rules.rhythm_channels.iter());
         Self {
             receiver,
-            // The most events one message makes: one for every note the
-            // receiver keeps, a start and an eviction, a channel's pitch, and
-            // the most the per-note state says.
-            received: Vec::with_capacity(config.channel_notes.notes.get() + 3 + NOTE_EVENTS),
+            received: Vec::with_capacity(event_capacity(
+                config.channel_voice.channel_notes.notes.get(),
+            )),
             notes: Vec::with_capacity(polyphony + 1),
             out: Vec::with_capacity(2 * polyphony + CHANNELS + MAX_SPECS * (2 + NOTE_CONTROLS)),
             rules,
-            master: Master::new(),
-            tuning: Store::new(rules.tuning),
             next: 1,
             strike: 0,
             minted: NoteId::FIRST_MINTED,
@@ -751,13 +716,17 @@ impl VoiceAllocator {
     }
 
     /// Forgets every note, pedal, controller, bend, key that is down and per-note
-    /// controller: a fresh start. No command is returned; the instrument returns
-    /// its pitches to centre. Ids are not reused.
+    /// controller, and returns the Master Volume, Balance and Tuning to their
+    /// defaults: a fresh start, which keeps the tuning programs. No command is
+    /// returned; the instrument returns its pitches to centre. Ids are not
+    /// reused.
     pub fn reset(&mut self) {
         self.forget_notes();
         self.reset_receiver();
-        self.master = Master::new();
-        self.tuning.clear_offsets();
+        // The receiver's reset keeps the volumes and balances, so the messages
+        // that set them say the defaults again.
+        self.restore_master_levels(Recipient::AllCall);
+        self.restore_master_levels(Recipient::Device(DeviceId::DEFAULT));
     }
 
     /// Forgets every note, pedal and key that is down, and keeps the channels'
@@ -770,10 +739,26 @@ impl VoiceAllocator {
         self.receiver.forget_notes();
     }
 
-    /// The receiver as [`new`](Self::new) made it.
+    /// Resets the receiver, which keeps its tuning programs, its Master Volume
+    /// and Balance and which channels it tunes.
     fn reset_receiver(&mut self) {
         self.receiver.reset();
         make_polyphonic(&mut self.receiver, self.rules.rhythm_channels.iter());
+    }
+
+    /// Full Master Volume and centred Balance, as sent to `recipient` (the
+    /// device's own levels are kept apart from the all-call ones, M1 p.57).
+    fn restore_master_levels(&mut self, recipient: Recipient) {
+        for message in [
+            device_control::Message::MasterVolume(U14::MAX),
+            device_control::Message::MasterBalance(U14::CENTER),
+        ] {
+            // A volume or balance moves no note, so there is nothing to carry out.
+            self.receiver.receive_universal(Addressed {
+                device_id: recipient,
+                message: Universal::RealTime(universal::RealTime::DeviceControl(message)),
+            });
+        }
     }
 
     /// Writes the state of every channel, as the messages that set it, for the
@@ -794,7 +779,7 @@ impl VoiceAllocator {
     /// channel message says). A program
     /// and bank are the instrument's, not the core's.
     pub fn chase(&self, group: Group, mut emit: impl FnMut(Ump)) {
-        self.receiver.chase(|ump| {
+        self.receiver.channel_voice_receiver().chase(|ump| {
             let Ok(Message::Midi2ChannelVoice(address, voice)) = ump.decode() else {
                 return;
             };
@@ -816,7 +801,7 @@ impl VoiceAllocator {
 
     /// The most messages [`chase`](Self::chase) writes
     /// ([`Receiver::CHASE_MESSAGES`](tutti_ump::receiver::Receiver::CHASE_MESSAGES)).
-    pub const CHASE_MESSAGES: usize = Receiver::<NoteId>::CHASE_MESSAGES;
+    pub const CHASE_MESSAGES: usize = ump_receiver::Receiver::<NoteId>::CHASE_MESSAGES;
 
     /// Reads a MIDI 1.0 Channel Voice message of `channel` as the MIDI 2.0 one
     /// [`step`](Self::step) takes, by the Default Translation (M2-104 Appendix
@@ -841,15 +826,17 @@ impl VoiceAllocator {
     /// [`VoiceCommand::Retune`] for it said.
     #[must_use]
     pub fn channel_pitch(&self, channel: MidiChannel) -> Semitones {
-        self.pitch(channel)
+        self.receiver
+            .channel_voice_receiver()
+            .channel_pitch(channel)
     }
 
     /// Every channel's [`ControllerState`], by channel number.
     #[must_use]
     pub fn channels(&self) -> [ControllerState; CHANNELS] {
-        let mut channels = [*self.receiver.channel(MidiChannel::MIN); CHANNELS];
+        let mut channels = [*self.channel(MidiChannel::MIN); CHANNELS];
         for channel in MidiChannel::all() {
-            channels[channel.index()] = *self.receiver.channel(channel);
+            channels[channel.index()] = *self.channel(channel);
         }
         channels
     }
@@ -860,7 +847,7 @@ impl VoiceAllocator {
     /// expression) from it when it makes a block.
     #[must_use]
     pub fn channel(&self, channel: MidiChannel) -> &ControllerState {
-        self.receiver.channel(channel)
+        self.receiver.channel_voice_receiver().channel(channel)
     }
 
     /// What holds `id` open, if it is a voice the core knows and has not
@@ -887,12 +874,14 @@ impl VoiceAllocator {
         })
     }
 
+    /// The keys, pedals and modes, and which notes sound.
+    fn channel_notes(&self) -> &channel_notes::Receiver<NoteId, NoteData> {
+        self.receiver.channel_voice_receiver().channel_notes()
+    }
+
     /// What keeps the receiver's note `id`, which sounds and is not released.
     fn gate(&self, id: NoteId) -> Holds {
-        self.receiver
-            .channel_notes()
-            .holds(id)
-            .unwrap_or(Holds::struck())
+        self.channel_notes().holds(id).unwrap_or(Holds::struck())
     }
 
     fn note(&self, id: VoiceId) -> Option<&Note> {
@@ -984,7 +973,7 @@ impl VoiceAllocator {
             // bottom. A parameter the channel state does not hold has no value
             // to add to, and the message is ignored.
             ChannelVoice::RelativeRegisteredController { controller, data } => {
-                let now = self.receiver.channel(channel);
+                let now = self.channel(channel);
                 if let Some(value) = now.relative(controller, data) {
                     self.apply_registered_controller(channel, controller, value);
                 }
@@ -1012,20 +1001,7 @@ impl VoiceAllocator {
         id: NoteId,
         choose: impl FnOnce(channel_notes::KeysDown<'_, NoteId, NoteData>) -> Option<NoteId>,
     ) {
-        // The tuning each channel plays by, which no note message moves.
-        let mut selected = [(U7::MIN, U7::MIN); CHANNELS];
-        for c in MidiChannel::all() {
-            let state = self.receiver.channel(c);
-            selected[c.index()] = (state.tuning_bank(), state.tuning_program());
-        }
-        let (tuning, rhythm) = (&self.tuning, self.rules.rhythm_channels);
-        let received = self.receiver.receive_tuned(
-            channel,
-            message,
-            id,
-            |c, key| key_offset(tuning, rhythm, selected[c.index()], c, key),
-            choose,
-        );
+        let received = self.receiver.receive(channel, message, id, choose);
         self.received.clear();
         self.received.extend_from_slice(received.events);
     }
@@ -1034,14 +1010,42 @@ impl VoiceAllocator {
     /// out what it says of the notes and the channel's pitch.
     fn pass(&mut self, channel: MidiChannel, message: ChannelVoice) {
         self.receive(channel, message, NoteId::default(), |_| None);
+        self.carry_out();
+    }
+
+    /// Carries out what the receiver said, but for the per-note values, which
+    /// are delivered once the message's voices are placed
+    /// ([`deliver`](Self::deliver)).
+    fn carry_out(&mut self) {
         for i in 0..self.received.len() {
             match self.received[i] {
-                Event::Note(event) => self.gate_event(event),
-                Event::ChannelPitch { channel, .. } => self.retune(channel),
-                // Delivered once the message's voices are placed.
-                Event::PerNote(_) => {}
+                Event::ChannelVoice(ump_receiver::Event::Note(event)) => self.gate_event(event),
+                Event::ChannelVoice(ump_receiver::Event::ChannelPitch { channel, .. }) => {
+                    self.retune(channel);
+                }
+                Event::ChannelVoice(ump_receiver::Event::PerNote(_)) => {}
+                Event::Retune { id, tuning } => self.tune_voices(id, tuning),
             }
         }
+    }
+
+    /// Tells every voice of the note `note` that its key now sounds `tune` from
+    /// equal temperament.
+    fn tune_voices(&mut self, note: NoteId, tune: Semitones) {
+        for i in 0..self.notes.len() {
+            if self.notes[i].note == note {
+                let id = self.notes[i].id;
+                self.push(VoiceCommand::Tune { id, tune });
+            }
+        }
+    }
+
+    /// How far the key of the note `note`, which sounds, is from equal
+    /// temperament.
+    fn note_tune(&self, note: NoteId) -> Semitones {
+        self.receiver
+            .note_tuning(note)
+            .unwrap_or(Semitones::new(0.0))
     }
 
     /// Reads one Universal System Exclusive message the instrument heard
@@ -1080,148 +1084,16 @@ impl VoiceAllocator {
     pub fn apply_universal(&mut self, heard: Addressed) -> &[VoiceCommand] {
         self.out.clear();
         self.retired.clear();
-        match heard.message {
-            Universal::RealTime(universal::RealTime::DeviceControl(message)) => {
-                self.apply_device_control(heard.device_id, message);
-            }
-            Universal::NonRealTime(universal::NonRealTime::GeneralMidi(mode)) => {
-                self.apply_general_midi(mode);
-            }
-            Universal::NonRealTime(universal::NonRealTime::MidiTuningStandard(message)) => {
-                self.apply_tuning_setup(&message);
-            }
-            Universal::RealTime(universal::RealTime::MidiTuningStandard(message)) => {
-                self.apply_real_time_tuning(&message);
-            }
-            // The inquiry's, and every message an instrument does not read.
-            _ => {}
+        if let Universal::NonRealTime(universal::NonRealTime::GeneralMidi(mode)) = heard.message {
+            self.apply_general_midi(mode);
+        } else {
+            let events = self.receiver.receive_universal(heard);
+            self.received.clear();
+            self.received.extend_from_slice(events);
+            self.carry_out();
+            self.deliver();
         }
         &self.out
-    }
-
-    /// Master Volume, Balance and Tuning.
-    fn apply_device_control(&mut self, recipient: Recipient, message: device_control::Message) {
-        match message {
-            device_control::Message::MasterVolume(volume) => {
-                self.master.set_volume(recipient, volume)
-            }
-            device_control::Message::MasterBalance(balance) => {
-                self.master.set_balance(recipient, balance);
-            }
-            device_control::Message::MasterFineTuning(fine) => {
-                self.master.set_fine(fine);
-                self.retune_all();
-            }
-            device_control::Message::MasterCoarseTuning(coarse) => {
-                self.master.set_coarse(coarse);
-                self.retune_all();
-            }
-            // CA-024's effect parameters are the instrument's effects'.
-            device_control::Message::GlobalParameterControl(_) => {}
-        }
-    }
-
-    /// A Non-Real Time MIDI Tuning Standard message: it stores tunings and
-    /// moves no sounding note (see [`apply_universal`](Self::apply_universal)).
-    fn apply_tuning_setup(&mut self, message: &TuningSetup) {
-        self.tuning.apply_non_real_time(message);
-    }
-
-    /// A Real Time MIDI Tuning Standard message: what it stores, the sounding
-    /// notes it names follow.
-    fn apply_real_time_tuning(&mut self, message: &TuningNow) {
-        match self.tuning.apply_real_time(message) {
-            Some(Stored::Program { bank, program }) => {
-                let changes = match message {
-                    TuningNow::NoteChange { changes, .. } => changes,
-                    TuningNow::SingleNoteTuningChangeWithBank(change) => &change.changes,
-                    // A Scale/Octave message stores channel offsets.
-                    TuningNow::ScaleOctaveTuning1Byte(_) | TuningNow::ScaleOctaveTuning2Byte(_) => {
-                        return;
-                    }
-                };
-                self.retune_notes(Retuning::Table, |n, c| {
-                    c.tuning_bank() == bank
-                        && c.tuning_program() == program
-                        && changes.as_slice().iter().any(|change| change.key == n.key)
-                });
-            }
-            Some(Stored::Channels(channels)) => {
-                self.retune_notes(Retuning::Octave, |n, _| channels.contains(n.channel));
-            }
-            None => {}
-        }
-    }
-
-    /// Re-tunes the sounding notes `which` picks (with the state of their
-    /// channel) to what their keys now sound in the `part` a message updated,
-    /// telling the instrument of each that moved.
-    fn retune_notes(&mut self, part: Retuning, which: impl Fn(&Note, &ControllerState) -> bool) {
-        for i in 0..self.notes.len() {
-            let n = self.notes[i];
-            if !which(&n, self.receiver.channel(n.channel)) {
-                continue;
-            }
-            let now = self.key_tuning(n.channel, n.key);
-            let mut tuning = n.tuning;
-            match part {
-                Retuning::Table => tuning.table = now.table,
-                Retuning::Octave => tuning.octave = now.octave,
-            }
-            self.notes[i].tuning = tuning;
-            let tune = tuning.total();
-            if tune != n.tuning.total() {
-                self.push(VoiceCommand::Tune { id: n.id, tune });
-                self.retune_per_note(n, tune);
-            }
-        }
-    }
-
-    /// The per-note pitch of `note` follows its key's new tuning: the voices of
-    /// its strike that sound a bent pitch are told the new one, once, since the
-    /// per-note state answers nothing for a tuning it already has.
-    fn retune_per_note(&mut self, note: Note, tune: Semitones) {
-        let events = self.receiver.retune(note.note, tune);
-        let Some(&Event::PerNote(NoteEvent::Control { control, .. })) = events.first() else {
-            return;
-        };
-        for i in 0..self.notes.len() {
-            if self.notes[i].note == note.note {
-                let id = self.notes[i].id;
-                self.push(VoiceCommand::Control { id, control });
-            }
-        }
-    }
-
-    /// [`tune_of`](Self::tune_of) in its two parts.
-    fn key_tuning(&self, channel: MidiChannel, key: NoteNumber) -> KeyTuning {
-        let state = self.receiver.channel(channel);
-        let table = self
-            .tuning
-            .table(state.tuning_bank(), state.tuning_program())
-            .filter(|_| !self.rules.rhythm_channels.contains(channel))
-            .and_then(|table| table.get(key).pitch())
-            .map_or(Semitones::new(0.0), |pitch| {
-                pitch - Semitones::new(f64::from(key.get()))
-            });
-        KeyTuning {
-            table,
-            octave: self.tune_of(channel, key) - table,
-        }
-    }
-
-    /// How far `key` sounds from equal temperament on `channel`
-    /// ([`key_offset`] by the channel's selected tuning).
-    fn tune_of(&self, channel: MidiChannel, key: NoteNumber) -> Semitones {
-        let state = self.receiver.channel(channel);
-        let selected = (state.tuning_bank(), state.tuning_program());
-        key_offset(
-            &self.tuning,
-            self.rules.rhythm_channels,
-            selected,
-            channel,
-            key,
-        )
     }
 
     /// Stores `table` as tuning program `program` of `bank`, replacing what it
@@ -1239,13 +1111,13 @@ impl VoiceAllocator {
         program: U7,
         table: KeyTable,
     ) -> Result<(), NoSuchTuning> {
-        self.tuning.set_table(bank, program, table)
+        self.receiver.set_table(bank, program, table)
     }
 
     /// The table of tuning program `program` of `bank`, if the core has it.
     #[must_use]
     pub fn tuning(&self, bank: U7, program: U7) -> Option<&KeyTable> {
-        self.tuning.table(bank, program)
+        self.receiver.tuning().table(bank, program)
     }
 
     /// What the core could not keep, cumulative: the tuning messages
@@ -1253,12 +1125,10 @@ impl VoiceAllocator {
     /// which changed nothing (a dump, a Single Note Tuning Change, or a Tuning
     /// Bank or Program Select; MTS: such a message is ignored), and the per-note
     /// values and notes [evicted](Losses::evicted) from a full table
-    /// ([`Receiver::losses`](tutti_ump::receiver::Receiver::losses)).
+    /// ([`Receiver::losses`](tutti_universal_sysex::receiver::Receiver::losses)).
     #[must_use]
     pub fn losses(&self) -> Losses {
-        let mut losses = self.tuning.losses();
-        losses += self.receiver.losses();
-        losses
+        self.receiver.losses()
     }
 
     /// The gain the instrument's output is multiplied by: the Master Volume and
@@ -1266,18 +1136,7 @@ impl VoiceAllocator {
     /// message says otherwise.
     #[must_use]
     pub fn master_gain(&self) -> MasterGain {
-        MasterGain::from_master(&self.master)
-    }
-
-    /// Tells the instrument where every channel's pitch stands now.
-    fn retune_all(&mut self) {
-        for channel in MidiChannel::all() {
-            if self.rules.rhythm_channels.contains(channel) {
-                continue;
-            }
-            let bend = self.pitch(channel);
-            self.push(VoiceCommand::Retune { channel, bend });
-        }
+        MasterGain::from_master(self.receiver.master())
     }
 
     /// General MIDI System On or Off (see [`apply_universal`](Self::apply_universal)).
@@ -1311,9 +1170,16 @@ impl VoiceAllocator {
                     .receive(channel, sensitivity, NoteId::default(), |_| None);
             }
         }
-        self.tuning.clear_offsets();
-        general_midi_master::reset_to_initial_status(&mut self.master);
-        self.retune_all();
+        // What General MIDI's initial status keeps of the master: what the
+        // all-call messages set returns to its default (the tuning with the
+        // receiver's reset), the device's own levels stay (GM2 sections 4.1 to
+        // 4.3).
+        self.restore_master_levels(Recipient::AllCall);
+        for channel in MidiChannel::all() {
+            if self.receiver.tuned_channels().contains(channel) {
+                self.retune(channel);
+            }
+        }
     }
 
     /// Carries out a Registered Controller's data word on `channel`.
@@ -1331,21 +1197,6 @@ impl VoiceAllocator {
                     self.pass(channel, message);
                 }
             }
-            // Tuning Program and Bank Select (MTS): the channel's current
-            // tuning, effective at once on its sounding notes. A number the core
-            // holds nothing for is ignored.
-            Rpn::TUNING_PROGRAM_SELECT | Rpn::TUNING_BANK_SELECT => {
-                let chosen = DataEntry::from(value).msb();
-                let has_room = if rpn == Rpn::TUNING_PROGRAM_SELECT {
-                    self.tuning.select_program(chosen)
-                } else {
-                    self.tuning.select_bank(chosen)
-                };
-                if has_room {
-                    self.pass(channel, message);
-                    self.retune_notes(Retuning::Table, |n, _| n.channel == channel);
-                }
-            }
             _ => self.pass(channel, message),
         }
     }
@@ -1358,9 +1209,9 @@ impl VoiceAllocator {
         key: NoteNumber,
     ) -> Option<Glide> {
         let from = from?;
-        let steps = self.receiver.channel(channel).portamento_time_steps();
+        let steps = self.channel(channel).portamento_time_steps();
         let time = portamento_time::glide_time_between(from, key, steps);
-        let from_tune = self.tune_of(channel, from);
+        let from_tune = self.receiver.key_tuning(channel, from);
         Some(Glide {
             from,
             from_tune,
@@ -1373,8 +1224,14 @@ impl VoiceAllocator {
     fn deliver(&mut self) {
         for e in 0..self.received.len() {
             let (note, control) = match self.received[e] {
-                Event::PerNote(NoteEvent::Control { id, control, .. }) => (id, Some(control)),
-                Event::PerNote(NoteEvent::Reset { id }) => (id, None),
+                Event::ChannelVoice(ump_receiver::Event::PerNote(NoteEvent::Control {
+                    id,
+                    control,
+                    ..
+                })) => (id, Some(control)),
+                Event::ChannelVoice(ump_receiver::Event::PerNote(NoteEvent::Reset { id })) => {
+                    (id, None)
+                }
                 _ => continue,
             };
             for i in 0..self.notes.len() {
@@ -1428,11 +1285,11 @@ impl VoiceAllocator {
         self.reconcile(levels);
         // The receiver glides from it and uses it up; a Mono channel also needs
         // it, to know which releasing voice it moves.
-        let source = self.receiver.channel_notes().portamento_source(channel);
+        let source = self.channel_notes().portamento_source(channel);
         self.receive(channel, message, id, |_| None);
-        let mono = self.receiver.channel_notes().is_mono(channel);
+        let mono = self.channel_notes().is_mono(channel);
         for i in 0..self.received.len() {
-            let Event::Note(event) = self.received[i] else {
+            let Event::ChannelVoice(ump_receiver::Event::Note(event)) = self.received[i] else {
                 continue;
             };
             match event {
@@ -1511,7 +1368,6 @@ impl VoiceAllocator {
         // A key that is down with no voice goes too.
         loop {
             let earlier = self
-                .receiver
                 .channel_notes()
                 .keys_down(channel)
                 .find(|down| down.key == key && down.id != new);
@@ -1539,15 +1395,13 @@ impl VoiceAllocator {
     /// Moves the voice at `i` to the note `to` without a new attack.
     fn move_voice(&mut self, i: usize, to: Struck) {
         let glide = self.glide(to.channel, to.glide_from, to.key);
-        let tune = self.tune_of(to.channel, to.key);
-        let tuning = self.key_tuning(to.channel, to.key);
+        let tune = self.note_tune(to.id);
         let n = &mut self.notes[i];
         let old = Retired::from_note(n);
         n.released = false;
         n.recapturable = true;
         n.ends_at_note_off = self.strike_ends_at_note_off;
         n.key = to.key;
-        n.tuning = tuning;
         n.strike = self.strike;
         n.note = self.strike_note;
         let id = n.id;
@@ -1603,7 +1457,7 @@ impl VoiceAllocator {
     /// sounds, and a Rhythm Channel's note, which may take none, is not kept for
     /// good.
     fn end_sound(&mut self, channel: MidiChannel, id: NoteId) {
-        if !self.receiver.channel_notes().is_mono(channel) {
+        if !self.channel_notes().is_mono(channel) {
             self.receiver.release(id);
         }
         self.receiver.end(id);
@@ -1644,7 +1498,7 @@ impl VoiceAllocator {
     /// p. 51). On a Mono channel its key stays down, to be returned to.
     fn fade_damped(&mut self, channel: MidiChannel, id: NoteId) {
         if id != self.strike_note && !self.notes.iter().any(|n| n.note == id && !n.damped) {
-            if !self.receiver.channel_notes().is_mono(channel) {
+            if !self.channel_notes().is_mono(channel) {
                 self.receiver.release(id);
             }
             self.receiver.fade(id);
@@ -1748,7 +1602,7 @@ impl VoiceAllocator {
         from: Option<NoteNumber>,
     ) {
         let glide = self.glide(channel, from, key);
-        let tune = self.tune_of(channel, key);
+        let tune = self.note_tune(self.strike_note);
         if let Some(v) = steal
             && let Ok(i) = self.notes.binary_search_by_key(&v, |n| n.id)
         {
@@ -1763,7 +1617,6 @@ impl VoiceAllocator {
             strike: self.strike,
             channel,
             key,
-            tuning: self.key_tuning(channel, key),
             group: spec.group,
             scope: spec.scope,
             tag: spec.tag,
@@ -1840,7 +1693,7 @@ impl VoiceAllocator {
             keys.next_back().map(|down| down.id)
         });
         for i in 0..self.received.len() {
-            let Event::Note(event) = self.received[i] else {
+            let Event::ChannelVoice(ump_receiver::Event::Note(event)) = self.received[i] else {
                 continue;
             };
             match event {
@@ -1967,17 +1820,6 @@ impl VoiceAllocator {
         self.pass(channel, ChannelVoice::control_change(controller, value));
     }
 
-    /// Where `channel`'s pitch stands: its own wheel, and the device's master
-    /// tuning (CA-025), which a Rhythm Channel does not take.
-    fn pitch(&self, channel: MidiChannel) -> Semitones {
-        let own = self.receiver.channel_pitch(channel);
-        if self.rules.rhythm_channels.contains(channel) {
-            own
-        } else {
-            own + self.master.tuning()
-        }
-    }
-
     /// Whether `channel` is a Rhythm Channel ignoring what GM2 recommends it not
     /// respond to.
     fn ignores_as_rhythm(&self, channel: MidiChannel) -> bool {
@@ -1986,7 +1828,7 @@ impl VoiceAllocator {
 
     /// Tells the instrument where `channel`'s pitch ended up.
     fn retune(&mut self, channel: MidiChannel) {
-        let bend = self.pitch(channel);
+        let bend = self.channel_pitch(channel);
         self.push(VoiceCommand::Retune { channel, bend });
     }
 }
@@ -3371,7 +3213,6 @@ mod tests {
                         // the order struck.
                         let keys: Vec<u8> = s
                             .core
-                            .receiver
                             .channel_notes()
                             .keys_down(MidiChannel::new(channel_number).unwrap())
                             .map(|down| down.key.get())
