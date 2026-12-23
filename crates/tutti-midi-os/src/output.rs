@@ -303,6 +303,11 @@ impl Output {
     /// Waits for the packets scheduled with [`send_at`](Self::send_at) to be delivered, for at most
     /// [`Builder::close_timeout`](crate::Builder::close_timeout), then releases the port.
     ///
+    /// On WinMM the call can take up to twice that bound. The thread that owns the port releases it:
+    /// `close` waits once for the scheduled packets to be sent, and when that wait ends at the bound
+    /// it has the thread discard them and waits once more for the release, because the thread may
+    /// still be inside a `midiOutShortMsg` or `midiOutLongMsg` that the driver has not returned from.
+    ///
     /// Do not call it from the [`Builder::notify`](crate::Builder::notify) function: the wait
     /// would block the thread that calls the function.
     ///

@@ -215,8 +215,9 @@ impl Builder {
     /// How long [`Output::close`](crate::Output::close), [`Input::close`](crate::Input::close) and
     /// [`VirtualEndpoint::close`](crate::VirtualEndpoint::close) wait: an output for the packets it
     /// scheduled with [`send_at`](crate::Output::send_at) to be delivered, an input for the system
-    /// to release the port (on WinMM, for each of three steps). A wait that reaches the bound
-    /// ends with [`Error::TimedOut`]. Non-zero. Default 5 seconds.
+    /// to release the port (on WinMM an input, for each of three steps, and an output twice: the
+    /// scheduled packets, then the release). A wait that reaches the bound ends with
+    /// [`Error::TimedOut`]. Non-zero. Default 5 seconds.
     ///
     /// [`open`](Self::open) returns [`Error::InvalidInput`] for zero.
     pub fn close_timeout(mut self, timeout: Duration) -> Self {

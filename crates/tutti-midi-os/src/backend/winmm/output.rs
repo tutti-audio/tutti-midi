@@ -224,7 +224,8 @@ impl OutputInterface for Output {
     }
 
     /// Waits for the thread to send what is scheduled, at most the client's close timeout, and to
-    /// release the port.
+    /// release the port. At the bound it has the thread discard the rest and waits for the release
+    /// once more, so the call takes at most twice the close timeout.
     ///
     /// # Errors
     ///
