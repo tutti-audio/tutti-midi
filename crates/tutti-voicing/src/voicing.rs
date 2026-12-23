@@ -779,8 +779,9 @@ impl VoiceAllocator {
 
     /// Writes the state of every channel, as the messages that set it, for the
     /// instrument that takes over: each channel's `ControllerState` as messages (the controllers, pressure, wheel and
-    /// registered controllers that differ from a fresh channel's), a pedal
-    /// that is down as CC 64 at 127, and a Mono or Poly mode other than the
+    /// registered controllers that differ from a fresh channel's), the damper,
+    /// Portamento On/Off and the Legato Footswitch that are down as Control
+    /// Changes at 127, a waiting Portamento Control, and a Mono or Poly mode other than the
     /// rules' as its Mode message. Every message is a MIDI 2.0 Channel
     /// Voice message in `group`, in channel order, and at most
     /// [`CHASE_MESSAGES`](Self::CHASE_MESSAGES) of them.
@@ -817,18 +818,40 @@ impl VoiceAllocator {
                 });
             }
             state.chase(&fresh, &mut send);
-            if self.receiver.is_damper_down(channel) {
+            for (on, controller) in [
+                (
+                    self.receiver.is_damper_down(channel),
+                    ControllerNumber::DAMPER_PEDAL,
+                ),
+                (
+                    self.receiver.is_portamento_on(channel),
+                    ControllerNumber::PORTAMENTO_ON_OFF,
+                ),
+                (
+                    self.receiver.is_legato_on(channel),
+                    ControllerNumber::LEGATO_FOOTSWITCH,
+                ),
+            ] {
+                if on {
+                    send(ChannelVoice::ControlChange {
+                        controller,
+                        value: ControlValue::MAX,
+                    });
+                }
+            }
+            if let Some(key) = self.receiver.portamento_source(channel) {
                 send(ChannelVoice::ControlChange {
-                    controller: ControllerNumber::DAMPER_PEDAL,
-                    value: ControlValue::MAX,
+                    controller: ControllerNumber::PORTAMENTO_CONTROL,
+                    value: ControlValue::from(U7::masked(key.get())),
                 });
             }
         }
     }
 
     /// The most messages [`chase`](Self::chase) writes: every channel's
-    /// [`ControllerState::CHASE_MESSAGES`], its pedal and its mode.
-    pub const CHASE_MESSAGES: usize = CHANNELS * (ControllerState::CHASE_MESSAGES + 2);
+    /// [`ControllerState::CHASE_MESSAGES`], its pedal, its two switches, its
+    /// Portamento Control and its mode.
+    pub const CHASE_MESSAGES: usize = CHANNELS * (ControllerState::CHASE_MESSAGES + 5);
 
     /// Data Increment or Decrement (CC 96 and 97) on registered parameter
     /// `rpn` of `channel`, by RP-018. A MIDI 2.0 Protocol gives those
@@ -871,7 +894,7 @@ impl VoiceAllocator {
     }
 
     /// What `channel` has been told apart from its notes: its controllers,
-    /// pressure, pitch wheel and tuning, and portamento switches. The
+    /// pressure, pitch wheel and tuning. The
     /// instrument reads the ones it renders (modulation, volume, pan,
     /// expression) from it when it makes a block.
     #[must_use]
@@ -1424,10 +1447,9 @@ impl VoiceAllocator {
         self.strike_ends_at_note_off = !self.rules.rhythm_channels.contains(channel)
             || patch.rhythm_note_ends_at_note_off(channel, key);
         self.reconcile(levels);
-        // The receiver glides from it; taken here too, so a chase carries none
-        // that was used, and a Mono channel knows which releasing voice it
-        // moves.
-        let source = self.channels[channel.index()].take_portamento_control();
+        // The receiver glides from it and uses it up; a Mono channel also needs
+        // it, to know which releasing voice it moves.
+        let source = self.receiver.portamento_source(channel);
         let received = self
             .receiver
             .note_on(channel, key, velocity, self.strike_receiver_id);
@@ -3817,7 +3839,11 @@ mod tests {
         assert_eq!(ch.expression(), reset_to(127));
         assert_eq!(ch.modulation(), Normalized::MIN);
         assert_eq!(ch.pressure(), Normalized::MIN);
-        assert!(!ch.is_portamento_on());
+        assert!(
+            !s.core
+                .receiver
+                .is_portamento_on(MidiChannel::new(0).unwrap())
+        );
         assert_eq!(ch.volume(), sent(50));
         assert_eq!(ch.pan_steps(), {
             let mut probe = Sim::new(POLY);
@@ -3834,7 +3860,11 @@ mod tests {
         assert_eq!(other.modulation(), sent(100));
         assert_eq!(other.expression(), sent(30));
         assert_eq!(other.pressure(), Normalized::MAX);
-        assert!(other.is_portamento_on());
+        assert!(
+            s.core
+                .receiver
+                .is_portamento_on(MidiChannel::new(1).unwrap())
+        );
     }
 
     /// RP-015: **Reset All Controllers returns every state of

@@ -19,9 +19,9 @@
 //! - [`Patch`]: what a note becomes.
 //! - [`ControllerState`]: what a channel has been told apart from its notes (the
 //!   continuous controllers at the resolution their messages carried, pressure,
-//!   the wheel and tuning, the Modulation Depth Range, the portamento and legato
-//!   switches), one for each channel, read from [`VoiceAllocator::channel`]. Legato and Portamento Control are the note
-//!   logic's and reach the instrument as a [`Glide`] on a [`VoiceCommand`].
+//!   the wheel and tuning, the Modulation Depth Range), one for each channel, read
+//!   from [`VoiceAllocator::channel`]. Legato, portamento and Portamento Control are
+//!   the note logic's and reach the instrument as a [`Glide`] on a [`VoiceCommand`].
 //! - [`VoiceAllocator::apply_universal`]: the Universal System Exclusive messages an
 //!   instrument reads (Master Volume and Balance, Master Fine and Coarse
 //!   Tuning, General MIDI System On, Level 2 System On and Off), read by
