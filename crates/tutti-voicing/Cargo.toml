@@ -16,7 +16,7 @@ workspace = true
 
 [dependencies]
 tutti-ump = { workspace = true }
-tutti-midi1 = { workspace = true }
+tutti-midi1 = { workspace = true, features = ["receiver"] }
 tutti-midi-set = { workspace = true }
 tutti-universal-sysex = { workspace = true }
 tutti-general-midi = { workspace = true }

@@ -25,6 +25,16 @@
 //! until then, so a command may name a voice that has since ended. The
 //! instrument ignores a command for a voice it no longer has.
 //!
+//! # What the receiver decides
+//!
+//! Which notes sound, and how each moves, is the MIDI 1.0 channel note receiver's
+//! ([`tutti_midi1::receiver::Receiver`]): Note Off, the damper and Sostenuto, the
+//! all-off messages, Reset All Controllers, Mono and Poly, the Legato Footswitch,
+//! Portamento and Portamento Control. A note is a strike there; this crate gives
+//! each its voices and carries what the receiver says to them. On the Rhythm
+//! Channels ([`VoiceConfig::rhythm_channels`]) it keeps from the receiver what
+//! General MIDI 2 has them ignore.
+//!
 //! # Rules of this crate's own
 //!
 //! MIDI 1.0 does not say what a repeated key, a full pool, or a mono
@@ -32,14 +42,12 @@
 //! core's answers are named in [`Retrigger`], [`Steal`] and the mono rule below,
 //! and are the same for every instrument that does not say otherwise.
 //!
-//! **Mono and legato play the last note, with a stack of the keys that are down** (the
-//! usual last-note priority): releasing the sounding key while others are
-//! down returns to the most recent of them (a legato instrument moves its voice
-//! there, a mono one restarts), and only when no key is down does a release
-//! happen, subject to the pedals. The stack of a channel holds 16
-//! keys; past that the oldest is forgotten. A layered note keeps its layers
-//! across keys: a prior voice is taken over by the new key's voice with the
-//! same [`VoiceSpec::tag`].
+//! **Mono and legato play the last note** (the usual last-note priority):
+//! releasing the sounding key while others are down returns to the most recent of
+//! them (a legato instrument moves its voice there, a mono one restarts), and only
+//! when no key is down does a release happen, subject to the pedals. A layered note
+//! keeps its layers across keys: a prior voice is taken over by the new key's voice
+//! with the same [`VoiceSpec::tag`].
 //!
 //! **Legato and glide follow M1 pp.14 to 17**, per channel: the Legato Footswitch
 //! (CC 68) makes the channel [`Mode::Legato`] while it is down; a Portamento
@@ -59,9 +67,11 @@ use tutti_general_midi::{pitch_bend_sensitivity, portamento_time};
 use tutti_midi_set::Set;
 use tutti_midi1::MidiChannel;
 use tutti_midi1::U7;
+use tutti_midi1::channel_mode;
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_midi1::control_change::{ControllerNumber, Stop};
 use tutti_midi1::parameter_number::{DataEntry, DataStep, Rpn};
+use tutti_midi1::receiver::{BasicChannels, Config, Event, Note as Struck, Overlap, Receiver};
 use tutti_ump::controller_state::{Changed, ControllerState, InitialValues};
 use tutti_ump::function_block::GroupsSpanned;
 use tutti_ump::midi2::{Attribute, BendValue, ChannelVoice, ControlValue, Velocity};
@@ -75,8 +85,6 @@ use tutti_universal_sysex::{Addressed, Recipient, Universal, device_control, gm,
 
 use crate::master::MasterGain;
 use crate::{Holds, NoteControl, NoteId, Phase};
-use tutti_midi1::channel_mode::{self, Receiver};
-use tutti_midi1::holds::SostenutoPedal;
 use tutti_ump::per_note::{MAX_EVENTS as NOTE_EVENTS, NOTE_CONTROLS, NoteEvent, PerNoteState};
 use tutti_universal_sysex::device_control::master::Master;
 
@@ -85,8 +93,8 @@ const CHANNELS: usize = 16;
 /// The most voices one note may start. A patch that asks for more is cut short.
 const MAX_SPECS: usize = 32;
 
-/// The keys that are down which a mono or legato channel remembers.
-const DOWN_KEYS: usize = 16;
+/// The Note Numbers of one channel.
+const KEYS: usize = 128;
 
 /// A voice, named in the order the core started them. Ids only grow and are 64
 /// bits wide, so two voices never share one.
@@ -392,24 +400,6 @@ pub struct Glide {
     pub time: Seconds,
 }
 
-/// Where a Note On's glide would come from, resolved from the channel before the
-/// note is placed.
-#[derive(Debug, Clone, Copy)]
-struct GlideSource {
-    /// The Portamento Control's key, which the note consumes.
-    ptc: Option<NoteNumber>,
-    /// The key last struck on the channel, if Portamento is on.
-    previous: Option<NoteNumber>,
-}
-
-impl GlideSource {
-    /// The key a glide leaves for a note that starts: the Portamento Control's,
-    /// else the previous key.
-    fn start(self) -> Option<NoteNumber> {
-        self.ptc.or(self.previous)
-    }
-}
-
 /// A patch says which voices a note starts.
 pub trait Patch {
     /// Calls `spec` once for each voice a strike of `key` at `velocity` on
@@ -569,7 +559,10 @@ struct Note {
     /// The per-note id of the strike that started it (or last moved it): what
     /// [`PerNoteState`] addresses its controllers by.
     note: NoteId,
-    /// The strike that started it (or last moved it).
+    /// The id the receiver knows its note by: the strike whose key it sounds. A
+    /// return to a key that is down keeps that key's strike, with a new per-note id.
+    receiver_id: NoteId,
+    /// The message that started it (or last moved it).
     strike: u64,
     channel: MidiChannel,
     key: NoteNumber,
@@ -578,66 +571,23 @@ struct Note {
     group: Option<NonZeroU16>,
     scope: u32,
     tag: u32,
-    holds: Holds,
     released: bool,
     /// Whether a Note Off ends it: not most notes of a Rhythm Channel.
     ends_at_note_off: bool,
     /// Already told to fade quickly: told only once.
     damped: bool,
-    /// What the note-off said, for the release a pedal later lets through.
-    off_velocity: Velocity,
+    /// Whether the damper may take it again: not once a rule of this crate's own
+    /// released it.
+    recapturable: bool,
 }
 
-impl Note {
-    /// The voice is a new strike's: that key is down, nothing else keeps it, and it
-    /// is not releasing. A sostenuto latch on an open voice stays.
-    fn strike_again(&mut self) {
-        let latched = !self.released && self.holds.is_caught_by_sostenuto();
-        self.holds = Holds::struck();
-        if latched {
-            self.holds.sostenuto_down();
-        }
-        self.released = false;
-    }
-}
-
-/// A channel's keys that are down, most recent last. Fixed capacity.
+/// How a strike is placed on a Mono channel.
 #[derive(Debug, Clone, Copy)]
-struct KeyStack {
-    len: usize,
-    keys: [(NoteNumber, Velocity); DOWN_KEYS],
-}
-
-impl KeyStack {
-    const NONE: KeyStack = KeyStack {
-        len: 0,
-        keys: [(NoteNumber::MAX, Velocity::MIN); DOWN_KEYS],
-    };
-
-    /// `key` is the most recent. The oldest goes if the stack is full.
-    fn push(&mut self, key: NoteNumber, velocity: Velocity) {
-        self.remove(key);
-        if self.len == DOWN_KEYS {
-            self.keys.copy_within(1.., 0);
-            self.len -= 1;
-        }
-        self.keys[self.len] = (key, velocity);
-        self.len += 1;
-    }
-
-    /// Takes `key` out; whether it was there.
-    fn remove(&mut self, key: NoteNumber) -> bool {
-        let Some(at) = self.keys[..self.len].iter().position(|k| k.0 == key) else {
-            return false;
-        };
-        self.keys.copy_within(at + 1..self.len, at);
-        self.len -= 1;
-        true
-    }
-
-    fn top(&self) -> Option<(NoteNumber, Velocity)> {
-        self.len.checked_sub(1).map(|i| self.keys[i])
-    }
+struct Takeover {
+    /// The receiver's note that had the sound, when it moves with no new attack.
+    moving_from: Option<NoteId>,
+    /// The Portamento Control's source key, which moves a releasing voice too.
+    source: Option<NoteNumber>,
 }
 
 /// What a channel starts with: General MIDI 2's initial values, with a pitch wheel
@@ -649,17 +599,46 @@ fn initial_values(bend_range: Semitones) -> InitialValues {
     }
 }
 
+/// What the receiver is built with for `rules`.
+fn receiver_config(rules: VoiceConfig) -> Config {
+    // Room for every key of every channel down beside the sounding notes, so a
+    // key with no voice keeps its place.
+    let notes = rules.polyphony.saturating_add(CHANNELS * KEYS);
+    Config::new(notes)
+        .with_basic_channels(BasicChannels::Each {
+            mono: rules.mode != Mode::Poly,
+        })
+        .with_mono_overlap(if rules.mode == Mode::Mono {
+            Overlap::Retrigger
+        } else {
+            Overlap::Legato
+        })
+        .with_sostenuto(rules.sostenuto)
+        .with_redamper(rules.redamper)
+}
+
+/// Puts `channels` in Poly, with a Poly Mode On for each. For channels with no
+/// note, which it releases nothing of.
+fn make_polyphonic(
+    receiver: &mut Receiver<NoteId, Velocity>,
+    channels: impl Iterator<Item = MidiChannel>,
+) {
+    for channel in channels {
+        receiver.control_change(channel, ControllerNumber::POLY_MODE_ON, U7::MIN);
+    }
+}
+
 /// The note logic. See the module docs.
 #[derive(Debug)]
 pub struct VoiceAllocator {
     rules: VoiceConfig,
+    /// Which notes sound, and how each moves: the keys that are down, the
+    /// pedals, the modes and the switches, each note known by its strike's id.
+    receiver: Receiver<NoteId, Velocity>,
+    /// What the receiver said of the message being read.
+    received: Vec<Event<NoteId, Velocity>>,
     /// Sorted by id: voices are appended as they start.
     notes: Vec<Note>,
-    sustain: [bool; CHANNELS],
-    sostenuto: [SostenutoPedal; CHANNELS],
-    /// Each channel is its own Basic Channel, with its Omni and Mono or Poly
-    /// flags.
-    modes: [Receiver; CHANNELS],
     /// What each channel has been told that outlives its notes.
     channels: [ControllerState; CHANNELS],
     /// The device's own volume, balance and tuning (Universal Device Control).
@@ -668,7 +647,6 @@ pub struct VoiceAllocator {
     tuning: Store,
     next: u64,
     strike: u64,
-    keys_down: [KeyStack; CHANNELS],
     /// The per-note controllers (section 7.4), for this Group's channels.
     per_note: PerNoteState<NoteId>,
     /// The per-note id the next note takes.
@@ -677,34 +655,24 @@ pub struct VoiceAllocator {
     events: Vec<NoteEvent<NoteId>>,
     /// The per-note notes whose voices left the table in this step.
     retired: Vec<Retired>,
-    /// The id of the note being started, which the voices it starts take.
+    /// The per-note id of the note being started, which the voices it starts
+    /// take.
     strike_note: NoteId,
+    /// The receiver's id of the note being started.
+    strike_receiver_id: NoteId,
     /// Whether a Note Off ends the note being started.
     strike_ends_at_note_off: bool,
     out: Vec<VoiceCommand>,
 }
 
-/// Each channel's mode flags at the rules' `mode`, the channel its own Basic
-/// Channel.
-fn fresh_modes(mode: Mode) -> [Receiver; CHANNELS] {
-    let flags = if mode == Mode::Poly {
-        channel_mode::Mode::OmniOffPoly
-    } else {
-        channel_mode::Mode::OmniOffMono
-    };
-    let mut modes = [Receiver::new(MidiChannel::MIN, flags); CHANNELS];
-    for (receiver, channel) in modes.iter_mut().zip(MidiChannel::all()) {
-        *receiver = Receiver::new(channel, flags);
-    }
-    modes
-}
-
-/// A per-note note a voice left: where the per-note state has it, and its id.
+/// A note a voice left: where the per-note state has it, and the ids it and the
+/// receiver know it by.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Retired {
     channel: MidiChannel,
     key: NoteNumber,
     note: NoteId,
+    receiver_id: NoteId,
 }
 
 impl Retired {
@@ -714,6 +682,7 @@ impl Retired {
             channel: voice.channel,
             key: voice.key,
             note: voice.note,
+            receiver_id: voice.receiver_id,
         }
     }
 }
@@ -726,21 +695,20 @@ impl Clone for VoiceAllocator {
         notes.extend_from_slice(&self.notes);
         Self {
             rules: self.rules,
+            receiver: self.receiver.clone(),
+            received: Vec::with_capacity(self.received.capacity()),
             notes,
-            sustain: self.sustain,
-            sostenuto: self.sostenuto,
-            modes: self.modes,
             channels: self.channels,
             master: self.master,
             tuning: self.tuning.clone(),
             next: self.next,
             strike: self.strike,
-            keys_down: self.keys_down,
             per_note: self.per_note.clone(),
             minted: self.minted,
             events: Vec::with_capacity(self.events.capacity()),
             retired: Vec::with_capacity(self.retired.capacity()),
             strike_note: self.strike_note,
+            strike_receiver_id: self.strike_receiver_id,
             strike_ends_at_note_off: self.strike_ends_at_note_off,
             out: Vec::with_capacity(self.out.capacity()),
         }
@@ -752,24 +720,28 @@ impl VoiceAllocator {
     #[must_use]
     pub fn new(rules: VoiceConfig) -> Self {
         let polyphony = rules.polyphony.get();
+        let config = receiver_config(rules);
+        let mut receiver = Receiver::new(config);
+        make_polyphonic(&mut receiver, rules.rhythm_channels.iter());
         Self {
+            receiver,
+            // The most events one message makes: one for every note the
+            // receiver keeps, and a start and an eviction.
+            received: Vec::with_capacity(config.notes.get() + 2),
             notes: Vec::with_capacity(polyphony + 1),
             out: Vec::with_capacity(2 * polyphony + CHANNELS + MAX_SPECS * (2 + NOTE_CONTROLS)),
             rules,
-            sustain: [false; CHANNELS],
-            sostenuto: [SostenutoPedal::default(); CHANNELS],
-            modes: fresh_modes(rules.mode),
             channels: [ControllerState::new(initial_values(rules.bend_range)); CHANNELS],
             master: Master::new(),
             tuning: Store::new(rules.tuning),
             next: 1,
             strike: 0,
-            keys_down: [KeyStack::NONE; CHANNELS],
             per_note: PerNoteState::new(GroupsSpanned::MIN, rules.per_note_bend_range),
             minted: NoteId::FIRST_MINTED,
             events: Vec::with_capacity(NOTE_EVENTS),
             retired: Vec::with_capacity(2 * polyphony + MAX_SPECS + 2),
             strike_note: NoteId::default(),
+            strike_receiver_id: NoteId::default(),
             strike_ends_at_note_off: true,
         }
     }
@@ -781,7 +753,7 @@ impl VoiceAllocator {
         self.forget_notes();
         self.per_note.clear();
         self.channels = [ControllerState::new(initial_values(self.rules.bend_range)); CHANNELS];
-        self.modes = fresh_modes(self.rules.mode);
+        self.reset_receiver();
         self.master = Master::new();
         self.tuning.clear_offsets();
     }
@@ -796,9 +768,13 @@ impl VoiceAllocator {
             self.per_note.end(Self::address(n.channel), n.key, n.note);
         }
         self.notes.clear();
-        self.sustain = [false; CHANNELS];
-        self.sostenuto = [SostenutoPedal::default(); CHANNELS];
-        self.keys_down = [KeyStack::NONE; CHANNELS];
+        self.receiver.forget_notes();
+    }
+
+    /// The receiver as [`new`](Self::new) made it.
+    fn reset_receiver(&mut self) {
+        self.receiver.reset();
+        make_polyphonic(&mut self.receiver, self.rules.rhythm_channels.iter());
     }
 
     /// Writes the state of every channel, as the messages that set it, for the
@@ -817,18 +793,17 @@ impl VoiceAllocator {
     /// and bank are the instrument's, not the core's.
     pub fn chase(&self, group: Group, mut emit: impl FnMut(Ump)) {
         let fresh = ControllerState::new(initial_values(self.rules.bend_range));
-        let modes = fresh_modes(self.rules.mode);
-        for ((i, state), channel) in self.channels.iter().enumerate().zip(MidiChannel::all()) {
+        let fresh_mono = self.rules.mode != Mode::Poly;
+        for (state, channel) in self.channels.iter().zip(MidiChannel::all()) {
             let address = Address { group, channel };
             let mut send = |v: ChannelVoice| emit(Message::Midi2ChannelVoice(address, v).into());
-            let mono = |r: &Receiver| {
-                matches!(
-                    r.mode(),
-                    channel_mode::Mode::OmniOnMono | channel_mode::Mode::OmniOffMono
-                )
-            };
-            if mono(&self.modes[i]) != mono(&modes[i]) {
-                let (controller, value) = if mono(&self.modes[i]) {
+            let mono = matches!(
+                self.receiver.mode(channel),
+                channel_mode::Mode::OmniOnMono | channel_mode::Mode::OmniOffMono
+            );
+            // A Rhythm Channel stays polyphonic, so it has no mode to carry.
+            if mono != fresh_mono && !self.rules.rhythm_channels.contains(channel) {
+                let (controller, value) = if mono {
                     (
                         ControllerNumber::MONO_MODE_ON,
                         const { U7::new(1).unwrap() },
@@ -842,7 +817,7 @@ impl VoiceAllocator {
                 });
             }
             state.chase(&fresh, &mut send);
-            if self.sustain[i] {
+            if self.receiver.is_damper_down(channel) {
                 send(ChannelVoice::ControlChange {
                     controller: ControllerNumber::DAMPER_PEDAL,
                     value: ControlValue::MAX,
@@ -909,18 +884,28 @@ impl VoiceAllocator {
     /// says so).
     #[must_use]
     pub fn holds(&self, id: VoiceId) -> Option<Holds> {
-        self.note(id).filter(|n| !n.released).map(|n| n.holds)
+        self.note(id)
+            .filter(|n| !n.released)
+            .map(|n| self.gate(n.receiver_id))
     }
 
     /// What holds `id` open or whether it is released, if the core knows it.
     #[must_use]
     pub fn phase(&self, id: VoiceId) -> Option<Phase> {
-        self.note(id)
-            .map(|n| match (n.released, n.holds.is_key_down()) {
-                (true, _) => Phase::Releasing,
-                (false, true) => Phase::Key,
-                (false, false) => Phase::Pedal,
-            })
+        self.note(id).map(|n| {
+            if n.released {
+                Phase::Releasing
+            } else if self.gate(n.receiver_id).is_key_down() {
+                Phase::Key
+            } else {
+                Phase::Pedal
+            }
+        })
+    }
+
+    /// What keeps the receiver's note `id`, which sounds and is not released.
+    fn gate(&self, id: NoteId) -> Holds {
+        self.receiver.holds(id).unwrap_or(Holds::struck())
     }
 
     fn note(&self, id: VoiceId) -> Option<&Note> {
@@ -1239,11 +1224,12 @@ impl VoiceAllocator {
     /// which changed nothing (a dump, a Single Note Tuning Change, or a Tuning
     /// Bank or Program Select; MTS: such a message is ignored), and the per-note
     /// values and notes [evicted](Losses::evicted) from a full table
-    /// ([`PerNoteState::losses`]).
+    /// ([`PerNoteState::losses`], [`Receiver::losses`]).
     #[must_use]
     pub fn losses(&self) -> Losses {
         let mut losses = self.tuning.losses();
         losses += self.per_note.losses();
+        losses += self.receiver.losses();
         losses
     }
 
@@ -1284,7 +1270,10 @@ impl VoiceAllocator {
         self.forget_notes();
         self.per_note.clear();
         self.channels = [ControllerState::new(initial_values(range)); CHANNELS];
-        self.modes = fresh_modes(channel_mode);
+        self.reset_receiver();
+        if channel_mode == Mode::Poly {
+            make_polyphonic(&mut self.receiver, MidiChannel::all());
+        }
         self.tuning.clear_offsets();
         general_midi_master::reset_to_initial_status(&mut self.master);
         self.retune_all();
@@ -1340,92 +1329,14 @@ impl VoiceAllocator {
         }
     }
 
-    /// A Control Change the instrument does not own: the channel's state takes
-    /// what it keeps ([`ControllerState::control`]); any other is the
-    /// instrument's own. The Legato Footswitch (CC 68, M1 p.14: 40 to 7F is
-    /// Legato) also changes how notes are placed.
-    fn apply_controller(
-        &mut self,
-        channel: MidiChannel,
-        controller: ControllerNumber,
-        value: ControlValue,
-    ) {
-        let ch = channel.index();
-        // Modulation Depth and Portamento On/Off (GM2 sections 3.3.2 and 3.3.8).
-        let not_for_rhythm = matches!(
-            controller,
-            ControllerNumber::MODULATION_WHEEL | ControllerNumber::PORTAMENTO_ON_OFF
-        ) || Some(controller) == ControllerNumber::MODULATION_WHEEL.lsb();
-        if not_for_rhythm && self.ignores_as_rhythm(channel) {
-            return;
-        }
-        self.channels[ch].control(controller, value);
-        // The keys of a legato channel are only a stack while the channel is
-        // monophonic.
-        if controller == ControllerNumber::LEGATO_FOOTSWITCH
-            && !value.to_u7().is_on()
-            && self.base_mode(channel) == Mode::Poly
-        {
-            self.keys_down[ch] = KeyStack::NONE;
-        }
-    }
-
-    /// The mode `channel`'s Mode messages left it in. A monophonic channel plays
-    /// legato (M1 p.22) unless the rules are [`Mode::Mono`].
-    fn base_mode(&self, channel: MidiChannel) -> Mode {
-        match self.modes[channel.index()].mode() {
-            channel_mode::Mode::OmniOnPoly | channel_mode::Mode::OmniOffPoly => Mode::Poly,
-            channel_mode::Mode::OmniOnMono | channel_mode::Mode::OmniOffMono => {
-                if self.rules.mode == Mode::Mono {
-                    Mode::Mono
-                } else {
-                    Mode::Legato
-                }
-            }
-        }
-    }
-
-    /// A Mode message on `channel`, its Basic Channel. Omni is recorded and
-    /// changes nothing: a note receiver here takes each channel as its own.
-    fn set_mode(&mut self, channel: MidiChannel, controller: ControllerNumber, value: U7) {
-        self.modes[channel.index()].receive(channel, controller, value);
-    }
-
-    /// How many voices sound for `channel`: its Mode messages' mode, or Legato while
-    /// the Legato Footswitch is down (M1 p.14: the footswitch turns monophonic legato response on and
-    /// off, and turning it off returns the voice assignment mode to what it
-    /// was).
-    fn mode(&self, channel: MidiChannel) -> Mode {
-        if self.rules.rhythm_channels.contains(channel) {
-            Mode::Poly
-        } else if self.channels[channel.index()].is_legato_on() {
-            Mode::Legato
-        } else {
-            self.base_mode(channel)
-        }
-    }
-
-    /// Where a Note On's glide comes from, and the channel's key last struck.
-    /// The Portamento Control is consumed; Portamento On starts from the key
-    /// struck before.
-    fn glide_source(&mut self, channel: MidiChannel, key: NoteNumber) -> GlideSource {
-        let state = &mut self.channels[channel.index()];
-        let source = GlideSource {
-            ptc: state.take_portamento_control(),
-            previous: state.last_key().filter(|_| state.is_portamento_on()),
-        };
-        state.set_last_key(key);
-        source
-    }
-
-    /// The glide a note on `key` makes from `from`, if the keys differ.
+    /// The glide a note on `key` makes from `from`, the receiver's source note.
     fn glide(
         &self,
         channel: MidiChannel,
         from: Option<NoteNumber>,
         key: NoteNumber,
     ) -> Option<Glide> {
-        let from = from.filter(|&f| f != key)?;
+        let from = from?;
         let steps = self.channels[channel.index()].portamento_time_steps();
         let time = portamento_time::glide_time_between(from, key, steps);
         let from_tune = self.tune_of(channel, from);
@@ -1509,79 +1420,150 @@ impl VoiceAllocator {
         levels: Levels<'_>,
     ) {
         self.strike += 1;
+        self.strike_receiver_id = self.strike_note;
         self.strike_ends_at_note_off = !self.rules.rhythm_channels.contains(channel)
             || patch.rhythm_note_ends_at_note_off(channel, key);
         self.reconcile(levels);
-        let source = self.glide_source(channel, key);
-        if self.mode(channel) != Mode::Poly {
-            self.play_mono(channel, key, velocity, patch, levels, source, false);
-            return;
+        // The receiver glides from it; taken here too, so a chase carries none
+        // that was used, and a Mono channel knows which releasing voice it
+        // moves.
+        let source = self.channels[channel.index()].take_portamento_control();
+        let received = self
+            .receiver
+            .note_on(channel, key, velocity, self.strike_receiver_id);
+        self.received.clear();
+        self.received.extend_from_slice(received.events);
+        let mono = self.receiver.is_mono(channel);
+        for i in 0..self.received.len() {
+            match self.received[i] {
+                Event::Start(struck) if mono => {
+                    let takeover = Takeover {
+                        moving_from: None,
+                        source,
+                    };
+                    self.play_mono(struck, takeover, patch, levels);
+                }
+                Event::Retrigger { to, .. } if mono => {
+                    let takeover = Takeover {
+                        moving_from: None,
+                        source,
+                    };
+                    self.play_mono(to, takeover, patch, levels);
+                }
+                Event::Retarget { from, to } if mono => {
+                    let takeover = Takeover {
+                        moving_from: Some(from),
+                        source,
+                    };
+                    self.play_mono(to, takeover, patch, levels);
+                }
+                Event::Start(struck) | Event::Retrigger { to: struck, .. } => {
+                    self.play_poly(struck, patch, levels);
+                }
+                // A Portamento Control names a key that sounds: its voices
+                // glide to the new one without re-attacking, and no new voice
+                // is assigned (M1 p.16).
+                Event::Retarget { from, to } => self.glide_voices(from, to),
+                event => self.gate_event(event),
+            }
         }
-        // A Portamento Control names a key that may sound: a voice on that
-        // key, releasing or not, glides to the new Note-On's pitch without re-attacking, and no
-        // new voice is assigned (M1 p.16).
-        if let Some(from) = source.ptc
-            && self.glide_voices(channel, from, key, velocity)
-        {
-            return;
-        }
-        if self.rules.retrigger == Retrigger::Replace {
-            self.release_where(|n| n.channel == channel && n.key == key);
-        }
-        let (specs, count) = Self::specs(patch, channel, key, velocity);
-        for &spec in &specs[..count] {
-            self.start_poly(channel, key, velocity, spec, levels, source.start());
+        let receiver_id = self.strike_receiver_id;
+        if !self.notes.iter().any(|n| n.receiver_id == receiver_id) {
+            self.end_sound(channel, receiver_id);
         }
     }
 
-    /// Moves the sounding voices of `from` on `channel` to `key`, gliding, with
-    /// no new attack: the open ones, else the releasing ones of the last strike
-    /// there (M1 p.16: a currently sounding voice). A damped voice is being ended
-    /// and is not moved. Whether there were any.
-    fn glide_voices(
+    /// The voices of a strike on a polyphonic channel.
+    fn play_poly<P: Patch + ?Sized>(
         &mut self,
-        channel: MidiChannel,
-        from: NoteNumber,
-        key: NoteNumber,
-        velocity: Velocity,
-    ) -> bool {
-        let glide = self.glide(channel, Some(from), key);
-        let tune = self.tune_of(channel, key);
-        let tuning = self.key_tuning(channel, key);
-        let strike = self.strike;
-        let of_source = |n: &Note| n.channel == channel && n.key == from && !n.damped;
-        let open = self.notes.iter().any(|n| of_source(n) && !n.released);
-        let tail = self.notes.iter().filter(|n| of_source(n)).map(|n| n.strike);
-        let tail = tail.max();
-        let mut moved = false;
+        struck: Struck<NoteId, Velocity>,
+        patch: &P,
+        levels: Levels<'_>,
+    ) {
+        let Struck {
+            channel,
+            key,
+            velocity,
+            glide_from,
+            ..
+        } = struck;
+        if self.rules.retrigger == Retrigger::Replace {
+            self.replace(channel, key);
+        }
+        let (specs, count) = Self::specs(patch, channel, key, velocity);
+        for &spec in &specs[..count] {
+            self.start_poly(channel, key, velocity, spec, levels, glide_from);
+        }
+    }
+
+    /// Releases every earlier strike of `key` on `channel`: its voices, and the
+    /// receiver's note, so the next Note Off is for the new one.
+    fn replace(&mut self, channel: MidiChannel, key: NoteNumber) {
+        let new = self.strike_receiver_id;
         for i in 0..self.notes.len() {
             let n = &mut self.notes[i];
-            let sounds = if open {
-                !n.released
-            } else {
-                Some(n.strike) == tail
-            };
-            if of_source(n) && sounds {
-                n.strike_again();
-                n.ends_at_note_off = self.strike_ends_at_note_off;
-                let old = Retired::from_note(n);
-                n.key = key;
-                n.tuning = tuning;
-                n.strike = strike;
-                let id = n.id;
-                n.note = self.strike_note;
-                self.retire(old);
-                self.push(VoiceCommand::Retarget {
+            if n.channel == channel && n.key == key && !n.released {
+                n.released = true;
+                n.recapturable = false;
+                let (id, receiver_id) = (n.id, n.receiver_id);
+                self.receiver.release(receiver_id);
+                self.push(VoiceCommand::Release {
                     id,
-                    key,
-                    tune,
-                    velocity,
-                    glide,
+                    velocity: Velocity::CENTER,
                 });
-                moved = true;
             }
         }
-        moved
+        // A key that is down with no voice goes too.
+        loop {
+            let earlier = self
+                .receiver
+                .keys_down(channel)
+                .find(|down| down.key == key && down.id != new);
+            let Some(earlier) = earlier else {
+                break;
+            };
+            self.receiver.release(earlier.id);
+        }
+    }
+
+    /// Moves the voices of the receiver's note `from` to `to`, gliding, with no
+    /// new attack: the open ones, else the releasing ones (M1 p.16: a currently
+    /// sounding voice). A damped voice is being ended and is not moved.
+    fn glide_voices(&mut self, from: NoteId, to: Struck<NoteId, Velocity>) {
+        let of_source = |n: &Note| n.receiver_id == from && !n.damped;
+        let open = self.notes.iter().any(|n| of_source(n) && !n.released);
+        for i in 0..self.notes.len() {
+            let n = self.notes[i];
+            if of_source(&n) && !(open && n.released) {
+                self.move_voice(i, to);
+            }
+        }
+    }
+
+    /// Moves the voice at `i` to the note `to` without a new attack.
+    fn move_voice(&mut self, i: usize, to: Struck<NoteId, Velocity>) {
+        let glide = self.glide(to.channel, to.glide_from, to.key);
+        let tune = self.tune_of(to.channel, to.key);
+        let tuning = self.key_tuning(to.channel, to.key);
+        let n = &mut self.notes[i];
+        let old = Retired::from_note(n);
+        n.released = false;
+        n.recapturable = true;
+        n.ends_at_note_off = self.strike_ends_at_note_off;
+        n.key = to.key;
+        n.tuning = tuning;
+        n.strike = self.strike;
+        n.note = self.strike_note;
+        n.receiver_id = self.strike_receiver_id;
+        let id = n.id;
+        self.retire(old);
+        self.push(VoiceCommand::Retarget {
+            id,
+            key: to.key,
+            tune,
+            velocity: to.velocity,
+            glide,
+        });
     }
 
     /// Liveness is read on a note message only: a voice the instrument no
@@ -1598,19 +1580,43 @@ impl VoiceAllocator {
             }
             alive
         });
+        self.end_silent_notes();
     }
 
-    /// A voice left the table: its per-note id is ended once no voice of the
-    /// same strike remains ([`end_retired`](Self::end_retired)).
+    /// A voice left the table: its ids are ended once no voice has them
+    /// ([`end_retired`](Self::end_retired)).
     fn retire(&mut self, note: Retired) {
         if self.retired.len() < self.retired.capacity() && !self.retired.contains(&note) {
             self.retired.push(note);
         }
     }
 
-    /// Ends in the per-note state every note whose voices have all left the
-    /// table, so its number stops moving it.
+    /// Tells the receiver of every note whose voices have all left the table.
+    fn end_silent_notes(&mut self) {
+        for i in 0..self.retired.len() {
+            let gone = self.retired[i];
+            if !self.notes.iter().any(|n| n.receiver_id == gone.receiver_id) {
+                self.end_sound(gone.channel, gone.receiver_id);
+            }
+        }
+    }
+
+    /// The receiver's note `id` on `channel` has no voice left to sound it. On a
+    /// Mono channel its key stays down, to be returned to. Elsewhere the note is
+    /// released too: a Note Off of its key is then for a strike that still
+    /// sounds, and a Rhythm Channel's note, which may take none, is not kept for
+    /// good.
+    fn end_sound(&mut self, channel: MidiChannel, id: NoteId) {
+        if !self.receiver.is_mono(channel) {
+            self.receiver.release(id);
+        }
+        self.receiver.end(id);
+    }
+
+    /// Ends in the per-note state and in the receiver every note whose voices
+    /// have all left the table, so its number stops moving it.
     fn end_retired(&mut self) {
+        self.end_silent_notes();
         for i in 0..self.retired.len() {
             let gone = self.retired[i];
             if !self.notes.iter().any(|n| n.note == gone.note) {
@@ -1641,9 +1647,21 @@ impl VoiceAllocator {
             {
                 n.damped = true;
                 n.released = true;
-                let id = n.id;
+                n.recapturable = false;
+                let (id, channel, receiver_id) = (n.id, n.channel, n.receiver_id);
                 self.push(VoiceCommand::Damp(id));
+                self.end_damped(channel, receiver_id);
             }
+        }
+    }
+
+    /// Ends the sound of a note whose voices are all damped: no pedal keeps it
+    /// and no Portamento Control names it.
+    fn end_damped(&mut self, channel: MidiChannel, id: NoteId) {
+        if id != self.strike_receiver_id
+            && !self.notes.iter().any(|n| n.receiver_id == id && !n.damped)
+        {
+            self.end_sound(channel, id);
         }
     }
 
@@ -1669,83 +1687,69 @@ impl VoiceAllocator {
 
     /// Mono and legato: the channel has one note, and a new key takes over the
     /// voices of the note it had, layer by layer (equal tags), sounding or
-    /// released (a released tail is cut, as on a monosynth). `returning` is the
-    /// return to a key still down after the sounding one was let go: the
-    /// stack is not pushed again.
+    /// released (a released tail is cut, as on a monosynth).
     fn play_mono<P: Patch + ?Sized>(
         &mut self,
-        channel: MidiChannel,
-        key: NoteNumber,
-        velocity: Velocity,
+        struck: Struck<NoteId, Velocity>,
+        takeover: Takeover,
         patch: &P,
         levels: Levels<'_>,
-        source: GlideSource,
-        returning: bool,
     ) {
-        let ch = channel.index();
-        let was_down = self.keys_down[ch].top().is_some();
-        if !returning {
-            self.keys_down[ch].push(key, velocity);
-        }
-        let sounding = self
-            .notes
-            .iter()
-            .any(|n| n.channel == channel && !n.released);
-        let legato = self.mode(channel) == Mode::Legato && (was_down || returning) && sounding;
-        let portamento = self.channels[ch].is_portamento_on();
+        let Struck {
+            channel,
+            key,
+            velocity,
+            glide_from,
+            ..
+        } = struck;
+        let Takeover {
+            moving_from,
+            source,
+        } = takeover;
         let (specs, count) = Self::specs(patch, channel, key, velocity);
         let strike = self.strike;
         for &spec in &specs[..count] {
             self.damp_exclusive(spec, Some((channel, spec.tag)));
-            // The prior voice of this layer, a sounding one before a tail.
-            let prior = |notes: &[Note], released: bool| {
-                notes.iter().position(|n| {
-                    n.channel == channel
-                        && n.tag == spec.tag
-                        && n.strike != strike
-                        && n.released == released
-                })
-            };
-            let at = prior(&self.notes, false).or_else(|| prior(&self.notes, true));
-            match at {
+            // The prior voice of this layer: of the note the sound moves from,
+            // then a sounding one before a tail.
+            let prior = self
+                .notes
+                .iter()
+                .enumerate()
+                .filter(|(_, n)| n.channel == channel && n.tag == spec.tag && n.strike != strike)
+                .min_by_key(|(_, n)| (moving_from != Some(n.receiver_id), n.released))
+                .map(|(i, _)| i);
+            match prior {
                 // Legato moves a voice still open; a Portamento Control moves one
                 // that sounds its source key, releasing or not (M1 p.16).
                 Some(i)
-                    if !self.notes[i].damped
-                        && (legato && !self.notes[i].released
-                            || source.ptc == Some(self.notes[i].key)) =>
+                    if moving_from.is_some_and(|from| {
+                        let n = &self.notes[i];
+                        !n.damped && (n.receiver_id == from && !n.released || source == Some(n.key))
+                    }) =>
                 {
-                    let id = self.notes[i].id;
-                    // The voice leaves the Portamento Control's key (M1 p.16: an
-                    // immediate pitch jump to that key, then a glide), else, with
-                    // Portamento on, the key it sounded.
-                    let from = source.ptc.or(portamento.then_some(self.notes[i].key));
-                    let glide = self.glide(channel, from, key);
-                    let tune = self.tune_of(channel, key);
-                    let moved = Retired::from_note(&self.notes[i]);
-                    self.notes[i].strike_again();
-                    self.notes[i].key = key;
-                    self.notes[i].tuning = self.key_tuning(channel, key);
-                    self.notes[i].strike = strike;
-                    self.notes[i].note = self.strike_note;
-                    self.retire(moved);
-                    self.push(VoiceCommand::Retarget {
-                        id,
-                        key,
-                        tune,
-                        velocity,
-                        glide,
-                    });
+                    self.move_voice(i, struck);
                 }
                 Some(i) => {
                     let id = self.notes[i].id;
-                    self.start(channel, key, velocity, spec, Some(id), source.start());
+                    self.start(channel, key, velocity, spec, Some(id), glide_from);
                 }
-                None => self.start_poly(channel, key, velocity, spec, levels, source.start()),
+                None => self.start_poly(channel, key, velocity, spec, levels, glide_from),
             }
         }
         // Layers the new key lacks go.
-        self.release_where(|n| n.channel == channel && n.strike != strike);
+        for i in 0..self.notes.len() {
+            let n = &mut self.notes[i];
+            if n.channel == channel && n.strike != strike && !n.released {
+                n.released = true;
+                n.recapturable = false;
+                let id = n.id;
+                self.push(VoiceCommand::Release {
+                    id,
+                    velocity: Velocity::CENTER,
+                });
+            }
+        }
     }
 
     fn start(
@@ -1770,6 +1774,7 @@ impl VoiceAllocator {
         self.notes.push(Note {
             id,
             note: self.strike_note,
+            receiver_id: self.strike_receiver_id,
             strike: self.strike,
             channel,
             key,
@@ -1777,11 +1782,10 @@ impl VoiceAllocator {
             group: spec.group,
             scope: spec.scope,
             tag: spec.tag,
-            holds: Holds::struck(),
             released: false,
             ends_at_note_off: self.strike_ends_at_note_off,
             damped: false,
-            off_velocity: Velocity::CENTER,
+            recapturable: true,
         });
         self.push(VoiceCommand::Start {
             id,
@@ -1835,137 +1839,120 @@ impl VoiceAllocator {
         patch: &P,
         levels: Levels<'_>,
     ) {
-        let ch = channel.index();
         self.reconcile(levels);
         self.per_note.note_off(Self::address(channel), key);
-        if self.mode(channel) != Mode::Poly {
-            let was_top = self.keys_down[ch].top().map(|k| k.0) == Some(key);
-            if self.keys_down[ch].remove(key) {
-                // A key that is down under the sounding one changes nothing; the
-                // sounding one's release returns to the most recent key that is down.
-                if !was_top {
-                    return;
-                }
-                if let Some((back, v)) = self.keys_down[ch].top() {
-                    self.strike += 1;
-                    self.begin(channel, back, Attribute::NoAttributeData);
-                    // The return glides from the key just let go, with Portamento
-                    // on; it is a return, not a Portamento Control's note.
-                    let source = GlideSource {
-                        ptc: None,
-                        previous: self.channels[ch].is_portamento_on().then_some(key),
-                    };
-                    self.channels[ch].set_last_key(back);
-                    self.play_mono(channel, back, v, patch, levels, source, true);
-                    return;
-                }
-            }
-        }
-        // A Note Off ends one strike: the oldest of the key's whose key is down
-        // (M1 p.A-4: a transmitter sends one for each Note On).
-        let open = |n: &Note| {
-            n.channel == channel
-                && n.key == key
-                && !n.released
-                && n.holds.is_key_down()
-                && n.ends_at_note_off
-        };
-        let strikes = self.notes.iter().filter(|n| open(n)).map(|n| n.strike);
-        let Some(strike) = strikes.min() else {
-            return;
-        };
-        let pedal = self.sustain[ch];
-        self.each_note(
-            |n| open(n) && n.strike == strike,
-            |n| {
-                n.off_velocity = velocity;
-                n.holds.key_up(pedal).is_now()
-            },
-        );
-    }
-
-    /// Damper Pedal on `channel`: the pedals and panics below are that channel's alone. A
-    /// zone's Manager Channel messages that M1-100 section 2.3.1 makes zone-wide arrive here
-    /// already sent on each channel of the zone: whatever receives MPE expands them before
-    /// it steps this.
-    fn set_damper(&mut self, channel: MidiChannel, down: bool) {
-        if self.ignores_as_rhythm(channel) {
-            return;
-        }
-        let was = core::mem::replace(&mut self.sustain[channel.index()], down);
-        if !down {
-            self.each_note(|n| n.channel == channel, |n| n.holds.sustain_up().is_now());
-        } else if !was && self.rules.redamper {
-            for i in 0..self.notes.len() {
-                let n = &mut self.notes[i];
-                if n.channel == channel && !n.damped && n.holds.redamp() {
-                    n.released = false;
-                    let id = n.id;
-                    self.push(VoiceCommand::Recapture(id));
-                }
-            }
-        }
-    }
-
-    fn set_sostenuto(&mut self, channel: MidiChannel, down: bool) {
-        // The pedal acts on the change, so a value that repeats it latches no
-        // later note.
-        if self.ignores_as_rhythm(channel)
-            || !self.rules.sostenuto
-            || !self.sostenuto[channel.index()].turn(down)
+        // A Rhythm Channel's note that takes no Note Off keeps its key down
+        // until its voices end.
+        let of_key = |n: &Note| n.channel == channel && n.key == key && !n.released;
+        if self.notes.iter().any(|n| of_key(n) && !n.ends_at_note_off)
+            && !self.notes.iter().any(|n| of_key(n) && n.ends_at_note_off)
         {
             return;
         }
-        if down {
-            self.each_note(
-                |n| n.channel == channel,
-                |n| {
-                    n.holds.sostenuto_down();
-                    false
-                },
-            );
-        } else {
-            self.each_note(
-                |n| n.channel == channel,
-                |n| n.holds.sostenuto_up().is_now(),
-            );
+        // The last-note priority: the most recent key that is down returns.
+        let received = self.receiver.note_off(channel, key, velocity, |mut keys| {
+            keys.next_back().map(|down| down.id)
+        });
+        self.received.clear();
+        self.received.extend_from_slice(received.events);
+        for i in 0..self.received.len() {
+            match self.received[i] {
+                Event::Start(back) => self.return_to(back, None, patch, levels),
+                Event::Retrigger { to, .. } => self.return_to(to, None, patch, levels),
+                Event::Retarget { from, to } => self.return_to(to, Some(from), patch, levels),
+                event => self.gate_event(event),
+            }
         }
     }
 
-    /// The controllers that end `channel`'s notes ([`ControllerNumber::stop`]).
-    fn stop(&mut self, channel: MidiChannel, stop: Stop) {
-        self.keys_down[channel.index()] = KeyStack::NONE;
-        match stop {
-            // All Notes Off releases, and a pedal still holds what it holds.
-            Stop::Release => {
-                self.note_off_keys_down(channel);
-                let pedal = self.sustain[channel.index()];
-                self.each_note(|n| n.channel == channel, |n| n.holds.key_up(pedal).is_now());
-            }
-            Stop::Cut => {
-                let mut i = 0;
-                while i < self.notes.len() {
-                    if self.notes[i].channel == channel {
-                        let id = self.notes[i].id;
-                        self.push(VoiceCommand::Cut(id));
-                        let gone = Retired::from_note(&self.notes.remove(i));
-                        self.retire(gone);
-                    } else {
-                        i += 1;
+    /// The sound of a Mono channel goes back to the key `back`, which is down.
+    fn return_to<P: Patch + ?Sized>(
+        &mut self,
+        back: Struck<NoteId, Velocity>,
+        moving_from: Option<NoteId>,
+        patch: &P,
+        levels: Levels<'_>,
+    ) {
+        self.strike += 1;
+        self.begin(back.channel, back.key, Attribute::NoAttributeData);
+        self.strike_receiver_id = back.id;
+        self.strike_ends_at_note_off = true;
+        let takeover = Takeover {
+            moving_from,
+            source: None,
+        };
+        self.play_mono(back, takeover, patch, levels);
+        if !self.notes.iter().any(|n| n.receiver_id == back.id) {
+            self.end_sound(back.channel, back.id);
+        }
+    }
+
+    /// Carries out what the receiver says of a note that already sounds.
+    fn gate_event(&mut self, event: Event<NoteId, Velocity>) {
+        match event {
+            Event::Release { id, velocity } => {
+                let velocity = velocity.unwrap_or(Velocity::CENTER);
+                for i in 0..self.notes.len() {
+                    let n = &mut self.notes[i];
+                    if n.receiver_id == id && !n.released {
+                        n.released = true;
+                        let id = n.id;
+                        self.push(VoiceCommand::Release { id, velocity });
                     }
                 }
             }
+            Event::Stop(id) => self.cut_where(|n| n.receiver_id == id),
+            Event::Recapture(id) => {
+                for i in 0..self.notes.len() {
+                    let n = &mut self.notes[i];
+                    if n.receiver_id == id && n.released && n.recapturable {
+                        n.released = false;
+                        let id = n.id;
+                        self.push(VoiceCommand::Recapture(id));
+                    }
+                }
+            }
+            // A note that is given a sound is the note message's to place.
+            Event::Start(_) | Event::Retarget { .. } | Event::Retrigger { .. } => {}
         }
     }
 
-    /// Tells the per-note state of a Note Off for each strike of `channel` whose
-    /// key is down.
+    /// Cuts every voice `which` picks.
+    fn cut_where(&mut self, which: impl Fn(&Note) -> bool) {
+        let mut i = 0;
+        while i < self.notes.len() {
+            if which(&self.notes[i]) {
+                let id = self.notes[i].id;
+                self.push(VoiceCommand::Cut(id));
+                let gone = Retired::from_note(&self.notes.remove(i));
+                self.retire(gone);
+            } else {
+                i += 1;
+            }
+        }
+    }
+
+    /// Reads a Control Change on the receiver and carries out what it says.
+    ///
+    /// The pedals and panics are their channel's alone: a zone's Manager Channel
+    /// messages that M1-100 section 2.3.1 makes zone-wide arrive here already
+    /// sent on each channel of the zone, whatever receives MPE having expanded
+    /// them before it steps this.
+    fn gate_control(&mut self, channel: MidiChannel, controller: ControllerNumber, value: U7) {
+        let received = self.receiver.control_change(channel, controller, value);
+        self.received.clear();
+        self.received.extend_from_slice(received);
+        for i in 0..self.received.len() {
+            self.gate_event(self.received[i]);
+        }
+    }
+
+    /// Tells the per-note state of a Note Off for each key of `channel` that is
+    /// down.
     fn note_off_keys_down(&mut self, channel: MidiChannel) {
         let address = Self::address(channel);
-        for n in &self.notes {
-            if n.channel == channel && n.holds.is_key_down() {
-                while self.per_note.note_off(address, n.key).is_some() {}
-            }
+        for down in self.receiver.keys_down(channel) {
+            while self.per_note.note_off(address, down.key).is_some() {}
         }
     }
 
@@ -1977,8 +1964,7 @@ impl VoiceAllocator {
     /// Pressure is not one of them). The parameter numbers go null in the
     /// translator, which keeps the selection.
     fn reset_all_controllers(&mut self, channel: MidiChannel) {
-        self.set_damper(channel, false);
-        self.set_sostenuto(channel, false);
+        self.gate_control(channel, ControllerNumber::RESET_ALL_CONTROLLERS, U7::MIN);
         self.channels[channel.index()].reset_all_controllers();
         self.retune(channel);
         let events = self.per_note.reset_pressure(Self::address(channel));
@@ -1996,19 +1982,52 @@ impl VoiceAllocator {
         // A pedal and a Mode message read the 7 bits of MIDI 1.0; the channel's
         // state keeps what the message carried.
         let data = value.to_u7();
+        // What a Rhythm Channel does not respond to stays from the receiver
+        // too.
+        let rhythm = self.rules.rhythm_channels.contains(channel);
         match controller {
-            ControllerNumber::DAMPER_PEDAL => self.set_damper(channel, data.is_on()),
-            ControllerNumber::SOSTENUTO => self.set_sostenuto(channel, data.is_on()),
+            ControllerNumber::DAMPER_PEDAL | ControllerNumber::SOSTENUTO => {
+                if !self.ignores_as_rhythm(channel) {
+                    self.gate_control(channel, controller, data);
+                }
+            }
             ControllerNumber::RESET_ALL_CONTROLLERS => self.reset_all_controllers(channel),
             // GM2 section 2.5: a Mono Mode On for any M but 1 is ignored, its
             // All Notes Off with it.
             ControllerNumber::MONO_MODE_ON if data.get() != 1 => {}
             _ => match controller.stop() {
-                Some(stop) => {
-                    self.stop(channel, stop);
-                    self.set_mode(channel, controller, data);
+                Some(Stop::Release) => {
+                    self.note_off_keys_down(channel);
+                    // A Rhythm Channel stays polyphonic: a Mono Mode On is its
+                    // All Notes Off alone.
+                    let controller = if rhythm && controller == ControllerNumber::MONO_MODE_ON {
+                        ControllerNumber::ALL_NOTES_OFF
+                    } else {
+                        controller
+                    };
+                    self.gate_control(channel, controller, data);
                 }
-                None => self.apply_controller(channel, controller, value),
+                Some(Stop::Cut) => {
+                    // Every voice goes, a damped one and a tail too.
+                    self.cut_where(|n| n.channel == channel);
+                    self.gate_control(channel, controller, data);
+                }
+                None => {
+                    // Modulation Depth and Portamento On/Off (GM2 sections 3.3.2
+                    // and 3.3.8).
+                    let not_for_rhythm = matches!(
+                        controller,
+                        ControllerNumber::MODULATION_WHEEL | ControllerNumber::PORTAMENTO_ON_OFF
+                    ) || Some(controller)
+                        == ControllerNumber::MODULATION_WHEEL.lsb();
+                    if not_for_rhythm && self.ignores_as_rhythm(channel) {
+                        return;
+                    }
+                    self.channels[channel.index()].control(controller, value);
+                    if !(rhythm && controller == ControllerNumber::LEGATO_FOOTSWITCH) {
+                        self.gate_control(channel, controller, data);
+                    }
+                }
             },
         }
     }
@@ -2050,36 +2069,15 @@ impl VoiceAllocator {
         let bend = self.pitch(channel);
         self.push(VoiceCommand::Retune { channel, bend });
     }
-
-    fn release_where(&mut self, which: impl Fn(&Note) -> bool) {
-        self.each_note(which, |_| true);
-    }
-
-    /// For each unreleased note `which` picks, `is_let_go` says whether its holds are
-    /// gone; if so it is released and the instrument is told.
-    fn each_note(
-        &mut self,
-        which: impl Fn(&Note) -> bool,
-        mut is_let_go: impl FnMut(&mut Note) -> bool,
-    ) {
-        for i in 0..self.notes.len() {
-            let n = &mut self.notes[i];
-            if !n.released && which(n) && is_let_go(n) {
-                n.released = true;
-                let (id, velocity) = (n.id, n.off_velocity);
-                self.push(VoiceCommand::Release { id, velocity });
-            }
-        }
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use tutti_general_midi::modulation_depth_range::modulation_depth;
+    use tutti_midi1::U7;
     use tutti_midi1::control_change::ChannelState as ResetState;
     use tutti_midi1::parameter_number::Nrpn;
-    use tutti_midi1::{U7, channel_voice::Message as Midi1};
     use tutti_ump::midi2::{PerNoteManagement, Pitch, RegisteredPerNoteController};
     use tutti_ump::per_note::LIVE_NOTES;
     use tutti_ump::reserved::MaybeReserved;
@@ -2586,251 +2584,20 @@ mod tests {
 
     // ---- pedals, panics, reset ------------------------------------------
 
-    /// MIDI 1.0 Detailed Specification, Damper Pedal: down from 64; per channel.
+    /// GM2 section 3.3.7: a Rhythm Channel does not respond to the damper, so
+    /// with re-damper a press after the Note Off leaves its voice to its
+    /// release.
     #[test]
-    fn the_pedal_holds_until_it_comes_up() {
-        let mut s = Sim::new(POLY);
-        s.control_change(0, 64, 127);
-        s.note_on(0, 60);
-        assert!(s.note_off(0, 60).is_empty());
-        assert_eq!(s.core.phase(voice_id(1)), Some(Phase::Pedal));
-        assert_eq!(s.control_change(0, 64, 0), [release(1)]);
-        // Another channel's pedal holds nothing.
-        let mut s = Sim::new(POLY);
-        s.control_change(1, 64, 127);
-        s.note_on(0, 60);
-        assert_eq!(s.note_off(0, 60), [release(1)]);
-    }
-
-    /// All Notes Off respects the pedal; All Sound Off does not.
-    #[test]
-    fn all_notes_off_respects_the_pedal_and_all_sound_off_does_not() {
-        let mut s = Sim::new(POLY);
-        s.control_change(0, 64, 127);
-        s.note_on(0, 60);
-        s.note_on(0, 62);
-        s.note_off(0, 62);
-        assert!(s.control_change(0, 123, 0).is_empty(), "the pedal keeps it");
-        assert_eq!(
-            s.control_change(0, 120, 0),
-            [
-                VoiceCommand::Cut(voice_id(1)),
-                VoiceCommand::Cut(voice_id(2))
-            ]
-        );
-        let mut s = Sim::new(POLY);
-        s.note_on(0, 60);
-        assert_eq!(s.control_change(0, 123, 0), [release(1)]);
-    }
-
-    /// The mode messages, CC 124 to 127, also do All Notes Off (MIDI 1.0
-    /// Detailed Specification, Channel Mode Messages); the mode they name is `VoiceConfig`'.
-    #[test]
-    fn the_mode_messages_also_release_what_a_pedal_keeps() {
-        for n in 124..=127 {
-            // A Mono Mode On is read with M = 1 alone (GM2 section 2.5).
-            let value = u8::from(n == 126);
-            let mut s = Sim::new(POLY);
-            s.note_on(0, 60);
-            assert_eq!(s.control_change(0, n, value), [release(1)], "CC {n}");
-            let mut s = Sim::new(POLY);
-            s.control_change(0, 64, 127);
-            s.note_on(0, 60);
-            assert!(
-                s.control_change(0, n, value).is_empty(),
-                "CC {n} with the pedal down"
-            );
-        }
-    }
-
-    /// RP-015: Reset All Controllers puts the pedals up, so a note either kept goes.
-    #[test]
-    fn reset_all_controllers_lifts_the_pedal() {
-        let mut s = Sim::new(POLY);
-        s.control_change(0, 64, 127);
-        s.note_on(0, 60);
-        s.note_off(0, 60);
-        assert_eq!(
-            s.control_change(0, 121, 0),
-            [
-                release(1),
-                VoiceCommand::Retune {
-                    channel: MidiChannel::new(0).unwrap(),
-                    bend: Semitones::new(0.0)
-                }
-            ]
-        );
-        s.note_on(0, 62);
-        assert_eq!(s.note_off(0, 62), [release(2)], "the pedal is up now");
-        // The sostenuto pedal goes up too: a note it holds is released.
-        s.note_on(0, 64);
-        s.control_change(0, 66, 127);
-        assert_eq!(s.note_off(0, 64), []);
-        let reset = s.control_change(0, 121, 0);
-        assert!(reset.contains(&release(3)), "{reset:?}");
-    }
-
-    #[test]
-    fn sostenuto_holds_what_sounds_when_it_goes_down() {
-        let mut s = Sim::new(POLY);
-        s.note_on(0, 60);
-        s.control_change(0, 66, 127);
-        s.note_on(0, 62);
-        assert!(s.note_off(0, 60).is_empty());
-        assert_eq!(s.note_off(0, 62), [release(2)], "struck after the pedal");
-        assert_eq!(s.control_change(0, 66, 0), [release(1)]);
-        let mut s = Sim::new(POLY.with_sostenuto(false));
-        s.note_on(0, 60);
-        s.control_change(0, 66, 127);
-        assert_eq!(s.note_off(0, 60), [release(1)]);
-    }
-
-    /// GM2 section 3.3.7: with re-damper, the damper pressed after the Note
-    /// Off takes the releasing voice again; without it, and on a Rhythm
-    /// Channel, the press leaves it to its release.
-    ///
-    /// Spec: gm2/rx/re-damper
-    #[test]
-    fn a_damper_pressed_after_the_release_catches_the_voice_with_redamper() {
-        let mut s = Sim::new(POLY.with_redamper(true));
-        s.note_on(0, 60);
-        assert_eq!(s.note_off(0, 60), [release(1)]);
-        assert_eq!(
-            s.control_change(0, 64, 127),
-            [VoiceCommand::Recapture(voice_id(1))]
-        );
-        assert_eq!(s.control_change(0, 64, 127), [], "already down");
-        assert_eq!(s.control_change(0, 64, 0), [release(1)]);
-
-        let mut plain = Sim::new(POLY);
-        plain.note_on(0, 60);
-        plain.note_off(0, 60);
-        assert_eq!(plain.control_change(0, 64, 127), []);
-
+    fn redamper_never_takes_a_rhythm_channels_voice_again() {
         let mut s = Sim::new(rhythm().with_redamper(true));
         s.note_on_with(9, 60, &DrumSet(60));
         assert_eq!(s.note_off_with(9, 60, &DrumSet(60)), [release(1)]);
         assert_eq!(s.control_change(9, 64, 127), []);
     }
 
-    /// GM2 section 3.3.9: a note the damper keeps has had its Note Off, so a
-    /// sostenuto pressed then does not latch it.
-    ///
-    /// Spec: m1/rx/sostenuto, gm2/rx/sostenuto
-    #[test]
-    fn sostenuto_does_not_latch_a_note_the_damper_keeps() {
-        let mut s = Sim::new(POLY);
-        s.note_on(0, 60);
-        s.control_change(0, 64, 127);
-        assert!(s.note_off(0, 60).is_empty());
-        s.control_change(0, 66, 127);
-        assert_eq!(s.control_change(0, 64, 0), [release(1)]);
-    }
-
-    /// GM2 section 3.3.9: the latch is on the change from off to on, so a
-    /// repeated value latches no note struck since.
-    ///
-    /// Spec: m1/rx/sostenuto, gm2/rx/sostenuto
-    #[test]
-    fn a_repeated_sostenuto_value_latches_no_later_note() {
-        let mut s = Sim::new(POLY);
-        s.note_on(0, 60);
-        s.control_change(0, 66, 127);
-        s.note_on(0, 62);
-        s.control_change(0, 66, 100);
-        assert_eq!(s.note_off(0, 62), [release(2)]);
-    }
-
-    /// The release carries the note-off's velocity, also when a pedal lets it
-    /// through later; a panic or a lifted pedal with none to carry sends the
-    /// neutral one.
-    #[test]
-    fn a_release_carries_its_velocity() {
-        let mut s = Sim::new(POLY);
-        s.note_on(0, 60);
-        let note_off = |s: &mut Sim, k, velocity| {
-            s.send(
-                0,
-                ChannelVoice::NoteOff {
-                    note: NoteNumber::new(k).unwrap(),
-                    velocity,
-                    attribute: Attribute::NoAttributeData,
-                },
-                &One,
-            )
-        };
-        assert_eq!(
-            note_off(&mut s, 60, Velocity::new(0x1234)),
-            [VoiceCommand::Release {
-                id: voice_id(1),
-                velocity: Velocity::new(0x1234)
-            }]
-        );
-        let mut s = Sim::new(POLY);
-        s.control_change(0, 64, 127);
-        s.note_on(0, 60);
-        note_off(&mut s, 60, Velocity::new(0x4321));
-        assert_eq!(
-            s.control_change(0, 64, 0),
-            [VoiceCommand::Release {
-                id: voice_id(1),
-                velocity: Velocity::new(0x4321)
-            }]
-        );
-        let mut s = Sim::new(POLY);
-        s.note_on(0, 60);
-        assert_eq!(s.control_change(0, 123, 0), [release(1)]);
-    }
-
     // ---- velocity zero ---------------------------------------------------
 
-    /// A MIDI 1.0 Note On at velocity 0 is a Note Off (MIDI 1.0 Detailed
-    /// Specification; `ChannelVoice::from` makes it one); a MIDI 2.0 Note On at velocity 0
-    /// is a Note On (M2-104 section 7.4.2), played as quietly as there is.
-    #[test]
-    fn velocity_zero_is_an_off_in_midi1_and_an_on_in_midi2() {
-        let mut s = Sim::new(POLY);
-        s.note_on(0, 60);
-        let one = ChannelVoice::try_from(Midi1::NoteOn {
-            note: NoteNumber::new(60).unwrap(),
-            velocity: U7::MIN,
-        })
-        .unwrap();
-        assert!(matches!(one, ChannelVoice::NoteOff { .. }));
-        assert_eq!(s.send(0, one, &One), [release(1)]);
-        let two = ChannelVoice::NoteOn {
-            note: NoteNumber::new(62).unwrap(),
-            velocity: Velocity::MIN,
-            attribute: Attribute::NoAttributeData,
-        };
-        let c = s.send(0, two, &One);
-        assert!(
-            matches!(c[..], [VoiceCommand::Start { velocity, .. }] if velocity == Velocity::new(1)),
-            "{c:?}"
-        );
-    }
-
     // ---- mono and legato ---------------------------------------------------
-
-    /// One voice a channel: a second channel's note does not take the first's.
-    #[test]
-    fn mono_is_one_voice_for_each_channel() {
-        let mut s = Sim::new(MONO);
-        s.note_on(0, 60);
-        let other = s.note_on(1, 64);
-        assert!(
-            matches!(other[..], [VoiceCommand::Start { steal: None, .. }]),
-            "{other:?}"
-        );
-        let again = s.note_on(0, 62);
-        assert!(
-            matches!(again[..], [VoiceCommand::Start { steal: Some(v), .. }] if v == voice_id(1)),
-            "taken over in place, no release before: {again:?}"
-        );
-        // Channel 0's old key is gone from its stack: its note-off is nothing.
-        assert!(s.note_off(0, 60).is_empty());
-        assert_eq!(s.note_off(1, 64), [release(2)]);
-    }
 
     /// A released tail is the channel's voice too: the next note cuts it.
     #[test]
@@ -3045,65 +2812,88 @@ mod tests {
         assert_eq!(s.note_off(0, 64), [release(1)]);
     }
 
-    /// With the pedal down the last release holds.
+    // ---- the receiver's events -----------------------------------------
+
+    /// What the receiver says of a note reaches each of its voices: a release
+    /// with the Note Off's velocity (the centre one when a note had no Note
+    /// Off), a recapture, a move that names the voice and a cut.
     #[test]
-    fn mono_obeys_the_pedal_when_the_last_key_goes() {
-        let mut s = Sim::new(MONO);
+    fn each_receiver_event_becomes_a_command_for_the_notes_voices() {
+        let pair = Pair { group: 0, scope: 0 };
+        let mut s = Sim::new(POLY.with_redamper(true));
+        s.note_on_with(0, 60, &pair);
+        let off = ChannelVoice::NoteOff {
+            note: NoteNumber::new(60).unwrap(),
+            velocity: Velocity::new(0x1234),
+            attribute: Attribute::NoAttributeData,
+        };
         s.control_change(0, 64, 127);
-        s.note_on(0, 60);
-        assert!(s.note_off(0, 60).is_empty());
-        assert_eq!(s.control_change(0, 64, 0), [release(1)]);
+        assert_eq!(s.send(0, off, &pair), []);
+        assert_eq!(s.core.phase(voice_id(2)), Some(Phase::Pedal));
+        let released = |n| VoiceCommand::Release {
+            id: voice_id(n),
+            velocity: Velocity::new(0x1234),
+        };
+        assert_eq!(s.control_change(0, 64, 0), [released(1), released(2)]);
+        assert_eq!(
+            s.control_change(0, 64, 127),
+            [
+                VoiceCommand::Recapture(voice_id(1)),
+                VoiceCommand::Recapture(voice_id(2))
+            ]
+        );
+        s.control_change(0, 84, 60);
+        let moved = s.note_on_with(0, 64, &pair);
+        assert!(
+            matches!(
+                moved[..],
+                [
+                    VoiceCommand::Retarget { id: first, .. },
+                    VoiceCommand::Retarget { id: second, .. }
+                ] if first == voice_id(1) && second == voice_id(2)
+            ),
+            "{moved:?}"
+        );
+        s.control_change(0, 64, 0);
+        assert_eq!(s.control_change(0, 123, 0), [release(1), release(2)]);
+        assert_eq!(
+            s.control_change(0, 120, 0),
+            [
+                VoiceCommand::Cut(voice_id(1)),
+                VoiceCommand::Cut(voice_id(2))
+            ]
+        );
     }
 
-    /// CC 120 and 123 to 127 forget the keys that are down, as does `reset`.
+    /// A MIDI 2.0 Note On at velocity 0 is a Note On (M2-104 section 7.4.2),
+    /// played as quietly as there is.
     #[test]
-    fn the_panics_and_reset_forget_the_keys_that_are_down() {
-        for n in [120, 123, 124, 125, 126, 127] {
-            let mut s = Sim::new(MONO);
-            s.note_on(0, 60);
-            s.note_on(0, 64);
-            s.control_change(0, n, u8::from(n == 126));
-            s.note_on(0, 67);
-            // 60 and 64 are forgotten: 67 alone, so its release releases.
-            let c = s.note_off(0, 67);
-            assert!(
-                matches!(c[..], [VoiceCommand::Release { .. }]),
-                "CC {n}: {c:?}"
-            );
-        }
-        let mut s = Sim::new(MONO);
-        s.note_on(0, 60);
-        s.note_on(0, 64);
-        s.core.reset();
-        s.voices.clear();
-        s.note_on(0, 67);
-        assert!(matches!(
-            s.note_off(0, 67)[..],
-            [VoiceCommand::Release { .. }]
-        ));
+    fn a_midi2_note_on_at_velocity_zero_starts_at_velocity_one() {
+        let mut s = Sim::new(POLY);
+        let on = ChannelVoice::NoteOn {
+            note: NoteNumber::new(62).unwrap(),
+            velocity: Velocity::MIN,
+            attribute: Attribute::NoAttributeData,
+        };
+        let c = s.send(0, on, &One);
+        assert!(
+            matches!(c[..], [VoiceCommand::Start { velocity, .. }] if velocity == Velocity::new(1)),
+            "{c:?}"
+        );
     }
 
-    /// The stack holds `DOWN_KEYS`; past that the oldest is forgotten.
+    /// A strike whose voice another took has nothing to release, so a Note Off of
+    /// its key is for the next strike that sounds.
     #[test]
-    fn the_key_stack_forgets_its_oldest() {
-        let mut s = Sim::new(MONO);
-        for k in 40..40 + DOWN_KEYS as u8 + 1 {
-            s.note_on(0, k);
-        }
-        // Letting go down the stack returns each time, until the oldest kept.
-        let top = 40 + DOWN_KEYS as u8;
-        for k in (41 + 1..=top).rev() {
-            let c = s.note_off(0, k);
-            assert!(
-                matches!(c[..], [VoiceCommand::Start { key: back, .. }] if back == NoteNumber::new(k - 1).unwrap()),
-                "{k}: {c:?}"
-            );
-        }
-        // 41 is the oldest kept (40 was dropped): releasing it releases.
-        assert!(matches!(
-            s.note_off(0, 41)[..],
-            [VoiceCommand::Release { .. }]
-        ));
+    fn a_note_off_skips_a_strike_whose_voice_was_taken() {
+        let mut s = Sim::new(
+            POLY.with_retrigger(Retrigger::Layer)
+                .with_polyphony(NonZeroUsize::new(1).unwrap()),
+        );
+        s.note_on(0, 60);
+        s.note_on(0, 60);
+        assert_eq!(s.note_off(0, 60), [release(2)]);
+        assert_eq!(s.note_off(0, 60), []);
     }
 
     /// A note the core released (Replace) is kept open by nothing: `holds` agrees
@@ -3389,49 +3179,6 @@ mod tests {
 
     // ---- a pedal or a panic is its channel's ----------------------------------
 
-    /// A pedal holds the notes of its own channel and no other: the zone-wide
-    /// reach of a Manager Channel's pedal (M1-100 section 2.3.1) is the MPE
-    /// receiver's, which sends it on every channel of the zone.
-    #[test]
-    fn a_pedal_holds_its_own_channels_notes_only() {
-        let mut s = Sim::new(POLY);
-        s.note_on(1, 60);
-        s.note_on(2, 64);
-        s.control_change(0, 64, 127);
-        assert_eq!(s.note_off(1, 60), [release(1)]);
-        s.control_change(1, 64, 127);
-        assert!(
-            s.note_off(2, 64).len() == 1,
-            "channel 1's pedal is not channel 2's"
-        );
-    }
-
-    /// All Notes Off releases the notes of its own channel.
-    #[test]
-    fn all_notes_off_releases_its_own_channels_notes_only() {
-        let mut s = Sim::new(POLY);
-        s.note_on(1, 60);
-        s.note_on(2, 64);
-        s.note_on(3, 67);
-        assert_eq!(s.control_change(2, 123, 0), [release(2)]);
-        assert_eq!(s.control_change(0, 123, 0), []);
-    }
-
-    /// Reset All Controllers puts its own channel's pedal up and no other's.
-    #[test]
-    fn reset_all_controllers_lifts_its_own_channels_pedal_only() {
-        let mut s = Sim::new(POLY);
-        s.note_on(1, 60);
-        s.note_on(2, 62);
-        s.control_change(1, 64, 127);
-        s.control_change(2, 64, 127);
-        s.note_off(1, 60);
-        s.note_off(2, 62);
-        let c = s.control_change(1, 121, 0);
-        assert!(c.contains(&release(1)), "{c:?}");
-        assert!(!c.contains(&release(2)), "{c:?}");
-    }
-
     // ---- liveness and cost -----------------------------------------------
 
     /// Liveness is read when a note starts: a voice that ended is forgotten
@@ -3556,33 +3303,6 @@ mod tests {
             },
             &One,
         )
-    }
-
-    /// GM2 sections 3.5.6 and 3.5.7: Mono Mode On with one channel makes the
-    /// channel monophonic and Poly Mode On polyphonic again; another M is a
-    /// mode GM2 does not ask for, and is ignored.
-    ///
-    /// Spec: gm2/rx/mono-poly-messages
-    #[test]
-    fn mono_and_poly_mode_on_switch_the_channels_mode() {
-        let mut s = Sim::new(POLY);
-        s.control_change(0, 126, 1);
-        s.note_on(0, 60);
-        s.note_on(0, 62);
-        assert_eq!(s.core.notes.len(), 1, "one note on a Mono channel");
-        s.note_on(1, 60);
-        s.note_on(1, 62);
-        assert_eq!(s.core.notes.len(), 3, "another channel is still Poly");
-        s.control_change(0, 127, 0);
-        s.core.forget_notes();
-        s.note_on(0, 60);
-        s.note_on(0, 62);
-        assert_eq!(s.core.notes.len(), 2, "Poly again");
-        s.core.forget_notes();
-        s.control_change(0, 126, 4);
-        s.note_on(0, 60);
-        s.note_on(0, 62);
-        assert_eq!(s.core.notes.len(), 2);
     }
 
     /// The mode a Mode message set is channel state: the chase carries it, and
@@ -3992,105 +3712,30 @@ mod tests {
         }
     }
 
-    /// M1 p.14, Legato Footswitch: 40-7F turns monophonic legato
-    /// response on, so a new Note-On before the Note-Off of the sounding note
-    /// changes pitch without re-attacking, and turning it off returns the voice
-    /// assignment mode (polyphonic or monophonic) to what it was; it is per
-    /// channel.
+    /// A glide takes the time of the channel's Portamento Time: at CC 5 = 0, the
+    /// fastest rate of GM2 section 3.3.3's figure (1,000 cent/msec), 400 cents
+    /// take 0.4 ms.
     #[test]
-    fn the_legato_footswitch_makes_a_channel_legato_until_it_is_up() {
+    fn a_portamento_control_glides_at_the_fastest_time_by_default() {
         let mut s = Sim::new(POLY);
-        s.control_change(0, 68, 0x40);
-        s.note_on(0, 60);
-        let c = s.note_on(0, 62);
-        assert!(
-            matches!(c[..], [VoiceCommand::Retarget { id: v, .. }] if v == voice_id(1)),
-            "{c:?}"
-        );
-        // Another channel is still polyphonic.
-        s.note_on(1, 60);
-        assert!(matches!(s.note_on(1, 62)[..], [VoiceCommand::Start { .. }]));
-        // Up: poly again, and the first note's key sounds as the voice's.
-        s.control_change(0, 68, 0x3F);
-        assert!(matches!(s.note_on(0, 64)[..], [VoiceCommand::Start { .. }]));
-    }
-
-    /// M1 p.16, Example 2: `B0 54 3C` (PTC from #60), `90 40 40` (Note-On #64)
-    /// is #64 with glide from #60, and a single Portamento Control message
-    /// affects only the next Note-On on its channel. The glide is at the
-    /// portamento time's rate, whatever portamento on/off says.
-    #[test]
-    fn a_portamento_control_glides_the_next_note_only() {
-        let mut s = Sim::new(POLY);
-        assert_eq!(s.control_change(0, 84, 60), []);
-        let c = s.note_on(0, 64);
-        let glide = glide_of(&c).expect("the note glides");
-        assert_eq!(glide.from, NoteNumber::new(60).unwrap());
-        // 400 cents at CC 5 = 0, the fastest rate of GM2 section 3.3.3's
-        // figure (1,000 cent/msec): 0.4 ms.
-        assert_eq!(glide.time, Seconds::new(0.0004), "{glide:?}");
-        assert_eq!(glide_of(&s.note_on(0, 65)), None);
-        // Another channel's note is not the one it is for.
         s.control_change(0, 84, 60);
-        assert_eq!(glide_of(&s.note_on(1, 64)), None);
+        let glide = glide_of(&s.note_on(0, 64)).expect("the note glides");
+        assert_eq!(glide.time, Seconds::new(0.0004), "{glide:?}");
     }
 
-    /// M1 p.16, Example 1: #60 on; `B0 54 3C` changes nothing in the
-    /// current note; `90 40 40` re-tunes from #60 to #64 and assigns no new
-    /// voice; `80 3C 40` changes nothing; `80 40 40` turns #64 off. The note is
-    /// turned off by a note matching the Note-On key number, not the key number
-    /// in the Portamento Control message.
+    /// GM2 section 3.3.3's rate gives the interval its time: at CC 5 = 127 (0.01
+    /// cent/msec, the figure's slowest) a semitone takes 10 s; and at 0 (1,000
+    /// cent/msec) an octave takes 1.2 ms.
     #[test]
-    fn a_portamento_control_from_a_sounding_key_retunes_that_voice() {
+    fn a_glide_takes_the_time_cc_5_sets() {
         let mut s = Sim::new(POLY);
-        s.note_on(0, 60);
-        assert_eq!(s.control_change(0, 84, 60), []);
-        let c = s.note_on(0, 64);
-        assert!(
-            matches!(&c[..], [VoiceCommand::Retarget { id: v, key, glide: Some(g), .. }]
-                if *v == voice_id(1) && *key == NoteNumber::new(64).unwrap() && g.from == NoteNumber::new(60).unwrap()),
-            "{c:?}"
-        );
-        assert_eq!(s.note_off(0, 60), []);
-        assert_eq!(s.note_off(0, 64), [release(1)]);
-    }
-
-    /// M1 p.16: in Mono mode, or with the Legato Footswitch on, a new overlapped
-    /// note makes an immediate pitch jump to the key the Portamento Control
-    /// message names, then a glide: the move
-    /// leaves the Portamento Control's key, not the sounding one.
-    #[test]
-    fn a_legato_move_with_a_portamento_control_leaves_that_key() {
-        let mut s = Sim::new(LEGATO);
-        s.note_on(0, 60);
-        s.control_change(0, 84, 55);
-        let c = s.note_on(0, 64);
-        assert!(
-            matches!(&c[..], [VoiceCommand::Retarget { glide: Some(g), .. }] if g.from == NoteNumber::new(55).unwrap()),
-            "{c:?}"
-        );
-    }
-
-    /// GM2 section 3.3.8: Portamento On/Off defaults to 0 (OFF), values
-    /// 0 to 63 are OFF and 64 to 127 are ON. With it on a note glides from the key struck before it,
-    /// in the time GM2 section 3.3.3's rate gives the interval: at CC 5 = 127
-    /// (0.01 cent/msec, the figure's slowest) a semitone takes 10 s; and the
-    /// default (0) is the fastest, 1,000 cent/msec.
-    #[test]
-    fn portamento_on_glides_from_the_previous_key_at_the_time_cc_5_sets() {
-        let mut s = Sim::new(POLY);
-        s.note_on(0, 60);
-        assert_eq!(glide_of(&s.note_on(0, 61)), None, "off by default");
-        s.control_change(0, 65, 63);
-        assert_eq!(glide_of(&s.note_on(0, 62)), None, "63 is still off");
-        s.control_change(0, 65, 64);
+        s.control_change(0, 65, 127);
+        s.note_on(0, 62);
         s.control_change(0, 5, 127);
         let g = glide_of(&s.note_on(0, 63)).expect("on");
-        assert_eq!(g.from, NoteNumber::new(62).unwrap());
         assert!((g.time.get() - 10.0).abs() < 1e-3, "{g:?}");
         s.control_change(0, 5, 0);
         let g = glide_of(&s.note_on(0, 75)).expect("on");
-        assert_eq!(g.from, NoteNumber::new(63).unwrap());
         assert_eq!(g.time, Seconds::new(0.0012), "{g:?}");
     }
 
@@ -4396,7 +4041,7 @@ mod tests {
             for _ in 0..80 {
                 let c = random_below(&mut rng, 2) as u8;
                 let channel_index = usize::from(c);
-                // More distinct keys than the key stack holds.
+                // Many distinct keys, so a Mono channel keeps a long stack.
                 let k = 40 + random_below(&mut rng, 24) as u8;
                 let before: Vec<VoiceId> = s.voices.iter().map(|v| v.id).collect();
                 let full = s.voices.len() >= 6;
@@ -4521,16 +4166,18 @@ mod tests {
                     for channel_number in
                         (0..2u8).filter(|&channel_number| mono[usize::from(channel_number)])
                     {
-                        // The stack is the keys that are down, the
-                        // newest DOWN_KEYS of them, in order.
-                        let stack = &s.core.keys_down[usize::from(channel_number)];
-                        let keys: Vec<u8> =
-                            stack.keys[..stack.len].iter().map(|k| k.0.get()).collect();
-                        let o = &order[usize::from(channel_number)];
+                        // The receiver's keys that are down are the stream's, in
+                        // the order struck.
+                        let keys: Vec<u8> = s
+                            .core
+                            .receiver
+                            .keys_down(MidiChannel::new(channel_number).unwrap())
+                            .map(|down| down.key.get())
+                            .collect();
                         assert_eq!(
                             keys,
-                            o[o.len().saturating_sub(DOWN_KEYS)..],
-                            "stream {stream}: channel {channel_number}'s stack"
+                            order[usize::from(channel_number)],
+                            "stream {stream}: channel {channel_number}'s keys"
                         );
                         let unreleased: Vec<&Note> = s
                             .core
@@ -4546,10 +4193,10 @@ mod tests {
                                 "stream {stream}: two unreleased voices of layer {tag} on channel {channel_number}"
                             );
                         }
-                        if let Some((top, _)) = stack.top() {
+                        if let Some(&top) = keys.last() {
                             assert!(
-                                unreleased.iter().all(|n| n.key == top),
-                                "stream {stream}: channel {channel_number} sounds {:?}, the stack's top is {top:?}",
+                                unreleased.iter().all(|n| n.key.get() == top),
+                                "stream {stream}: channel {channel_number} sounds {:?}, the last key down is {top}",
                                 unreleased.iter().map(|n| n.key).collect::<Vec<_>>()
                             );
                         }
@@ -4725,55 +4372,6 @@ mod tests {
         assert_eq!(n, 0);
     }
 
-    /// M1 p.16: "In all modes, the note is turned off by a note that matches the
-    /// Note-On key number". A voice the damper keeps, moved by a Portamento
-    /// Control, is the new key's: the damper coming up leaves it, and the new
-    /// key's Note Off releases it.
-    #[test]
-    fn a_portamento_control_gives_a_pedal_kept_voice_to_the_new_key() {
-        let mut s = Sim::new(POLY);
-        s.note_on(0, 60);
-        s.control_change(0, 64, 127);
-        assert_eq!(s.note_off(0, 60), []);
-        s.control_change(0, 84, 60);
-        let c = s.note_on(0, 64);
-        assert!(matches!(c[..], [VoiceCommand::Retarget { .. }]), "{c:?}");
-        assert_eq!(s.control_change(0, 64, 0), [], "key 64 is down");
-        assert_eq!(s.core.phase(voice_id(1)), Some(Phase::Key));
-        assert_eq!(s.note_off(0, 64), [release(1)]);
-    }
-
-    /// M1 p.16: "If there is a currently sounding voice whose note number is
-    /// coincident with the source note number, the voice's pitch will glide to
-    /// the new Note-On's pitch ... without re-attacking. Then, no new voice
-    /// should be assigned." A voice in its release still sounds, and one in a
-    /// Mono channel is no exception.
-    #[test]
-    fn a_portamento_control_moves_a_sounding_voice_in_every_mode() {
-        for rules in [POLY, MONO, LEGATO] {
-            for released in [true, false] {
-                let mut s = Sim::new(rules);
-                s.note_on(0, 60);
-                if released {
-                    assert_eq!(s.note_off(0, 60), [release(1)]);
-                }
-                s.control_change(0, 84, 60);
-                let c = s.note_on(0, 64);
-                assert!(
-                    matches!(c[..], [VoiceCommand::Retarget { id, .. }] if id == voice_id(1)),
-                    "{:?}, released {released}: {c:?}",
-                    rules.mode
-                );
-                assert_eq!(s.core.phase(voice_id(1)), Some(Phase::Key));
-                if !released {
-                    // Example 1: `80 3C 40` changes nothing.
-                    assert_eq!(s.note_off(0, 60), [], "{:?}", rules.mode);
-                }
-                assert_eq!(s.note_off(0, 64), [release(1)], "{:?}", rules.mode);
-            }
-        }
-    }
-
     /// A Note Off is the per-note state's too: the tail it releases, pushed out
     /// by later strikes of its number, is no loss (M2-104 section 7.4.5: a
     /// previous note responds until then). All Notes Off is the same for the
@@ -4793,12 +4391,9 @@ mod tests {
         assert_eq!(by_all_notes_off.core.losses(), Losses::ZERO);
     }
 
-    /// M1 p.A-4: a transmitter sends a Note Off for every Note On, and a receiver
-    /// may sound two Note Ons of a key on two voices. So each Note Off ends one
-    /// of the layered strikes, all of its voices, the oldest first, as
-    /// `PerNoteState` matches them.
+    /// A Note Off ends one strike, and with it every voice of the strike.
     #[test]
-    fn each_note_off_ends_the_oldest_layered_strike() {
+    fn a_note_off_releases_every_voice_of_one_strike() {
         let pair = Pair { group: 0, scope: 0 };
         let mut s = Sim::new(POLY.with_retrigger(Retrigger::Layer));
         s.note_on_with(0, 60, &pair);
@@ -4806,31 +4401,6 @@ mod tests {
         assert_eq!(s.note_off(0, 60), [release(1), release(2)]);
         assert_eq!(s.note_off(0, 60), [release(3), release(4)]);
         assert_eq!(s.note_off(0, 60), []);
-        // A strike the damper keeps has had its Note Off: the next one is for
-        // the strike whose key is down.
-        let mut s = Sim::new(POLY.with_retrigger(Retrigger::Layer));
-        s.control_change(0, 64, 127);
-        s.note_on(0, 60);
-        s.note_off(0, 60);
-        s.note_on(0, 60);
-        s.note_off(0, 60);
-        assert_eq!(s.control_change(0, 64, 0), [release(1), release(2)]);
-    }
-
-    /// M1 p.22: in Mono mode a second Note On before the first Note Off "should
-    /// change pitch to the new note, but not restart the envelopes". The
-    /// re-attack is [`Mode::Mono`]'s, an instrument's choice; a channel that a
-    /// Mono Mode On made monophonic plays legato.
-    #[test]
-    fn a_mono_mode_on_channel_moves_its_voice_on_an_overlap() {
-        let mut s = Sim::new(POLY);
-        s.control_change(0, 126, 1);
-        s.note_on(0, 60);
-        let c = s.note_on(0, 62);
-        assert!(
-            matches!(c[..], [VoiceCommand::Retarget { id, .. }] if id == voice_id(1)),
-            "{c:?}"
-        );
     }
 
     /// GM2 section 2.5: Mode 4 is for M=1 alone, and "any other value of M is
@@ -4845,28 +4415,6 @@ mod tests {
             assert_eq!(s.control_change(0, 126, m), [], "M = {m}");
             s.note_on(0, 62);
             assert_eq!(s.core.notes.len(), 2, "still Poly, M = {m}");
-        }
-    }
-
-    /// RP-015 lists what Reset All Controllers resets: controllers, pedals,
-    /// parameter numbers, pitch bend and pressures. The keys that are down are
-    /// none of them, so a Mono or Legato channel still returns to one.
-    ///
-    /// Spec: rp-015/rx/keeps
-    #[test]
-    fn reset_all_controllers_keeps_the_keys_that_are_down() {
-        for rules in [MONO, LEGATO] {
-            let mut s = Sim::new(rules);
-            s.note_on(0, 60);
-            s.note_on(0, 64);
-            s.control_change(0, 121, 0);
-            let c = s.note_off(0, 64);
-            assert!(
-                matches!(c[..], [VoiceCommand::Start { key, .. } | VoiceCommand::Retarget { key, .. }]
-                    if key == NoteNumber::new(60).unwrap()),
-                "{:?}: {c:?}",
-                rules.mode
-            );
         }
     }
 
