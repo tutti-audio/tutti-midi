@@ -2,76 +2,80 @@ use super::super::state::is_per_destination;
 use super::rig::*;
 use super::*;
 
-fn queued(count: u32) -> Locked<Probe> {
-    let mut endpoint = Probe::new();
-    endpoint.queue(count);
-    Locked::new(endpoint, SCHEDULED)
+/// A link with no thread whose endpoint has `count` UDP packets queued.
+fn queued(count: u32) -> NetworkLink<Probe> {
+    let link = unstarted_link();
+    link.shared.lock().endpoint.queue(count);
+    link
+}
+
+/// Sends what the link's endpoint has queued, through `send`.
+fn send_queued(
+    link: &NetworkLink<Probe>,
+    send: impl FnMut(&Transmit) -> io::Result<()>,
+) -> io::Result<()> {
+    link.shared.exchange(|_| (), send).1
 }
 
 #[test]
 fn the_udp_packets_are_sent_in_the_order_the_endpoint_queued_them() {
-    let mut locked = queued(4);
+    let link = queued(4);
     let mut sent = Vec::new();
-    locked
-        .send_all(|t| {
-            sent.push(t.udp_packet[3]);
-            Ok(())
-        })
-        .unwrap();
+    send_queued(&link, |t| {
+        sent.push(t.udp_packet[3]);
+        Ok(())
+    })
+    .unwrap();
     assert_eq!(sent, [0, 1, 2, 3]);
-    assert_eq!(locked.refused, Losses::ZERO);
+    assert_eq!(link.refused_sends(), Losses::ZERO);
 }
 
 #[test]
 fn a_udp_packet_refused_for_its_destination_is_counted_and_the_rest_still_go() {
-    let mut locked = queued(5);
+    let link = queued(5);
     let mut sent = Vec::new();
-    locked
-        .send_all(|t| match t.udp_packet[3] {
-            1 => Err(io::ErrorKind::HostUnreachable.into()),
-            3 => Err(io::ErrorKind::ConnectionRefused.into()),
-            tag => {
-                sent.push(tag);
-                Ok(())
-            }
-        })
-        .unwrap();
+    send_queued(&link, |t| match t.udp_packet[3] {
+        1 => Err(io::ErrorKind::HostUnreachable.into()),
+        3 => Err(io::ErrorKind::ConnectionRefused.into()),
+        tag => {
+            sent.push(tag);
+            Ok(())
+        }
+    })
+    .unwrap();
     assert_eq!(sent, [0, 2, 4]);
-    assert_eq!(locked.refused, Losses::lost(2));
+    assert_eq!(link.refused_sends(), Losses::lost(2));
 }
 
 #[test]
 fn the_count_of_refused_sends_accumulates_across_calls() {
-    let mut locked = queued(0);
+    let link = queued(0);
     for _ in 0..3 {
-        locked.endpoint.queue(1);
-        locked
-            .send_all(|_| Err(io::ErrorKind::NetworkUnreachable.into()))
-            .unwrap();
+        link.shared.lock().endpoint.queue(1);
+        send_queued(&link, |_| Err(io::ErrorKind::NetworkUnreachable.into())).unwrap();
     }
-    assert_eq!(locked.refused, Losses::lost(3));
+    assert_eq!(link.refused_sends(), Losses::lost(3));
 }
 
 #[test]
 fn a_socket_error_is_returned_and_ends_the_sending_of_the_rest() {
-    let mut locked = queued(3);
+    let link = queued(3);
     let mut tried = Vec::new();
-    let error = locked
-        .send_all(|t| {
-            tried.push(t.udp_packet[3]);
-            if t.udp_packet[3] == 1 {
-                Err(io::ErrorKind::PermissionDenied.into())
-            } else {
-                Ok(())
-            }
-        })
-        .unwrap_err();
+    let error = send_queued(&link, |t| {
+        tried.push(t.udp_packet[3]);
+        if t.udp_packet[3] == 1 {
+            Err(io::ErrorKind::PermissionDenied.into())
+        } else {
+            Ok(())
+        }
+    })
+    .unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
     assert_eq!(tried, [0, 1]);
     // The packet after the socket's error was discarded and is counted.
-    assert_eq!(locked.refused, Losses::lost(1));
+    assert_eq!(link.refused_sends(), Losses::lost(1));
     // Nothing is left to send again.
-    locked.send_all(|_| panic!("nothing is queued")).unwrap();
+    send_queued(&link, |_| panic!("nothing is queued")).unwrap();
 }
 
 #[test]
@@ -251,8 +255,36 @@ fn an_error_is_a_destinations_when_the_peer_cannot_be_reached_and_the_socket_s_o
     }
 }
 
+/// A send that is blocked keeps no reader waiting: the lock the reads take is free while the socket
+/// is written to, and what was queued is read.
+#[test]
+fn a_read_does_not_wait_for_a_send_that_is_blocked() {
+    let link = Arc::new(queued(1));
+    link.shared.lock().endpoint.raise(1, instant(1));
+    let (entered, sending) = std::sync::mpsc::channel();
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let sender = std::thread::spawn({
+        let link = Arc::clone(&link);
+        move || {
+            send_queued(&link, |_| {
+                entered.send(()).unwrap();
+                released.recv_timeout(HANG_GUARD).expect("released");
+                Ok(())
+            })
+        }
+    });
+    sending.recv_timeout(HANG_GUARD).expect("the send starts");
+    assert!(
+        link.shared.locked.try_lock().is_some(),
+        "the lock is taken across the send, so a read would wait for it"
+    );
+    assert!(link.next_event().is_some());
+    release.send(()).unwrap();
+    sender.join().unwrap().unwrap();
+}
+
 /// UDP packets queued by calls of several threads reach the socket in the order the endpoint queued
-/// them, because each call sends before it releases the link's lock. The calls queue fewer UDP
+/// them, because each call sends before it gives up the link's sending lock. The calls queue fewer UDP
 /// packets than the receive buffer takes, so every one arrives, and each carries the number the
 /// endpoint gave it: the numbers received are 0, 1, 2 and so on without a gap or a swap.
 #[test]

@@ -97,33 +97,30 @@ impl<E: Role> Locked<E> {
         }
         fired
     }
+}
 
-    /// Sends every UDP packet the endpoint has queued, in the order it queued them, through `send`.
-    /// A UDP packet the OS refuses for its own destination is dropped and counted
-    /// ([`is_per_destination`]); the rest still go.
-    ///
-    /// # Errors
-    ///
-    /// The first error that is the socket's, not a destination's. The UDP packets after it are
-    /// discarded, and counted in `refused`.
-    pub(super) fn send_all(
-        &mut self,
-        mut send: impl FnMut(&Transmit) -> io::Result<()>,
-    ) -> io::Result<()> {
-        let mut sent = Ok(());
-        while let Some(transmit) = self.endpoint.next_transmit() {
-            if sent.is_err() {
-                self.refused += Losses::lost(1);
-                continue;
-            }
-            match send(&transmit) {
-                Ok(()) => {}
-                Err(e) if is_per_destination(e.kind()) => self.refused += Losses::lost(1),
-                Err(e) => sent = Err(e),
-            }
+/// Sends the UDP packets of `queued`, in order, through `send`. A UDP packet the OS refuses for its
+/// own destination is dropped and counted ([`is_per_destination`]); the rest still go. Returns the
+/// count of those dropped, and the first error that is the socket's, not a destination's: the UDP
+/// packets after it are discarded, and counted too.
+fn send_all(
+    queued: impl Iterator<Item = Transmit>,
+    mut send: impl FnMut(&Transmit) -> io::Result<()>,
+) -> (Losses, io::Result<()>) {
+    let mut refused = Losses::ZERO;
+    let mut sent = Ok(());
+    for transmit in queued {
+        if sent.is_err() {
+            refused += Losses::lost(1);
+            continue;
         }
-        sent
+        match send(&transmit) {
+            Ok(()) => {}
+            Err(e) if is_per_destination(e.kind()) => refused += Losses::lost(1),
+            Err(e) => sent = Err(e),
+        }
     }
+    (refused, sent)
 }
 
 /// Whether a send error is its destination's rather than the socket's: the peer's host or
@@ -159,7 +156,42 @@ pub(super) struct Shared<E> {
     pub(super) clock: Clock,
     pub(super) waits: Waits,
     pub(super) locked: Mutex<Locked<E>>,
+    /// Taken by whoever has the endpoint queue UDP packets, until they are sent, so they reach the
+    /// socket in the order they were queued. It is taken before `locked`, never while `locked` is.
+    /// Inside it is the room for the packets on their way from the endpoint to the socket.
+    pub(super) tx: Mutex<Vec<Transmit>>,
     pub(super) notify: Option<Notify>,
+}
+
+impl<E: Role> Shared<E> {
+    /// Calls `turn` with the lock taken, takes the UDP packets the endpoint queued, and sends them
+    /// through `send` with the lock given up, so nothing that reads the link waits for the socket.
+    /// Calls from several threads send in the order they took `tx`.
+    ///
+    /// Returns what `turn` returned and the first error of the socket ([`send_all`]).
+    pub(super) fn exchange<R>(
+        &self,
+        turn: impl FnOnce(&mut Locked<E>) -> R,
+        send: impl FnMut(&Transmit) -> io::Result<()>,
+    ) -> (R, io::Result<()>) {
+        let mut queued = self.tx.lock();
+        let mut locked = self.lock();
+        let result = turn(&mut locked);
+        queued.extend(std::iter::from_fn(|| locked.endpoint.next_transmit()));
+        drop(locked);
+        let (refused, sent) = send_all(queued.drain(..), send);
+        if refused != Losses::ZERO {
+            self.lock().refused += refused;
+        }
+        (result, sent)
+    }
+
+    /// Sends one UDP packet on the link's socket.
+    pub(super) fn send_datagram(&self, transmit: &Transmit) -> io::Result<()> {
+        self.socket
+            .send_to(&transmit.udp_packet, transmit.destination)
+            .map(drop)
+    }
 }
 
 impl<E> Shared<E> {

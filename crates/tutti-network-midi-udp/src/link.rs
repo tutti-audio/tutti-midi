@@ -434,6 +434,7 @@ impl<E: Role> NetworkLink<E> {
             clock,
             waits: settings.waits,
             locked: Mutex::new(Locked::new(endpoint, settings.scheduled_capacity)),
+            tx: Mutex::new(Vec::new()),
             notify: settings.notify,
         });
         Self {
@@ -493,23 +494,22 @@ impl<E: Role> NetworkLink<E> {
     /// # Deadlocks
     ///
     /// `f` runs while the link's lock is taken; calling another method of this link from inside
-    /// `f` deadlocks.
+    /// `f` deadlocks. The UDP packets are sent after the lock is given up
+    /// ([`Shared::exchange`](state::Shared::exchange)).
     fn with_endpoint<R>(&self, call: impl FnOnce(&mut E, Instant) -> R) -> Result<R, Error> {
-        let mut locked = self.shared.lock();
-        if locked.closed {
-            return Err(Error::Closed);
-        }
-        let before = locked.due();
-        let now = self.shared.clock.now();
-        let result = call(&mut locked.endpoint, now);
-        let sent = locked.send_all(|t| {
-            self.shared
-                .socket
-                .send_to(&t.udp_packet, t.destination)
-                .map(drop)
-        });
-        let earlier = has_moved_earlier(before, locked.due());
-        drop(locked);
+        let (turn, sent) = self.shared.exchange(
+            |locked| {
+                if locked.closed {
+                    return Err(Error::Closed);
+                }
+                let before = locked.due();
+                let now = self.shared.clock.now();
+                let result = call(&mut locked.endpoint, now);
+                Ok((result, has_moved_earlier(before, locked.due())))
+            },
+            |t| self.shared.send_datagram(t),
+        );
+        let (result, earlier) = turn?;
         if earlier {
             self.shared.wake_thread();
         }
@@ -520,8 +520,8 @@ impl<E: Role> NetworkLink<E> {
     /// received, or `None` if there is none.
     ///
     /// It does not wait; call it when the [`Builder::notify`] hook fires or on your own schedule.
-    /// It briefly takes the lock that the link's thread and [`send`](NetworkLink::send) also take,
-    /// so a call can be delayed while one of them is sending.
+    /// It briefly takes the lock that the link's thread and [`send`](NetworkLink::send) also take;
+    /// neither keeps it while it sends on the socket.
     ///
     /// A Host's link returns the events of all its Clients; each names its peer. A Client's link
     /// reports [`Event::Established`] when the Host accepts; see [`Event`] for the rest. The time
@@ -634,24 +634,22 @@ impl<E: Role> NetworkLink<E> {
     /// says.
     fn end(&self, ending: Ending) {
         let abandon = ending == Ending::Abandon;
-        let mut locked = self.shared.lock();
-        let newly = !locked.closed;
-        if newly {
-            locked.closed = true;
-            let now = self.shared.clock.now();
-            locked.endpoint.power_down(now);
-            // Nobody is left to tell of a Bye that cannot be sent.
-            let _ = locked.send_all(|t| {
-                self.shared
-                    .socket
-                    .send_to(&t.udp_packet, t.destination)
-                    .map(drop)
-            });
-        }
-        if abandon {
-            locked.abandoned = true;
-        }
-        drop(locked);
+        // Nobody is left to tell of a Bye that cannot be sent.
+        let (newly, _) = self.shared.exchange(
+            |locked| {
+                let newly = !locked.closed;
+                if newly {
+                    locked.closed = true;
+                    let now = self.shared.clock.now();
+                    locked.endpoint.power_down(now);
+                }
+                if abandon {
+                    locked.abandoned = true;
+                }
+                newly
+            },
+            |t| self.shared.send_datagram(t),
+        );
         if newly || abandon {
             self.shared.wake_thread();
         }
