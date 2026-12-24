@@ -172,6 +172,12 @@
 )]
 #![forbid(unsafe_code)]
 
+#[cfg(not(target_has_atomic = "64"))]
+compile_error!(
+    "tutti-midi-os needs native 64-bit atomics: it counts what its MIDI threads lose. The \
+     pure form of MIDI is tutti-midi-spec, whose messages and machines need no atomics."
+);
+
 // The README's examples are compiled as doctests, though its text is not part of these docs.
 #[cfg(doctest)]
 #[doc = include_str!("../README.md")]

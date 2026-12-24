@@ -37,6 +37,8 @@ web-time = { workspace = true }
 tutti-midi-time = { workspace = true }
 serde = { workspace = true, optional = true }
 tutti-ump = { workspace = true, default-features = false }
+# `Losses` as the value of a counter.
+tutti-units = { workspace = true, features = ["metrics"] }
 crossbeam-queue = { workspace = true }
 tutti-rt-metrics = { workspace = true }
 tutti-rt-lock = { workspace = true }

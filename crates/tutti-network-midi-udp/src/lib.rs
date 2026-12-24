@@ -157,6 +157,13 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(not(target_has_atomic = "64"))]
+compile_error!(
+    "tutti-network-midi-udp needs native 64-bit atomics: its link thread and its caller \
+     share counts. The pure form of MIDI is tutti-midi-spec, whose messages and machines \
+     need no atomics."
+);
+
 mod error;
 mod link;
 pub mod mdns;

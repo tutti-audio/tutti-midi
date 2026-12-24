@@ -21,7 +21,7 @@ thread-priority = { workspace = true }
 getrandom = { workspace = true }
 mdns-sd = { workspace = true }
 tutti-network-midi = { workspace = true }
-tutti-units = { workspace = true, default-features = false }
+tutti-units = { workspace = true, default-features = false, features = ["metrics"] }
 crossbeam-queue = { workspace = true }
 tutti-rt-metrics = { workspace = true }
 tutti-rt-lock = { workspace = true }
