@@ -83,7 +83,7 @@ impl ThreadOutput {
         }
         ControlFlow::Continue(
             self.outgoing
-                .next_due()
+                .deadline()
                 .map(|due| due.saturating_duration_since(now)),
         )
     }
@@ -233,7 +233,7 @@ impl OutputInterface for Output {
     /// counted in `unsent` and in the error. The error that ended the output, or the port's own refusal to close.
     fn close(&self) -> Result<(), Error> {
         let timeout = self.context.settings().close_timeout;
-        let lost_before = self.outgoing.lost();
+        let lost_before = self.outgoing.losses();
         self.outgoing.request_close(Closing::AfterSending);
         self.shared.wake();
         match self.outgoing.wait_released(timeout) {
@@ -243,7 +243,7 @@ impl OutputInterface for Output {
                 self.outgoing.request_close(Closing::Now);
                 self.shared.wake();
                 let _ = self.outgoing.wait_released(timeout);
-                let lost = self.outgoing.lost().saturating_sub(lost_before);
+                let lost = self.outgoing.losses().saturating_sub(lost_before);
                 Err(Error::timed_out("the scheduled packets to be sent").with_unsent(lost))
             }
         }

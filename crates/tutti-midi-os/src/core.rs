@@ -268,7 +268,7 @@ impl Core {
 
     /// The events lost because the queue was full.
     pub(crate) fn event_losses(&self) -> Losses {
-        self.events.lost()
+        self.events.losses()
     }
 
     /// Ends the handles that are open on the port `handle`, which is gone.

@@ -83,7 +83,7 @@ impl Sending {
 
     /// Whether there is nothing under way and nothing scheduled.
     pub(super) fn is_idle(&self) -> bool {
-        self.current.is_none() && self.outgoing.next_due().is_none()
+        self.current.is_none() && self.outgoing.deadline().is_none()
     }
 
     /// Gives up the entry under way, and returns how many of its packets were not sent.

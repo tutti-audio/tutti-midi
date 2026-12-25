@@ -47,7 +47,7 @@ fn a_call_to_send_takes_the_prefix_that_fits() {
 fn what_the_thread_holds_is_still_scheduled() {
     let outgoing = Outgoing::new(4);
     outgoing.push(instant(10), &[note(1), note(2)]).unwrap();
-    assert_eq!(outgoing.next_due(), Some(instant(10)));
+    assert_eq!(outgoing.deadline(), Some(instant(10)));
     assert!(outgoing.take_due(instant(9)).is_none());
     let entry = outgoing.take_due(instant(10)).unwrap();
     assert_eq!(entry.packets.len(), 2);
@@ -115,9 +115,9 @@ fn the_release_is_given_once_to_the_one_that_waits() {
 #[test]
 fn the_packets_lost_add_up() {
     let outgoing = Outgoing::new(1);
-    assert_eq!(outgoing.lost(), Losses::ZERO);
+    assert_eq!(outgoing.losses(), Losses::ZERO);
     outgoing.lose(Losses::lost(2));
     outgoing.lose(Losses::lost(3));
-    assert_eq!(outgoing.lost(), Losses::lost(5));
-    assert_eq!(outgoing.lost(), Losses::lost(5));
+    assert_eq!(outgoing.losses(), Losses::lost(5));
+    assert_eq!(outgoing.losses(), Losses::lost(5));
 }
