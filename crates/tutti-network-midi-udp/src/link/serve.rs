@@ -104,7 +104,7 @@ pub(super) fn serve<E: Role>(shared: &Shared<E>) -> io::Result<()> {
                 return Ok(());
             }
             locked
-                .due()
+                .deadline()
                 .map_or(waits.max, |at| at.saturating_duration_since(clock.now()))
                 .min(waits.max)
                 .max(waits.min)

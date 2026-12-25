@@ -455,12 +455,12 @@ impl<E: Role> NetworkLink<E> {
         if locked.closed {
             return Err(TrySendError::Disconnected(packets.to_vec()));
         }
-        let before = locked.due();
+        let before = locked.deadline();
         locked
             .scheduled
             .push(at, peer, packets)
             .map_err(TrySendError::Full)?;
-        let earlier = has_moved_earlier(before, locked.due());
+        let earlier = has_moved_earlier(before, locked.deadline());
         drop(locked);
         if earlier {
             self.shared.wake_thread();
@@ -502,10 +502,10 @@ impl<E: Role> NetworkLink<E> {
                 if locked.closed {
                     return Err(Error::Closed);
                 }
-                let before = locked.due();
+                let before = locked.deadline();
                 let now = self.shared.clock.now();
                 let result = call(&mut locked.endpoint, now);
-                Ok((result, has_moved_earlier(before, locked.due())))
+                Ok((result, has_moved_earlier(before, locked.deadline())))
             },
             |t| self.shared.send_datagram(t),
         );

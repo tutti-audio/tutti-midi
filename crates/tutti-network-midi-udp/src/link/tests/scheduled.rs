@@ -15,7 +15,7 @@ fn scheduled_packets_reach_the_endpoint_at_their_time_and_not_before() {
         .scheduled
         .push(instant(100), None, &[note(1), note(2)])
         .unwrap();
-    assert_eq!(locked.due(), Some(instant(100)));
+    assert_eq!(locked.deadline(), Some(instant(100)));
 
     locked.handle_due(instant(99));
     assert!(locked.endpoint.sent.is_empty(), "before the first time");
@@ -26,7 +26,7 @@ fn scheduled_packets_reach_the_endpoint_at_their_time_and_not_before() {
         locked.endpoint.sent,
         [(instant(100), None, vec![note(1), note(2)])]
     );
-    assert_eq!(locked.due(), Some(instant(300)));
+    assert_eq!(locked.deadline(), Some(instant(300)));
 
     locked.handle_due(instant(299));
     assert_eq!(locked.endpoint.sent.len(), 1, "before the second time");
@@ -38,7 +38,7 @@ fn scheduled_packets_reach_the_endpoint_at_their_time_and_not_before() {
         (instant(1_000), peer, vec![note(3)])
     );
     assert_eq!(locked.scheduled.len(), 0);
-    assert_eq!(locked.due(), None);
+    assert_eq!(locked.deadline(), None);
     assert_eq!(locked.unsent, Losses::ZERO);
 }
 
@@ -55,19 +55,19 @@ fn scheduled_packets_of_a_past_time_are_sent_at_the_next_turn() {
 #[test]
 fn the_thread_is_due_at_the_earlier_of_the_deadline_and_the_scheduled_time() {
     let mut locked = Locked::new(Probe::new(), SCHEDULED);
-    assert_eq!(locked.due(), None);
+    assert_eq!(locked.deadline(), None);
     locked.endpoint.due = Some(instant(50));
-    assert_eq!(locked.due(), Some(instant(50)));
+    assert_eq!(locked.deadline(), Some(instant(50)));
     locked
         .scheduled
         .push(instant(70), None, &[note(1)])
         .unwrap();
-    assert_eq!(locked.due(), Some(instant(50)));
+    assert_eq!(locked.deadline(), Some(instant(50)));
     locked
         .scheduled
         .push(instant(20), None, &[note(2)])
         .unwrap();
-    assert_eq!(locked.due(), Some(instant(20)));
+    assert_eq!(locked.deadline(), Some(instant(20)));
 }
 
 /// Scheduled packets the endpoint refuses when their time comes are dropped and counted as unsent.
@@ -117,7 +117,7 @@ fn scheduled_packets_left_when_the_thread_ends_are_counted_unsent() {
     locked.discard_scheduled();
     assert_eq!(locked.unsent, Losses::lost(4));
     assert_eq!(locked.scheduled.len(), 0);
-    assert_eq!(locked.due(), None);
+    assert_eq!(locked.deadline(), None);
 }
 
 /// `send_at` of a time already past sends at the thread's next turn: the UDP packet the endpoint

@@ -184,7 +184,7 @@ fn packing_bytes_allocates_nothing() {
                     written += 1;
                 }
             }
-            let _ = writer.dropped();
+            let _ = writer.losses();
         }
     });
     assert_eq!(allocations, 0);

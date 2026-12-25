@@ -72,7 +72,7 @@ impl<E: Role> Locked<E> {
 
     /// The earliest time the thread has work at: the endpoint's deadline or the time of the
     /// earliest scheduled packets.
-    pub(super) fn due(&self) -> Option<Instant> {
+    pub(super) fn deadline(&self) -> Option<Instant> {
         self.endpoint
             .deadline()
             .into_iter()

@@ -41,7 +41,7 @@ pub(super) struct ThreadOutput {
     sysex: Vec<U7>,
     sending: Sending,
     /// What the joiner has dropped, counted lost so far.
-    dropped_counted: Losses,
+    losses_counted: Losses,
     failure: Option<Error>,
 }
 
@@ -120,9 +120,9 @@ impl ThreadOutput {
             Wire::Nothing => Ok(()),
         };
         // A message past `sysex_capacity`, or broken off, was taken and is not sent.
-        let dropped = self.writer.dropped();
-        let mut lost = dropped.saturating_sub(self.dropped_counted);
-        self.dropped_counted = dropped;
+        let losses = self.writer.losses();
+        let mut lost = losses.saturating_sub(self.losses_counted);
+        self.losses_counted = losses;
         if written.is_err() {
             // This packet, and the ones before it that the writer buffered for the same message.
             let buffered = open_before.saturating_sub(self.writer.open_packets());
@@ -294,7 +294,7 @@ pub(super) fn open_output(
         sink,
         writer,
         sysex: Vec::with_capacity(sysex_capacity),
-        dropped_counted: Losses::ZERO,
+        losses_counted: Losses::ZERO,
         failure: None,
     };
     // A thread that has ended gives the output back, which is let go here: nothing would send for it.
