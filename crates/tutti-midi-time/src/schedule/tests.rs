@@ -24,14 +24,14 @@ fn note(n: u32) -> Ump {
 fn an_entry_is_taken_at_its_time_and_not_before() {
     let mut scheduled = Schedule::new(8);
     scheduled.push(instant(100), (), &[note(1)]).unwrap();
-    assert_eq!(scheduled.next_due(), Some(instant(100)));
+    assert_eq!(scheduled.deadline(), Some(instant(100)));
     assert_eq!(scheduled.take_due(instant(99)), None);
     assert_eq!(scheduled.len(), 1);
     let entry = scheduled.take_due(instant(100)).unwrap();
     assert_eq!(entry.packets, [note(1)]);
     assert_eq!(scheduled.len(), 0);
     assert!(scheduled.is_empty());
-    assert_eq!(scheduled.next_due(), None);
+    assert_eq!(scheduled.deadline(), None);
 }
 
 #[test]
@@ -79,7 +79,7 @@ fn a_zero_capacity_refuses_everything_and_an_empty_call_keeps_nothing() {
         Err(vec![note(1)])
     );
     assert_eq!(scheduled.push(instant(1), (), &[]), Ok(()));
-    assert_eq!(scheduled.next_due(), None);
+    assert_eq!(scheduled.deadline(), None);
 }
 
 /// A closing output clears what is not due and knows how many packets that was.
@@ -92,7 +92,7 @@ fn clearing_returns_the_count_and_empties_the_schedule() {
     scheduled.push(instant(20), (), &[note(3)]).unwrap();
     assert_eq!(scheduled.clear(), 3);
     assert_eq!(scheduled.len(), 0);
-    assert_eq!(scheduled.next_due(), None);
+    assert_eq!(scheduled.deadline(), None);
 }
 
 #[test]
@@ -110,7 +110,7 @@ fn the_remaining_capacity_is_what_the_capacity_leaves() {
 fn an_empty_push_schedules_nothing_and_succeeds_with_room_or_without() {
     let mut scheduled = Schedule::new(1);
     assert_eq!(scheduled.push(instant(1), (), &[]), Ok(()));
-    assert_eq!((scheduled.len(), scheduled.next_due()), (0, None));
+    assert_eq!((scheduled.len(), scheduled.deadline()), (0, None));
     scheduled.push(instant(2), (), &[note(1)]).unwrap();
     assert_eq!(scheduled.remaining_capacity(), 0);
     assert_eq!(scheduled.push(instant(3), (), &[]), Ok(()));

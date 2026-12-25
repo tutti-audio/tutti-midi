@@ -58,6 +58,6 @@ impl InputState {
 
     /// The arrivals lost so far: cumulative, never reset on read.
     pub(crate) fn losses(&self) -> Losses {
-        self.arrivals.lost()
+        self.arrivals.losses()
     }
 }

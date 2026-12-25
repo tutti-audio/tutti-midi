@@ -109,8 +109,8 @@ impl Outgoing {
     }
 
     /// The time of the earliest entry waiting.
-    pub(super) fn next_due(&self) -> Option<Instant> {
-        self.locked.lock().schedule.next_due()
+    pub(super) fn deadline(&self) -> Option<Instant> {
+        self.locked.lock().schedule.deadline()
     }
 
     /// The packets waiting for their time or in the thread's hand.
@@ -146,7 +146,7 @@ impl Outgoing {
     }
 
     /// The packets taken and not sent so far.
-    pub(super) fn lost(&self) -> Losses {
+    pub(super) fn losses(&self) -> Losses {
         self.lost.get()
     }
 

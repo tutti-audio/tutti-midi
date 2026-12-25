@@ -45,7 +45,7 @@ impl<T> LossyQueue<T> {
     }
 
     /// The items lost so far: cumulative, never reset on read.
-    pub(crate) fn lost(&self) -> Losses {
+    pub(crate) fn losses(&self) -> Losses {
         self.lost.get()
     }
 }

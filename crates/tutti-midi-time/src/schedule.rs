@@ -85,13 +85,13 @@ impl<P> Schedule<P> {
 
     /// The time of the earliest entry.
     #[must_use]
-    pub fn next_due(&self) -> Option<Instant> {
+    pub fn deadline(&self) -> Option<Instant> {
         self.entries.front().map(|entry| entry.due_at)
     }
 
     /// Removes and returns the earliest entry if its time is `now` or past.
     pub fn take_due(&mut self, now: Instant) -> Option<Entry<P>> {
-        if self.next_due()? > now {
+        if self.deadline()? > now {
             return None;
         }
         let entry = self.entries.pop_front()?;

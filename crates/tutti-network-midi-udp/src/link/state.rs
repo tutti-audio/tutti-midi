@@ -76,7 +76,7 @@ impl<E: Role> Locked<E> {
         self.endpoint
             .deadline()
             .into_iter()
-            .chain(self.scheduled.next_due())
+            .chain(self.scheduled.deadline())
             .min()
     }
 
