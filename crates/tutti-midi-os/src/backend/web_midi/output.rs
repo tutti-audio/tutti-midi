@@ -64,12 +64,12 @@ impl WebOutput {
         for (at, &ump) in packets.iter().enumerate() {
             bytes.clear();
             bytes.extend(writer.push(ump).bytes());
-            let dropped = writer.dropped();
-            let fresh = dropped.saturating_sub(self.reported.get());
+            let losses = writer.losses();
+            let fresh = losses.saturating_sub(self.reported.get());
             if fresh != Losses::ZERO {
                 // A message past `sysex_capacity` was taken and is not sent.
                 self.sink.lose(fresh);
-                self.reported.set(dropped);
+                self.reported.set(losses);
             }
             if bytes.is_empty() {
                 continue;
