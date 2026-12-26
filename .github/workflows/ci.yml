@@ -39,6 +39,9 @@ jobs:
       - run: cargo test --workspace --locked
       - run: cargo test -p tutti-midi-os --features serde --locked
       - run: cargo test --workspace --all-features --doc --locked
+      - run: cargo doc --workspace --no-deps --locked
+        env:
+          RUSTDOCFLAGS: -D warnings
       - run: cargo doc --workspace --no-deps --all-features --locked
         env:
           RUSTDOCFLAGS: -D warnings
