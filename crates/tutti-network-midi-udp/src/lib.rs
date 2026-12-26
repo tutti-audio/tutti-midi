@@ -92,6 +92,17 @@
 //! To admit Clients without asking, or only those that know a password, see
 //! [`Builder::admit_all`], [`Builder::shared_secret`] and [`Builder::users`].
 //!
+//! # Choosing a password
+//!
+//! - **Keep a saved one in the system's password store**, not in a project file, which gets
+//!   copied and shared.
+//! - **Make it long and random.** A secret of 4 or 6 digits is found at once by someone who
+//!   recorded the traffic of one login.
+//! - **Over the internet, put the connection behind a VPN.**
+//!
+//! A login does not hide or protect the MIDI itself. The protocol crate says in full
+//! [what a login protects against](tutti_network_midi#what-a-login-protects-against).
+//!
 //! # Which type do you need?
 //!
 //! **To join or to be a Host**, use [`NetworkLink`]: its [`connect`](NetworkLink::connect) makes a

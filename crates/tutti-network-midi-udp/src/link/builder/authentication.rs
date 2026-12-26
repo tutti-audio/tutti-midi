@@ -76,6 +76,8 @@ impl Builder {
     /// The secret is not sent: see [`secret`](Self::secret) (M2-124 sections 6.7 to 6.9). Only
     /// [`host`](Self::host) uses it, and the last of [`admit_all`](Self::admit_all), this and
     /// [`users`](Self::users) wins. See the [type's example](Self#examples).
+    ///
+    /// Read [how to choose a password](crate#choosing-a-password) first.
     #[must_use]
     pub fn shared_secret(mut self, secret: &str) -> Self {
         self.admit = Admit::SharedSecret(secret.into());
@@ -88,6 +90,8 @@ impl Builder {
     /// [`admit_all`](Self::admit_all), [`shared_secret`](Self::shared_secret) and this wins. A
     /// username that is empty, contains a NUL or a leading Byte Order Mark, or is longer than 988
     /// bytes is refused when the link is made.
+    ///
+    /// Read [how to choose a password](crate#choosing-a-password) first.
     ///
     /// # Examples
     ///
