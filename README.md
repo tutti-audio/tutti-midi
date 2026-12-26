@@ -4,35 +4,98 @@
 [![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
 [![rust 1.100+](https://img.shields.io/badge/rust-1.100%2B-orange.svg)](Cargo.toml)
 
-The I/O and policy half of the MIDI 2.0 crates for Rust: the transports that carry the messages the specification crates define. The specification crates (the Universal MIDI Packet, System Exclusive, MPE, MIDI-CI, Profiles, Property Exchange Resources, MIDI files and the Network MIDI 2.0 wire format) are in [tutti-midi-spec](https://github.com/tutti-audio/tutti-midi-spec); these crates are built on them. A transport hands your application UMP packets and the time they arrived, and sends the packets you give it; what to do with them (which notes to end when a sender goes away, which device is which) is your application's.
+Talk to MIDI keyboards, synthesizers and other music devices from Rust programs, on a cable or
+over a network.
 
-## Scope
+- Receive the notes played on a keyboard, and send notes to a synthesizer.
+- Notice when a device is plugged in or unplugged.
+- Play MIDI from one computer to another over the network.
+- MIDI 1.0 and MIDI 2.0, on Linux, macOS, Windows and web browsers.
 
-This repository holds MIDI policy and I/O: the transports that carry the messages the specifications define (the operating system's ports, a network link, the clock a transport counts in) and the choices over them. What an application does with a message is the application's; which voice a note takes is `tutti-voice-allocation`'s, in [tutti-nodes](https://github.com/tutti-audio/tutti-nodes).
+## Example
 
-It does not hold the specifications' types and state machines, which are in [tutti-midi-spec](https://github.com/tutti-audio/tutti-midi-spec), or the bindings to each operating system's MIDI API, which are in [tutti-midi-platform](https://github.com/tutti-audio/tutti-midi-platform). It has no audio and no DSP.
+The crates are not on crates.io yet, so depend on them from git:
 
-These crates are built on tutti-midi-spec, tutti-midi-platform (for `tutti-midi-os`), [tutti-rt](https://github.com/tutti-audio/tutti-rt) and [tutti-units](https://github.com/tutti-audio/tutti-units); an application sits above them.
+```toml
+[dependencies]
+tutti-midi-os = { git = "https://github.com/tutti-audio/tutti-midi" }
+```
 
-## Crates
+Print every note you press on the first MIDI keyboard:
 
-| Crate | What it is |
+```rust,no_run
+use std::sync::mpsc;
+use tutti_midi_os::tutti_ump::Message;
+use tutti_midi_os::{Builder, Event};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // The crate calls this function when there may be something to read.
+    let (wake, woken) = mpsc::sync_channel(1);
+    let client = Builder::new()
+        .notify(move || {
+            let _ = wake.try_send(());
+        })
+        .open()?;
+
+    // The ports are listed after `open` returns. `Ready` says the list is complete.
+    while !std::iter::from_fn(|| client.next_event()).any(|event| event == Event::Ready) {
+        if let Some(error) = client.error() {
+            return Err(error.into());
+        }
+        woken.recv()?;
+    }
+
+    // An input is a port the computer reads from.
+    let port = client
+        .ports()
+        .into_iter()
+        .find(|port| port.direction.is_input())
+        .ok_or("no MIDI input")?;
+    println!("listening to {}", port.name);
+    let input = client.open_input(&port)?;
+
+    loop {
+        while let Some(arrival) = input.next_event() {
+            if let Ok(message) = Message::try_from(arrival.ump)
+                && let Some((_channel, note)) = message.started_note()
+            {
+                // 60 is middle C.
+                println!("note {} pressed", note.get());
+            }
+        }
+        // Unplugging the keyboard ends the input with an error.
+        if let Some(error) = input.error() {
+            return Err(error.into());
+        }
+        woken.recv()?;
+    }
+}
+```
+
+On Linux the first input may be the system's "Midi Through" port, which plays nothing by
+itself. The [`monitor` example](https://github.com/tutti-audio/tutti-midi/blob/main/crates/tutti-midi-os/examples/monitor.rs)
+takes a port name.
+
+## The crates
+
+| Looking for | Use |
 |---|---|
-| [`tutti-midi-os`](crates/tutti-midi-os) | The operating system's MIDI service as one safe handle: list the ports, open one for input or output, publish a virtual Endpoint, with `Ump` on every platform. It owns the thread each system needs and joins it. ALSA on Linux, Core MIDI on macOS, Windows MIDI Services and WinMM on Windows, and Web MIDI on the web; every other target refuses `Client::open` by name. |
-| [`tutti-midi-time`](crates/tutti-midi-time) | The time of a transport: a clock that counts the program clock as a `tutti_ump::Instant`, and the schedule of the UMP packets of `send_at`. Used by the two crates here; works on the web. |
-| [`tutti-network-midi-udp`](crates/tutti-network-midi-udp) | Network MIDI 2.0 over the operating system: a link over a UDP socket that runs its own thread, mDNS publishing and discovery of Hosts, and random nonces from the operating system. Needs `std` and a network; not for `wasm32-unknown-unknown`. |
+| The MIDI devices of this computer: list them, receive from them, send to them, or appear as one | [`tutti-midi-os`](crates/tutti-midi-os) |
+| MIDI over a network (Network MIDI 2.0): join a device, be joined, find devices | [`tutti-network-midi-udp`](crates/tutti-network-midi-udp) |
+| A clock and a queue for sending packets on time, to build your own way of carrying MIDI | [`tutti-midi-time`](crates/tutti-midi-time) |
 
-## Dependencies
+## Good to know
 
-The crates are built on the specification crates of [tutti-midi-spec](https://github.com/tutti-audio/tutti-midi-spec) (`tutti-ump`, `tutti-network-midi`), on
-[tutti-units](https://github.com/tutti-audio/tutti-units) (`tutti-units`) and on [tutti-rt](https://github.com/tutti-audio/tutti-rt) (`tutti-rt-lock`, `tutti-rt-main-thread`, `tutti-rt-metrics`, `tutti-rt-panic`) and, for `tutti-midi-os`, the bindings of [tutti-midi-platform](https://github.com/tutti-audio/tutti-midi-platform) (`tutti-alsa`, `tutti-core-midi`, `tutti-winmm`, `tutti-midi-services`). Their types
-appear in these crates' signatures, so use the same versions. All are git dependencies pinned by revision until they are on
-crates.io, and crates.io refuses a crate with a git dependency, so these crates are published after them (release-plz
-publishes in dependency order).
+The messages themselves (packets, MIDI files, MPE, MIDI-CI and more) are in
+[tutti-midi-spec](https://github.com/tutti-audio/tutti-midi-spec). These crates carry them.
 
-## Minimum Rust version
+Building on Linux needs `libasound2-dev` and `pkg-config`, for `tutti-midi-os`. The network
+crate does not run in a web browser.
 
-Rust 1.100, the toolchain `rust-toolchain.toml` pins. Raising it is a minor release.
+Read a crate's documentation with `cargo doc --open -p tutti-midi-os` (or the other two names).
+
+Rust 1.100 or later; that minimum is raised only in a minor release. To work on this
+repository, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
