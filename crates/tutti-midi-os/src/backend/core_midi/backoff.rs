@@ -36,8 +36,8 @@ pub(super) enum AfterFailure {
 }
 
 /// The waits between attempts to create the client: 100 ms, doubling to one second, until the bound
-/// from the first attempt. An attempt is made only at an instant before the bound, and the last wait
-/// is cut to it.
+/// from the first attempt. An attempt is made only at an instant before the bound, and the last
+/// wait is cut to it.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Backoff {
     wait: Duration,
@@ -49,9 +49,9 @@ pub(super) struct Backoff {
 impl Backoff {
     /// The schedule for a first attempt at `start` that keeps trying for `bound`.
     ///
-    /// `last_timeout` is the instant an earlier creation's window ended in failure. Within `bound` of it
-    /// the server is still known to be gone, so this creation makes its one attempt and does not
-    /// retry; after that it has a full window again.
+    /// `last_timeout` is the instant an earlier creation's window ended in failure. Within `bound`
+    /// of it the server is still known to be gone, so this creation makes its one attempt and does
+    /// not retry; after that it has a full window again.
     pub(super) fn new(start: Instant, bound: Duration, last_timeout: Option<Instant>) -> Self {
         Self {
             wait: FIRST_WAIT,

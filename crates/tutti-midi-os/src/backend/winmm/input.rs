@@ -24,7 +24,8 @@ pub(crate) struct Input {
     /// Behind a lock, which makes the input `Sync`: the binding's port is `Send` and one thread
     /// uses it at a time, and only a close or a drop uses it.
     port: Mutex<Option<tutti_winmm::Input>>,
-    /// How long a close waits for the driver: [`Settings::close_timeout`](crate::custom::Settings::close_timeout).
+    /// How long a close waits for the driver:
+    /// [`Settings::close_timeout`](crate::custom::Settings::close_timeout).
     close_timeout: Duration,
 }
 

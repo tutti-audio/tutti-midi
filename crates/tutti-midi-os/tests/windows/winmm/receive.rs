@@ -16,9 +16,9 @@ fn u7(n: u8) -> U7 {
     U7::new(n).unwrap()
 }
 
-/// What a note, a program change, a System Real Time message and a System Exclusive message
-/// longer than a driver buffer arrive as: the packets of M2-104 sections 7.3, 7.6 and 7.7, in order,
-/// with times that never pass the time they were read and never run backward.
+/// What a note, a program change, a System Real Time message and a System Exclusive message longer
+/// than a driver buffer arrive as: the packets of M2-104 sections 7.3, 7.6 and 7.7, in order, with
+/// times that never pass the time they were read and never run backward.
 #[test]
 fn bytes_arrive_as_packets_in_order_with_times_that_do_not_run_backward() {
     let _slot = slot();

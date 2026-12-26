@@ -20,8 +20,8 @@ pub(crate) struct InputState {
     pub(crate) status: Arc<Status>,
     /// What the input takes: a packet it does not take is counted lost.
     filter: PacketFilter,
-    /// The instant of the last arrival queued: the next is never before it. Kept locked across the push, so
-    /// two threads that push keep the order of the queue.
+    /// The instant of the last arrival queued: the next is never before it. Kept locked across the
+    /// push, so two threads that push keep the order of the queue.
     last: Mutex<Instant>,
 }
 

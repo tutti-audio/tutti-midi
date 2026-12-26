@@ -79,7 +79,8 @@ fn messages_are_queued_in_order_with_times_that_do_not_run_backward() {
     }
 }
 
-/// A message the service delivered and the binding could not read is one loss, and the hook is told.
+/// A message the service delivered and the binding could not read is one loss, and the hook is
+/// told.
 #[test]
 fn an_unreadable_message_is_one_loss() {
     let (hook, calls) = counting();

@@ -1,5 +1,6 @@
 //! What the unit tests of the backends build the client's shared state from: a [`Core`] with no
-//! backend, the [`Context`] over it, and sinks to an input and an output whose state the test reads.
+//! backend, the [`Context`] over it, and sinks to an input and an output whose state the test
+//! reads.
 
 use std::sync::Arc;
 

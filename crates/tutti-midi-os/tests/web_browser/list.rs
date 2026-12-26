@@ -7,8 +7,8 @@ use wasm_bindgen_test::wasm_bindgen_test;
 
 use crate::support::*;
 
-/// A browser that grants the access lists its ports, queues `Ready` after them, and leaves the client
-/// open.
+/// A browser that grants the access lists its ports, queues `Ready` after them, and leaves the
+/// client open.
 #[wasm_bindgen_test]
 async fn a_granted_access_lists_its_ports_and_is_ready() {
     let _device = Device::take().await;
@@ -59,8 +59,8 @@ async fn every_listed_port_is_midi1_under_its_web_midi_id() {
     assert_eq!(ids.len(), ports.len(), "each port has an id of its own");
 }
 
-/// The capabilities say what the access was given: System Exclusive as asked, no endpoint to publish,
-/// no MIDI 2.0.
+/// The capabilities say what the access was given: System Exclusive as asked, no endpoint to
+/// publish, no MIDI 2.0.
 #[wasm_bindgen_test]
 async fn the_capabilities_are_what_the_access_was_given() {
     let _device = Device::take().await;

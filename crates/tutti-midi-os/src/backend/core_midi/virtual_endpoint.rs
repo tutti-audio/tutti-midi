@@ -1,15 +1,15 @@
 //! Publishing a virtual UMP Endpoint: `MIDIUMPMutableEndpoint` (macOS 15), through the binding's
 //! `VirtualEndpoint`.
 //!
-//! Every call runs on the main thread, as Apple documents the class, and the object stays there: the
-//! backend's [`VirtualEndpointInterface`] is not `Send`. What crosses threads is the half that
+//! Every call runs on the main thread, as Apple documents the class, and the object stays there:
+//! the backend's [`VirtualEndpointInterface`] is not `Send`. What crosses threads is the half that
 //! sends, over the binding's `UmpSender`, and the callback that delivers what other applications
 //! write, which runs on Core MIDI's thread into the request's `Send` sink.
 //!
 //! Core MIDI refuses a call with `kMIDINotPermitted` (-10844) for a few milliseconds while other
-//! processes create endpoints and accepts it later. Each step is repeated while it is refused, for at
-//! most [`Settings::publish_timeout`](crate::custom::Settings::publish_timeout), and then fails with
-//! [`Error::TimedOut`]; `publish` blocks that long, on the main thread.
+//! processes create endpoints and accepts it later. Each step is repeated while it is refused, for
+//! at most [`Settings::publish_timeout`](crate::custom::Settings::publish_timeout), and then fails
+//! with [`Error::TimedOut`]; `publish` blocks that long, on the main thread.
 
 use std::cell::RefCell;
 use std::sync::mpsc::TrySendError;
@@ -45,9 +45,8 @@ const RETRY_PAUSE: Duration = Duration::from_millis(10);
 ///
 /// # Errors
 ///
-/// [`Error::TimedOut`] if a step is still refused at the
-/// publish timeout, [`Error::NotReady`] without the process's client, and [`Error::Os`] for the call
-/// of Core MIDI that failed.
+/// [`Error::TimedOut`] if a step is still refused at the publish timeout, [`Error::NotReady`]
+/// without the process's client, and [`Error::Os`] for the call of Core MIDI that failed.
 pub(super) fn publish(
     context: &Context,
     request: Publish<'_>,
@@ -130,8 +129,8 @@ pub(super) fn publish(
 }
 
 /// What the Endpoint is identified as when the application gave no Device Identity: the MIDI 2.0
-/// non-commercial manufacturer id, which M2-101 Appendix D gives for UMP Endpoint Discovery, with no
-/// family, member or revision.
+/// non-commercial manufacturer id, which M2-101 Appendix D gives for UMP Endpoint Discovery, with
+/// no family, member or revision.
 fn unidentified_identity() -> IdentityReply {
     let zero = U7::MIN;
     IdentityReply {
@@ -236,8 +235,8 @@ impl EndpointOutput {
 }
 
 impl OutputInterface for EndpointOutput {
-    /// Sends each packet now, one call of Core MIDI each. The packets after a refused one are counted
-    /// lost.
+    /// Sends each packet now, one call of Core MIDI each. The packets after a refused one are
+    /// counted lost.
     fn send(&self, packets: &[Ump]) -> Result<(), Error> {
         for (sent, packet) in packets.iter().enumerate() {
             if let Err(error) = self.sender.send_at(HostTime::now(), packet) {
@@ -251,8 +250,8 @@ impl OutputInterface for EndpointOutput {
         Ok(())
     }
 
-    /// Hands each packet to Core MIDI for `at`, which holds it until then, in a call of its own: there
-    /// is no list to fill, so it answers `Full` only when the packets ahead would pass
+    /// Hands each packet to Core MIDI for `at`, which holds it until then, in a call of its own:
+    /// there is no list to fill, so it answers `Full` only when the packets ahead would pass
     /// `scheduled_capacity`, with nothing sent. The packets handed over are noted before an error
     /// returns, so `close` waits for them, and the packets after the one that failed are counted
     /// lost.
@@ -294,9 +293,9 @@ impl OutputInterface for EndpointOutput {
         0
     }
 
-    /// Waits until the time of the latest scheduled packet, at most the close timeout. Core MIDI gives
-    /// a source no way to take scheduled packets back, so at the bound they are counted lost and may
-    /// still be delivered.
+    /// Waits until the time of the latest scheduled packet, at most the close timeout. Core MIDI
+    /// gives a source no way to take scheduled packets back, so at the bound they are counted lost
+    /// and may still be delivered.
     fn close(&self) -> Result<(), Error> {
         wait_for_schedule(&self.scheduled, &self.context, &self.sink, || {})
     }

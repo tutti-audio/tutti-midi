@@ -17,9 +17,9 @@ const SYSEX8: u32 = 0x5001_0000;
 const FLEX_DATA: u32 = 0xD010_0000;
 const STREAM: u32 = 0xF000_0000;
 
-/// A port in the MIDI 1.0 Protocol refuses Type 0x4 and takes every other type a Protocol uses: M2-104
-/// section 3.2 says a MIDI 1.0 Protocol device shall not use Type 0x4, and section 3.2.1.2 lets it
-/// use Utility, SysEx 8, Flex Data and UMP Stream.
+/// A port in the MIDI 1.0 Protocol refuses Type 0x4 and takes every other type a Protocol uses:
+/// M2-104 section 3.2 says a MIDI 1.0 Protocol device shall not use Type 0x4, and section 3.2.1.2
+/// lets it use Utility, SysEx 8, Flex Data and UMP Stream.
 #[test]
 fn a_midi1_port_refuses_type_4_and_takes_the_rest() {
     let filter = PacketFilter::new(Some(Protocol::Midi1), false);

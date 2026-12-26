@@ -124,7 +124,8 @@ fn an_empty_name_and_a_nul_are_refused() {
     );
 }
 
-/// With the ALSA backend a name of more than 63 bytes is refused (alsa-lib's limit), counted in bytes.
+/// With the ALSA backend a name of more than 63 bytes is refused (alsa-lib's limit), counted in
+/// bytes.
 #[cfg(all(target_os = "linux", alsa_backend))]
 #[test]
 fn a_long_name_is_refused_with_the_alsa_backend() {

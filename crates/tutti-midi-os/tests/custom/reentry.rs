@@ -18,7 +18,8 @@ struct Calls {
     output: Mutex<Option<tutti_midi_os::Output>>,
 }
 
-/// A client whose hook, on its first call, opens an input, sends on an output and closes the client.
+/// A client whose hook, on its first call, opens an input, sends on an output and closes the
+/// client.
 fn client_whose_hook_calls_it() -> (Arc<tutti_midi_os::Client>, Arc<Shared>, Arc<Calls>) {
     let calls = Arc::new(Calls {
         opened: AtomicBool::new(false),
@@ -118,8 +119,8 @@ fn a_hook_may_call_the_client_from_inside_fail() {
     assert!(shared.closes.load(Ordering::SeqCst) >= 1);
 }
 
-/// `list_with` applies a look and its update as one step: with several threads listing, the list the
-/// client ends with is the last look applied, and the events replay to exactly that list.
+/// `list_with` applies a look and its update as one step: with several threads listing, the list
+/// the client ends with is the last look applied, and the events replay to exactly that list.
 #[test]
 fn concurrent_listings_are_applied_in_the_order_they_were_looked_at() {
     let (client, _shared) = reentrant(Vec::new(), |_| {});

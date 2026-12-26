@@ -1,12 +1,12 @@
 //! The Web MIDI backend, as far as a page can take it without a MIDI device or a user to ask.
 //!
-//! These run under node through `wasm-bindgen-test-runner`, which has no Web MIDI: the browser's own
-//! answer is the genuine "no `requestMIDIAccess`", and what a browser would reject with is given by a
-//! stand-in for `navigator.requestMIDIAccess` that rejects with the named `DOMException`. Nothing here
-//! grants access: a granted `MIDIAccess` is the browser's object and cannot be made in node. What a
-//! granted access does (the listing, opening, sending, the listeners) runs in headless Chrome in
-//! `tests/web_browser`. A node without a global `navigator` (before node 21) is given one for the length
-//! of a test.
+//! These run under node through `wasm-bindgen-test-runner`, which has no Web MIDI: the browser's
+//! own answer is the genuine "no `requestMIDIAccess`", and what a browser would reject with is
+//! given by a stand-in for `navigator.requestMIDIAccess` that rejects with the named
+//! `DOMException`. Nothing here grants access: a granted `MIDIAccess` is the browser's object and
+//! cannot be made in node. What a granted access does (the listing, opening, sending, the
+//! listeners) runs in headless Chrome in `tests/web_browser`. A node without a global `navigator`
+//! (before node 21) is given one for the length of a test.
 #![cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 
 use std::cell::RefCell;
@@ -137,8 +137,8 @@ async fn the_other_rejections_are_an_os_error() {
     }
 }
 
-/// A client that was not given access reads silence: no ports, no events, and a call that names a port
-/// that does not exist fails at the call.
+/// A client that was not given access reads silence: no ports, no events, and a call that names a
+/// port that does not exist fails at the call.
 #[wasm_bindgen_test]
 async fn a_client_that_ended_lists_nothing_and_refuses_an_open_by_name() {
     let client = ended_client().await;

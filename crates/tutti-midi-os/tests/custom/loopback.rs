@@ -23,8 +23,8 @@ use tutti_midi_os::{
 /// A bound that only guards a hang.
 pub(crate) const HANG_GUARD: Duration = Duration::from_secs(30);
 
-/// A note on, channel 1, key 60: Message Type 0x2, which the MIDI 1.0 Protocol uses and the MIDI 2.0
-/// Protocol does not (M2-104 sections 3.2.1.1 and 3.3.1).
+/// A note on, channel 1, key 60: Message Type 0x2, which the MIDI 1.0 Protocol uses and the MIDI
+/// 2.0 Protocol does not (M2-104 sections 3.2.1.1 and 3.3.1).
 pub(crate) const NOTE: Ump = Ump::masked([0x2090_3C64, 0, 0, 0]);
 
 /// A MIDI 2.0 note on: Message Type 0x4, which the MIDI 1.0 Protocol does not use (section 3.2).

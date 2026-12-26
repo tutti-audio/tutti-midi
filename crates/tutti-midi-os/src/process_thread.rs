@@ -17,8 +17,8 @@ impl ProcessThread {
         Self(Mutex::new(false))
     }
 
-    /// Calls `spawn` if no earlier call of it started the thread. The handle it gives is dropped, so
-    /// the thread is detached. Calls at the same time start one thread.
+    /// Calls `spawn` if no earlier call of it started the thread. The handle it gives is dropped,
+    /// so the thread is detached. Calls at the same time start one thread.
     ///
     /// # Errors
     ///

@@ -47,10 +47,10 @@ mod sealed {
         fn losses(&self) -> Losses;
         /// Returns the time at which [`on_timeout`](Self::on_timeout) next has work to do, if any.
         fn deadline(&self) -> Option<Instant>;
-        /// Ends every Session with a Bye whose reason is Power Down (M2-124 6.16, Table 27): the one
-        /// of a Client (Invitation Canceled while its Invitation is pending, see [`Client::close`]), or
-        /// one for each Session a Host has, a pending Invitation included. A Host starts no Session
-        /// afterwards ([`Host::stop_inviting`]).
+        /// Ends every Session with a Bye whose reason is Power Down (M2-124 6.16, Table 27): the
+        /// one of a Client (Invitation Canceled while its Invitation is pending, see
+        /// [`Client::close`]), or one for each Session a Host has, a pending Invitation included. A
+        /// Host starts no Session afterwards ([`Host::stop_inviting`]).
         fn power_down(&mut self, now: Instant);
         /// Returns whether the endpoint has no Session, no Invitation and no unanswered Bye: a
         /// closed link is done once this is true.

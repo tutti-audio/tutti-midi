@@ -53,9 +53,9 @@ fn a_name_is_the_client_then_the_port_unless_the_port_repeats_the_client() {
     assert_eq!(display_name("", "Port"), "Port");
 }
 
-/// A client's protocol is the one its record has in use, whatever it declared, and a record that names
-/// none is `None`. With no record it is the one the client declared, and a legacy client, which
-/// declares none, is in MIDI 1.0.
+/// A client's protocol is the one its record has in use, whatever it declared, and a record that
+/// names none is `None`. With no record it is the one the client declared, and a legacy client,
+/// which declares none, is in MIDI 1.0.
 #[test]
 fn a_clients_protocol_is_what_the_sequencer_reports() {
     let versions = [None, Some(Version::Midi1), Some(Version::Midi2)];

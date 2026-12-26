@@ -1,6 +1,7 @@
 //! The delivery path allocates nothing once it is built: a full queue counts what it refuses and
-//! never waits or allocates, through the crate's public sink and handle; and the same of the packing
-//! of MIDI 1.0 bytes into UMP and back that a byte-stream backend does on its way to the queue.
+//! never waits or allocates, through the crate's public sink and handle; and the same of the
+//! packing of MIDI 1.0 bytes into UMP and back that a byte-stream backend does on its way to the
+//! queue.
 //!
 //! The reader is private to the crate; this binary compiles its source file, so what it tests is
 //! the code the crate ships. Its own binary, because the counting allocator is global.
@@ -102,8 +103,8 @@ mod through_the_sink {
         }
     }
 
-    /// An input's queue past its capacity counts each arrival it refuses, keeps the ones it holds, and
-    /// allocates nothing on either side: the push of the delivering thread and the read of the
+    /// An input's queue past its capacity counts each arrival it refuses, keeps the ones it holds,
+    /// and allocates nothing on either side: the push of the delivering thread and the read of the
     /// application.
     #[test]
     fn a_full_queue_counts_what_it_refuses_and_allocates_nothing() {

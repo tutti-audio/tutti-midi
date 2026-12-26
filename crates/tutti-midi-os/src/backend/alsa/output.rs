@@ -175,7 +175,8 @@ impl OutputInterface for Output {
     /// # Errors
     ///
     /// [`Error::TimedOut`] if packets are still queued at the bound, which it counts; they are
-    /// counted in `unsent` when the output drops, which follows. [`Error::Os`] if the queue cannot be read.
+    /// counted in `unsent` when the output drops, which follows. [`Error::Os`] if the queue cannot
+    /// be read.
     fn close(&self) -> Result<(), Error> {
         let timeout = self.context.settings().close_timeout;
         let started = web_time::Instant::now();

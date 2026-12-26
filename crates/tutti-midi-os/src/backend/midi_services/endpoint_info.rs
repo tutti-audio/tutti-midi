@@ -8,8 +8,8 @@ use tutti_ump::stream::Protocol;
 use crate::EndpointInfo;
 
 /// The info the binding read of an endpoint, and its name where the service has one. The Group
-/// Terminal Blocks and whether discovery completed are not carried: an endpoint whose discovery has not completed
-/// is reported again when it does.
+/// Terminal Blocks and whether discovery completed are not carried: an endpoint whose discovery has
+/// not completed is reported again when it does.
 pub(super) fn from_binding(name: &str, binding_info: binding::EndpointInfo) -> EndpointInfo {
     EndpointInfo {
         name: Some(name.to_owned()).filter(|name| !name.is_empty()),
@@ -37,8 +37,8 @@ pub(super) fn protocols_of(endpoint: &Endpoint) -> Option<Protocols> {
 }
 
 /// The protocol a port of `endpoint` is in, as the service reports it: the one agreed by MIDI 2.0
-/// protocol negotiation, `None` until then (and where the info could not be read). The specification
-/// gives no default, so none is made up.
+/// protocol negotiation, `None` until then (and where the info could not be read). The
+/// specification gives no default, so none is made up.
 pub(super) fn protocol_of(endpoint: &Endpoint) -> Option<Protocol> {
     endpoint.info.as_ref().ok().and_then(|info| info.protocol)
 }

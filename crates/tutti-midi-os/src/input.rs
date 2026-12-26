@@ -85,8 +85,8 @@ impl Input {
 
     /// Returns the object your own backend made for this input, if it is a `T`.
     ///
-    /// Returns `None` for a built-in backend or another type. See the [`custom`](crate::custom) module,
-    /// whose example does the same for an output.
+    /// Returns `None` for a built-in backend or another type. See the [`custom`](crate::custom)
+    /// module, whose example does the same for an output.
     #[must_use]
     pub fn as_custom<T: InputInterface>(&self) -> Option<&T> {
         (&*self.backend as &dyn Any).downcast_ref()
@@ -133,9 +133,9 @@ impl Input {
 
     /// Returns how many arrivals were lost.
     ///
-    /// An arrival is lost if the queue was full, if the system's data was unreadable or invalid, or if
-    /// the port's protocol does not use it. The count only grows, and what arrives after the input is
-    /// closed is not counted.
+    /// An arrival is lost if the queue was full, if the system's data was unreadable or invalid, or
+    /// if the port's protocol does not use it. The count only grows, and what arrives after the
+    /// input is closed is not counted.
     ///
     /// # Platform-specific behavior
     ///
@@ -157,8 +157,8 @@ impl Input {
 
     /// Returns the error that stopped delivery, if one did.
     ///
-    /// The [`Builder::notify`](crate::Builder::notify) function is called when it happens. Unplugging
-    /// the device gives [`Error::NotFound`].
+    /// The [`Builder::notify`](crate::Builder::notify) function is called when it happens.
+    /// Unplugging the device gives [`Error::NotFound`].
     ///
     /// # Examples
     ///
@@ -185,7 +185,8 @@ impl Input {
 
     /// Releases the port and waits until the system has let go of it.
     ///
-    /// It waits at most [`Builder::close_timeout`](crate::Builder::close_timeout). Arrivals you have not read are dropped.
+    /// It waits at most [`Builder::close_timeout`](crate::Builder::close_timeout). Arrivals you
+    /// have not read are dropped.
     ///
     /// Do not call it from the [`Builder::notify`](crate::Builder::notify) function: the release is
     /// made by the thread that calls that function, or waits for it.
@@ -198,8 +199,8 @@ impl Input {
     ///
     /// # Errors
     ///
-    /// [`Error::TimedOut`] if the port is not released in time, and [`Error::Os`] if the system refuses
-    /// to close it.
+    /// [`Error::TimedOut`] if the port is not released in time, and [`Error::Os`] if the system
+    /// refuses to close it.
     ///
     /// # Examples
     ///

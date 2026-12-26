@@ -42,8 +42,8 @@ pub(crate) struct CoreMidiOutput {
 ///
 /// # Errors
 ///
-/// [`Error::NotFound`] if the destination is gone or is another's now, and [`Error::Os`] for the call
-/// of Core MIDI that failed.
+/// [`Error::NotFound`] if the destination is gone or is another's now, and [`Error::Os`] for the
+/// call of Core MIDI that failed.
 pub(super) fn open_output(
     client: tutti_core_midi::Client,
     context: &Context,
@@ -77,10 +77,10 @@ impl CoreMidiOutput {
 
     /// Unschedules what the destination holds for a future time, and counts what was ahead as lost.
     ///
-    /// `MIDIFlushOutput` takes the destination and has no narrower scope: Apple's header says all pending
-    /// MIDI events scheduled to be sent to that destination are unscheduled, so what another client
-    /// scheduled to the same destination is cancelled with ours. It is called only when this output has
-    /// packets ahead.
+    /// `MIDIFlushOutput` takes the destination and has no narrower scope: Apple's header says all
+    /// pending MIDI events scheduled to be sent to that destination are unscheduled, so what
+    /// another client scheduled to the same destination is cancelled with ours. It is called only
+    /// when this output has packets ahead.
     fn unschedule(&self) {
         let pending = self.scheduled.lock().pending(self.context.now());
         if pending > 0 {
@@ -118,8 +118,9 @@ impl OutputInterface for CoreMidiOutput {
         Ok(())
     }
 
-    /// Hands `packets` to Core MIDI for `at`, which holds them until then. A time that has come sends
-    /// now. The whole call is refused, with nothing sent, when it is more than one event list.
+    /// Hands `packets` to Core MIDI for `at`, which holds them until then. A time that has come
+    /// sends now. The whole call is refused, with nothing sent, when it is more than one event
+    /// list.
     fn send_at(&self, at: Instant, packets: &[Ump]) -> Result<(), TrySendError<()>> {
         if !fits(packets) {
             return Err(TrySendError::Full(()));
@@ -157,10 +158,10 @@ impl OutputInterface for CoreMidiOutput {
         0
     }
 
-    /// Waits until the time of the latest packet scheduled by the client's clock, at most the client's
-    /// close timeout, then closes the port. Core MIDI delivers a packet at its time on the host clock,
-    /// which the pairing of the two follows to microseconds: the wait ends when the client's clock
-    /// reaches the time, not when Core MIDI reports delivery, which it does not.
+    /// Waits until the time of the latest packet scheduled by the client's clock, at most the
+    /// client's close timeout, then closes the port. Core MIDI delivers a packet at its time on the
+    /// host clock, which the pairing of the two follows to microseconds: the wait ends when the
+    /// client's clock reaches the time, not when Core MIDI reports delivery, which it does not.
     ///
     /// # Errors
     ///
@@ -192,8 +193,8 @@ impl Drop for CoreMidiOutput {
     }
 }
 
-/// The host time of the client's instant `at`, by a pairing of the host clock with the client's read
-/// now: the time Core MIDI is asked to send at.
+/// The host time of the client's instant `at`, by a pairing of the host clock with the client's
+/// read now: the time Core MIDI is asked to send at.
 pub(super) fn to_host_time(context: &Context, timebase: &Timebase, at: Instant) -> HostTime {
     let pairing = Pairing::measure(|| context.now(), || timebase.to_duration(HostTime::now()));
     timebase.to_host_time(pairing.departure(at))

@@ -177,11 +177,11 @@ impl From<discovery::Error> for Error {
 }
 
 impl From<Error> for io::Error {
-    /// Keeps the error as the [`io::Error`]'s source. The kind is the socket's or the thread's
-    /// own for [`Error::Socket`] and [`Error::Thread`], `InvalidInput` for a refused setting, host
-    /// name or instance name, `NotConnected` for [`Error::Endpoint`], `BrokenPipe` for
-    /// [`Error::Closed`], `InvalidData` for a record that is no Host, and `Other` for [`Error::Panicked`] and
-    /// [`Error::Mdns`].
+    /// Keeps the error as the [`io::Error`]'s source. The kind is the socket's or the thread's own
+    /// for [`Error::Socket`] and [`Error::Thread`], `InvalidInput` for a refused setting, host name
+    /// or instance name, `NotConnected` for [`Error::Endpoint`], `BrokenPipe` for
+    /// [`Error::Closed`], `InvalidData` for a record that is no Host, and `Other` for
+    /// [`Error::Panicked`] and [`Error::Mdns`].
     fn from(error: Error) -> Self {
         let kind = match &error {
             Error::InvalidInput { .. } | Error::Hostname(_) | Error::ServiceInstanceName(_) => {

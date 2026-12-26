@@ -85,8 +85,8 @@ fn port<K: EndpointKind>(
     port
 }
 
-/// The UMP Endpoint Core MIDI reports, as this crate's `EndpointInfo`. Core MIDI does not report the
-/// UMP version of an Endpoint, so it has none here.
+/// The UMP Endpoint Core MIDI reports, as this crate's `EndpointInfo`. Core MIDI does not report
+/// the UMP version of an Endpoint, so it has none here.
 fn from_binding(info: &tutti_core_midi::EndpointInfo) -> EndpointInfo {
     EndpointInfo {
         name: info.name.clone(),

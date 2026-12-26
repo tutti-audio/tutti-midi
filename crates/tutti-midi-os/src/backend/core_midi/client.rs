@@ -21,9 +21,9 @@ pub(crate) struct CoreMidi {
     shared: Arc<Shared>,
     context: Context,
     thread: SpawnedThread,
-    /// Let go of by `close` once the thread has ended, or by the drop after the thread is joined: the
-    /// process's client is then free for the next `open`. A client whose start failed keeps it until
-    /// then.
+    /// Let go of by `close` once the thread has ended, or by the drop after the thread is joined:
+    /// the process's client is then free for the next `open`. A client whose start failed keeps it
+    /// until then.
     claim: Mutex<Option<Claim>>,
 }
 
@@ -47,8 +47,8 @@ impl ClientInterface for CoreMidi {
         publish(&self.context, request)
     }
 
-    /// Core MIDI speaks MIDI 2.0 (an event list is UMP) and carries System Exclusive messages as UMP;
-    /// it reports UMP Endpoints and publishes one.
+    /// Core MIDI speaks MIDI 2.0 (an event list is UMP) and carries System Exclusive messages as
+    /// UMP; it reports UMP Endpoints and publishes one.
     fn capabilities(&self) -> Capabilities {
         Capabilities::new()
             .with_midi2(true)
@@ -57,8 +57,8 @@ impl ClientInterface for CoreMidi {
             .with_virtual_endpoint(true)
     }
 
-    /// Wakes the thread to end and joins it, for at most the close timeout. The process's own thread,
-    /// which runs the client's loop, stays.
+    /// Wakes the thread to end and joins it, for at most the close timeout. The process's own
+    /// thread, which runs the client's loop, stays.
     ///
     /// # Errors
     ///
@@ -83,13 +83,13 @@ impl Drop for CoreMidi {
     }
 }
 
-/// Opens the backend. It returns at once: the client's start, which can wait for the server, is on the
-/// thread it starts.
+/// Opens the backend. It returns at once: the client's start, which can wait for the server, is on
+/// the thread it starts.
 ///
 /// # Errors
 ///
-/// [`Error::ResourceBusy`] if a client of this crate is open, and [`Error::Thread`] if the operating
-/// system refuses the client's thread or the process's.
+/// [`Error::ResourceBusy`] if a client of this crate is open, and [`Error::Thread`] if the
+/// operating system refuses the client's thread or the process's.
 pub(crate) fn open(context: Context) -> Result<Arc<dyn ClientInterface>, Error> {
     let shared = Arc::new(Shared::default());
     let claim = process::claim(&shared)?;

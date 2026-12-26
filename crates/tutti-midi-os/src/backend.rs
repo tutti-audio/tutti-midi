@@ -118,8 +118,8 @@ pub enum Backend {
 impl Backend {
     /// Returns the backends this build includes, the preferred one first.
     ///
-    /// [`Builder::open`] uses the first unless you call [`Builder::backend`]. The slice is empty where
-    /// there is none. See the [type's example](Backend#examples).
+    /// [`Builder::open`] uses the first unless you call [`Builder::backend`]. The slice is empty
+    /// where there is none. See the [type's example](Backend#examples).
     ///
     /// # Platform-specific behavior
     ///
@@ -238,8 +238,8 @@ impl Builder {
     ///
     /// # Errors
     ///
-    /// [`open`](Self::open) returns [`Error::Unsupported`] if this build does not include `backend`,
-    /// and [`Error::InvalidInput`] if [`custom`](Self::custom) was called too.
+    /// [`open`](Self::open) returns [`Error::Unsupported`] if this build does not include
+    /// `backend`, and [`Error::InvalidInput`] if [`custom`](Self::custom) was called too.
     ///
     /// [`Error::Unsupported`]: crate::Error::Unsupported
     /// [`Error::InvalidInput`]: crate::Error::InvalidInput

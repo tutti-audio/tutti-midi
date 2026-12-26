@@ -31,8 +31,9 @@ pub(super) enum Pause {
 }
 
 impl Pause {
-    /// The wait when a packet is due in `due` (`None`: none is scheduled) and the ports are looked at
-    /// again in `until_listing`. Only a packet is worth a precise wait: a listing may be a tick late.
+    /// The wait when a packet is due in `due` (`None`: none is scheduled) and the ports are looked
+    /// at again in `until_listing`. Only a packet is worth a precise wait: a listing may be a tick
+    /// late.
     pub(super) fn new(due: Option<Duration>, until_listing: Duration) -> Self {
         match due {
             Some(due) if due <= COARSE => Self::Sleep(due.min(until_listing).min(SLICE)),

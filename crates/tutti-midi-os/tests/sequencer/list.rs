@@ -8,8 +8,8 @@ use tutti_midi_os::{Event, OsPortIdentity, PortDirection};
 
 use crate::support::{Device, Rig, duplex, endpoint_named, sink, source, unique};
 
-/// A peer's port is listed with the name `aconnect -l` shows, its identity, its direction and, for a
-/// client with no UMP Endpoint record, the protocol it declared.
+/// A peer's port is listed with the name `aconnect -l` shows, its identity, its direction and, for
+/// a client with no UMP Endpoint record, the protocol it declared.
 #[test]
 fn a_peers_port_is_listed_with_its_name_identity_and_protocol() {
     let _slot = crate::support::slot();

@@ -1,4 +1,5 @@
-//! [`InputSink`] and [`OutputSink`]: what an opened input or output reaches its shared state through.
+//! [`InputSink`] and [`OutputSink`]: what an opened input or output reaches its shared state
+//! through.
 
 use std::sync::Arc;
 
@@ -33,9 +34,9 @@ impl InputSink {
     ///
     /// It does not call the notify function: call [`notify`](Self::notify) once after a batch.
     ///
-    /// The time is moved, if needed, into the range from the previous arrival's time to now, so times
-    /// never run backward or ahead of the clock. A packet the port's protocol does not use is counted
-    /// lost instead. So is one that finds the queue full, at
+    /// The time is moved, if needed, into the range from the previous arrival's time to now, so
+    /// times never run backward or ahead of the clock. A packet the port's protocol does not use is
+    /// counted lost instead. So is one that finds the queue full, at
     /// [`Settings::event_capacity`](crate::custom::Settings::event_capacity).
     ///
     /// # Examples
@@ -121,8 +122,8 @@ impl InputSink {
 
     /// Ends the input with `error`.
     ///
-    /// [`Input::error`](crate::Input::error) returns the first one, the input is closed, and the notify
-    /// function is called. It does nothing if the input is closed already.
+    /// [`Input::error`](crate::Input::error) returns the first one, the input is closed, and the
+    /// notify function is called. It does nothing if the input is closed already.
     ///
     /// # Examples
     ///
@@ -185,8 +186,8 @@ impl OutputSink {
 
     /// Counts packets the output accepted and did not send.
     ///
-    /// For instance: refused by the system when their time came, cut inside a message, or discarded at
-    /// close. The application reads the count from [`Output::unsent`](crate::Output::unsent).
+    /// For instance: refused by the system when their time came, cut inside a message, or discarded
+    /// at close. The application reads the count from [`Output::unsent`](crate::Output::unsent).
     ///
     /// # Examples
     ///
@@ -205,8 +206,8 @@ impl OutputSink {
     /// Ends the output with `error`.
     ///
     /// [`Output::error`](crate::Output::error) returns the first one, the output is closed, and the
-    /// notify function is called on this thread. It does nothing if the output is closed already. See
-    /// [`InputSink::fail`] for an example.
+    /// notify function is called on this thread. It does nothing if the output is closed already.
+    /// See [`InputSink::fail`] for an example.
     pub fn fail(&self, error: Error) {
         if self.is_closed() {
             return;

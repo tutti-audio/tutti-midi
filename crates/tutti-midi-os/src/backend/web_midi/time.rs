@@ -3,8 +3,8 @@
 use std::time::Duration;
 
 /// The time a `DOMHighResTimeStamp` of `ms` milliseconds is, or `None` where it is no time: 0, a
-/// negative number, NaN or an infinity. The DOM says an event's `timeStamp` is when it was received and
-/// does not promise one on every event, so what is no time is placed by when it was seen.
+/// negative number, NaN or an infinity. The DOM says an event's `timeStamp` is when it was received
+/// and does not promise one on every event, so what is no time is placed by when it was seen.
 pub(super) fn stamp(ms: f64) -> Option<Duration> {
     // Longer than a `Duration` holds is no time either.
     (ms.is_finite() && ms > 0.0)

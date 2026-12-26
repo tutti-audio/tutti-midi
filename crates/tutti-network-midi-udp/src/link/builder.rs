@@ -163,8 +163,8 @@ impl Builder {
 
     /// Sets the longest the link's thread waits for a packet in one read.
     ///
-    /// It is also how late the thread may notice a deadline or a close, if the packet that wakes it is
-    /// lost. The default is 100 ms: M2-124 does not specify a value.
+    /// It is also how late the thread may notice a deadline or a close, if the packet that wakes it
+    /// is lost. The default is 100 ms: M2-124 does not specify a value.
     ///
     /// # Examples
     ///
@@ -182,8 +182,8 @@ impl Builder {
     ///
     /// # Errors
     ///
-    /// [`connect`](Self::connect) and [`host`](Self::host) return [`Error::InvalidInput`] if it is zero,
-    /// because a socket refuses a zero read timeout.
+    /// [`connect`](Self::connect) and [`host`](Self::host) return [`Error::InvalidInput`] if it is
+    /// zero, because a socket refuses a zero read timeout.
     ///
     /// # Examples
     ///
@@ -232,10 +232,10 @@ impl Builder {
 
     /// Sets a function to call when an event may be waiting.
     ///
-    /// Call [`next_event`](NetworkLink::next_event) until it returns `None`; a call may find nothing,
-    /// because not every packet produces an event. It is called after a packet arrives or a timer
-    /// fires, and when the thread ends on an error ([`error`](NetworkLink::error)). It is not called
-    /// for events your own call produced, such as the `Closed` of
+    /// Call [`next_event`](NetworkLink::next_event) until it returns `None`; a call may find
+    /// nothing, because not every packet produces an event. It is called after a packet arrives or
+    /// a timer fires, and when the thread ends on an error ([`error`](NetworkLink::error)). It is
+    /// not called for events your own call produced, such as the `Closed` of
     /// [`close_session`](NetworkLink::close_session).
     ///
     /// The function runs on the link's thread and may call the link. It must not block, because the
@@ -269,8 +269,9 @@ impl Builder {
 
     /// Makes the link use a socket you bound, instead of binding one.
     ///
-    /// Its address is the one the peer sees. For [`host`](Self::host), the `bind_addr` given there is
-    /// then ignored, and this is the port the Host listens on and sends from (M2-124 section 3.2).
+    /// Its address is the one the peer sees. For [`host`](Self::host), the `bind_addr` given there
+    /// is then ignored, and this is the port the Host listens on and sends from (M2-124 section
+    /// 3.2).
     ///
     /// # Examples
     ///
@@ -301,8 +302,8 @@ impl Builder {
     ///
     /// # Errors
     ///
-    /// - [`Error::InvalidInput`] if a setting is out of range, the least wait is zero, or `host_addr`
-    ///   gives no address.
+    /// - [`Error::InvalidInput`] if a setting is out of range, the least wait is zero, or
+    ///   `host_addr` gives no address.
     /// - [`Error::Socket`] if resolving, binding or sending the Invitation fails.
     /// - [`Error::Thread`] if the thread cannot start.
     ///
@@ -353,17 +354,17 @@ impl Builder {
 
     /// Makes a Host that listens on `bind_addr`, introducing itself as `identity`.
     ///
-    /// `bind_addr` is anything [`UdpSocket::bind`] takes, such as `"0.0.0.0:5673"`; the first address
-    /// that can be bound is used. A socket given with [`socket`](Self::socket) is used as it is, and
-    /// `bind_addr` is ignored.
+    /// `bind_addr` is anything [`UdpSocket::bind`] takes, such as `"0.0.0.0:5673"`; the first
+    /// address that can be bound is used. A socket given with [`socket`](Self::socket) is used as
+    /// it is, and `bind_addr` is ignored.
     ///
     /// The random values of password checks come from the operating system ([`OsNonceSource`]). The
     /// link starts counting time, and its thread, here.
     ///
     /// # Errors
     ///
-    /// - [`Error::InvalidInput`] if a setting is out of range, the least wait is zero, or `bind_addr`
-    ///   gives no address.
+    /// - [`Error::InvalidInput`] if a setting is out of range, the least wait is zero, or
+    ///   `bind_addr` gives no address.
     /// - [`Error::Socket`] if resolving or binding fails.
     /// - [`Error::Thread`] if the thread cannot start.
     ///

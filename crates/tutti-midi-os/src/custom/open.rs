@@ -5,8 +5,9 @@ use crate::Port;
 
 /// The port to open for input, and where to deliver what it sends.
 ///
-/// It is the argument of [`ClientInterface::open_input`](crate::custom::ClientInterface::open_input).
-/// It is `#[non_exhaustive]`, so a field can be added without breaking your backend.
+/// It is the argument of
+/// [`ClientInterface::open_input`](crate::custom::ClientInterface::open_input). It is
+/// `#[non_exhaustive]`, so a field can be added without breaking your backend.
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct OpenInput<'a> {

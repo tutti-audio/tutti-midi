@@ -116,8 +116,8 @@ impl Builder {
         self
     }
 
-    /// Sets how long an Invitation, Session Reset or Bye is repeated before the endpoint gives
-    /// up (M2-124 section 6.2). It is also how long [`crate::NetworkLink::close`] waits for each Bye
+    /// Sets how long an Invitation, Session Reset or Bye is repeated before the endpoint gives up
+    /// (M2-124 section 6.2). It is also how long [`crate::NetworkLink::close`] waits for each Bye
     /// Reply (section 6.16) before it returns. Dropping the link does not wait.
     ///
     /// The default is 5 s: M2-124 does not specify a value.
@@ -145,8 +145,8 @@ impl Builder {
     }
 
     /// Sets how long a Client waits for an Invitation Reply: Accepted after the Host said it was
-    /// Pending, and how long a Host keeps an authentication request or a pending Invitation open (M2-124 section
-    /// 6.4).
+    /// Pending, and how long a Host keeps an authentication request or a pending Invitation open
+    /// (M2-124 section 6.4).
     ///
     /// The default is 60 s: M2-124 does not specify a value.
     ///
@@ -378,9 +378,9 @@ impl Builder {
         self
     }
 
-    /// Sets how many events the Client or Host keeps for [`next_event`](crate::NetworkLink::next_event):
-    /// its event queue, whose room is taken when the link is made. Each event is kept with the time
-    /// it was queued.
+    /// Sets how many events the Client or Host keeps for
+    /// [`next_event`](crate::NetworkLink::next_event): its event queue, whose room is taken when
+    /// the link is made. Each event is kept with the time it was queued.
     ///
     /// When the queue is full, a new event replaces the oldest queued one of the lowest rank, if
     /// that rank is no higher than its own. [`EventCapacity`] lists the ranks; MIDI packets rank

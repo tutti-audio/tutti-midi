@@ -57,12 +57,12 @@ impl Context {
     /// Replaces the client's port list with `listing`.
     ///
     /// The crate queues an [`Event`](crate::Event) for each change, and
-    /// [`Event::Ready`](crate::Event::Ready) the first time. It calls the notify function if anything
-    /// was queued.
+    /// [`Event::Ready`](crate::Event::Ready) the first time. It calls the notify function if
+    /// anything was queued.
     ///
-    /// Two threads that call this are applied in the order they take the crate's lock, not the order
-    /// they looked at their system, so use [`list_with`](Self::list_with) then. Hold none of your own
-    /// locks while calling it.
+    /// Two threads that call this are applied in the order they take the crate's lock, not the
+    /// order they looked at their system, so use [`list_with`](Self::list_with) then. Hold none of
+    /// your own locks while calling it.
     ///
     /// # Examples
     ///
@@ -78,9 +78,9 @@ impl Context {
     /// # Deadlocks
     ///
     /// `list_ports` runs while the crate has the port list locked, so it must be quick. It must not
-    /// call [`Client::ports`](crate::Client::ports) or [`list`](Self::list), which take that lock, or
-    /// wait for another thread's listing: the call would never return. The notify function is called
-    /// after the lock is released.
+    /// call [`Client::ports`](crate::Client::ports) or [`list`](Self::list), which take that lock,
+    /// or wait for another thread's listing: the call would never return. The notify function is
+    /// called after the lock is released.
     ///
     /// # Examples
     ///
@@ -98,9 +98,9 @@ impl Context {
 
     /// Ends the client with `error`, for a failure of the whole system.
     ///
-    /// [`Client::error`](crate::Client::error) returns the first such error, every input and output is
-    /// closed, and the notify function is called once. For one input or output, use its sink. Hold
-    /// none of your own locks while calling it.
+    /// [`Client::error`](crate::Client::error) returns the first such error, every input and output
+    /// is closed, and the notify function is called once. For one input or output, use its sink.
+    /// Hold none of your own locks while calling it.
     ///
     /// # Examples
     ///
@@ -133,14 +133,14 @@ impl Context {
 
     /// Starts a thread named `name` that runs `body`.
     ///
-    /// Start one only where your system needs something waiting: a descriptor to poll, a run loop, a
-    /// timer. An error that `body` returns, or a panic in it, ends the client.
+    /// Start one only where your system needs something waiting: a descriptor to poll, a run loop,
+    /// a timer. An error that `body` returns, or a panic in it, ends the client.
     ///
-    /// `body` gets a [`Stop`], set when the client closes, so a thread that waits on it ends with the
-    /// client. Wake a thread that is blocked elsewhere from
-    /// [`ClientInterface::close`](crate::custom::ClientInterface::close). The [`SpawnedThread`] joins
-    /// the thread when [`join`](SpawnedThread::join) is called or it is dropped, and gives up after
-    /// [`Settings::close_timeout`], so a close never hangs.
+    /// `body` gets a [`Stop`], set when the client closes, so a thread that waits on it ends with
+    /// the client. Wake a thread that is blocked elsewhere from
+    /// [`ClientInterface::close`](crate::custom::ClientInterface::close). The [`SpawnedThread`]
+    /// joins the thread when [`join`](SpawnedThread::join) is called or it is dropped, and gives up
+    /// after [`Settings::close_timeout`], so a close never hangs.
     ///
     /// # Errors
     ///

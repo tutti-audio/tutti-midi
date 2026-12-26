@@ -1,5 +1,6 @@
-//! The mDNS daemon's thread after a failed start. It reads the names of the process's threads, so it
-//! is a test binary of its own: no other test's daemon is in the process. Linux names them in `/proc`.
+//! The mDNS daemon's thread after a failed start. It reads the names of the process's threads, so
+//! it is a test binary of its own: no other test's daemon is in the process. Linux names them in
+//! `/proc`.
 #![cfg(target_os = "linux")]
 
 use std::time::Duration;

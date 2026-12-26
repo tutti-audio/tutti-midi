@@ -5,7 +5,8 @@ use tutti_ump::Ump;
 
 use crate::batch::whole_messages;
 
-/// The words of an event list a call fills at most: the most one holds, less what an empty one takes.
+/// The words of an event list a call fills at most: the most one holds, less what an empty one
+/// takes.
 pub(super) const MAX_LIST_WORDS: usize = EVENT_LIST_MAX_WORDS - event_list_words(0, 0);
 
 /// The words a packet takes in an event list, its header there included.

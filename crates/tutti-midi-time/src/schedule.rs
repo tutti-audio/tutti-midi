@@ -74,8 +74,8 @@ impl<P> Schedule<P> {
 
     /// Schedules `packets` to be sent at `at`, with `tag`.
     ///
-    /// Entries for the same time keep the order they were pushed in. Pushing no packets does nothing
-    /// and succeeds, even when the schedule is full. It allocates a copy of the packets.
+    /// Entries for the same time keep the order they were pushed in. Pushing no packets does
+    /// nothing and succeeds, even when the schedule is full. It allocates a copy of the packets.
     ///
     /// # Errors
     ///

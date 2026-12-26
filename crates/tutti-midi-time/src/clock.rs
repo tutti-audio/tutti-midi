@@ -50,9 +50,9 @@ impl Clock {
 
     /// Converts a reading of the program's clock to this clock's time.
     ///
-    /// Use it for a time you already have, such as when a packet was read. A reading from before the
-    /// clock was made gives 0, and one more than `u64::MAX` microseconds after it (about 584,942
-    /// years) gives `u64::MAX`.
+    /// Use it for a time you already have, such as when a packet was read. A reading from before
+    /// the clock was made gives 0, and one more than `u64::MAX` microseconds after it (about
+    /// 584,942 years) gives `u64::MAX`.
     ///
     /// # Platform-specific behavior
     ///

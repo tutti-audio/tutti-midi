@@ -30,8 +30,8 @@ fn a_park_a_tick_late_is_not_past_what_is_due() {
     }
 }
 
-/// Near its time a packet is waited for by sleeps of at most a millisecond, the last one ending when
-/// it is due, and one that is due now is not waited for.
+/// Near its time a packet is waited for by sleeps of at most a millisecond, the last one ending
+/// when it is due, and one that is due now is not waited for.
 #[test]
 fn near_its_time_it_sleeps_in_slices_and_never_past_it() {
     assert_eq!(

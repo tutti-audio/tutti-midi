@@ -136,11 +136,11 @@ pub(super) fn serve<E: Role>(shared: &Shared<E>) -> io::Result<()> {
     }
 }
 
-/// The result of one read of the socket, for the thread: the UDP packet, or `None` where there is none to
-/// handle. A read that timed out (`WouldBlock` or `TimedOut`, whichever the OS gives for the read
-/// timeout), one a signal cut short (`Interrupted`) and one that reports an earlier send reached a
-/// port with nobody behind it (`ConnectionReset`) end the wait with no UDP packet; the thread
-/// turns again.
+/// The result of one read of the socket, for the thread: the UDP packet, or `None` where there is
+/// none to handle. A read that timed out (`WouldBlock` or `TimedOut`, whichever the OS gives for
+/// the read timeout), one a signal cut short (`Interrupted`) and one that reports an earlier send
+/// reached a port with nobody behind it (`ConnectionReset`) end the wait with no UDP packet; the
+/// thread turns again.
 ///
 /// # Errors
 ///

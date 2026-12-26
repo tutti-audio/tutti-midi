@@ -4,10 +4,11 @@
 //! <hex words>` for each packet it receives and `ready <unique id>` once connected. `--peer writer
 //! <name>` finds the destination the same way and sends the packet of each `send <hex words>` line.
 //!
-//! `--peer source <name> <1|2>` makes a virtual source in MIDI 1.0 or 2.0 and sends the UMP packet of
-//! each `send <hex words>` line of its standard input, stamped now. `--peer destination <name> <1|2>`
-//! makes a virtual destination and prints `got <hex words>` for each packet it receives. Both print
-//! `ready` once the endpoint is made, and end at `quit` or when standard input closes.
+//! `--peer source <name> <1|2>` makes a virtual source in MIDI 1.0 or 2.0 and sends the UMP packet
+//! of each `send <hex words>` line of its standard input, stamped now.
+//! `--peer destination <name> <1|2>` makes a virtual destination and prints `got <hex words>` for
+//! each packet it receives. Both print `ready` once the endpoint is made, and end at `quit` or when
+//! standard input closes.
 
 use std::io::{BufRead, Write};
 

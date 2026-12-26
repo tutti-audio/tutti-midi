@@ -67,17 +67,19 @@ impl SpawnedThread {
         }
     }
 
-    /// Waits for the thread to end, for at most [`Settings::close_timeout`](crate::custom::Settings::close_timeout). It returns at once
-    /// for a thread that has ended, and does nothing when called from the thread itself (a function set with `Builder::notify` that
-    /// closes the client runs on the backend's thread), so a thread never waits for itself; a call from another thread still waits.
+    /// Waits for the thread to end, for at most
+    /// [`Settings::close_timeout`](crate::custom::Settings::close_timeout). It returns at once for
+    /// a thread that has ended, and does nothing when called from the thread itself (a function set
+    /// with `Builder::notify` that closes the client runs on the backend's thread), so a thread
+    /// never waits for itself; a call from another thread still waits.
     ///
     /// The thread ends when the client is closed and the backend has woken it, or when it waits
     /// on its [`Stop`].
     ///
     /// # Errors
     ///
-    /// [`Error::TimedOut`] if the thread has not ended at the bound. It is left running, and a later
-    /// `join` waits for it again.
+    /// [`Error::TimedOut`] if the thread has not ended at the bound. It is left running, and a
+    /// later `join` waits for it again.
     pub fn join(&self) -> Result<(), Error> {
         self.join_within(self.bound)
     }

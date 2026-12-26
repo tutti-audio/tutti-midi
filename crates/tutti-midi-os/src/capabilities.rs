@@ -106,8 +106,8 @@ impl Capabilities {
     /// Returns `true` if the backend carries MIDI 1.0 bytes, as WinMM and Web MIDI do.
     ///
     /// Then a packet with no byte form is refused on send with
-    /// [`Error::NoByteStreamForm`](crate::Error::NoByteStreamForm) and counted lost on arrival. Bytes
-    /// have no Group, so the Group of a packet you send is not used (M2-104 section 6.2).
+    /// [`Error::NoByteStreamForm`](crate::Error::NoByteStreamForm) and counted lost on arrival.
+    /// Bytes have no Group, so the Group of a packet you send is not used (M2-104 section 6.2).
     ///
     /// # Platform-specific behavior
     ///

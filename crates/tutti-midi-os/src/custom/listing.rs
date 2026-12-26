@@ -4,7 +4,8 @@ use std::collections::BTreeSet;
 
 use crate::{Port, PortId};
 
-/// The ports a backend's system has right now, to give to [`Context::list`](crate::custom::Context::list).
+/// The ports a backend's system has right now, to give to
+/// [`Context::list`](crate::custom::Context::list).
 ///
 /// The client compares it with the one before. A new port, or one whose name, direction, protocol
 /// or endpoint changed, is reported as [`Event::Present`](crate::Event::Present). A port that is
@@ -46,8 +47,8 @@ impl Listing {
 
     /// Marks ids that now belong to a different device, although the port looks the same.
     ///
-    /// ALSA reuses client numbers, for one. Each is reported `Gone` and then `Present`, so an id never
-    /// changes device without a report.
+    /// ALSA reuses client numbers, for one. Each is reported `Gone` and then `Present`, so an id
+    /// never changes device without a report.
     ///
     /// # Examples
     ///

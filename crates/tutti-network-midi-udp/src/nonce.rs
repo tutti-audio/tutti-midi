@@ -2,8 +2,8 @@
 
 use tutti_network_midi::authentication::{CryptoNonce, CryptoNonceError, CryptoNonceSource};
 
-/// Supplies a [`Host`](tutti_network_midi::Host) with random CryptoNonces from the operating system's
-/// random number generator.
+/// Supplies a [`Host`](tutti_network_midi::Host) with random CryptoNonces from the operating
+/// system's random number generator.
 ///
 /// A CryptoNonce is the one-time value a Host sends a Client to start authentication: 16 random
 /// bytes (M2-124 section 6.7, "Invitation Reply: Authentication Required"). Pass this wherever a
@@ -12,8 +12,8 @@ use tutti_network_midi::authentication::{CryptoNonce, CryptoNonceError, CryptoNo
 ///
 /// # Errors
 ///
-/// [`nonce`](CryptoNonceSource::nonce) returns [`CryptoNonceError`] if the system cannot provide random
-/// bytes.
+/// [`nonce`](CryptoNonceSource::nonce) returns [`CryptoNonceError`] if the system cannot provide
+/// random bytes.
 ///
 /// # Platform-specific behavior
 ///

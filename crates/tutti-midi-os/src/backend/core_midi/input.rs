@@ -1,4 +1,5 @@
-//! An input: a Core MIDI input port connected to one source, whose callback fills the input's queue.
+//! An input: a Core MIDI input port connected to one source, whose callback fills the input's
+//! queue.
 
 use std::sync::Arc;
 
@@ -13,8 +14,8 @@ use crate::custom::{Context, InputInterface, InputSink};
 use crate::pairing::{Arrivals, Pairing};
 use crate::{Arrival, Error, OsPortIdentity, Port};
 
-/// What the input and the thread that reports its losses share: the port, which a close or a release
-/// takes, and what was reported of its losses.
+/// What the input and the thread that reports its losses share: the port, which a close or a
+/// release takes, and what was reported of its losses.
 #[derive(Debug)]
 pub(super) struct ConnectedInput {
     port: Mutex<Option<Input>>,
@@ -41,8 +42,8 @@ impl ConnectedInput {
         }
     }
 
-    /// Disconnects the port, which waits for a call of its callback in progress, and reports what it
-    /// lost. Does nothing the second time.
+    /// Disconnects the port, which waits for a call of its callback in progress, and reports what
+    /// it lost. Does nothing the second time.
     fn disconnect(&self) {
         self.report();
         let port = self.port.lock().take();
@@ -67,8 +68,8 @@ impl InputInterface for CoreMidiInput {
     }
 }
 
-/// The protocol a port is received in: the one it is in, and MIDI 2.0, which converts nothing, where
-/// none is agreed.
+/// The protocol a port is received in: the one it is in, and MIDI 2.0, which converts nothing,
+/// where none is agreed.
 pub(super) fn protocol_of(port: &Port) -> Protocol {
     port.protocol.unwrap_or(Protocol::Midi2)
 }
@@ -132,8 +133,8 @@ pub(super) fn not_found_or_os(error: tutti_core_midi::Error, port: &Port) -> Err
     }
 }
 
-/// Delivers `message` to `sink`: stamped by `pairing` of the host clock with the client's, or now if
-/// the system did not stamp it (a list sent with no time is stamped 0, which `MIDISendEventList`
+/// Delivers `message` to `sink`: stamped by `pairing` of the host clock with the client's, or now
+/// if the system did not stamp it (a list sent with no time is stamped 0, which `MIDISendEventList`
 /// reads as now), in the order it arrived.
 pub(super) fn arrive(
     sink: &InputSink,

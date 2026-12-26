@@ -130,8 +130,8 @@ mod windows {
         assert!(matches!(chosen(None, &[]), Err(Error::Unsupported(_))));
     }
 
-    /// A service that is named is used when it is compiled in, even where the other is the default; one
-    /// whose feature is off is refused by name, never replaced by the other.
+    /// A service that is named is used when it is compiled in, even where the other is the default;
+    /// one whose feature is off is refused by name, never replaced by the other.
     #[test]
     fn a_named_service_is_used_or_refused_by_name_and_never_replaced() {
         assert_eq!(chosen(Some(Backend::WinMm), BOTH).unwrap(), Backend::WinMm);
@@ -160,8 +160,8 @@ mod windows {
         }
     }
 
-    /// `open` refuses a named service whose feature is off, before anything is made, whatever else is
-    /// compiled in.
+    /// `open` refuses a named service whose feature is off, before anything is made, whatever else
+    /// is compiled in.
     #[test]
     fn open_refuses_a_backend_whose_feature_is_off_by_name() {
         if !cfg!(winmm_backend) {

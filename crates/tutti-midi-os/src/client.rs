@@ -92,9 +92,9 @@ use tutti_midi_time::Clock;
 ///
 /// # What blocks
 ///
-/// [`next_event`](Self::next_event), [`ports`](Self::ports) and the sends never wait. Of the methods
-/// here only [`close`](Self::close) and [`publish`](Self::publish) can block, each for a time the
-/// [`Builder`] limits.
+/// [`next_event`](Self::next_event), [`ports`](Self::ports) and the sends never wait. Of the
+/// methods here only [`close`](Self::close) and [`publish`](Self::publish) can block, each for a
+/// time the [`Builder`] limits.
 ///
 /// Inputs, outputs and virtual Endpoints share the client's state, so they keep working after the
 /// `Client` value is dropped.
@@ -134,8 +134,8 @@ impl Client {
     ///
     /// A browser may ask the user for permission, and no port is listed until they answer.
     ///
-    /// On macOS and in a browser `open` returns before the client has started. A process can have one
-    /// client on macOS, and a second is refused with [`Error::ResourceBusy`].
+    /// On macOS and in a browser `open` returns before the client has started. A process can have
+    /// one client on macOS, and a second is refused with [`Error::ResourceBusy`].
     ///
     /// # Errors
     ///
@@ -210,9 +210,9 @@ impl Client {
 
     /// Removes and returns the oldest [`Event`], or `None` if there is none.
     ///
-    /// Like [`std::sync::mpsc::Receiver::try_recv`], it never waits; [`Builder::notify`] says when to
-    /// call it again. If events arrive faster than they are read, the excess is discarded and counted
-    /// in [`losses`](Self::losses).
+    /// Like [`std::sync::mpsc::Receiver::try_recv`], it never waits; [`Builder::notify`] says when
+    /// to call it again. If events arrive faster than they are read, the excess is discarded and
+    /// counted in [`losses`](Self::losses).
     ///
     /// # Platform-specific behavior
     ///
@@ -237,16 +237,16 @@ impl Client {
 
     /// Opens `port` to receive what it sends.
     ///
-    /// `port` is a `&Port`, a [`PortId`] or the id's number. The input is opened in the protocol the
-    /// port is in ([`Port::protocol`]), so the system converts nothing. If your application
+    /// `port` is a `&Port`, a [`PortId`] or the id's number. The input is opened in the protocol
+    /// the port is in ([`Port::protocol`]), so the system converts nothing. If your application
     /// negotiates another protocol, open the port again.
     ///
     /// # Platform-specific behavior
     ///
     /// This calls `snd_seq_connect_from` on Linux, `MIDIInputPortCreateWithProtocol` and
     /// `MIDIPortConnectSource` on macOS, `midiInOpen` and `midiInStart` on WinMM, and
-    /// `MidiSession.CreateEndpointConnection` on Windows MIDI Services. In a browser it listens on the
-    /// `MIDIInput`.
+    /// `MidiSession.CreateEndpointConnection` on Windows MIDI Services. In a browser it listens on
+    /// the `MIDIInput`.
     ///
     /// Most WinMM drivers refuse a port another application has open, with [`Error::ResourceBusy`].
     ///
@@ -311,19 +311,19 @@ impl Client {
 
     /// Opens `port` to send to it.
     ///
-    /// `port` is a `&Port`, a [`PortId`] or the id's number. The output is opened for the protocol the
-    /// port is in ([`Port::protocol`]).
+    /// `port` is a `&Port`, a [`PortId`] or the id's number. The output is opened for the protocol
+    /// the port is in ([`Port::protocol`]).
     ///
     /// # Platform-specific behavior
     ///
     /// This calls `snd_seq_connect_to` on Linux, `MIDIOutputPortCreate` on macOS, `midiOutOpen` on
-    /// WinMM and `MidiSession.CreateEndpointConnection` on Windows MIDI Services. In a browser it uses
-    /// the `MIDIOutput`.
+    /// WinMM and `MidiSession.CreateEndpointConnection` on Windows MIDI Services. In a browser it
+    /// uses the `MIDIOutput`.
     ///
     /// # Errors
     ///
-    /// As [`open_input`](Self::open_input), with [`Error::WrongDirection`] if the port does not allow
-    /// output.
+    /// As [`open_input`](Self::open_input), with [`Error::WrongDirection`] if the port does not
+    /// allow output.
     ///
     /// # Examples
     ///
@@ -385,8 +385,8 @@ impl Client {
     /// On Linux this calls `snd_seq_create_ump_endpoint`. On macOS it creates a
     /// `MIDIUMPMutableEndpoint`, which must be done on the main thread; the call blocks while the
     /// system refuses a step, for at most
-    /// [`Builder::publish_timeout`](crate::Builder::publish_timeout). Linux takes `main` only so that
-    /// the signature is the same. Windows and web browsers have no virtual device and return
+    /// [`Builder::publish_timeout`](crate::Builder::publish_timeout). Linux takes `main` only so
+    /// that the signature is the same. Windows and web browsers have no virtual device and return
     /// [`Error::Unsupported`].
     ///
     /// # Errors
@@ -475,8 +475,8 @@ impl Client {
     /// # Platform-specific behavior
     ///
     /// In a web browser a refusal by the user or the page's policy arrives here as
-    /// [`Error::PermissionDenied`]. On macOS and Windows MIDI Services the client starts after `open`
-    /// returns, so a failed start arrives here too.
+    /// [`Error::PermissionDenied`]. On macOS and Windows MIDI Services the client starts after
+    /// `open` returns, so a failed start arrives here too.
     ///
     /// # Examples
     ///
@@ -572,11 +572,11 @@ impl Client {
     /// each output first to have them delivered.
     ///
     /// The call joins the crate's thread, if there is one. It waits at most
-    /// [`Builder::close_timeout`](crate::Builder::close_timeout) for what that thread is doing, which
-    /// may be a call into a driver.
+    /// [`Builder::close_timeout`](crate::Builder::close_timeout) for what that thread is doing,
+    /// which may be a call into a driver.
     ///
-    /// Closing a closed client does nothing. Called from the [`Builder::notify`] function, it does not
-    /// join the thread it is running on.
+    /// Closing a closed client does nothing. Called from the [`Builder::notify`] function, it does
+    /// not join the thread it is running on.
     ///
     /// # Platform-specific behavior
     ///

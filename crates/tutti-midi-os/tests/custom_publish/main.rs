@@ -1,7 +1,7 @@
 //! Publishing through a custom backend: the call needs the process's main thread, which the default
-//! test harness never runs on, so this target sets `harness = false` and runs its cases on `main()`,
-//! as `tutti-rt-main-thread`'s own tests do. The marker is made safely, by `MainThreadMarker::new`.
-//! It answers `--list` and a case name as libtest does.
+//! test harness never runs on, so this target sets `harness = false` and runs its cases on
+//! `main()`, as `tutti-rt-main-thread`'s own tests do. The marker is made safely, by
+//! `MainThreadMarker::new`. It answers `--list` and a case name as libtest does.
 
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 use std::sync::atomic::Ordering;
@@ -125,8 +125,8 @@ fn the_halves_send_and_read_from_another_thread() {
 }
 
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-/// Dropping the Endpoint releases both of the backend's objects while a clone of its sender is alive,
-/// and the sender's next send is refused as closed.
+/// Dropping the Endpoint releases both of the backend's objects while a clone of its sender is
+/// alive, and the sender's next send is refused as closed.
 fn dropping_the_endpoint_releases_it_while_a_sender_lives() {
     let main = MainThreadMarker::new().expect("main runs on the main thread");
     let rig = Rig::open(Vec::new());

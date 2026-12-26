@@ -27,8 +27,8 @@ use crate::{Arrival, Error, Output, PortId};
 /// applications write to it, you read with [`next_event`](Self::next_event); what you
 /// [`send`](Self::send), they read. MIDI 2.0 calls such a device a *UMP Endpoint*.
 ///
-/// It works like an [`Input`](crate::Input) and an [`Output`] in one, with the same counts. Dropping
-/// it, or [`close`](Self::close), removes the device from the system.
+/// It works like an [`Input`](crate::Input) and an [`Output`] in one, with the same counts.
+/// Dropping it, or [`close`](Self::close), removes the device from the system.
 ///
 /// # Examples
 ///
@@ -167,8 +167,8 @@ impl VirtualEndpoint {
     /// Returns the object your own backend made for this device, if it is a `T`.
     ///
     /// It looks first at the Endpoint object, then at the half that sends, as returned from
-    /// [`publish`](crate::custom::ClientInterface::publish). Returns `None` for a built-in backend or
-    /// another type.
+    /// [`publish`](crate::custom::ClientInterface::publish). Returns `None` for a built-in backend
+    /// or another type.
     #[must_use]
     pub fn as_custom<T: std::any::Any>(&self) -> Option<&T> {
         (&*self.release.backend as &dyn Any)
@@ -184,8 +184,8 @@ impl VirtualEndpoint {
 
     /// Returns a [`Receiver`], which can read from another thread.
     ///
-    /// Every receiver of a device reads the same queue, so each arrival goes to the one that reads it
-    /// first.
+    /// Every receiver of a device reads the same queue, so each arrival goes to the one that reads
+    /// it first.
     #[must_use]
     pub fn receiver(&self) -> Receiver {
         self.receiver.clone()
@@ -204,8 +204,8 @@ impl VirtualEndpoint {
     /// # Platform-specific behavior
     ///
     /// On Linux this calls `snd_seq_ump_event_output_direct`, as an output does. On macOS it calls
-    /// `MIDIReceivedEventList`, once for each packet, and if one call fails the packets after it are
-    /// counted as lost.
+    /// `MIDIReceivedEventList`, once for each packet, and if one call fails the packets after it
+    /// are counted as lost.
     ///
     /// # Errors
     ///
@@ -248,7 +248,8 @@ impl VirtualEndpoint {
         self.sender.send_at(at, packets)
     }
 
-    /// Returns the numbers of the Function Blocks (parts of the device) that other applications see.
+    /// Returns the numbers of the Function Blocks (parts of the device) that other applications
+    /// see.
     ///
     /// They are in block order.
     ///
@@ -262,8 +263,9 @@ impl VirtualEndpoint {
 
     /// Returns the id that other applications connect to.
     ///
-    /// A client never lists its own ports, so this id is not in [`Client::ports`](crate::Client::ports)
-    /// and [`Client::open_input`](crate::Client::open_input) does not take it.
+    /// A client never lists its own ports, so this id is not in
+    /// [`Client::ports`](crate::Client::ports) and
+    /// [`Client::open_input`](crate::Client::open_input) does not take it.
     #[must_use]
     pub fn port(&self) -> PortId {
         self.port
@@ -277,9 +279,9 @@ impl VirtualEndpoint {
 
     /// Returns how many arrivals were lost.
     ///
-    /// An arrival is lost if the queue was full, if the system's data was unreadable or invalid, or if
-    /// the device's protocol does not use it. The count only grows, and what arrives after the close is
-    /// not counted.
+    /// An arrival is lost if the queue was full, if the system's data was unreadable or invalid, or
+    /// if the device's protocol does not use it. The count only grows, and what arrives after the
+    /// close is not counted.
     #[must_use]
     pub fn losses(&self) -> Losses {
         self.receiver.losses()
@@ -300,7 +302,8 @@ impl VirtualEndpoint {
         self.sender.unsent()
     }
 
-    /// Returns `true` if the device is gone: it was closed, delivery failed, or the client is closed.
+    /// Returns `true` if the device is gone: it was closed, delivery failed, or the client is
+    /// closed.
     ///
     /// [`error`](Self::error) says why, if an error ended it.
     #[must_use]
@@ -318,17 +321,18 @@ impl VirtualEndpoint {
 
     /// Waits for scheduled packets to be sent, then removes the device from the system.
     ///
-    /// Each of the two waits is at most [`Builder::close_timeout`](crate::Builder::close_timeout), so
-    /// the call can take twice that.
+    /// Each of the two waits is at most [`Builder::close_timeout`](crate::Builder::close_timeout),
+    /// so the call can take twice that.
     ///
     /// # Platform-specific behavior
     ///
-    /// On macOS scheduled packets cannot be taken back: at the limit they are counted as lost, and may
-    /// still be delivered.
+    /// On macOS scheduled packets cannot be taken back: at the limit they are counted as lost, and
+    /// may still be delivered.
     ///
     /// # Errors
     ///
-    /// [`Error::TimedOut`] if packets are still waiting, or the device is still there, at the limit.
+    /// [`Error::TimedOut`] if packets are still waiting, or the device is still there, at the
+    /// limit.
     ///
     /// # Examples
     ///

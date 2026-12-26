@@ -230,7 +230,8 @@ impl OutputInterface for Output {
     /// # Errors
     ///
     /// [`Error::TimedOut`] if packets are still scheduled at the bound: they are discarded, and
-    /// counted in `unsent` and in the error. The error that ended the output, or the port's own refusal to close.
+    /// counted in `unsent` and in the error. The error that ended the output, or the port's own
+    /// refusal to close.
     fn close(&self) -> Result<(), Error> {
         let timeout = self.context.settings().close_timeout;
         let lost_before = self.outgoing.losses();

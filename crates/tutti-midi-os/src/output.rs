@@ -123,19 +123,20 @@ impl Output {
 
     /// Sends `packets` now, in order, without waiting for the destination.
     ///
-    /// A full destination takes whole messages from the front and returns [`Error::WouldBlock`] with
-    /// the number of packets `taken`. You may send `&packets[taken..]` again later.
+    /// A full destination takes whole messages from the front and returns [`Error::WouldBlock`]
+    /// with the number of packets `taken`. You may send `&packets[taken..]` again later.
     ///
-    /// A message of several packets (System Exclusive) that the destination fills part-way through is
-    /// counted as taken: its start is sent and the rest is counted in [`unsent`](Self::unsent),
-    /// because the start cannot be sent twice. If it is the last message, the call returns `Ok(())`.
+    /// A message of several packets (System Exclusive) that the destination fills part-way through
+    /// is counted as taken: its start is sent and the rest is counted in [`unsent`](Self::unsent),
+    /// because the start cannot be sent twice. If it is the last message, the call returns
+    /// `Ok(())`.
     ///
     /// # Platform-specific behavior
     ///
     /// This calls `snd_seq_ump_event_output_direct` on Linux, `MIDISendEventList` on macOS and
-    /// `MIDIOutput.send` in a browser. On WinMM the crate's thread later calls `midiOutShortMsg`, or
-    /// `midiOutLongMsg` for System Exclusive. On Windows MIDI Services it sends through the endpoint
-    /// connection.
+    /// `MIDIOutput.send` in a browser. On WinMM the crate's thread later calls `midiOutShortMsg`,
+    /// or `midiOutLongMsg` for System Exclusive. On Windows MIDI Services it sends through the
+    /// endpoint connection.
     ///
     /// WinMM and web browsers send whole System Exclusive messages, joined up to
     /// [`sysex_capacity`](crate::Builder::sysex_capacity); a longer one is counted in
@@ -145,8 +146,8 @@ impl Output {
     ///
     /// # Errors
     ///
-    /// - [`Error::NotInProtocol`] or [`Error::NoByteStreamForm`], with the position of the first packet
-    ///   the port does not take. Nothing is sent.
+    /// - [`Error::NotInProtocol`] or [`Error::NoByteStreamForm`], with the position of the first
+    ///   packet the port does not take. Nothing is sent.
     /// - [`Error::WouldBlock`] if the destination is full.
     /// - [`Error::Closed`] if the output or the client is closed.
     /// - [`Error::Os`] if a call of the system failed.
@@ -207,8 +208,8 @@ impl Output {
     ///
     /// # Platform-specific behavior
     ///
-    /// Linux, macOS, Windows MIDI Services and web browsers keep the packets until their time. WinMM
-    /// can only send at once, so the crate's thread keeps them.
+    /// Linux, macOS, Windows MIDI Services and web browsers keep the packets until their time.
+    /// WinMM can only send at once, so the crate's thread keeps them.
     ///
     /// On macOS and both Windows backends at most
     /// [`scheduled_capacity`](crate::Builder::scheduled_capacity) packets wait at once.
@@ -322,8 +323,8 @@ impl Output {
 
     /// Returns `true` if nothing more can be sent.
     ///
-    /// That is so if the output or the client was closed, the port is gone, or a send failed for good.
-    /// [`error`](Self::error) says why, if an error ended it.
+    /// That is so if the output or the client was closed, the port is gone, or a send failed for
+    /// good. [`error`](Self::error) says why, if an error ended it.
     #[must_use]
     pub fn is_closed(&self) -> bool {
         self.state.status.is_closed() || self.owner.core.is_closed()
@@ -344,29 +345,28 @@ impl Output {
     ///
     /// The wait is at most [`Builder::close_timeout`](crate::Builder::close_timeout).
     ///
-    /// The call may wait until they are sent, which can be an instant before the other application has
-    /// read them. Do not call `close` from the
-    /// [`Builder::notify`](crate::Builder::notify) function: the wait would block the thread that calls
-    /// that function.
+    /// The call may wait until they are sent, which can be an instant before the other application
+    /// has read them. Do not call `close` from the [`Builder::notify`](crate::Builder::notify)
+    /// function: the wait would block the thread that calls that function.
     ///
     /// # Platform-specific behavior
     ///
     /// On WinMM the call can take twice the limit: once for the scheduled packets, then, after
     /// discarding them, once for the release, because the driver may not have returned from a send.
     ///
-    /// Linux waits until the kernel's queue has delivered. macOS and Windows MIDI Services report no
-    /// delivery, so the call waits until the time of the last packet. A web browser returns at once:
-    /// the port is left open and the page delivers what is due.
+    /// Linux waits until the kernel's queue has delivered. macOS and Windows MIDI Services report
+    /// no delivery, so the call waits until the time of the last packet. A web browser returns at
+    /// once: the port is left open and the page delivers what is due.
     ///
     /// On macOS, packets still scheduled at the limit are cancelled together with everything else
     /// scheduled to that destination, other applications' packets included.
     ///
     /// # Errors
     ///
-    /// [`Error::TimedOut`] if packets are still waiting at the limit. They are lost, and the error's
-    /// `unsent` says how many, since the output is gone. Close earlier, or allow a longer timeout, to
-    /// have them sent. [`Error::Os`] if the system cannot say how many it has left, or refuses to close
-    /// the port.
+    /// [`Error::TimedOut`] if packets are still waiting at the limit. They are lost, and the
+    /// error's `unsent` says how many, since the output is gone. Close earlier, or allow a longer
+    /// timeout, to have them sent. [`Error::Os`] if the system cannot say how many it has left, or
+    /// refuses to close the port.
     ///
     /// # Examples
     ///

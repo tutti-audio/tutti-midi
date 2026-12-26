@@ -21,8 +21,8 @@ use crate::custom::{
 use crate::one_shot::OneShot;
 use crate::{Capabilities, Error};
 
-/// The Windows MIDI MidiServices backend: the session, the endpoint monitor and the two threads of the
-/// start.
+/// The Windows MIDI MidiServices backend: the session, the endpoint monitor and the two threads of
+/// the start.
 #[derive(Debug)]
 pub(crate) struct MidiServices {
     shared: Shared,
@@ -115,14 +115,14 @@ impl Shared {
 /// which can wait for the service, is on the threads it starts.
 ///
 /// - The start thread (`tutti-midi-os start`) starts the service if it is stopped, which waits for
-///   the Service Control Manager and cannot be cancelled, makes the session, and starts the endpoint
-///   monitor, which reports every endpoint present and then that the first pass is done: that is
-///   [`Event::Ready`](crate::Event::Ready).
+///   the Service Control Manager and cannot be cancelled, makes the session, and starts the
+///   endpoint monitor, which reports every endpoint present and then that the first pass is done:
+///   that is [`Event::Ready`](crate::Event::Ready).
 /// - The thread the client owns (`tutti-midi-os`) waits for the start for
 ///   [`Builder::start_timeout`](crate::Builder::start_timeout). A start that fails, or is not done
 ///   by then, ends the client (`error()` and the hook). The client's close joins both threads, each
-///   for at most [`Builder::close_timeout`](crate::Builder::close_timeout): a start that is still in
-///   its call by then is left on its thread, and the close reports [`Error::TimedOut`].
+///   for at most [`Builder::close_timeout`](crate::Builder::close_timeout): a start that is still
+///   in its call by then is left on its thread, and the close reports [`Error::TimedOut`].
 ///
 /// # Errors
 ///
@@ -189,8 +189,8 @@ fn wait_for_start(context: &Context, shared: &Shared, start: Start) {
     }
 }
 
-/// Runs the start, which a panic does not take down unseen: it is reported as [`Error::Panicked`] at
-/// once, not left for the bound to end as a time out.
+/// Runs the start, which a panic does not take down unseen: it is reported as [`Error::Panicked`]
+/// at once, not left for the bound to end as a time out.
 fn catch_panic(start: impl FnOnce() -> Result<(), Error>) -> Result<(), Error> {
     catch(start).unwrap_or(Err(Error::Panicked))
 }

@@ -36,22 +36,23 @@ impl<T: Any + Debug + WasmNotSendSync> CommonTraits for T {}
 pub trait ClientInterface: CommonTraits {
     /// Opens the port of `request` to receive, and delivers to the request's sink.
     ///
-    /// The client has checked that it is open, the first list is complete, and the port is listed and
-    /// allows input. It has noted the port as in use, so a
-    /// [`Listing`](crate::custom::Listing) without it ends the input with [`Error::NotFound`].
+    /// The client has checked that it is open, the first list is complete, and the port is listed
+    /// and allows input. It has noted the port as in use, so a [`Listing`](crate::custom::Listing)
+    /// without it ends the input with [`Error::NotFound`].
     ///
     /// Delivery may start before this returns. If the client closed meanwhile, it then calls
-    /// [`release`](InputInterface::release) of your input and refuses the open with [`Error::Closed`].
+    /// [`release`](InputInterface::release) of your input and refuses the open with
+    /// [`Error::Closed`].
     ///
     /// # Errors
     ///
     /// [`Error::NotFound`] if the port went away or changed owner since it was listed,
-    /// [`Error::ResourceBusy`] if another application has it, [`Error::Os`] for a failed system call,
-    /// and other variants where they say what happened.
+    /// [`Error::ResourceBusy`] if another application has it, [`Error::Os`] for a failed system
+    /// call, and other variants where they say what happened.
     ///
     /// An error only the crate gives ([`Error::NotReady`], [`Error::WrongDirection`],
-    /// [`Error::NotInProtocol`], [`Error::NoByteStreamForm`], [`Error::InvalidInput`]) is reported as
-    /// the backend's mistake, an [`Error::Os`].
+    /// [`Error::NotInProtocol`], [`Error::NoByteStreamForm`], [`Error::InvalidInput`]) is reported
+    /// as the backend's mistake, an [`Error::Os`].
     fn open_input(&self, request: OpenInput<'_>) -> Result<InputHandle, Error>;
 
     /// Opens the port of `request` to send, with the request's sink for what cannot be sent.
@@ -71,8 +72,8 @@ pub trait ClientInterface: CommonTraits {
     /// # Errors
     ///
     /// [`Error::Unsupported`] by default. [`Error::TimedOut`] where a step is still refused at
-    /// [`Settings::publish_timeout`](crate::custom::Settings::publish_timeout), and [`Error::Os`] for a
-    /// failed system call.
+    /// [`Settings::publish_timeout`](crate::custom::Settings::publish_timeout), and [`Error::Os`]
+    /// for a failed system call.
     fn publish(&self, request: Publish<'_>) -> Result<VirtualEndpointHandle, Error> {
         let _ = request;
         Err(Error::Unsupported(
@@ -87,14 +88,14 @@ pub trait ClientInterface: CommonTraits {
 
     /// Stops everything that delivers to the client, which is closing.
     ///
-    /// It is closed already: [`Context::is_closed`](crate::custom::Context::is_closed) is `true` and
-    /// every thread's [`Stop`](crate::custom::Stop) is set. It is called once, on the closing thread,
-    /// after every open handle's [`release`](InputInterface::release).
+    /// It is closed already: [`Context::is_closed`](crate::custom::Context::is_closed) is `true`
+    /// and every thread's [`Stop`](crate::custom::Stop) is set. It is called once, on the closing
+    /// thread, after every open handle's [`release`](InputInterface::release).
     ///
     /// Wake the threads you started and join them
     /// ([`SpawnedThread::join`](crate::custom::SpawnedThread::join), which gives up after
-    /// [`Settings::close_timeout`](crate::custom::Settings::close_timeout)). Wait for nothing else. A
-    /// panic here is caught and ends the client with [`Error::Panicked`].
+    /// [`Settings::close_timeout`](crate::custom::Settings::close_timeout)). Wait for nothing else.
+    /// A panic here is caught and ends the client with [`Error::Panicked`].
     ///
     /// # Errors
     ///
@@ -135,20 +136,20 @@ pub trait InputInterface: CommonTraits {
 /// [`VirtualEndpoint`](crate::VirtualEndpoint), without the half that sends.
 ///
 /// Unlike every other interface of this module it asks for neither `Send` nor `Sync`: the system's
-/// Endpoint object may belong to the main thread (Core MIDI's `MIDIUMPMutableEndpoint` does), and the
-/// [`VirtualEndpoint`](crate::VirtualEndpoint) that holds it is neither `Send` nor `Sync` on any
-/// target. Its methods run on the thread that published, which is the thread of the
-/// [`MainThreadMarker`](crate::tutti_rt_main_thread::MainThreadMarker) of [`Publish::main`](crate::custom::Publish::main).
-/// What arrives at the Endpoint goes to the [`InputSink`](crate::custom::InputSink) of the
-/// [`Publish`] request, which is `Send`; what is sent goes through the
-/// [`OutputInterface`] the backend gives with it, which is `Send` and `Sync`, so input and output
-/// cross threads while the Endpoint does not.
+/// Endpoint object may belong to the main thread (Core MIDI's `MIDIUMPMutableEndpoint` does), and
+/// the [`VirtualEndpoint`](crate::VirtualEndpoint) that holds it is neither `Send` nor `Sync` on
+/// any target. Its methods run on the thread that published, which is the thread of the
+/// [`MainThreadMarker`](crate::tutti_rt_main_thread::MainThreadMarker) of
+/// [`Publish::main`](crate::custom::Publish::main). What arrives at the Endpoint goes to the
+/// [`InputSink`](crate::custom::InputSink) of the [`Publish`] request, which is `Send`; what is
+/// sent goes through the [`OutputInterface`] the backend gives with it, which is `Send` and `Sync`,
+/// so input and output cross threads while the Endpoint does not.
 pub trait VirtualEndpointInterface: Any + Debug {
     /// Removes the Endpoint from the system, and waits until it is gone, for at most
     /// [`Settings::close_timeout`](crate::custom::Settings::close_timeout).
     ///
-    /// The Endpoint's state is closed already, so the sink takes nothing more. It may be called after
-    /// [`release`](Self::release), and then has nothing to remove.
+    /// The Endpoint's state is closed already, so the sink takes nothing more. It may be called
+    /// after [`release`](Self::release), and then has nothing to remove.
     ///
     /// # Errors
     ///
@@ -158,7 +159,8 @@ pub trait VirtualEndpointInterface: Any + Debug {
 
     /// Lets go of the system's object without waiting, because the
     /// [`VirtualEndpoint`](crate::VirtualEndpoint) is dropped. It does nothing the second time, and
-    /// may come after [`close`](Self::close). A panic in it is caught and ends the client with [`Error::Panicked`].
+    /// may come after [`close`](Self::close). A panic in it is caught and ends the client with
+    /// [`Error::Panicked`].
     ///
     /// The default does nothing: a backend whose Endpoint ends with the value needs no release.
     fn release(&self) {}
@@ -175,10 +177,10 @@ pub trait OutputInterface: CommonTraits {
     /// A destination that is full takes a prefix of whole messages: the call returns
     /// [`Error::WouldBlock`] with the packets taken, fewer than `packets` has. A message the
     /// destination fills inside is taken whole, its tail counted with
-    /// [`OutputSink::lose`](crate::custom::OutputSink::lose), because its head cannot be sent twice.
-    /// When that message is the last of the call, the call took every packet and returns `Ok(())`
-    /// with the tail counted. A `WouldBlock` that claims more than `packets` has, or all of it, is
-    /// reported as the backend's mistake.
+    /// [`OutputSink::lose`](crate::custom::OutputSink::lose), because its head cannot be sent
+    /// twice. When that message is the last of the call, the call took every packet and returns
+    /// `Ok(())` with the tail counted. A `WouldBlock` that claims more than `packets` has, or all
+    /// of it, is reported as the backend's mistake.
     ///
     /// # Errors
     ///
@@ -188,8 +190,8 @@ pub trait OutputInterface: CommonTraits {
     fn send(&self, packets: &[Ump]) -> Result<(), Error>;
 
     /// Sends `packets` at `at`, an instant of the client's clock
-    /// ([`Context::now`](crate::custom::Context::now)); one already past is sent now. All of them or
-    /// none. It never waits.
+    /// ([`Context::now`](crate::custom::Context::now)); one already past is sent now. All of them
+    /// or none. It never waits.
     ///
     /// The default refuses every call with [`TrySendError::Full`], so
     /// [`Output::send_at`](crate::Output::send_at) returns the packets unscheduled. Override it if
@@ -222,10 +224,11 @@ pub trait OutputInterface: CommonTraits {
     ///
     /// # Errors
     ///
-    /// [`Error::TimedOut`] if packets are still scheduled at the bound, carrying the packets
-    /// given up on ([`Error::with_unsent`]), and [`Error::Os`] where the system cannot say how
-    /// many it holds or refuses to close the port. The packets given up on are also counted with
-    /// [`OutputSink::lose`](crate::custom::OutputSink::lose). A panic in it is caught and becomes [`Error::Panicked`].
+    /// [`Error::TimedOut`] if packets are still scheduled at the bound, carrying the packets given
+    /// up on ([`Error::with_unsent`]), and [`Error::Os`] where the system cannot say how many it
+    /// holds or refuses to close the port. The packets given up on are also counted with
+    /// [`OutputSink::lose`](crate::custom::OutputSink::lose). A panic in it is caught and becomes
+    /// [`Error::Panicked`].
     fn close(&self) -> Result<(), Error>;
 
     /// Lets go of the system's object without waiting, because the client closes or the handle is

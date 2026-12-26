@@ -8,11 +8,11 @@
 //! too.
 //!
 //! What this shows is that delivery allocated nothing across the bursts it measured, not a proof
-//! that it never does. One burst of each size comes first and is not measured: it makes whatever the
-//! first wake of the thread allocates. Every burst after it is measured and must allocate nothing,
-//! so a rare allocation fails the test rather than hiding behind the best of several runs. A port
-//! that comes or goes on the machine while it runs makes the thread list, which allocates and is
-//! no part of the delivery: the test is for a machine whose sequencer is quiet.
+//! that it never does. One burst of each size comes first and is not measured: it makes whatever
+//! the first wake of the thread allocates. Every burst after it is measured and must allocate
+//! nothing, so a rare allocation fails the test rather than hiding behind the best of several runs.
+//! A port that comes or goes on the machine while it runs makes the thread list, which allocates
+//! and is no part of the delivery: the test is for a machine whose sequencer is quiet.
 //!
 //! The binary holds one test, so the counts are of that test's threads alone. It needs `snd-seq`:
 //! run it with `--features sequencer-tests`.

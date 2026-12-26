@@ -1,12 +1,12 @@
-//! The thread's loop: lists the ports, then waits on the wake socket, the announce client and every input,
-//! and reads what is ready, until the client is closed.
+//! The thread's loop: lists the ports, then waits on the wake socket, the announce client and every
+//! input, and reads what is ready, until the client is closed.
 //!
 //! A wake takes no memory of its own: the descriptors are waited on through one epoll object and
 //! one buffer, both made when the thread starts, so delivering what an input receives allocates
 //! nothing. Listing the ports does.
 //!
-//! Every wake is bounded: the announce client's read takes at most 4096 events, and each input's at most
-//! [`MAX_READ_EVENTS`]. What is left in alsa-lib's own buffer is read at the next turn, which
+//! Every wake is bounded: the announce client's read takes at most 4096 events, and each input's at
+//! most [`MAX_READ_EVENTS`]. What is left in alsa-lib's own buffer is read at the next turn, which
 //! waits for nothing.
 
 use std::os::unix::net::UnixStream;

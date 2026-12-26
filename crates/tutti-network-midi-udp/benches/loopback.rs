@@ -3,9 +3,9 @@
 //! `cargo bench -p tutti-network-midi-udp`; it prints the settings and asserts nothing.
 //!
 //! The client sends a UMP, the host's thread echoes it, and the client reads it back. A round trip
-//! is timed from the `with_endpoint` call that sends to `next_event` yielding the echo, so it includes the
-//! socket threads' wake-ups and the polling. A UDP packet is counted where a relay between the two
-//! sockets forwards it, one way or the other.
+//! is timed from the `with_endpoint` call that sends to `next_event` yielding the echo, so it
+//! includes the socket threads' wake-ups and the polling. A UDP packet is counted where a relay
+//! between the two sockets forwards it, one way or the other.
 
 use std::net::{SocketAddr, UdpSocket};
 use std::sync::Arc;

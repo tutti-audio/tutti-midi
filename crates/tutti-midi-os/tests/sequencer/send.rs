@@ -54,8 +54,8 @@ fn sending_nothing_sends_nothing() {
     );
 }
 
-/// `send_at` delivers by the kernel's queue: the packet for the earlier time arrives first, whatever
-/// order the calls came in, and a time already past sends now. No time is asserted.
+/// `send_at` delivers by the kernel's queue: the packet for the earlier time arrives first,
+/// whatever order the calls came in, and a time already past sends now. No time is asserted.
 #[test]
 fn send_at_delivers_in_the_order_of_the_times() {
     let _slot = crate::support::slot();
@@ -111,8 +111,8 @@ fn a_flex_data_packet_goes_to_a_midi1_port() {
     assert_eq!(next_ump(&device.client), flex);
 }
 
-/// For `send_at` the packet the Protocol does not use is counted refused at the call, and the rest is
-/// scheduled.
+/// For `send_at` the packet the Protocol does not use is counted refused at the call, and the rest
+/// is scheduled.
 #[test]
 fn send_at_counts_a_packet_not_in_the_protocol_refused() {
     let _slot = crate::support::slot();
@@ -125,7 +125,8 @@ fn send_at_counts_a_packet_not_in_the_protocol_refused() {
 }
 
 /// How many single packets a fresh destination takes before it has no room: what the sequencer
-/// gives a client that does not read. The call that finds none returns `WouldBlock` with none taken.
+/// gives a client that does not read. The call that finds none returns `WouldBlock` with none
+/// taken.
 fn room(rig: &Rig, tag: &str) -> usize {
     let (_, _device, output) = {
         let device = Device::ump(tag, MidiVersion::Midi1, sink());

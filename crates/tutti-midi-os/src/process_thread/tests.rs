@@ -3,8 +3,8 @@ use std::io;
 use super::ProcessThread;
 use crate::Error;
 
-/// A refused thread is the caller's error, and the next call starts it; once started, no call starts
-/// another.
+/// A refused thread is the caller's error, and the next call starts it; once started, no call
+/// starts another.
 #[test]
 fn a_refused_thread_is_reported_and_started_by_the_next_call() {
     let thread = ProcessThread::new();

@@ -166,13 +166,13 @@ pub struct Port {
     ///
     /// # Platform-specific behavior
     ///
-    /// WinMM and web browsers carry only MIDI 1.0, so they report `Midi1`. Linux and macOS may report
-    /// `None`.
+    /// WinMM and web browsers carry only MIDI 1.0, so they report `Midi1`. Linux and macOS may
+    /// report `None`.
     pub protocols: Option<Protocols>,
     /// The protocol in use, MIDI 1.0 or MIDI 2.0, or `None` if none is agreed yet.
     ///
-    /// The specification gives no default and no backend invents one. The value is from the Stream Configuration
-    /// Notification (M2-104 section 7.1.6).
+    /// The specification gives no default and no backend invents one. The value is from the Stream
+    /// Configuration Notification (M2-104 section 7.1.6).
     ///
     /// A port refuses the other version's channel messages; see
     /// [what a port takes](crate::Output#what-a-port-takes). With `None` it refuses nothing.
@@ -196,8 +196,8 @@ pub struct Port {
 impl Port {
     /// Creates a port with no protocols, protocol or endpoint record.
     ///
-    /// Only a [`custom`](crate::custom) backend needs this. Give an `identity` that survives a restart
-    /// ([`OsPortIdentity::Other`]), and add what your system reports with
+    /// Only a [`custom`](crate::custom) backend needs this. Give an `identity` that survives a
+    /// restart ([`OsPortIdentity::Other`]), and add what your system reports with
     /// [`with_protocols`](Self::with_protocols), [`with_protocol`](Self::with_protocol) and
     /// [`with_endpoint`](Self::with_endpoint). Leave out what it does not report rather than guess.
     ///

@@ -93,8 +93,8 @@ fn words(ump: &Ump) -> String {
         .join(" ")
 }
 
-/// A source is an input port and a destination an output port, each under its `MIDIUniqueID`, in the
-/// protocol the system reports for it.
+/// A source is an input port and a destination an output port, each under its `MIDIUniqueID`, in
+/// the protocol the system reports for it.
 fn a_peers_endpoints_are_listed_as_ports_in_the_protocol_the_system_reports() {
     let rig = Rig::open("list");
     rig.ready();
@@ -115,9 +115,9 @@ fn a_peers_endpoints_are_listed_as_ports_in_the_protocol_the_system_reports() {
     }
 }
 
-/// The process has one client: a second `open` while one is open is `ResourceBusy`, and a client that
-/// is closed frees it for the next, which lists a port that appeared after the first closed: the
-/// process's thread keeps running the client's loop, so Core MIDI's list goes on updating.
+/// The process has one client: a second `open` while one is open is `ResourceBusy`, and a client
+/// that is closed frees it for the next, which lists a port that appeared after the first closed:
+/// the process's thread keeps running the client's loop, so Core MIDI's list goes on updating.
 fn a_second_open_is_busy_and_a_reopened_client_lists_what_appeared_after_the_close() {
     let rig = Rig::open("busy");
     rig.ready();
@@ -137,8 +137,8 @@ fn a_second_open_is_busy_and_a_reopened_client_lists_what_appeared_after_the_clo
     again.listed(&format!("{name}-later"));
 }
 
-/// What a peer's source sends arrives in order, with times that never run backward and are never after
-/// the read.
+/// What a peer's source sends arrives in order, with times that never run backward and are never
+/// after the read.
 fn a_peers_packets_arrive_in_order_with_times_that_do_not_run_backward() {
     let rig = Rig::open("receive");
     rig.ready();
@@ -189,8 +189,8 @@ fn what_an_output_sends_reaches_a_peers_destination_in_order() {
     }
 }
 
-/// A `send_at` of more than one event list is refused whole, with nothing sent: the next send arrives
-/// first.
+/// A `send_at` of more than one event list is refused whole, with nothing sent: the next send
+/// arrives first.
 fn a_send_at_of_more_than_one_list_is_refused_whole() {
     let rig = Rig::open("send-at-full");
     rig.ready();
@@ -209,8 +209,8 @@ fn a_send_at_of_more_than_one_list_is_refused_whole() {
     assert_eq!(peer.next_line(), format!("got {}", words(&note(1))));
 }
 
-/// A close that cannot wait for packets scheduled far ahead gives up at the close timeout, unschedules
-/// them and says how many in `unsent`.
+/// A close that cannot wait for packets scheduled far ahead gives up at the close timeout,
+/// unschedules them and says how many in `unsent`.
 fn a_close_that_times_out_counts_what_it_gave_up_on() {
     let rig = Rig::with("close-times-out", |builder| {
         builder.close_timeout(Duration::from_millis(50))
@@ -358,8 +358,8 @@ fn endpoint(name: &str) -> Endpoint {
         .unwrap()
 }
 
-/// What a published Endpoint is, to another process and to its own client: another process finds its
-/// source under the port id the endpoint reports, and its client never lists it.
+/// What a published Endpoint is, to another process and to its own client: another process finds
+/// its source under the port id the endpoint reports, and its client never lists it.
 fn a_published_endpoint_is_found_by_another_process_and_never_listed_to_its_client() {
     let rig = Rig::open("publish");
     rig.ready();
@@ -434,8 +434,8 @@ fn what_the_sender_sends_from_another_thread_reaches_a_peer_in_order() {
     }
 }
 
-/// What another process writes arrives at the receiving half on another thread, in order, with times
-/// that do not run backward.
+/// What another process writes arrives at the receiving half on another thread, in order, with
+/// times that do not run backward.
 fn what_a_peer_writes_arrives_at_the_receiver_on_another_thread() {
     let rig = Rig::open("receiver");
     rig.ready();

@@ -87,8 +87,8 @@ impl Shared {
         self.0.waker.wait(pause);
     }
 
-    /// Hands `output` to the thread, which the caller then wakes to take it. If the thread has ended, the output
-    /// comes back: nothing would ever take it.
+    /// Hands `output` to the thread, which the caller then wakes to take it. If the thread has
+    /// ended, the output comes back: nothing would ever take it.
     pub(super) fn add_output(&self, output: ThreadOutput) -> Result<(), Box<ThreadOutput>> {
         {
             let mut pending = self.0.pending.lock();

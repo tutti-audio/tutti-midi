@@ -317,8 +317,8 @@ fn dropping_the_endpoint_removes_it() {
     announcements.wait_until(|| clients_named(&peer, &name).is_empty());
 }
 
-/// Dropping the Endpoint removes it while a clone of its sender is alive, and the sender's next send is
-/// refused as closed.
+/// Dropping the Endpoint removes it while a clone of its sender is alive, and the sender's next
+/// send is refused as closed.
 #[test]
 fn dropping_the_endpoint_removes_it_while_a_sender_lives() {
     let _slot = crate::support::slot();

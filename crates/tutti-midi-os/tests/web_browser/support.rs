@@ -1,5 +1,5 @@
-//! What the cases share: the device, the spy on the browser's ports, the hook's signal and the helpers
-//! that make a client and its packets.
+//! What the cases share: the device, the spy on the browser's ports, the hook's signal and the
+//! helpers that make a client and its packets.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -43,10 +43,11 @@ impl Drop for Device {
     }
 }
 
-/// A spy on the browser's own `MIDIPort.open`, `MIDIPort.close` and `EventTarget.removeEventListener`,
-/// which calls the real ones and notes each call and each promise that ends. It tests this crate by
-/// what the crate asks the browser for and what state the browser's ports end in; nothing of the crate
-/// is replaced. One case has it at a time (the device lock).
+/// A spy on the browser's own `MIDIPort.open`, `MIDIPort.close` and
+/// `EventTarget.removeEventListener`, which calls the real ones and notes each call and each
+/// promise that ends. It tests this crate by what the crate asks the browser for and what state the
+/// browser's ports end in; nothing of the crate is replaced. One case has it at a time (the device
+/// lock).
 pub(crate) struct Spy {
     object: JsValue,
 }

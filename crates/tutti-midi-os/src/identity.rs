@@ -43,8 +43,8 @@ pub enum OsPortIdentity {
     CoreMidi(i32),
     /// Linux: the client and port names.
     ///
-    /// ALSA's numbers last only as long as the connection, so the names stand in. Another unit of the
-    /// same name has the same identity.
+    /// ALSA's numbers last only as long as the connection, so the names stand in. Another unit of
+    /// the same name has the same identity.
     Alsa {
         /// The sequencer client's name.
         client: String,
@@ -53,20 +53,20 @@ pub enum OsPortIdentity {
     },
     /// Windows Multimedia (WinMM): an input port.
     ///
-    /// The direction is part of the identity because the input and the output of one device share the
-    /// rest.
+    /// The direction is part of the identity because the input and the output of one device share
+    /// the rest.
     WinMmInput(WinMmPort),
     /// Windows Multimedia (WinMM): an output port; see [`WinMmInput`](Self::WinMmInput).
     WinMmOutput(WinMmPort),
     /// Windows MIDI Services: the endpoint device id.
     ///
-    /// It is the device interface path, which survives unplugging and plugging in again. One id names
-    /// both directions.
+    /// It is the device interface path, which survives unplugging and plugging in again. One id
+    /// names both directions.
     MidiServices(String),
     /// Web browsers: the port's `MIDIPort.id`.
     ///
-    /// The browser keeps it across sessions where it can (W3C Web MIDI API, `MIDIPort`, `id`). An input
-    /// and an output have different ids.
+    /// The browser keeps it across sessions where it can (W3C Web MIDI API, `MIDIPort`, `id`). An
+    /// input and an output have different ids.
     WebMidi(String),
     /// A port of a [`custom`](crate::custom) backend.
     ///

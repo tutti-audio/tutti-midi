@@ -23,10 +23,10 @@ use crate::{Arrival, Error};
 const MESSAGE: &str = "midimessage";
 
 /// The backend half of an input: the listener on the port, and the port this crate opened. Closing
-/// it, or dropping it, takes the listener off, so nothing more is delivered; the port is closed with
-/// the last handle of the client open on it (one `MIDIPort` serves every handle), so the device is let
-/// go: the port is this access's own object (each `requestMIDIAccess` gives its own), and a system
-/// that cannot share a device would otherwise keep it busy.
+/// it, or dropping it, takes the listener off, so nothing more is delivered; the port is closed
+/// with the last handle of the client open on it (one `MIDIPort` serves every handle), so the
+/// device is let go: the port is this access's own object (each `requestMIDIAccess` gives its own),
+/// and a system that cannot share a device would otherwise keep it busy.
 pub(crate) struct WebInput {
     port: MidiInput,
     /// The `MIDIPort.id`, and how many handles of the client are open on ports.
@@ -44,8 +44,8 @@ impl fmt::Debug for WebInput {
 }
 
 impl WebInput {
-    /// Takes the listener off the port, and closes the port if no other handle is open on it. It does
-    /// nothing the second time.
+    /// Takes the listener off the port, and closes the port if no other handle is open on it. It
+    /// does nothing the second time.
     fn detach(&self) {
         if !self.detached.replace(true) {
             // A listener that was not added is no error for `removeEventListener`.
@@ -61,8 +61,8 @@ impl WebInput {
 }
 
 /// Asks the browser to close `port`, and notes it closing until the browser says it has. A handle
-/// opened meanwhile waits for that. The promise of `close` completes with the browser; a port that is
-/// gone has nothing to close.
+/// opened meanwhile waits for that. The promise of `close` completes with the browser; a port that
+/// is gone has nothing to close.
 fn close_port(open: &Rc<RefCell<OpenPorts<Promise>>>, port: &MidiInput, key: &str) {
     let closed = port.close();
     let number = open.borrow_mut().start_close(key, closed.clone());
@@ -76,8 +76,8 @@ fn close_port(open: &Rc<RefCell<OpenPorts<Promise>>>, port: &MidiInput, key: &st
 
 impl InputInterface for WebInput {
     /// Takes the listener off the port, and closes the port with the last handle open on it. What
-    /// arrived before is still to be read. The browser's `close` completes on its own and has nothing
-    /// to wait for.
+    /// arrived before is still to be read. The browser's `close` completes on its own and has
+    /// nothing to wait for.
     fn close(&self) -> Result<(), Error> {
         self.detach();
         Ok(())
@@ -99,8 +99,8 @@ fn pairing_now(sink: &InputSink) -> Option<Pairing> {
     Pairing::try_measure(|| sink.now(), || performance_now().map(reading).ok_or(())).ok()
 }
 
-/// Starts listening on `port`, delivering to `sink`: the port is opened, and the listener added when it
-/// is, by a task of the page. What the port is sent before then is not read.
+/// Starts listening on `port`, delivering to `sink`: the port is opened, and the listener added
+/// when it is, by a task of the page. What the port is sent before then is not read.
 pub(super) fn open_input(
     port: MidiInput,
     open: Rc<RefCell<OpenPorts<Promise>>>,
@@ -182,7 +182,8 @@ struct OpenTask {
 }
 
 impl OpenTask {
-    /// Waits for `closing`, if the port was closing, then opens the port unless the handle has let go.
+    /// Waits for `closing`, if the port was closing, then opens the port unless the handle has let
+    /// go.
     async fn run(self, closing: Option<Promise>) {
         if let Some(closed) = closing {
             // Whatever the close came to, the port is asked to open after it.

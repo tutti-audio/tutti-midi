@@ -119,8 +119,8 @@ impl ClientInterface for WebMidi {
         Ok(open_output(output, &self.state.context, sink).into())
     }
 
-    /// Web MIDI carries MIDI 1.0 bytes and publishes no endpoint: the one thing it answers is whether
-    /// the access was given with System Exclusive messages.
+    /// Web MIDI carries MIDI 1.0 bytes and publishes no endpoint: the one thing it answers is
+    /// whether the access was given with System Exclusive messages.
     fn capabilities(&self) -> Capabilities {
         let sysex = self
             .state

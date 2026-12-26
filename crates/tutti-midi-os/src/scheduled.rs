@@ -78,8 +78,8 @@ impl Scheduled {
 }
 
 /// Waits until the time of the latest packet in `scheduled`, at most the close timeout, by the
-/// client's clock: the system delivers a packet at its time and reports no delivery. At the bound it
-/// calls `unschedule`, counts what was ahead as lost and says so.
+/// client's clock: the system delivers a packet at its time and reports no delivery. At the bound
+/// it calls `unschedule`, counts what was ahead as lost and says so.
 ///
 /// # Errors
 ///

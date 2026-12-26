@@ -186,8 +186,8 @@ fn a_full_schedule_refuses_whole_and_send_takes_the_prefix() {
     assert_eq!(wired.received.next(), note_got(5));
 }
 
-/// `close` waits for what `send_at` scheduled to be written, and a close that reaches its bound says
-/// what it waited for and discards what was left: the peer never reads it.
+/// `close` waits for what `send_at` scheduled to be written, and a close that reaches its bound
+/// says what it waited for and discards what was left: the peer never reads it.
 #[test]
 fn close_waits_for_the_scheduled_packets_and_names_a_wait_that_gives_up() {
     let _slot = slot();
@@ -221,10 +221,10 @@ fn close_waits_for_the_scheduled_packets_and_names_a_wait_that_gives_up() {
     ));
 }
 
-/// A long System Exclusive message on one output, with a note behind it, and a note on another: each
-/// output's packets arrive whole and in order, and nothing is lost. How long the second note waits
-/// is the driver's, which may hold the thread inside `midiOutLongMsg` for a large message, so no
-/// time or order across the two outputs is asserted.
+/// A long System Exclusive message on one output, with a note behind it, and a note on another:
+/// each output's packets arrive whole and in order, and nothing is lost. How long the second note
+/// waits is the driver's, which may hold the thread inside `midiOutLongMsg` for a large message, so
+/// no time or order across the two outputs is asserted.
 #[test]
 fn a_long_sysex_on_one_output_loses_and_reorders_nothing_on_either() {
     let _slot = slot();

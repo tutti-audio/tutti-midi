@@ -2,8 +2,8 @@ use std::error::Error as _;
 
 use super::*;
 
-/// A refusal by the user or by the page's policy is `PermissionDenied`, whichever of the two names the browser
-/// uses.
+/// A refusal by the user or by the page's policy is `PermissionDenied`, whichever of the two names
+/// the browser uses.
 #[test]
 fn a_refusal_of_access_is_denied() {
     assert!(matches!(
@@ -17,8 +17,8 @@ fn a_refusal_of_access_is_denied() {
 }
 
 /// `NotSupportedError` is what the Web MIDI text names for a rejection that is none of the others
-/// ("or otherwise"), not a browser with no Web MIDI, which has no `requestMIDIAccess` to call: it is an
-/// `Os` error that keeps the exception's name.
+/// ("or otherwise"), not a browser with no Web MIDI, which has no `requestMIDIAccess` to call: it
+/// is an `Os` error that keeps the exception's name.
 #[test]
 fn not_supported_is_the_catch_all_and_an_os_error() {
     let error = open_failure("NotSupportedError", "no");
@@ -33,7 +33,8 @@ fn not_supported_is_the_catch_all_and_an_os_error() {
     assert_eq!(cause, "NotSupportedError: no");
 }
 
-/// Any other exception is an `Os` error that names the call and keeps the exception's name and message.
+/// Any other exception is an `Os` error that names the call and keeps the exception's name and
+/// message.
 #[test]
 fn another_exception_is_an_os_error_naming_the_call() {
     let error = open_failure("AbortError", "the page went away");

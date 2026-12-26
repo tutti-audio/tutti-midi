@@ -99,9 +99,9 @@ fn a_spawned_thread_has_the_name_it_was_given() {
     assert_eq!(name.as_deref(), Some("a name of its own"));
 }
 
-/// A thread that joins itself (a hook that closes the client runs on the backend's thread) waits for
-/// nothing and leaves the join to the others: a later `join` from another thread still waits for the
-/// thread, and ends at the bound while it runs.
+/// A thread that joins itself (a hook that closes the client runs on the backend's thread) waits
+/// for nothing and leaves the join to the others: a later `join` from another thread still waits
+/// for the thread, and ends at the bound while it runs.
 #[test]
 fn a_join_from_the_thread_itself_leaves_the_handle_to_wait() {
     let (own_result, own) = mpsc::channel();

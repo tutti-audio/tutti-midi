@@ -84,11 +84,12 @@ pub(super) fn publish(
 }
 
 /// The half of an Endpoint that sends. [`release`](OutputInterface::release) lets go of the
-/// sequencer client the output holds, so that closing or dropping the Endpoint removes it even while a
-/// clone of its [`Sender`](crate::virtual_endpoint::Sender) is alive; a send after it is closed.
+/// sequencer client the output holds, so that closing or dropping the Endpoint removes it even
+/// while a clone of its [`Sender`](crate::virtual_endpoint::Sender) is alive; a send after it is
+/// closed.
 ///
-/// A call takes a reference to the output under the lock and works on it after the lock is let go, so
-/// a `close` that waits for the queue never blocks a `send`.
+/// A call takes a reference to the output under the lock and works on it after the lock is let go,
+/// so a `close` that waits for the queue never blocks a `send`.
 #[derive(Debug)]
 struct EndpointOutput(Mutex<Option<Arc<Output>>>);
 

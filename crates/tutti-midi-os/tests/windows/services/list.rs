@@ -90,8 +90,8 @@ fn a_handle_that_is_not_listed_is_not_found() {
 }
 
 /// What the service reports of a loopback endpoint, which a peer writes MIDI 2.0 packets to
-/// (`receive` and `send`): it supports both protocols, and none is agreed yet, so the port's protocol is none
-/// (`Port::protocol` is `None` until the service reports one).
+/// (`receive` and `send`): it supports both protocols, and none is agreed yet, so the port's
+/// protocol is none (`Port::protocol` is `None` until the service reports one).
 #[test]
 fn a_loopback_endpoint_supports_both_protocols_and_has_agreed_none() {
     use tutti_midi_os::tutti_ump::discovery::Protocols;

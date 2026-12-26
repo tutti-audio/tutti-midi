@@ -1,8 +1,8 @@
 //! Listening to the sequencer's announcements of ports that come and go.
 //!
 //! The kernel's `System:Announce` port sends an event whenever a client or port starts, exits or
-//! changes. The thread's announce client is subscribed to it. On an event the thread lists the ports
-//! again and reports the difference; a burst of events is one listing.
+//! changes. The thread's announce client is subscribed to it. On an event the thread lists the
+//! ports again and reports the difference; a burst of events is one listing.
 //!
 //! What the events add is which id the kernel gave to a *new* client. The kernel frees a
 //! client number and posts every `PORT_EXIT` of the old owner under one lock before the number
@@ -15,24 +15,23 @@
 //! reported gone and present even when the new port is identical.
 //!
 //! A `PORT_START` is not so: the kernel makes a port visible (`snd_seq_insert_port`) before it
-//! posts the start, so a listing, quiet or not, can list a port whose own start is yet to come.
-//! The first `PORT_START` read for a port the announce client listed that way is the port's own. One read
-//! for a port whose start was seen is a port made again on a live client: a new owner too.
+//! posts the start, so a listing, quiet or not, can list a port whose own start is yet to come. The
+//! first `PORT_START` read for a port the announce client listed that way is the port's own. One
+//! read for a port whose start was seen is a port made again on a live client: a new owner too.
 //!
-//! A client exit says nothing about the owner the listing shows, and a rename is an identity
-//! change the listing shows by itself. Both matter once, for an id a look that did not quiet
-//! lists under another identity: a rename of its owner (whose start was read) or a new
-//! owner (whose start is yet to come). The first announcement read for it tells
-//! ([`PortReports::change_of`]): a change is the rename and costs no start read; a port exit or a start
-//! is the new owner. The classification cannot tell a change read for an earlier rename from
-//! the rename of the listed identity, so a replug that follows a rename read in the same look can
-//! be reported twice, never missed.
+//! A client exit says nothing about the owner the listing shows, and a rename is an identity change
+//! the listing shows by itself. Both matter once, for an id a look that did not quiet lists under
+//! another identity: a rename of its owner (whose start was read) or a new owner (whose start is
+//! yet to come). The first announcement read for it tells ([`PortReports::change_of`]): a change is
+//! the rename and costs no start read; a port exit or a start is the new owner. The classification
+//! cannot tell a change read for an earlier rename from the rename of the listed identity, so a
+//! replug that follows a rename read in the same look can be reported twice, never missed.
 //!
-//! A listing cut short is not a look; the announce client asks to be woken again until one is whole, so a
-//! removal it has read does not wait for an unrelated announcement.
+//! A listing cut short is not a look; the announce client asks to be woken again until one is
+//! whole, so a removal it has read does not wait for an unrelated announcement.
 //!
-//! Listing runs on the announce client itself, never on a new client: a new client announces its own start,
-//! port and exit to this very port, and the announce client would wake itself for ever.
+//! Listing runs on the announce client itself, never on a new client: a new client announces its
+//! own start, port and exit to this very port, and the announce client would wake itself for ever.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::os::fd::OwnedFd;
@@ -68,8 +67,8 @@ pub(super) struct Announcements {
 }
 
 impl Announcements {
-    /// Whether the read has taken [`MAX_ANNOUNCEMENTS_READ`]; it stops there, and the list_until_quiet reads
-    /// again.
+    /// Whether the read has taken [`MAX_ANNOUNCEMENTS_READ`]; it stops there, and the
+    /// list_until_quiet reads again.
     fn is_full(&self) -> bool {
         self.events.len() >= MAX_ANNOUNCEMENTS_READ
     }
@@ -131,18 +130,18 @@ fn backoff(failures: u32) -> Duration {
     Duration::from_millis(ms.min(1000))
 }
 
-/// What the announce client keeps between wakes: what it needs to tell a new owner of a number from the
-/// one already reported.
+/// What the announce client keeps between wakes: what it needs to tell a new owner of a number from
+/// the one already reported.
 #[derive(Debug, Default)]
 pub(super) struct PortReports {
     /// The identity each reported id was reported under.
     known: BTreeMap<PortId, OsPortIdentity>,
     /// The ids of the last look reported.
     last: BTreeSet<PortId>,
-    /// Ids first listed by a look whose list_until_quiet did not quiet, so their client's start may not
-    /// have been read yet: the first start read for one confirms it and is no new owner. A
-    /// id listed by a quiet look is not here, because the quiet read proves its client's
-    /// start has been read.
+    /// Ids first listed by a look whose list_until_quiet did not quiet, so their client's start may
+    /// not have been read yet: the first start read for one confirms it and is no new owner. A id
+    /// listed by a quiet look is not here, because the quiet read proves its client's start has
+    /// been read.
     start_unread: BTreeSet<PortId>,
     /// PortReports ids a non-quiet look lists under another identity, and in `start_unread` for
     /// it: a rename of the owner (whose start was read) or a new owner (whose start is yet
@@ -159,7 +158,8 @@ pub(super) struct PortReports {
     /// Wakes in a row that had no look. The announce client asks to be woken again until one has.
     failures: u32,
     /// Whether the last look was not followed by a quiet read: announcements may still be in
-    /// alsa-lib's buffer, which no descriptor shows, so the announce client reads again without waiting.
+    /// alsa-lib's buffer, which no descriptor shows, so the announce client reads again without
+    /// waiting.
     unquiet: bool,
 }
 
@@ -252,8 +252,8 @@ impl PortReports {
         })
     }
 
-    /// One wake: looks until quiet, then reports the look with the ids `first` and the later reads say
-    /// have a new owner. `None` if no look succeeded.
+    /// One wake: looks until quiet, then reports the look with the ids `first` and the later reads
+    /// say have a new owner. `None` if no look succeeded.
     pub(super) fn next_report(
         &mut self,
         first: Announcements,
@@ -303,12 +303,12 @@ impl PortReports {
         })
     }
 
-    /// The ids whose client's start may still be unread after a look: none after a quiet one;
-    /// after one that did not quiet, those listed first by it or listed under another identity
-    /// that no start read in `events` names and whose first announcement in `events` is not a
-    /// change (a change is a rename of the owner whose start was read; a rename not yet read
-    /// is [`PortReports::renamed_or_replaced`] until its first announcement), and those that were start_unread
-    /// before and still are.
+    /// The ids whose client's start may still be unread after a look: none after a quiet one; after
+    /// one that did not quiet, those listed first by it or listed under another identity that no
+    /// start read in `events` names and whose first announcement in `events` is not a change (a
+    /// change is a rename of the owner whose start was read; a rename not yet read is
+    /// [`PortReports::renamed_or_replaced`] until its first announcement), and those that were
+    /// start_unread before and still are.
     fn start_unread_after(
         kept: BTreeSet<PortId>,
         last: &BTreeSet<PortId>,
@@ -353,8 +353,8 @@ impl PortReports {
         })
     }
 
-    /// The ids in [`PortReports::renamed_or_replaced`] after a look: those that were and still are, and the
-    /// reported ids it lists under another identity whose `events` do not tell yet.
+    /// The ids in [`PortReports::renamed_or_replaced`] after a look: those that were and still are,
+    /// and the reported ids it lists under another identity whose `events` do not tell yet.
     fn renamed_or_replaced_after(
         kept: BTreeSet<PortId>,
         last: &BTreeSet<PortId>,

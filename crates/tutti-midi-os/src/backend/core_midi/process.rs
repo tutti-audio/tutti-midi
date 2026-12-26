@@ -1,12 +1,13 @@
 //! What the process has of Core MIDI: its one client, the thread that made it, the claim on it, and
 //! where its notifications go.
 //!
-//! Core MIDI delivers the notifications of the process's client to the run loop that was current when
-//! the client was first made, and only while a thread runs that loop. Apple says not to dispose the
-//! client. So one thread, named `tutti-midi-os`, makes the client and then runs its loop for the rest of
-//! the process: it is started by the first `open` (an `open` whose thread the system refuses reports
-//! it, and the next one tries again), sits idle while no [`Client`](crate::Client) is open, and is
-//! never joined. Its notifications reach whichever client of this crate is open now.
+//! Core MIDI delivers the notifications of the process's client to the run loop that was current
+//! when the client was first made, and only while a thread runs that loop. Apple says not to
+//! dispose the client. So one thread, named `tutti-midi-os`, makes the client and then runs its
+//! loop for the rest of the process: it is started by the first `open` (an `open` whose thread the
+//! system refuses reports it, and the next one tries again), sits idle while no
+//! [`Client`](crate::Client) is open, and is never joined. Its notifications reach whichever client
+//! of this crate is open now.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
@@ -25,13 +26,13 @@ use crate::process_thread::ProcessThread;
 static OPEN: AtomicBool = AtomicBool::new(false);
 
 /// The `MIDIUniqueID` of each source and destination of the Endpoints this process published, and
-/// whether a listing has seen it: the process's own ports are never listed, to any client. An id leaves
-/// once a listing that saw it finds the system no longer has it, so a client that opens after another
-/// closed still hides an Endpoint that is still up.
+/// whether a listing has seen it: the process's own ports are never listed, to any client. An id
+/// leaves once a listing that saw it finds the system no longer has it, so a client that opens
+/// after another closed still hides an Endpoint that is still up.
 static OWN: Mutex<Vec<(i32, bool)>> = Mutex::new(Vec::new());
 
-/// Locked by a call of `publish` from before the Endpoint is made until its ids are in [`OWN`], so no
-/// listing offers it as a port in between.
+/// Locked by a call of `publish` from before the Endpoint is made until its ids are in [`OWN`], so
+/// no listing offers it as a port in between.
 pub(super) static PUBLISHING: Mutex<()> = Mutex::new(());
 
 /// The thread that makes the process's client and runs its loop.
@@ -60,8 +61,8 @@ struct Request {
     result: Arc<OneShot<Result<Client, tutti_core_midi::Error>>>,
 }
 
-/// The claim of the process's Core MIDI client by an open client of this crate. Dropping it lets the
-/// next `open` have it.
+/// The claim of the process's Core MIDI client by an open client of this crate. Dropping it lets
+/// the next `open` have it.
 #[derive(Debug)]
 pub(super) struct Claim(());
 
@@ -113,8 +114,8 @@ pub(super) fn add_own(ids: &[i32]) {
     OWN.lock().extend(ids.iter().map(|id| (*id, false)));
 }
 
-/// The ids to leave out of a listing; `listed` are the ids of every source and destination the system
-/// lists now. An id a listing saw and now finds missing is dropped.
+/// The ids to leave out of a listing; `listed` are the ids of every source and destination the
+/// system lists now. An id a listing saw and now finds missing is dropped.
 pub(super) fn own_among(listed: &[i32]) -> Vec<i32> {
     let mut own = OWN.lock();
     for (id, seen) in own.iter_mut() {
@@ -161,8 +162,8 @@ pub(super) fn new_client(
     result.wait(bound)
 }
 
-/// The process thread's body: waits for a request to make the client, makes it, and then runs its loop for
-/// the rest of the process.
+/// The process thread's body: waits for a request to make the client, makes it, and then runs its
+/// loop for the rest of the process.
 fn run() {
     let process = process();
     loop {
@@ -194,8 +195,8 @@ fn run() {
 /// A notification of the client: one that changes the ports has the open client list them again.
 ///
 /// That is a source, a destination or a UMP Endpoint added, removed or changed, as the payload says
-/// (`Notification::is_endpoint_change`): the four notifications of the UMP Endpoint manager (macOS 15
-/// and later) arrive here with the client's own, and the listing they cause reads the Endpoint's
+/// (`Notification::is_endpoint_change`): the four notifications of the UMP Endpoint manager (macOS
+/// 15 and later) arrive here with the client's own, and the listing they cause reads the Endpoint's
 /// `EndpointInfo` again, so a changed Endpoint or Function Block is reported as a changed port.
 fn notify(notification: Notification) {
     if !notification.is_endpoint_change() {

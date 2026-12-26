@@ -21,11 +21,13 @@ use crate::pairing::Pairing;
 /// The backend half of an output.
 ///
 /// The browser holds what `send_at` hands it until its time and says nothing of its delivery, so
-/// there is nothing to wait for and nothing to take back: [`close`](OutputInterface::close) returns at
-/// once and leaves the port open, because closing it would cancel what was sent for a later time.
+/// there is nothing to wait for and nothing to take back: [`close`](OutputInterface::close) returns
+/// at once and leaves the port open, because closing it would cancel what was sent for a later
+/// time.
 pub(crate) struct WebOutput {
     port: MidiOutput,
-    /// Joins the SysEx7 packets of a message; the page has one thread, so a borrow is never contended.
+    /// Joins the SysEx7 packets of a message; the page has one thread, so a borrow is never
+    /// contended.
     writer: RefCell<Writer>,
     /// The bytes of the message being sent, kept to be reused.
     scratch: RefCell<Vec<u8>>,
@@ -94,7 +96,8 @@ impl WebOutput {
         Ok(())
     }
 
-    /// The `DOMHighResTimeStamp` of the client's instant `at`, by a pairing of the two clocks read now.
+    /// The `DOMHighResTimeStamp` of the client's instant `at`, by a pairing of the two clocks read
+    /// now.
     fn departure_timestamp(&self, at: Instant) -> Option<f64> {
         let pairing = Pairing::try_measure(
             || self.context.now(),
@@ -112,8 +115,8 @@ impl OutputInterface for WebOutput {
         self.transmit(packets, None).map_err(|_| Error::Closed)
     }
 
-    /// Hands `packets` to the browser for `at`. A page with no `performance` has no time to give, and
-    /// the browser sends them now.
+    /// Hands `packets` to the browser for `at`. A page with no `performance` has no time to give,
+    /// and the browser sends them now.
     fn send_at(&self, at: Instant, packets: &[Ump]) -> Result<(), TrySendError<()>> {
         self.transmit(packets, self.departure_timestamp(at))
             .map_err(|_| TrySendError::Disconnected(()))

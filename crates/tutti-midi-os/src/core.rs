@@ -203,7 +203,8 @@ impl Core {
     }
 
     /// Ends the client on `error` (its first), and calls the hook if this ended it. A hook that
-    /// panics ends nothing more. A client that has ended takes no second end, and a clean close is not rewritten as an error.
+    /// panics ends nothing more. A client that has ended takes no second end, and a clean close is
+    /// not rewritten as an error.
     pub(crate) fn fail(&self, error: Error) {
         if self.is_closed() {
             return;
@@ -214,8 +215,8 @@ impl Core {
         self.finish();
     }
 
-    /// The body of every thread a backend starts through [`Context::spawn`](crate::custom::Context::spawn):
-    /// a failure or a panic ends the client.
+    /// The body of every thread a backend starts through
+    /// [`Context::spawn`](crate::custom::Context::spawn): a failure or a panic ends the client.
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub(crate) fn run_thread(&self, body: impl FnOnce() -> Result<(), Error>) {
         match catch(body) {
@@ -225,10 +226,10 @@ impl Core {
         }
     }
 
-    /// Makes the listing `list_ports` returns the list `ports` returns, and queues the events that say what
-    /// changed, then `Ready` if this is the first complete listing. The look and the update are one
-    /// step under the table's lock. Calls the hook if any event was queued, with no lock taken. It
-    /// does nothing once the client has ended.
+    /// Makes the listing `list_ports` returns the list `ports` returns, and queues the events that
+    /// say what changed, then `Ready` if this is the first complete listing. The look and the
+    /// update are one step under the table's lock. Calls the hook if any event was queued, with no
+    /// lock taken. It does nothing once the client has ended.
     pub(crate) fn list_with(&self, list_ports: impl FnOnce() -> Listing) {
         if self.is_closed() {
             return;

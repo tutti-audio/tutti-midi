@@ -56,9 +56,9 @@ use crate::thread::join_unless_current;
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// Asks `daemon` to stop, again while its command queue is full, and waits until it reports that it
-/// has: by then it has sent the goodbye of what it published (RFC 6762 section 10.1). Gives up after
-/// [`SHUTDOWN_TIMEOUT`]. Returns whether the daemon is known to have stopped. The daemon's thread is
-/// the library's and cannot be joined: it ends just after the report.
+/// has: by then it has sent the goodbye of what it published (RFC 6762 section 10.1). Gives up
+/// after [`SHUTDOWN_TIMEOUT`]. Returns whether the daemon is known to have stopped. The daemon's
+/// thread is the library's and cannot be joined: it ends just after the report.
 fn stop(daemon: &ServiceDaemon) -> bool {
     let until = Instant::now() + SHUTDOWN_TIMEOUT;
     loop {
@@ -127,14 +127,15 @@ pub struct Advertisement {
 impl Advertisement {
     /// Starts announcing the Host `identity`, which listens on `port`.
     ///
-    /// `hostname` is the mDNS name it is published under. `addresses` are the IP addresses to publish.
-    /// If the slice is empty, every address of this computer is published, and kept up to date as they
-    /// change.
+    /// `hostname` is the mDNS name it is published under. `addresses` are the IP addresses to
+    /// publish. If the slice is empty, every address of this computer is published, and kept up to
+    /// date as they change.
     ///
     /// # Errors
     ///
     /// - [`Error::Hostname`] if `hostname` is not ASCII.
-    /// - [`Error::ServiceInstanceName`] if the identity's name is longer than a DNS label (63 bytes).
+    /// - [`Error::ServiceInstanceName`] if the identity's name is longer than a DNS label (63
+    ///   bytes).
     /// - [`Error::Mdns`] if the mDNS service cannot start or publish.
     ///
     /// # Examples
@@ -175,10 +176,10 @@ impl std::fmt::Debug for Advertisement {
 }
 
 impl Drop for Advertisement {
-    /// Withdraws the advertisement and stops its mDNS daemon, waiting up to one second for the daemon
-    /// to report that it has stopped, so that the goodbye (RFC 6762 section 10.1) has been sent when
-    /// the drop returns, before a process that exits next. A daemon that does not report within the
-    /// second is left to end on its own.
+    /// Withdraws the advertisement and stops its mDNS daemon, waiting up to one second for the
+    /// daemon to report that it has stopped, so that the goodbye (RFC 6762 section 10.1) has been
+    /// sent when the drop returns, before a process that exits next. A daemon that does not report
+    /// within the second is left to end on its own.
     fn drop(&mut self) {
         // Unpublish so neighbours drop the entry now. A daemon that stops withdraws what it still
         // has, so a command the queue has no room for loses nothing.
@@ -205,13 +206,13 @@ impl TryFrom<&ResolvedService> for FoundHost {
 
     /// Reads a Host from a service that the `mdns-sd` library has resolved.
     ///
-    /// An IPv6 address keeps the scope id (the interface number) the library reports, so a link-local
-    /// address such as `fe80::1%3` reaches the interface it was found on.
+    /// An IPv6 address keeps the scope id (the interface number) the library reports, so a
+    /// link-local address such as `fe80::1%3` reaches the interface it was found on.
     ///
     /// # Errors
     ///
-    /// [`Error::Discovery`] if a TXT key is missing or invalid, and [`Error::NoAddress`] if the service
-    /// lists no address.
+    /// [`Error::Discovery`] if a TXT key is missing or invalid, and [`Error::NoAddress`] if the
+    /// service lists no address.
     fn try_from(service: &ResolvedService) -> Result<Self, Error> {
         let identity = read_txt(|key| service.get_property_val(key).flatten())?;
         let mut addresses: Vec<SocketAddr> = service
@@ -318,8 +319,8 @@ impl Builder {
 
     /// Sets how many unread Host events the browser keeps.
     ///
-    /// An event that finds the queue full is discarded and counted in [`Browser::losses`]. The default
-    /// is 4096. Zero is refused by [`browse`](Self::browse).
+    /// An event that finds the queue full is discarded and counted in [`Browser::losses`]. The
+    /// default is 4096. Zero is refused by [`browse`](Self::browse).
     ///
     /// # Examples
     ///
@@ -340,9 +341,10 @@ impl Builder {
 
     /// Sets a function to call after a Host event is queued, and when the browser's thread ends.
     ///
-    /// Call [`Browser::next_event`] until it returns `None`. The function runs on the browser's thread
-    /// and may call the browser. It must not block: signal a channel or set a flag. A panic in it ends
-    /// the thread, which [`Browser::error`] reports as [`Error::Panicked`]. By default there is none.
+    /// Call [`Browser::next_event`] until it returns `None`. The function runs on the browser's
+    /// thread and may call the browser. It must not block: signal a channel or set a flag. A panic
+    /// in it ends the thread, which [`Browser::error`] reports as [`Error::Panicked`]. By default
+    /// there is none.
     ///
     /// # Examples
     ///
@@ -510,7 +512,8 @@ impl Browser {
     ///
     /// # Errors
     ///
-    /// [`Error::Mdns`] if the mDNS service cannot start, and [`Error::Thread`] if the thread cannot.
+    /// [`Error::Mdns`] if the mDNS service cannot start, and [`Error::Thread`] if the thread
+    /// cannot.
     ///
     /// # Examples
     ///

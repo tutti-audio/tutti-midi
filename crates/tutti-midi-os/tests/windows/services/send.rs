@@ -95,8 +95,8 @@ fn send_reaches_the_peer_in_order_across_transmissions() {
     );
 }
 
-/// The service reports no protocol agreed for a loopback endpoint, so nothing is refused: a MIDI 2.0
-/// packet is sent with the MIDI 1.0 one before it, and arrives.
+/// The service reports no protocol agreed for a loopback endpoint, so nothing is refused: a MIDI
+/// 2.0 packet is sent with the MIDI 1.0 one before it, and arrives.
 #[test]
 fn a_midi2_packet_to_a_port_with_no_agreed_protocol_is_sent() {
     let _slot = slot();

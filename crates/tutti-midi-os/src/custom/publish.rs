@@ -1,5 +1,5 @@
-//! What a backend is asked to publish, and what it gives back for a virtual Endpoint: [`Publish`] and
-//! [`VirtualEndpointHandle`].
+//! What a backend is asked to publish, and what it gives back for a virtual Endpoint: [`Publish`]
+//! and [`VirtualEndpointHandle`].
 
 use tutti_rt_main_thread::MainThreadMarker;
 use tutti_ump::discovery::Endpoint;
@@ -20,8 +20,8 @@ pub struct Publish<'a> {
     pub main: MainThreadMarker,
     /// The Endpoint to publish.
     ///
-    /// In its [`protocol`](Endpoint::protocol) it takes the message types that protocol uses (M2-104
-    /// sections 3.2 and 3.3.1).
+    /// In its [`protocol`](Endpoint::protocol) it takes the message types that protocol uses
+    /// (M2-104 sections 3.2 and 3.3.1).
     pub endpoint: &'a Endpoint,
     /// Where to deliver what other applications write to the Endpoint.
     pub input: InputSink,

@@ -4,8 +4,8 @@ use std::io;
 
 use crate::Error;
 
-/// The error of a `requestMIDIAccess` that rejected with a `DOMException` named `name`, whose message
-/// is `message`.
+/// The error of a `requestMIDIAccess` that rejected with a `DOMException` named `name`, whose
+/// message is `message`.
 pub(super) fn open_failure(name: &str, message: &str) -> Error {
     match name {
         "NotAllowedError" | "SecurityError" => Error::PermissionDenied,
@@ -23,8 +23,8 @@ pub(super) enum SendFailure {
     /// The port is no longer connected (`InvalidStateError`): the output ends.
     Closed,
     /// The browser refused this message and the port stays: a System Exclusive message on an access
-    /// opened without it (`NotAllowedError`, which older browsers throw as `InvalidAccessError`), or bytes it does not take
-    /// (`TypeError`).
+    /// opened without it (`NotAllowedError`, which older browsers throw as `InvalidAccessError`),
+    /// or bytes it does not take (`TypeError`).
     Refused,
 }
 

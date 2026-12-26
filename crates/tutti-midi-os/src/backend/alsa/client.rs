@@ -91,8 +91,8 @@ pub(crate) struct ThreadState {
 }
 
 impl ThreadState {
-    /// The announce client and the read end of the wake socket, which the thread owns; the client's mark
-    /// as this crate's goes with the thread's end.
+    /// The announce client and the read end of the wake socket, which the thread owns; the client's
+    /// mark as this crate's goes with the thread's end.
     pub(super) fn into_parts(self) -> (AnnounceClient, UnixStream, OwnClient) {
         (self.announce, self.wake, self.own)
     }

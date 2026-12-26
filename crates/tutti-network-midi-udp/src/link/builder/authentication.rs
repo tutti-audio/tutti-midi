@@ -44,8 +44,8 @@ pub(super) enum Admit {
 impl Builder {
     /// Sets the password a Client proves it knows when the Host asks.
     ///
-    /// The Host sends a random one-time value (a CryptoNonce), and the Client answers with a digest of
-    /// it and the secret (M2-124 sections 6.7 to 6.9). A Host ignores this setting.
+    /// The Host sends a random one-time value (a CryptoNonce), and the Client answers with a digest
+    /// of it and the secret (M2-124 sections 6.7 to 6.9). A Host ignores this setting.
     ///
     /// It can be combined with [`user`](Self::user): the Client answers whichever the Host asks. By
     /// default the Client has no secret and cannot answer. See the
@@ -58,9 +58,9 @@ impl Builder {
 
     /// Sets the username and password a Client answers with when the Host asks for a user.
     ///
-    /// This is M2-124 section 6.10. A Host ignores this setting. A username that is empty, contains a
-    /// NUL or a leading Byte Order Mark, or is longer than 988 bytes is refused when the link is made.
-    /// By default the Client has no user. See [`users`](Self::users) for an example.
+    /// This is M2-124 section 6.10. A Host ignores this setting. A username that is empty, contains
+    /// a NUL or a leading Byte Order Mark, or is longer than 988 bytes is refused when the link is
+    /// made. By default the Client has no user. See [`users`](Self::users) for an example.
     #[must_use]
     pub fn user(mut self, username: &str, password: &str) -> Self {
         self.user = Some((username.to_owned(), password.into()));
@@ -74,8 +74,8 @@ impl Builder {
     ///
     /// With none of them, every Invitation is reported as an
     /// [`Event::Invitation`](tutti_network_midi::Event::Invitation) for you to
-    /// [`accept`](crate::NetworkLink::accept) or [`reject`](crate::NetworkLink::reject), so no Client
-    /// gets in by default. M2-124 section 6.4 leaves the decision to the Host.
+    /// [`accept`](crate::NetworkLink::accept) or [`reject`](crate::NetworkLink::reject), so no
+    /// Client gets in by default. M2-124 section 6.4 leaves the decision to the Host.
     ///
     /// # Examples
     ///
@@ -101,8 +101,8 @@ impl Builder {
     ///
     /// This is M2-124 section 6.10. Only [`host`](Self::host) uses it, and the last of
     /// [`admit_all`](Self::admit_all), [`shared_secret`](Self::shared_secret) and this wins. A
-    /// username that is empty, contains a NUL or a leading Byte Order Mark, or is longer than 988 bytes
-    /// is refused when the link is made.
+    /// username that is empty, contains a NUL or a leading Byte Order Mark, or is longer than 988
+    /// bytes is refused when the link is made.
     ///
     /// # Examples
     ///
@@ -132,8 +132,8 @@ impl Builder {
     /// Sets how many Clients can have a Session with a Host at once.
     ///
     /// One more is answered with a Bye whose reason is 0x40, "Invitation Failed: too many opened
-    /// sessions" (M2-124 chapter 8). Only [`host`](Self::host) uses it. The default is 16: M2-124 does
-    /// not specify a value.
+    /// sessions" (M2-124 chapter 8). Only [`host`](Self::host) uses it. The default is 16: M2-124
+    /// does not specify a value.
     ///
     /// # Examples
     ///
@@ -156,8 +156,8 @@ impl Builder {
 
     /// Sets how many wrong answers a Host takes from a Client before refusing it.
     ///
-    /// This is M2-124 section 6.7, and only [`host`](Self::host) uses it. Zero is refused when the link
-    /// is made. The default is 5: M2-124 does not specify a value.
+    /// This is M2-124 section 6.7, and only [`host`](Self::host) uses it. Zero is refused when the
+    /// link is made. The default is 5: M2-124 does not specify a value.
     ///
     /// # Examples
     ///
@@ -180,8 +180,8 @@ impl Builder {
 
     /// Sets how long a Host waits to answer a Client's first wrong answer.
     ///
-    /// Each later failure doubles the wait (M2-124 section 6.7). Only [`host`](Self::host) uses it. The
-    /// default is 100 ms, the value section 6.7 suggests. It must be between 1 ms and 1 h.
+    /// Each later failure doubles the wait (M2-124 section 6.7). Only [`host`](Self::host) uses it.
+    /// The default is 100 ms, the value section 6.7 suggests. It must be between 1 ms and 1 h.
     ///
     /// # Examples
     ///

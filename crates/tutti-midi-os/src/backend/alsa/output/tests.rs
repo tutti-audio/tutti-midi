@@ -91,7 +91,8 @@ fn a_close_with_nothing_scheduled_is_at_once() {
 }
 
 /// A port that went away since the listing is `NotFound`, though the kernel refuses the
-/// subscription with a code it has for other refusals: here the client is there and its port is not.
+/// subscription with a code it has for other refusals: here the client is there and its port is
+/// not.
 #[test]
 fn an_output_to_a_port_that_went_away_is_not_found() {
     let name = format!("tmo-{}-gone-out", std::process::id());

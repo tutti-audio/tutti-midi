@@ -8,7 +8,8 @@ use web_sys::{MidiAccess, MidiOptions, Performance};
 use super::failure::open_failure;
 use crate::{Error, Unavailable};
 
-/// The name and message of what the browser threw or rejected with: a `DOMException`, or any object.
+/// The name and message of what the browser threw or rejected with: a `DOMException`, or any
+/// object.
 pub(super) fn exception(value: &JsValue) -> (String, String) {
     let read = |key: &str| {
         Reflect::get(value, &JsValue::from_str(key))
@@ -25,8 +26,8 @@ pub(super) fn open_error(value: &JsValue) -> Error {
     open_failure(&name, &message)
 }
 
-/// Asks the browser for Web MIDI, with System Exclusive messages if `sysex`, and waits for the page's
-/// event loop to answer it.
+/// Asks the browser for Web MIDI, with System Exclusive messages if `sysex`, and waits for the
+/// page's event loop to answer it.
 ///
 /// # Errors
 ///

@@ -14,7 +14,8 @@ use crate::{Backend, Client, Error};
 /// [`tutti_alsa::MAX_CLIENT_NAME`] (`snd_seq_set_client_name`).
 #[cfg(all(target_os = "linux", alsa_backend))]
 const MAX_NAME_BYTES: Option<usize> = Some(tutti_alsa::MAX_CLIENT_NAME);
-/// The longest client name in bytes where the operating system limits it: no other backend limits it.
+/// The longest client name in bytes where the operating system limits it: no other backend limits
+/// it.
 #[cfg(not(all(target_os = "linux", alsa_backend)))]
 const MAX_NAME_BYTES: Option<usize> = None;
 
@@ -126,14 +127,14 @@ impl Builder {
     ///
     /// # Platform-specific behavior
     ///
-    /// On Linux the name is set with `snd_seq_set_client_name` and may be at most 63 bytes. No other
-    /// system limits its length here. On macOS the first client of the process names it, and a later
-    /// client with another name uses that one.
+    /// On Linux the name is set with `snd_seq_set_client_name` and may be at most 63 bytes. No
+    /// other system limits its length here. On macOS the first client of the process names it, and
+    /// a later client with another name uses that one.
     ///
     /// # Errors
     ///
-    /// [`open`](Self::open) returns [`Error::InvalidInput`] if the name is empty or contains a NUL, or is
-    /// longer than the system allows.
+    /// [`open`](Self::open) returns [`Error::InvalidInput`] if the name is empty or contains a NUL,
+    /// or is longer than the system allows.
     ///
     /// # Examples
     ///
@@ -151,11 +152,11 @@ impl Builder {
     /// Sets how many unread events or arrivals each queue keeps.
     ///
     /// The [`Client`] has one queue for its events, and every [`Input`](crate::Input) and
-    /// [`VirtualEndpoint`](crate::VirtualEndpoint) has one for arrivals. When a queue is full the next
-    /// item is lost and counted. The default is 4096.
+    /// [`VirtualEndpoint`](crate::VirtualEndpoint) has one for arrivals. When a queue is full the
+    /// next item is lost and counted. The default is 4096.
     ///
-    /// Each queue is allocated at full size when it is created. At the default that is about 100 KiB
-    /// for an input and about 900 KiB for the client's events.
+    /// Each queue is allocated at full size when it is created. At the default that is about 100
+    /// KiB for an input and about 900 KiB for the client's events.
     ///
     /// # Errors
     ///
@@ -180,8 +181,8 @@ impl Builder {
     /// # Platform-specific behavior
     ///
     /// WinMM, Core MIDI and Windows MIDI Services use this limit. On Linux the kernel's queue keeps
-    /// scheduled packets and in a browser Web MIDI does, each within its own limits, so there it does
-    /// nothing.
+    /// scheduled packets and in a browser Web MIDI does, each within its own limits, so there it
+    /// does nothing.
     ///
     /// # Errors
     ///
@@ -205,8 +206,8 @@ impl Builder {
 
     /// Sets the longest System Exclusive message that is put together from MIDI 1.0 bytes.
     ///
-    /// *System Exclusive* is MIDI's message for a maker's own data, of any length. A longer message is dropped whole and counted. The default
-    /// is 65 536 bytes.
+    /// *System Exclusive* is MIDI's message for a maker's own data, of any length. A longer message
+    /// is dropped whole and counted. The default is 65 536 bytes.
     ///
     /// # Platform-specific behavior
     ///
@@ -239,8 +240,8 @@ impl Builder {
     ///
     /// # Platform-specific behavior
     ///
-    /// WinMM gives no notice of a change, so the crate lists again. The other systems report changes
-    /// themselves and ignore this.
+    /// WinMM gives no notice of a change, so the crate lists again. The other systems report
+    /// changes themselves and ignore this.
     ///
     /// # Errors
     ///
@@ -267,16 +268,16 @@ impl Builder {
     /// Past it the client ends with [`Error::TimedOut`], which [`Client::error`] returns and the
     /// [`notify`](Self::notify) function reports. The default is 30 seconds.
     ///
-    /// The call into the system cannot be cancelled. [`Client::close`] and dropping the client wait for
-    /// it at most [`close_timeout`](Self::close_timeout), then leave it on its thread.
+    /// The call into the system cannot be cancelled. [`Client::close`] and dropping the client wait
+    /// for it at most [`close_timeout`](Self::close_timeout), then leave it on its thread.
     ///
     /// # Platform-specific behavior
     ///
     /// - Windows MIDI Services: the time to start the service if it is stopped. Starting it took a
     ///   little over ten seconds on Windows 11 25H2 (Preview 15).
     /// - macOS: the time to retry making the client while the MIDI server starts.
-    /// - Other systems ignore it. A browser may be waiting for the user's permission, which this does
-    ///   not limit.
+    /// - Other systems ignore it. A browser may be waiting for the user's permission, which this
+    ///   does not limit.
     ///
     /// # Errors
     ///
@@ -329,8 +330,8 @@ impl Builder {
 
     /// Sets the longest a `close` waits.
     ///
-    /// It limits [`Output::close`](crate::Output::close), which waits for scheduled packets to be sent,
-    /// and [`Input::close`](crate::Input::close) and
+    /// It limits [`Output::close`](crate::Output::close), which waits for scheduled packets to be
+    /// sent, and [`Input::close`](crate::Input::close) and
     /// [`VirtualEndpoint::close`](crate::VirtualEndpoint::close), which wait for the system. A wait
     /// that reaches it ends with [`Error::TimedOut`]. The default is 5 seconds.
     ///
@@ -361,10 +362,9 @@ impl Builder {
 
     /// Sets whether Web MIDI may send and receive System Exclusive messages.
     ///
-    /// The default is `true`. With it, the browser may ask the user for
-    /// permission when the client opens, and [`start_timeout`](Self::start_timeout) does not limit how
-    /// long the user takes. Without it, the browser refuses such a message and the output counts it
-    /// lost.
+    /// The default is `true`. With it, the browser may ask the user for permission when the client
+    /// opens, and [`start_timeout`](Self::start_timeout) does not limit how long the user takes.
+    /// Without it, the browser refuses such a message and the output counts it lost.
     ///
     /// # Platform-specific behavior
     ///
@@ -388,11 +388,11 @@ impl Builder {
     /// Sets a function to call when something may be ready to read.
     ///
     /// Use it to wake the thread that calls `next_event`, so that it does not have to poll. It is
-    /// called after an event or an arrival is queued, and when the client or one of its handles ends
-    /// with an error. It may also be called when there is nothing to read.
+    /// called after an event or an arrival is queued, and when the client or one of its handles
+    /// ends with an error. It may also be called when there is nothing to read.
     ///
-    /// The function may run on any thread and must not block: signal a channel, or wake a task. It may
-    /// call the client. It runs at most once for each batch of deliveries. It is not called for
+    /// The function may run on any thread and must not block: signal a channel, or wake a task. It
+    /// may call the client. It runs at most once for each batch of deliveries. It is not called for
     /// packets you send, but it is when a send fails for good (a
     /// [`send_at`](crate::Output::send_at) the system refuses).
     ///
@@ -402,8 +402,8 @@ impl Builder {
     ///
     /// # Platform-specific behavior
     ///
-    /// On `wasm32-unknown-unknown` the function need only be `'static`, so it may keep the page's own
-    /// objects.
+    /// On `wasm32-unknown-unknown` the function need only be `'static`, so it may keep the page's
+    /// own objects.
     ///
     /// # Examples
     ///
@@ -437,8 +437,8 @@ impl Builder {
     /// Sets a backend of your own for the client to use.
     ///
     /// `open` is called once, by [`Builder::open`], on the calling thread, after the settings are
-    /// checked. It receives a [`Context`] and returns the backend. See the [`custom`](crate::custom)
-    /// module, which has a complete example.
+    /// checked. It receives a [`Context`] and returns the backend. See the
+    /// [`custom`](crate::custom) module, which has a complete example.
     ///
     /// # Errors
     ///
@@ -456,24 +456,25 @@ impl Builder {
 
     /// Checks the settings and opens the [`Client`].
     ///
-    /// It returns at once. A step that can wait, such as starting the system's MIDI service, finishes
-    /// on the crate's thread. Then the client queues [`Event::Ready`](crate::Event::Ready). If the
-    /// step fails, or takes longer than [`start_timeout`](Self::start_timeout), the client ends with an
-    /// error that [`Client::error`] returns.
+    /// It returns at once. A step that can wait, such as starting the system's MIDI service,
+    /// finishes on the crate's thread. Then the client queues
+    /// [`Event::Ready`](crate::Event::Ready). If the step fails, or takes longer than
+    /// [`start_timeout`](Self::start_timeout), the client ends with an error that [`Client::error`]
+    /// returns.
     ///
     /// # Platform-specific behavior
     ///
-    /// On Linux with an alsa-lib older than 1.2.13, on a target with no backend, and on Windows with
-    /// the chosen backend's cargo feature off, this returns [`Error::Unsupported`]. On macOS a second
-    /// client in one process is [`Error::ResourceBusy`].
+    /// On Linux with an alsa-lib older than 1.2.13, on a target with no backend, and on Windows
+    /// with the chosen backend's cargo feature off, this returns [`Error::Unsupported`]. On macOS a
+    /// second client in one process is [`Error::ResourceBusy`].
     ///
     /// # Errors
     ///
-    /// - [`Error::InvalidInput`] if a setting is out of range, or both [`backend`](Self::backend) and
-    ///   [`custom`](Self::custom) were called.
+    /// - [`Error::InvalidInput`] if a setting is out of range, or both [`backend`](Self::backend)
+    ///   and [`custom`](Self::custom) were called.
     /// - [`Error::Unsupported`] if there is no backend to open.
-    /// - [`Error::Unavailable`], [`Error::PermissionDenied`] or [`Error::Os`] if the system refuses the
-    ///   first call.
+    /// - [`Error::Unavailable`], [`Error::PermissionDenied`] or [`Error::Os`] if the system refuses
+    ///   the first call.
     /// - [`Error::ResourceBusy`] if the system allows no further client.
     /// - [`Error::Thread`] if the system refuses a thread.
     /// - Whatever the function given to [`custom`](Self::custom) returns.

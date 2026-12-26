@@ -13,7 +13,8 @@ use std::time::Duration;
 pub struct Settings {
     /// The client's name, shown to other applications ([`Builder::name`](crate::Builder::name)).
     pub name: String,
-    /// The most items each queue keeps ([`Builder::event_capacity`](crate::Builder::event_capacity)).
+    /// The most items each queue keeps
+    /// ([`Builder::event_capacity`](crate::Builder::event_capacity)).
     ///
     /// The crate makes the queues with it.
     pub event_capacity: usize,

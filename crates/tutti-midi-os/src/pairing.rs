@@ -54,8 +54,8 @@ impl Pairing {
         Self::midpoint(before, now(), os_time)
     }
 
-    /// [`measure`](Self::measure) where the operating system's clock may refuse its reading, which is
-    /// the error and ends the measure: the client's clock is read once.
+    /// [`measure`](Self::measure) where the operating system's clock may refuse its reading, which
+    /// is the error and ends the measure: the client's clock is read once.
     #[cfg_attr(
         all(target_os = "macos", not(test)),
         expect(dead_code, reason = "Core MIDI's host clock always answers")

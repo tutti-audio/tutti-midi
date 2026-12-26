@@ -15,8 +15,8 @@ use tutti_midi_time::{Clock, Schedule};
 use tutti_network_midi::Transmit;
 
 /// What the lock guards: the endpoint, which queues its events with their times, the packets
-/// `send_at` waits to send, the counts of what was lost, whether the link was closed and what ended its
-/// thread.
+/// `send_at` waits to send, the counts of what was lost, whether the link was closed and what ended
+/// its thread.
 pub(super) struct Locked<E> {
     pub(super) endpoint: E,
     /// The UMP packets of `send_at` waiting for their time.
@@ -80,9 +80,9 @@ impl<E: Role> Locked<E> {
             .min()
     }
 
-    /// Lets time pass to `now`: runs the endpoint's timers, then hands it the scheduled packets whose
-    /// time has come, earliest first. A scheduled send the endpoint refuses is counted in `unsent`.
-    /// Returns whether a timer was due, which can queue an event.
+    /// Lets time pass to `now`: runs the endpoint's timers, then hands it the scheduled packets
+    /// whose time has come, earliest first. A scheduled send the endpoint refuses is counted in
+    /// `unsent`. Returns whether a timer was due, which can queue an event.
     pub(super) fn handle_due(&mut self, now: Instant) -> bool {
         let fired = self.endpoint.deadline().is_some_and(|due| due <= now);
         self.endpoint.on_timeout(now);

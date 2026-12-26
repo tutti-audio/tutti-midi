@@ -9,7 +9,8 @@ use wasm_bindgen_test::wasm_bindgen_test;
 use crate::support::*;
 
 /// What an output sends comes back at the input of the pair, in order, as the UMP that was sent,
-/// with times that do not run backward and are not after the read; a MIDI 2.0 packet is refused by name.
+/// with times that do not run backward and are not after the read; a MIDI 2.0 packet is refused by
+/// name.
 #[wasm_bindgen_test]
 async fn what_an_output_sends_arrives_at_the_input_in_order() {
     let _device = Device::take().await;
@@ -52,8 +53,8 @@ async fn what_an_output_sends_arrives_at_the_input_in_order() {
     ));
 }
 
-/// `send_at` hands the browser the time, so what is sent for a later time arrives after what is sent for
-/// an earlier one, whatever order the calls came in.
+/// `send_at` hands the browser the time, so what is sent for a later time arrives after what is
+/// sent for an earlier one, whatever order the calls came in.
 #[wasm_bindgen_test]
 async fn send_at_arrives_in_the_order_of_the_times() {
     let _device = Device::take().await;
@@ -72,8 +73,8 @@ async fn send_at_arrives_in_the_order_of_the_times() {
     assert_eq!(arrival(&input, &signal).await.ump, note_on(2));
 }
 
-/// A System Exclusive message goes out framed and comes back as the packet it was, when the access was
-/// given System Exclusive; without it the browser refuses it and the output counts it lost.
+/// A System Exclusive message goes out framed and comes back as the packet it was, when the access
+/// was given System Exclusive; without it the browser refuses it and the output counts it lost.
 #[wasm_bindgen_test]
 async fn a_sysex_message_round_trips_with_sysex_and_is_counted_lost_without() {
     let _device = Device::take().await;

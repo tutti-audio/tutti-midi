@@ -36,8 +36,8 @@ fn a_packet_takes_its_words_and_a_header() {
     assert_eq!(list_words(&note(60)), 2 + PACKET_HEADER_WORDS);
 }
 
-/// A batch of one-word packets goes in lists of exactly as many as fit, and the lists together are the
-/// whole batch.
+/// A batch of one-word packets goes in lists of exactly as many as fit, and the lists together are
+/// the whole batch.
 #[test]
 fn a_batch_is_cut_into_lists_that_each_fit_and_that_add_up() {
     let batch: Vec<Ump> = (0..10_000).map(|n| midi1_note(n % 128)).collect();
@@ -91,8 +91,8 @@ fn a_message_of_several_packets_is_not_cut() {
     assert!(list_prefix_len(&batch[call..]) == 2, "and goes in whole");
 }
 
-/// A message longer than one list is named by its first packet, and a call of messages that each fit
-/// has none.
+/// A message longer than one list is named by its first packet, and a call of messages that each
+/// fit has none.
 #[test]
 fn a_message_longer_than_one_list_is_named() {
     assert_eq!(first_too_long(&[]), None);

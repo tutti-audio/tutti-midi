@@ -52,8 +52,8 @@ pub enum Error {
     },
     /// It does not work here. The text says why.
     ///
-    /// For instance: the target has no MIDI backend, a cargo feature is off, the system cannot create
-    /// a virtual device, or the web has no threads.
+    /// For instance: the target has no MIDI backend, a cargo feature is off, the system cannot
+    /// create a virtual device, or the web has no threads.
     Unsupported(&'static str),
     /// The system's MIDI service is not there.
     Unavailable(Unavailable),
@@ -78,8 +78,8 @@ pub enum Error {
     ///
     /// # Platform-specific behavior
     ///
-    /// On macOS it also means the process already has a client. Most WinMM drivers give it for a port
-    /// another application has open.
+    /// On macOS it also means the process already has a client. Most WinMM drivers give it for a
+    /// port another application has open.
     ResourceBusy,
     /// The ports are not listed yet: wait for [`Event::Ready`](crate::Event::Ready).
     NotReady,
@@ -223,8 +223,8 @@ impl fmt::Display for Unavailable {
 impl Error {
     /// Returns the operating system's error code, if there is one.
     ///
-    /// It is `Some` only for [`Error::Os`] and [`Error::Thread`], where the system gave a code. It is
-    /// what [`io::Error::raw_os_error`] returns for an I/O error.
+    /// It is `Some` only for [`Error::Os`] and [`Error::Thread`], where the system gave a code. It
+    /// is what [`io::Error::raw_os_error`] returns for an I/O error.
     ///
     /// # Platform-specific behavior
     ///
@@ -346,8 +346,8 @@ impl Error {
         }
     }
 
-    /// A failed call of the operating system that reported `error`: [`Error::Os`] naming the `call`,
-    /// with the code `error` has, and `error` as the source.
+    /// A failed call of the operating system that reported `error`: [`Error::Os`] naming the
+    /// `call`, with the code `error` has, and `error` as the source.
     #[cfg_attr(
         not(any(all(target_os = "linux", alsa_backend), test)),
         expect(dead_code, reason = "ALSA's backend makes `io::Error`s")

@@ -79,7 +79,8 @@ impl Shared {
     }
 }
 
-/// The thread's body: the start of the client, then a listing for each change, until the client closes.
+/// The thread's body: the start of the client, then a listing for each change, until the client
+/// closes.
 ///
 /// # Errors
 ///
@@ -102,7 +103,8 @@ fn list(context: &Context, shared: &Shared) {
     shared.report_inputs();
 }
 
-/// Has the process thread make the client, retrying while the server is not up, for the start timeout.
+/// Has the process thread make the client, retrying while the server is not up, for the start
+/// timeout.
 ///
 /// # Errors
 ///

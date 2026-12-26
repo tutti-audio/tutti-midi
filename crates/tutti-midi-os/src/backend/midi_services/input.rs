@@ -53,7 +53,8 @@ struct Delivery<P> {
 
 impl<P: FnMut() -> Option<Pairing>> Delivery<P> {
     /// One message the service delivered, or why there is none: it is queued with the time it
-    /// arrived, or counted lost. An input its application closed, or the client, takes nothing more.
+    /// arrived, or counted lost. An input its application closed, or the client, takes nothing
+    /// more.
     fn deliver(&mut self, message: Result<Message, Binding>) {
         if self.sink.is_closed() {
             return;

@@ -284,8 +284,8 @@ fn a_read_does_not_wait_for_a_send_that_is_blocked() {
 }
 
 /// UDP packets queued by calls of several threads reach the socket in the order the endpoint queued
-/// them, because each call sends before it gives up the link's sending lock. The calls queue fewer UDP
-/// packets than the receive buffer takes, so every one arrives, and each carries the number the
+/// them, because each call sends before it gives up the link's sending lock. The calls queue fewer
+/// UDP packets than the receive buffer takes, so every one arrives, and each carries the number the
 /// endpoint gave it: the numbers received are 0, 1, 2 and so on without a gap or a swap.
 #[test]
 fn udp_packets_queued_by_concurrent_calls_are_sent_in_the_order_they_were_queued() {

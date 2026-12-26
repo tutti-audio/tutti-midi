@@ -105,11 +105,12 @@ impl<E: Role> core::fmt::Debug for NetworkLink<E> {
 impl NetworkLink<Client> {
     /// Creates a Client and invites the Host at `host_addr`, introducing itself as `identity`.
     ///
-    /// `host_addr` is anything [`UdpSocket::connect`] takes, such as `"192.168.1.20:5673"`. The first
-    /// address it resolves to is used. The Host's answer arrives later as an event, such as
+    /// `host_addr` is anything [`UdpSocket::connect`] takes, such as `"192.168.1.20:5673"`. The
+    /// first address it resolves to is used. The Host's answer arrives later as an event, such as
     /// [`Event::Established`].
     ///
-    /// It takes a free local port and the default settings; use [`Builder::connect`] to change them.
+    /// It takes a free local port and the default settings; use [`Builder::connect`] to change
+    /// them.
     ///
     /// # Errors
     ///
@@ -164,12 +165,12 @@ impl NetworkLink<Client> {
 
     /// Schedules `packets` to be sent to the Host at `at`, a time of the link's clock.
     ///
-    /// The protocol carries no delivery time, so the link's thread keeps the packets until then. A time
-    /// that has passed means now. Earlier times go first, and packets for the same time go in the order
-    /// given. At most [`scheduled_capacity`](Builder::scheduled_capacity) wait at once.
+    /// The protocol carries no delivery time, so the link's thread keeps the packets until then. A
+    /// time that has passed means now. Earlier times go first, and packets for the same time go in
+    /// the order given. At most [`scheduled_capacity`](Builder::scheduled_capacity) wait at once.
     ///
-    /// Whether a Session exists is checked only when the time comes. Packets refused then are counted
-    /// in [`unsent`](Self::unsent).
+    /// Whether a Session exists is checked only when the time comes. Packets refused then are
+    /// counted in [`unsent`](Self::unsent).
     ///
     /// # Errors
     ///
@@ -197,9 +198,9 @@ impl NetworkLink<Client> {
 
     /// Returns the state of the Session with the Host (M2-124 section 6.1).
     ///
-    /// It is [`State::Idle`](session::State::Idle) before the Host answers and after the Session ends,
-    /// and [`State::EstablishedSession`](session::State::EstablishedSession) while MIDI can flow. See
-    /// [`Client::state`].
+    /// It is [`State::Idle`](session::State::Idle) before the Host answers and after the Session
+    /// ends, and [`State::EstablishedSession`](session::State::EstablishedSession) while MIDI can
+    /// flow. See [`Client::state`].
     ///
     /// # Examples
     ///
@@ -279,8 +280,8 @@ impl NetworkLink<Client> {
 impl NetworkLink<Host> {
     /// Creates a Host that listens on `bind_addr`, introducing itself as `identity`.
     ///
-    /// `bind_addr` is anything [`UdpSocket::bind`] takes, such as `"0.0.0.0:5673"`; the first address
-    /// that can be bound is used.
+    /// `bind_addr` is anything [`UdpSocket::bind`] takes, such as `"0.0.0.0:5673"`; the first
+    /// address that can be bound is used.
     ///
     /// Each Invitation is reported as an [`Event::Invitation`] and waits for you to
     /// [`accept`](Self::accept) or [`reject`](Self::reject) it, so no Client gets in by default. To
@@ -345,8 +346,8 @@ impl NetworkLink<Host> {
     /// # Errors
     ///
     /// [`TrySendError::Full`] if they would pass the
-    /// [`scheduled_capacity`](Builder::scheduled_capacity), and [`TrySendError::Disconnected`] if the
-    /// link is closed. Both give back every packet, and none is scheduled.
+    /// [`scheduled_capacity`](Builder::scheduled_capacity), and [`TrySendError::Disconnected`] if
+    /// the link is closed. Both give back every packet, and none is scheduled.
     pub fn send_at(
         &self,
         at: Instant,
@@ -358,8 +359,8 @@ impl NetworkLink<Host> {
 
     /// Accepts the Invitation of the Client at `peer`.
     ///
-    /// The Invitation was reported as an [`Event::Invitation`]. If there is none from `peer`, nothing
-    /// happens.
+    /// The Invitation was reported as an [`Event::Invitation`]. If there is none from `peer`,
+    /// nothing happens.
     ///
     /// # Errors
     ///
@@ -407,8 +408,8 @@ impl NetworkLink<Host> {
     /// Ends the Session with the Client at `peer`.
     ///
     /// The link's thread repeats the Bye until the Client answers or the repeat timeout passes. The
-    /// reason sent is "User terminated session" (M2-124 section 6.16, Table 27). If there is no such
-    /// Session, nothing happens.
+    /// reason sent is "User terminated session" (M2-124 section 6.16, Table 27). If there is no
+    /// such Session, nothing happens.
     ///
     /// # Errors
     ///
@@ -470,8 +471,8 @@ impl NetworkLink<Host> {
 
     /// Asks the Client at `peer` to start the numbering of data packets again at both ends.
     ///
-    /// This is M2-124 section 6.11; see [`Host::session_reset`]. If there is no such Session, nothing
-    /// happens.
+    /// This is M2-124 section 6.11; see [`Host::session_reset`]. If there is no such Session,
+    /// nothing happens.
     ///
     /// # Errors
     ///
@@ -479,7 +480,8 @@ impl NetworkLink<Host> {
     ///
     /// # Examples
     ///
-    /// See the Client's [`session_reset`](NetworkLink::session_reset), and pass the Client's address.
+    /// See the Client's [`session_reset`](NetworkLink::session_reset), and pass the Client's
+    /// address.
     ///
     /// # Examples
     ///
@@ -592,13 +594,13 @@ impl<E: Role> NetworkLink<E> {
 
     /// Removes and returns the oldest unread event and its time, or `None` if there is none.
     ///
-    /// It does not wait. Call it when the [`Builder::notify`] function fires, or when it suits you. A
-    /// Host's link returns the events of all its Clients, each naming its peer. A Client's reports
-    /// [`Event::Established`] when the Host accepts; [`Event`] lists the rest.
+    /// It does not wait. Call it when the [`Builder::notify`] function fires, or when it suits you.
+    /// A Host's link returns the events of all its Clients, each naming its peer. A Client's
+    /// reports [`Event::Established`] when the Host accepts; [`Event`] lists the rest.
     ///
-    /// The time is one of [`now`](Self::now), taken when the event was queued; times never go backward
-    /// on one link. At most [`event_capacity`](Builder::event_capacity) events are kept, and the rest
-    /// are counted in [`losses`](Self::losses).
+    /// The time is one of [`now`](Self::now), taken when the event was queued; times never go
+    /// backward on one link. At most [`event_capacity`](Builder::event_capacity) events are kept,
+    /// and the rest are counted in [`losses`](Self::losses).
     ///
     /// # Examples
     ///
@@ -615,7 +617,8 @@ impl<E: Role> NetworkLink<E> {
 
     /// Returns the current time of the link's clock.
     ///
-    /// [`send_at`](NetworkLink::send_at) takes such a time, and each [`Arrival`] is stamped with one.
+    /// [`send_at`](NetworkLink::send_at) takes such a time, and each [`Arrival`] is stamped with
+    /// one.
     #[must_use]
     pub fn now(&self) -> Instant {
         self.shared.clock.now()
@@ -640,8 +643,8 @@ impl<E: Role> NetworkLink<E> {
     /// Returns how many UDP packets were not sent.
     ///
     /// The system refused them because the destination could not be reached (host or network
-    /// unreachable, port closed, unusable address), or they were dropped after the socket failed. One
-    /// UDP packet can carry several MIDI packets. The count only grows.
+    /// unreachable, port closed, unusable address), or they were dropped after the socket failed.
+    /// One UDP packet can carry several MIDI packets. The count only grows.
     ///
     /// # Platform-specific behavior
     ///
@@ -707,9 +710,9 @@ impl<E: Role> NetworkLink<E> {
     /// until a timeout occurs".
     ///
     /// Afterwards, calls that talk to a peer return [`Error::Closed`], and
-    /// [`next_event`](Self::next_event) still returns what was queued. Closing again does nothing, and
-    /// a second call at the same moment waits for the same end. Called from the [`Builder::notify`]
-    /// function it does not wait, since the thread cannot wait for itself.
+    /// [`next_event`](Self::next_event) still returns what was queued. Closing again does nothing,
+    /// and a second call at the same moment waits for the same end. Called from the
+    /// [`Builder::notify`] function it does not wait, since the thread cannot wait for itself.
     ///
     /// Dropping the link [does not do this](Self#closing-and-dropping).
     ///

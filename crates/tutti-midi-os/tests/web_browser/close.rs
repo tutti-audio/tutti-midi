@@ -6,9 +6,9 @@ use wasm_bindgen_test::wasm_bindgen_test;
 
 use crate::support::*;
 
-/// Two inputs on one port both read what is sent. Closing the first takes its listener off and leaves
-/// the port to the second; closing the last closes the port, and an input opened after that reads
-/// again.
+/// Two inputs on one port both read what is sent. Closing the first takes its listener off and
+/// leaves the port to the second; closing the last closes the port, and an input opened after that
+/// reads again.
 #[wasm_bindgen_test]
 async fn an_input_closes_its_listener_and_the_port_with_its_last_handle() {
     let _device = Device::take().await;
@@ -34,8 +34,8 @@ async fn an_input_closes_its_listener_and_the_port_with_its_last_handle() {
     assert_eq!(arrival(&again, &signal).await.ump, note_on(3));
 }
 
-/// Closing an output returns at once and leaves the port to the page: another output on the same port
-/// goes on sending.
+/// Closing an output returns at once and leaves the port to the page: another output on the same
+/// port goes on sending.
 #[wasm_bindgen_test]
 async fn closing_an_output_leaves_the_port_open() {
     let _device = Device::take().await;
@@ -50,8 +50,9 @@ async fn closing_an_output_leaves_the_port_open() {
     assert_eq!(arrival(&input, &signal).await.ump, note_on(7));
 }
 
-/// The last handle to close an input closes the port for real: the browser's own `connection` of the
-/// port reads `closed` once the crate and the browser are done, and the listener was taken off first.
+/// The last handle to close an input closes the port for real: the browser's own `connection` of
+/// the port reads `closed` once the crate and the browser are done, and the listener was taken off
+/// first.
 #[wasm_bindgen_test]
 async fn the_last_handle_closes_the_port_for_real() {
     let _device = Device::take().await;
@@ -76,8 +77,8 @@ async fn the_last_handle_closes_the_port_for_real() {
     );
 }
 
-/// A handle that lets go before the task that opens its port has run opens nothing, and leaves the port
-/// closed.
+/// A handle that lets go before the task that opens its port has run opens nothing, and leaves the
+/// port closed.
 #[wasm_bindgen_test]
 async fn an_input_dropped_before_its_port_is_asked_to_open_opens_nothing() {
     let _device = Device::take().await;
@@ -99,8 +100,8 @@ async fn an_input_dropped_before_its_port_is_asked_to_open_opens_nothing() {
     );
 }
 
-/// A handle that lets go while the browser is opening its port has the port closed after the open is
-/// done, so the close it asked for first is not undone by it.
+/// A handle that lets go while the browser is opening its port has the port closed after the open
+/// is done, so the close it asked for first is not undone by it.
 #[wasm_bindgen_test]
 async fn an_input_closed_while_its_port_opens_leaves_the_port_closed() {
     let _device = Device::take().await;
@@ -123,8 +124,8 @@ async fn an_input_closed_while_its_port_opens_leaves_the_port_closed() {
     );
 }
 
-/// Every handle opened while the close of its port is going waits for it: the opens come after the close
-/// has finished, and all of the handles read.
+/// Every handle opened while the close of its port is going waits for it: the opens come after the
+/// close has finished, and all of the handles read.
 #[wasm_bindgen_test]
 async fn every_input_opened_during_a_close_waits_for_it() {
     let _device = Device::take().await;

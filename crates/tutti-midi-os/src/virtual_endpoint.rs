@@ -44,8 +44,8 @@ impl Sender {
     /// # Platform-specific behavior
     ///
     /// On Linux this calls `snd_seq_ump_event_output_direct`, as an output does. On macOS it calls
-    /// `MIDIReceivedEventList`, once for each packet, and if one call fails the packets after it are
-    /// counted as lost.
+    /// `MIDIReceivedEventList`, once for each packet, and if one call fails the packets after it
+    /// are counted as lost.
     ///
     /// # Errors
     ///
