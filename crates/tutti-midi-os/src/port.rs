@@ -181,7 +181,8 @@ pub struct Port {
     ///
     /// # Platform-specific behavior
     ///
-    /// Windows MIDI Services reports `None` before the two sides negotiate.
+    /// Windows MIDI Services reports `None` before the two sides negotiate. Linux always says
+    /// one: the protocol the kernel delivers to the port.
     ///
     /// WinMM and web browsers always report `Midi1`.
     pub protocol: Option<Protocol>,
@@ -282,20 +283,18 @@ impl Port {
 mod tests;
 
 /// The protocol to ask the operating system to carry a port in, for a port whose protocol is
-/// `protocol`: that one, and MIDI 2.0 where none is agreed or the system says none.
+/// `protocol`: that one, and MIDI 2.0 where none is agreed or the system says none. On Linux
+/// every listed port has one (`backend/alsa/listing.rs`), so the default is Core MIDI's.
 ///
 /// M2-104 names no default (section 7.1.6: a Stream Configuration Request selects it), and of the
 /// two only asking for MIDI 2.0 loses nothing: translating MIDI 1.0 up keeps every value, and
 /// translating MIDI 2.0 down drops resolution and messages (M2-104 Appendix D). It is safe towards
-/// a receiver that speaks MIDI 1.0 because both systems translate to what the receiver takes:
-///
-/// - ALSA translates each event to the receiving client's `midi_version`: "When clients are
-///   connected between different MIDI versions, the events are translated automatically depending
-///   on the client's version" (the kernel's `Documentation/sound/designs/midi-2.0.rst`).
-/// - Core MIDI translates to the protocol of the connection that receives: an input port's
-///   (`MIDIInputPortCreateWithProtocol`) and a destination's
-///   (`MIDIDestinationCreateWithProtocol`), "the system will automatically convert to this
-///   protocol as needed" (`MIDIServices.h`).
+/// a receiver that speaks MIDI 1.0 because Core MIDI translates to the protocol of the connection
+/// that receives: an input port's (`MIDIInputPortCreateWithProtocol`) and a destination's
+/// (`MIDIDestinationCreateWithProtocol`), "the system will automatically convert to this protocol
+/// as needed" (`MIDIServices.h`). ALSA translates too, but not to the specification up to at
+/// least Linux 7.4 (see [`Client::publish`](crate::Client::publish)), so an output there is opened
+/// in the destination's protocol and the kernel translates nothing for it.
 #[cfg(any(alsa_backend, target_os = "macos", test))]
 pub(crate) fn protocol_to_ask(protocol: Option<Protocol>) -> Protocol {
     protocol.unwrap_or(Protocol::Midi2)

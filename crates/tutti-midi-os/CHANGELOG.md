@@ -42,5 +42,6 @@
 - On Windows MIDI Services an Endpoint with an empty Product Instance Id has none, as on the other systems.
 - On Core MIDI a packet that ends inside a message is counted lost, and the notify function called, as it arrives, not when the list of ports next changes; a published Endpoint counts it too. A panic of a receive callback ends its input with `Error::Panicked` as it happens.
 - `EndpointInfo` is `tutti_ump::discovery::EndpointReport`, which the bindings give: `has_static_function_blocks`, `can_receive_jr_timestamps` and `can_transmit_jr_timestamps` are `static_function_blocks`, `rx_jr` and `tx_jr`, and a custom backend can make one.
-- `unsent` counts each packet of a System Exclusive message given up, not one for the message. A port with no protocol agreed is opened in MIDI 2.0 on Linux, as on macOS.
+- `unsent` counts each packet of a System Exclusive message given up, not one for the message.
 - `Client::publish` refuses an Endpoint with no Device Identity (`Error::NoDeviceIdentity`): macOS no longer records the MIDI 2.0 non-commercial identity for it.
+- On Linux `Port::protocol` is always what the kernel delivers to the port: a client whose Endpoint record names no protocol is in the one it declared, and a port that keeps MIDI 1.0 is in MIDI 1.0, where an `Output` to it was in MIDI 2.0 and the kernel translated.

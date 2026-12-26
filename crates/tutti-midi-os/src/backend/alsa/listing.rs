@@ -39,21 +39,33 @@ pub(super) fn display_name(client: &str, port: &str) -> String {
     }
 }
 
-/// The protocol a client is in, as the sequencer reports it: the one its UMP Endpoint record has in
-/// use (`None` for a record that names none, or a reserved one), else the version the client gave,
-/// which is what the kernel delivers to it and takes from it. A legacy client declares none and is
-/// in MIDI 1.0, through the kernel's converter.
+/// The protocol a port takes: what the kernel delivers to it and takes from it.
+///
+/// Delivery goes by the client's `midi_version` and the port's MIDI 1.0 flag, never by the
+/// client's UMP Endpoint record (`snd_seq_deliver_from_ump` and `snd_seq_deliver_to_ump` in the
+/// kernel's `sound/core/seq/seq_ump_convert.c`, the same in 7.2.8 and in its main branch). So a
+/// port that keeps MIDI 1.0 is in MIDI 1.0. Else it is the protocol the record has in use, which
+/// the kernel and alsa-lib set the version from; a record that names none, or a reserved one,
+/// leaves the version. A legacy client declares none and is in MIDI 1.0, through the kernel's
+/// converter.
 pub(super) fn protocol_of(
     endpoint: Option<&EndpointReport>,
     client_version: Option<MidiVersion>,
-) -> Option<Protocol> {
-    match endpoint {
-        Some(endpoint) => endpoint.protocol.and_then(MaybeReserved::value),
-        None => Some(client_protocol(client_version)),
+    keeps_midi1: Option<bool>,
+) -> Protocol {
+    if keeps_midi1 == Some(true) {
+        return Protocol::Midi1;
     }
+    endpoint
+        .and_then(|endpoint| endpoint.protocol)
+        .and_then(MaybeReserved::value)
+        .unwrap_or_else(|| client_protocol(client_version))
 }
 
 /// The protocols a client supports: its UMP Endpoint record's, else only the one it is in.
+///
+/// A record that lists none stays `None`: this is what the device says it supports, and the
+/// version the kernel delivers in does not say what else it could.
 pub(super) fn protocols_of(
     endpoint: Option<&EndpointReport>,
     client_version: Option<MidiVersion>,
@@ -105,18 +117,16 @@ pub(super) fn list_ports(seq: &Client, is_own: impl Fn(ClientId) -> bool) -> Opt
             continue;
         }
         let endpoint = seq.endpoint_info(client.id).ok()?;
-        let (protocols, protocol) = (
-            protocols_of(endpoint.as_ref(), client.midi_version),
-            protocol_of(endpoint.as_ref(), client.midi_version),
-        );
+        let protocols = protocols_of(endpoint.as_ref(), client.midi_version);
         for (port, direction) in listed {
+            let protocol = protocol_of(endpoint.as_ref(), client.midi_version, port.keeps_midi1);
             ports.push(Port {
                 id: port_id(port.address),
                 identity: OsPortIdentity::alsa(client.name.as_str(), port.name.as_str()),
                 name: display_name(&client.name, &port.name),
                 direction,
                 protocols,
-                protocol,
+                protocol: Some(protocol),
                 endpoint: endpoint.clone(),
             });
         }
