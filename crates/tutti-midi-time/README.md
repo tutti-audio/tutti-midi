@@ -31,19 +31,21 @@ use std::time::Duration;
 use tutti_midi_time::{Clock, Schedule};
 use tutti_ump::Ump;
 
-let clock = Clock::new();
-let mut schedule: Schedule = Schedule::new(8); // room for 8 packets
+fn main() {
+    let clock = Clock::new();
+    let mut schedule: Schedule = Schedule::new(8); // room for 8 packets
 
-// Middle C pressed, as a MIDI 2.0 packet.
-let note_on = Ump::masked([0x4090_3C00, 0x8000_0000, 0, 0]);
-let later = clock.now() + Duration::from_secs(1);
-schedule.push(later, (), &[note_on]).unwrap();
+    // Middle C pressed, as a MIDI 2.0 packet.
+    let note_on = Ump::masked([0x4090_3C00, 0x8000_0000, 0, 0]);
+    let later = clock.now() + Duration::from_secs(1);
+    schedule.push(later, (), &[note_on]).unwrap();
 
-// Not yet.
-assert!(schedule.take_due(clock.now()).is_none());
-// Your loop sleeps until `deadline`, then takes what is due and sends it.
-assert_eq!(schedule.deadline(), Some(later));
-assert_eq!(schedule.take_due(later).unwrap().packets, [note_on]);
+    // Not yet.
+    assert!(schedule.take_due(clock.now()).is_none());
+    // Your loop sleeps until `deadline`, then takes what is due and sends it.
+    assert_eq!(schedule.deadline(), Some(later));
+    assert_eq!(schedule.take_due(later).unwrap().packets, [note_on]);
+}
 ```
 
 The [documentation of the crate](https://github.com/tutti-audio/tutti-midi/blob/main/crates/tutti-midi-time/src/lib.rs) says more. It needs Rust
