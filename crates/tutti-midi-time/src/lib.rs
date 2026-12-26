@@ -16,8 +16,8 @@
 //!
 //! ```
 //! use std::time::Duration;
+//! use tutti_midi_time::tutti_ump::Ump;
 //! use tutti_midi_time::{Clock, Schedule};
-//! use tutti_ump::Ump;
 //!
 //! let clock = Clock::new();
 //! let mut schedule: Schedule = Schedule::new(8); // room for 8 packets
@@ -36,6 +36,9 @@
 //!
 //! `Clock` and `Schedule` are separate. The schedule reads no clock: you tell it the time, which
 //! also makes it easy to test.
+//!
+//! The crate whose types appear here, [`tutti_ump`], is re-exported, so your `Cargo.toml` does
+//! not have to list it.
 #![forbid(unsafe_code)]
 
 mod clock;
@@ -43,6 +46,9 @@ mod schedule;
 
 pub use clock::Clock;
 pub use schedule::{Entry, Schedule};
+
+/// The MIDI packets and the [`Instant`](tutti_ump::Instant) this crate's times are, re-exported.
+pub use tutti_ump;
 
 // The README's examples are compiled as tests.
 #[cfg(doctest)]

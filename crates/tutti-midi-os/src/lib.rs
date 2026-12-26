@@ -159,9 +159,9 @@
 //!
 //! # Types from other crates
 //!
-//! [`tutti_ump`] (packets and messages) and [`tutti_rt_main_thread`] are re-exported. Name their
-//! types through this crate and you have the version it was built with. The type of the loss counts
-//! is `tutti_ump::tutti_units::Losses`.
+//! [`tutti_ump`] (packets and messages), [`tutti_rt_main_thread`] and [`tutti_units`] (`Losses`,
+//! the type of the loss counts) are re-exported. Name their types through this crate and you have
+//! the version it was built with.
 //!
 //! # Crate features
 //!
@@ -253,3 +253,6 @@ pub use output::Output;
 pub use port::{Port, PortDirection, PortId};
 pub use tutti_rt_main_thread;
 pub use tutti_ump;
+
+/// The crate of [`Losses`](tutti_units::Losses), the type of the loss counts, re-exported.
+pub use tutti_units;

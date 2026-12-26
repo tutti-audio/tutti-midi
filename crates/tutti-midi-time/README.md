@@ -18,18 +18,14 @@ use [`tutti-midi-os`](https://github.com/tutti-audio/tutti-midi/blob/main/crates
 ```toml
 [dependencies]
 tutti-midi-time = { git = "https://github.com/tutti-audio/tutti-midi" }
-tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "d361eac8f261bba60dfaf7f31cbbe60b7934d824" }
 ```
-
-The `rev` must be the one in this repository's [`Cargo.toml`](https://github.com/tutti-audio/tutti-midi/blob/main/Cargo.toml), or Cargo builds two
-copies of `tutti-ump` whose types do not match.
 
 A note to be sent one second from now:
 
 ```rust
 use std::time::Duration;
+use tutti_midi_time::tutti_ump::Ump;
 use tutti_midi_time::{Clock, Schedule};
-use tutti_ump::Ump;
 
 fn main() {
     let clock = Clock::new();

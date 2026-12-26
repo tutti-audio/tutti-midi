@@ -58,9 +58,7 @@ The crates are built on the specification crates of tutti-midi-spec (`tutti-ump`
 tutti-midi-platform (`tutti-alsa`, `tutti-core-midi`, `tutti-winmm`, `tutti-midi-services`).
 Their types appear in these crates' signatures, so use the same versions.
 
-All are git dependencies pinned by revision, one revision for each repository. The README of
-`tutti-midi-time` names the revision of `tutti-ump` in its `[dependencies]` block: move it
-together with the one in `Cargo.toml`. Nothing checks it.
+All are git dependencies pinned by revision, one revision for each repository.
 
 ## Minimum Rust version
 
