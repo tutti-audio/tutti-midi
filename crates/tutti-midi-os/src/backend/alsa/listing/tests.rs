@@ -53,9 +53,9 @@ fn a_name_is_the_client_then_the_port_unless_the_port_repeats_the_client() {
     assert_eq!(display_name("", "Port"), "Port");
 }
 
-/// A port's protocol is the one its client's record has in use. A record that names none, or a
-/// reserved one, leaves the version the client declared, which the kernel delivers in; a legacy
-/// client, which declares none, is in MIDI 1.0.
+/// The kernel delivers MIDI 1.0 to a client that declared it, or declared nothing (a legacy
+/// client), whatever its record says. A client that declared MIDI 2.0 is in the protocol its
+/// record has in use, and in MIDI 2.0 if the record names none or a reserved one.
 #[test]
 fn a_ports_protocol_is_what_the_kernel_delivers_to_it() {
     let versions = [None, Some(Version::Midi1), Some(Version::Midi2)];
@@ -70,7 +70,10 @@ fn a_ports_protocol_is_what_the_kernel_delivers_to_it() {
         assert_eq!(of(Some(&reserved)), declared);
         for protocol in [Protocol::Midi1, Protocol::Midi2] {
             let record = endpoint(Some(MaybeReserved::Value(protocol)));
-            assert_eq!(of(Some(&record)), [protocol; 3]);
+            assert_eq!(
+                of(Some(&record)),
+                [Protocol::Midi1, Protocol::Midi1, protocol]
+            );
         }
     }
 }

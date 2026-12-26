@@ -44,22 +44,22 @@ pub(super) fn display_name(client: &str, port: &str) -> String {
 /// Delivery goes by the client's `midi_version` and the port's MIDI 1.0 flag, never by the
 /// client's UMP Endpoint record (`snd_seq_deliver_from_ump` and `snd_seq_deliver_to_ump` in the
 /// kernel's `sound/core/seq/seq_ump_convert.c`, the same in 7.2.8 and in its main branch). So a
-/// port that keeps MIDI 1.0 is in MIDI 1.0. Else it is the protocol the record has in use, which
-/// the kernel and alsa-lib set the version from; a record that names none, or a reserved one,
-/// leaves the version. A legacy client declares none and is in MIDI 1.0, through the kernel's
-/// converter.
+/// port that keeps MIDI 1.0, or whose client did not declare MIDI 2.0, is in MIDI 1.0; a legacy
+/// client declares none. A client that declared MIDI 2.0 is given packets as they were sent, and
+/// is in the protocol its record has in use, or in MIDI 2.0 if the record names none or a
+/// reserved one.
 pub(super) fn protocol_of(
     endpoint: Option<&EndpointReport>,
     client_version: Option<MidiVersion>,
     keeps_midi1: Option<bool>,
 ) -> Protocol {
-    if keeps_midi1 == Some(true) {
+    if keeps_midi1 == Some(true) || client_protocol(client_version) == Protocol::Midi1 {
         return Protocol::Midi1;
     }
     endpoint
         .and_then(|endpoint| endpoint.protocol)
         .and_then(MaybeReserved::value)
-        .unwrap_or_else(|| client_protocol(client_version))
+        .unwrap_or(Protocol::Midi2)
 }
 
 /// The protocols a client supports: its UMP Endpoint record's, else only the one it is in.
