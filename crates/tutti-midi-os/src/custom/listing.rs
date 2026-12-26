@@ -4,16 +4,12 @@ use std::collections::BTreeSet;
 
 use crate::{Port, PortId};
 
-/// A snapshot of the ports the backend's system offers, as [`Context::list`](crate::custom::Context::list)
-/// takes it.
+/// The ports a backend's system has right now, to give to [`Context::list`](crate::custom::Context::list).
 ///
-/// The client compares it with the previous snapshot. A port that is new, or whose name, direction,
-/// protocol or endpoint changed, is reported as [`Event::Present`](crate::Event::Present). A port
-/// that is no longer listed is reported as [`Event::Gone`](crate::Event::Gone), and any
-/// [`Input`](crate::Input) or [`Output`](crate::Output) open on it ends with
-/// [`Error::NotFound`](crate::Error::NotFound).
-///
-/// `Listing` is `Send` and `Sync`.
+/// The client compares it with the one before. A new port, or one whose name, direction, protocol
+/// or endpoint changed, is reported as [`Event::Present`](crate::Event::Present). A port that is
+/// missing is reported as [`Event::Gone`](crate::Event::Gone), and inputs and outputs open on it
+/// end with [`Error::NotFound`](crate::Error::NotFound).
 ///
 /// # Examples
 ///
@@ -25,6 +21,8 @@ use crate::{Port, PortId};
 /// assert!(listing.ports().is_empty());
 /// assert_eq!(listing.replaced().collect::<Vec<_>>(), [PortId::from(3)]);
 /// ```
+///
+/// `Listing` is `Send` and `Sync`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Listing {
@@ -33,7 +31,11 @@ pub struct Listing {
 }
 
 impl Listing {
-    /// A listing of `ports`, with no port replaced.
+    /// Creates a listing of `ports`, with none marked as replaced.
+    ///
+    /// # Examples
+    ///
+    /// See the [type's example](Self#examples).
     #[must_use]
     pub fn new(ports: Vec<Port>) -> Self {
         Self {
@@ -42,22 +44,27 @@ impl Listing {
         }
     }
 
-    /// This listing, with `ids` marked as ports that now name a different device even though the
-    /// snapshot shows an identical port (ALSA reuses client numbers). Each is reported `Gone` and
-    /// then `Present`, so an id never names another device without a report.
+    /// Marks ids that now belong to a different device, although the port looks the same.
+    ///
+    /// ALSA reuses client numbers, for one. Each is reported `Gone` and then `Present`, so an id never
+    /// changes device without a report.
+    ///
+    /// # Examples
+    ///
+    /// See the [type's example](Self#examples).
     #[must_use]
     pub fn with_replaced(mut self, ids: impl IntoIterator<Item = PortId>) -> Self {
         self.replaced.extend(ids);
         self
     }
 
-    /// Every port present. A port that is not here is gone.
+    /// Returns every port present. A port that is not here is gone.
     #[must_use]
     pub fn ports(&self) -> &[Port] {
         &self.ports
     }
 
-    /// The ids of the ports that now name a different device.
+    /// Returns the ids marked as now belonging to a different device.
     pub fn replaced(&self) -> impl Iterator<Item = PortId> + '_ {
         self.replaced.iter().copied()
     }

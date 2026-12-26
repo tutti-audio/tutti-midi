@@ -21,25 +21,40 @@ use crate::status::Status;
 use crate::virtual_endpoint::{Receiver, Sender};
 use crate::{Arrival, Error, Output, PortId};
 
-/// A virtual UMP Endpoint that this process publishes, so that other applications see it as a
-/// MIDI port.
+/// A device that your program pretends to be, which other applications see as a MIDI port.
 ///
-/// [`Client::publish`](crate::Client::publish) makes one. Packets other applications write to it
-/// are read with [`next_event`](Self::next_event), and packets passed to [`send`](Self::send) are
-/// read by them. It has the methods of an [`Input`](crate::Input) and an [`Output`] together:
-/// reading and sending do not wait, and the same counts are kept. Dropping it, or
-/// [`close`](Self::close), removes the Endpoint from the system.
+/// [`Client::publish`](crate::Client::publish) makes one, on Linux and macOS. What other
+/// applications write to it, you read with [`next_event`](Self::next_event); what you
+/// [`send`](Self::send), they read. MIDI 2.0 calls such a device a *UMP Endpoint*.
 ///
-/// # Thread safety
+/// It works like an [`Input`](crate::Input) and an [`Output`] in one, with the same counts. Dropping
+/// it, or [`close`](Self::close), removes the device from the system.
 ///
-/// `VirtualEndpoint` is neither `Send` nor `Sync` on any target: it is a main-thread object (Apple
-/// documents Core MIDI's `MIDIUMPMutableEndpoint` as one). [`Client::publish`](crate::Client::publish),
-/// [`close`](Self::close) and the drop run on the thread that holds the
-/// [`MainThreadMarker`], and the endpoint never leaves it. Its packets do: [`sender`](Self::sender)
-/// gives a [`Sender`] and [`receiver`](Self::receiver) a [`Receiver`], which are `Send` and `Sync`
-/// and can be cloned, so another thread can send and read while the endpoint stays where it is.
-/// Like [`std::sync::mpsc`], the endpoint has a sending half and a receiving half. [`Sender::send`]
-/// has the limits of [`Output::send`]: it may take a lock, so call it from a thread that may.
+/// # Examples
+///
+/// Echo back whatever other applications send:
+///
+/// ```no_run
+/// # fn echo(published: tutti_midi_os::VirtualEndpoint) -> Result<(), tutti_midi_os::Error> {
+/// while let Some(arrival) = published.next_event() {
+///     published.send(&[arrival.ump])?;
+/// }
+/// published.close()?;
+/// # Ok(())
+/// # }
+/// ```
+///
+/// [`Client::publish`](crate::Client::publish) shows how to make one.
+///
+/// # Using it from another thread
+///
+/// The value stays on the thread that published it, which must be the main thread. Its packets do
+/// not have to: [`sender`](Self::sender) gives a [`Sender`] and [`receiver`](Self::receiver) a
+/// [`Receiver`], which can be cloned and moved to other threads, like the halves of a
+/// [`std::sync::mpsc`] channel. A send may take a lock, so call it from a thread that may.
+///
+/// `VirtualEndpoint` is neither `Send` nor `Sync` on any target, because Apple documents Core
+/// MIDI's `MIDIUMPMutableEndpoint` as a main-thread object:
 ///
 /// ```compile_fail,E0277
 /// fn is_send<T: Send>() {}
@@ -55,30 +70,6 @@ use crate::{Arrival, Error, Output, PortId};
 /// fn is_send_and_sync<T: Send + Sync>() {}
 /// is_send_and_sync::<tutti_midi_os::virtual_endpoint::Sender>();
 /// is_send_and_sync::<tutti_midi_os::virtual_endpoint::Receiver>();
-/// ```
-///
-/// # Examples
-///
-/// ```no_run
-/// use tutti_midi_os::tutti_rt_main_thread::MainThreadMarker;
-/// use tutti_midi_os::tutti_ump::Ump;
-/// use tutti_midi_os::tutti_ump::discovery::{Capabilities, Endpoint, Protocols};
-/// use tutti_midi_os::tutti_ump::stream::{EndpointName, Protocol};
-///
-/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
-/// let main = MainThreadMarker::new().expect("called on the main thread");
-/// let endpoint = Endpoint::builder(Capabilities::new(Protocols::Both), Protocol::Midi1)
-///     .name(EndpointName::new("My Synth")?)
-///     .build()?;
-/// let client = tutti_midi_os::Client::open()?;
-/// let published = client.publish(main, &endpoint)?;
-/// // Echo what other applications write back to them.
-/// while let Some(arrival) = published.next_event() {
-///     published.send(&[arrival.ump])?;
-/// }
-/// published.close()?;
-/// # Ok(())
-/// # }
 /// ```
 #[derive(Debug)]
 pub struct VirtualEndpoint {
@@ -169,11 +160,11 @@ impl VirtualEndpoint {
         })
     }
 
-    /// The backend's own object for the Endpoint, as the type `T`: the Endpoint object, else the
-    /// half that sends. `None` for a built-in backend or another type. A backend given to
-    /// [`Builder::custom`](crate::Builder::custom) returns them from
-    /// [`publish`](crate::custom::ClientInterface::publish). The bound is `Any`, not an interface
-    /// trait, because the two objects have two traits.
+    /// Returns the object your own backend made for this device, if it is a `T`.
+    ///
+    /// It looks first at the Endpoint object, then at the half that sends, as returned from
+    /// [`publish`](crate::custom::ClientInterface::publish). Returns `None` for a built-in backend or
+    /// another type.
     #[must_use]
     pub fn as_custom<T: std::any::Any>(&self) -> Option<&T> {
         (&*self.release.backend as &dyn Any)
@@ -181,111 +172,131 @@ impl VirtualEndpoint {
             .or_else(|| self.sender.output.backend_as_any().downcast_ref())
     }
 
-    /// A [`Sender`] of the Endpoint, which can cross threads.
+    /// Returns a [`Sender`], which can send from another thread.
     #[must_use]
     pub fn sender(&self) -> Sender {
         self.sender.clone()
     }
 
-    /// A [`Receiver`] of the Endpoint, which can cross threads. Every receiver of an Endpoint reads
-    /// the same queue: an arrival goes to the one that reads first.
+    /// Returns a [`Receiver`], which can read from another thread.
+    ///
+    /// Every receiver of a device reads the same queue, so each arrival goes to the one that reads it
+    /// first.
     #[must_use]
     pub fn receiver(&self) -> Receiver {
         self.receiver.clone()
     }
 
-    /// Removes and returns the oldest [`Arrival`] written to the Endpoint by another
-    /// application, or `None` if there is none. Like [`std::sync::mpsc::Receiver::try_recv`], it
-    /// never waits.
+    /// Removes and returns the oldest [`Arrival`] another application wrote, or `None` if there is
+    /// none.
+    ///
+    /// Like [`std::sync::mpsc::Receiver::try_recv`], it never waits.
     pub fn next_event(&self) -> Option<Arrival> {
         self.receiver.next_event()
     }
 
-    /// Sends `packets` to the applications that read the Endpoint, now. See
-    /// [`Output::send`](crate::Output::send).
+    /// Sends `packets` now to the applications that read the device.
     ///
     /// # Errors
     ///
     /// As [`Output::send`](crate::Output::send).
+    ///
+    /// # Examples
+    ///
+    /// See the [type's example](Self#examples).
     pub fn send(&self, packets: &[Ump]) -> Result<(), Error> {
         self.sender.send(packets)
     }
 
-    /// Sends `packets` at `at`, an instant of the client's clock. See
-    /// [`Output::send_at`](crate::Output::send_at).
+    /// Schedules `packets` to be sent at `at`, a time of the client's clock.
     ///
     /// # Errors
     ///
     /// As [`Output::send_at`](crate::Output::send_at).
+    ///
+    /// # Examples
+    ///
+    /// See [`Output::send_at`](crate::Output::send_at), which takes the same arguments.
     pub fn send_at(&self, at: Instant, packets: &[Ump]) -> Result<(), TrySendError<Vec<Ump>>> {
         self.sender.send_at(at, packets)
     }
 
-    /// The Function Block numbers other applications read, in block order. Core MIDI numbers the
-    /// blocks itself.
+    /// Returns the numbers of the Function Blocks (parts of the device) that other applications see.
+    ///
+    /// They are in block order. Core MIDI numbers the blocks itself.
     #[must_use]
     pub fn blocks(&self) -> &[Number] {
         &self.blocks
     }
 
-    /// The Endpoint's own port, as the id other applications subscribe to. The client's own
-    /// ports are never listed, so this id is not in [`Client::ports`](crate::Client::ports)
-    /// and cannot be given to [`Client::open_input`](crate::Client::open_input).
+    /// Returns the id that other applications connect to.
+    ///
+    /// A client never lists its own ports, so this id is not in [`Client::ports`](crate::Client::ports)
+    /// and [`Client::open_input`](crate::Client::open_input) does not take it.
     #[must_use]
     pub fn port(&self) -> PortId {
         self.port
     }
 
-    /// The protocol the Endpoint is in.
+    /// Returns the protocol the device speaks.
     #[must_use]
     pub fn protocol(&self) -> Protocol {
         self.protocol
     }
 
-    /// The arrivals lost: the queue was full, the system's data was unreadable or invalid, or the
-    /// Endpoint's protocol does not use the packet. The count is cumulative and is not reset by
-    /// reading it. What arrives after the Endpoint is closed is not counted.
+    /// Returns how many arrivals were lost.
+    ///
+    /// An arrival is lost if the queue was full, if the system's data was unreadable or invalid, or if
+    /// the device's protocol does not use it. The count only grows, and what arrives after the close is
+    /// not counted.
     #[must_use]
     pub fn losses(&self) -> Losses {
         self.receiver.losses()
     }
 
-    /// How many packets this crate holds for [`send_at`](Self::send_at): 0 where the system holds
-    /// them.
+    /// Returns how many packets the crate itself is keeping for [`send_at`](Self::send_at).
+    ///
+    /// It is 0 where the system keeps them.
     #[must_use]
     pub fn scheduled(&self) -> usize {
         self.sender.scheduled()
     }
 
-    /// The packets taken and then not sent. See [`Output::unsent`](crate::Output::unsent).
+    /// Returns how many packets were accepted and then not sent. See
+    /// [`Output::unsent`](crate::Output::unsent).
     #[must_use]
     pub fn unsent(&self) -> Losses {
         self.sender.unsent()
     }
 
-    /// Whether the Endpoint is closed: it was closed, delivery failed, or the client is closed.
+    /// Returns `true` if the device is gone: it was closed, delivery failed, or the client is closed.
+    ///
     /// [`error`](Self::error) says why, if an error ended it.
     #[must_use]
     pub fn is_closed(&self) -> bool {
         self.sender.is_closed()
     }
 
-    /// Why the Endpoint ended, if an error ended it. The
-    /// [`Builder::notify`](crate::Builder::notify) function is called when it happens.
+    /// Returns the error that ended the device, if one did.
+    ///
+    /// The [`Builder::notify`](crate::Builder::notify) function is called when it happens.
     #[must_use]
     pub fn error(&self) -> Option<Error> {
         self.sender.error()
     }
 
-    /// Waits for the packets scheduled with [`send_at`](Self::send_at) to be delivered, as
-    /// [`Output::close`](crate::Output::close) does, then removes the Endpoint from the system and
-    /// waits, for at most [`Builder::close_timeout`](crate::Builder::close_timeout), until it is
-    /// gone.
+    /// Waits for scheduled packets to be sent, then removes the device from the system.
+    ///
+    /// Each of the two waits is at most [`Builder::close_timeout`](crate::Builder::close_timeout), so
+    /// the call can take twice that.
     ///
     /// # Errors
     ///
-    /// [`Error::TimedOut`] if packets are still scheduled, or the Endpoint is still there, at the
-    /// bound. The two waits each have the bound, so `close` can take twice it.
+    /// [`Error::TimedOut`] if packets are still waiting, or the device is still there, at the limit.
+    ///
+    /// # Examples
+    ///
+    /// See the [type's example](Self#examples).
     pub fn close(self) -> Result<(), Error> {
         let sent = self.sender.output.close_shared();
         // Senders may outlive the Endpoint: the backend lets go of what they hold.

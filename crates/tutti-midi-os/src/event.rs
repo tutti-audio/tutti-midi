@@ -4,34 +4,33 @@ use tutti_ump::{Instant, Ump};
 
 use crate::{Port, PortId};
 
-/// A report about the list of ports, read with [`Client::next_event`](crate::Client::next_event).
+/// News about the list of ports: a device appeared or disappeared.
 ///
+/// Read them with [`Client::next_event`](crate::Client::next_event). The list in
 /// [`Client::ports`](crate::Client::ports) is updated before the event is queued, so a port
-/// reported by [`Event::Present`] is already in the list. The failure of the whole client is not an
-/// event: it is [`Client::error`](crate::Client::error),
-/// [`Client::is_closed`](crate::Client::is_closed) and a call of the
-/// [`Builder::notify`](crate::Builder::notify) function.
+/// reported as present is already there.
 ///
-/// `Event` is `Send` and `Sync`.
+/// A failure of the whole client is not an event. It is [`Client::error`](crate::Client::error),
+/// and the [`Builder::notify`](crate::Builder::notify) function is called.
 ///
 /// # Examples
 ///
 /// ```no_run
 /// use tutti_midi_os::{Client, Event};
 ///
-/// # fn main() -> Result<(), tutti_midi_os::Error> {
-/// let client = Client::open()?;
+/// # fn demo(client: &Client) {
 /// while let Some(event) = client.next_event() {
 ///     match event {
-///         Event::Ready => println!("listed"),
+///         Event::Ready => println!("every port has been listed"),
 ///         Event::Present(port) => println!("present: {}", port.name),
-///         Event::Gone(id) => println!("gone: {}", u64::from(id)),
+///         Event::Gone(id) => println!("gone: port {id}"),
 ///         _ => {}
 ///     }
 /// }
-/// # Ok(())
 /// # }
 /// ```
+///
+/// `Event` is `Send` and `Sync`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 #[allow(
@@ -39,48 +38,48 @@ use crate::{Port, PortId};
     reason = "a Port is the list changing, which is rare; a box would put an allocation on the thread's path and the API would name it"
 )]
 pub enum Event {
-    /// The first listing is complete: every port present now was reported by a
+    /// The first list is complete: every port present now came as a
     /// [`Present`](Self::Present) before this.
     Ready,
-    /// A port appeared, or a port already listed changed its name, direction, protocol or
-    /// endpoint. Reading the same port again unchanged is harmless.
+    /// A port appeared, or a listed one changed its name, direction, protocol or endpoint.
+    ///
+    /// The same port may be reported again unchanged, which is harmless.
     Present(Port),
     /// The port with this id disappeared.
     Gone(PortId),
 }
 
-/// A UMP packet that arrived on an [`Input`](crate::Input) and the time it arrived.
+/// A MIDI packet received from a port, and when it arrived.
 ///
-/// `arrived_at` is an instant of the client's clock ([`Client::now`](crate::Client::now)): never after the
-/// time the packet was read, and never before the one ahead of it on the same input. Instants of
-/// two clients, or of a client and a network link, cannot be compared (see the crate's "Time"
-/// section).
-///
-/// `Arrival` is `Send` and `Sync`.
+/// The time is one of the client's clock ([`Client::now`](crate::Client::now)). It is never later
+/// than the moment you read the packet, and never earlier than that of the packet before it on the
+/// same input. Times of two clients, or of a client and a network link, cannot be compared.
 ///
 /// # Examples
 ///
 /// ```no_run
-/// # use tutti_midi_os::Input;
-/// # fn demo(input: &Input) {
+/// # fn demo(input: &tutti_midi_os::Input) {
 /// while let Some(arrival) = input.next_event() {
-///     println!("{:08x?} at {} us", arrival.ump.words(), arrival.arrived_at.as_micros());
+///     let micros = arrival.arrived_at.as_micros();
+///     println!("{:08x?} at {micros} us", arrival.ump.words());
 /// }
 /// # }
 /// ```
+///
+/// `Arrival` is `Send` and `Sync`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct Arrival {
     /// The packet, in the protocol the input was opened in.
     pub ump: Ump,
-    /// When it arrived.
+    /// When it arrived, by the client's clock.
     pub arrived_at: Instant,
 }
 
 impl Arrival {
-    /// The arrival of `ump` at `arrived_at`, an instant of the client's clock.
+    /// Creates the arrival of `ump` at `arrived_at`.
     ///
-    /// Only a backend makes an `Arrival`.
+    /// Only a [`custom`](crate::custom) backend needs this.
     ///
     /// # Examples
     ///
@@ -88,6 +87,7 @@ impl Arrival {
     /// use tutti_midi_os::Arrival;
     /// use tutti_midi_os::tutti_ump::{Instant, Ump};
     ///
+    /// // A Note On for middle C, 1.5 milliseconds after the client opened.
     /// let note_on = Ump::masked([0x2090_3C64, 0, 0, 0]);
     /// let arrival = Arrival::new(note_on, Instant::from_micros(1500));
     /// assert_eq!(arrival.arrived_at.as_micros(), 1500);

@@ -13,16 +13,12 @@ use crate::PortId;
 
 /// Why a call of this crate failed.
 ///
-/// One type serves the whole crate: [`Builder`](crate::Builder), [`Client`](crate::Client) and
-/// the handles return it. It is [`Clone`], so `error()` of a client or handle can return the
-/// error that ended it again and again with its [source](StdError::source) intact, and it
-/// converts into an [`io::Error`] for a caller that wants one (`io::Error::from(error)`, or `?`
-/// in a function that returns `io::Result`). The operating system's own error is kept as the
-/// source; its type is not part of this crate's API.
-///
-/// `Error` is `Send` and `Sync`.
+/// The whole crate uses this one type. It converts into an [`io::Error`], so `?` works in a
+/// function that returns [`io::Result`].
 ///
 /// # Examples
+///
+/// Match on the case you can do something about:
 ///
 /// ```
 /// use tutti_midi_os::{Builder, Error};
@@ -36,27 +32,36 @@ use crate::PortId;
 ///     Ok(client) => drop(client),
 /// }
 /// ```
+///
+/// The error is `Clone`, so the `error` method of a client or handle can give you the same error
+/// again, with its [source](StdError::source). The operating system's own error is that source;
+/// its type is not part of this crate's API.
+///
+/// `Error` is `Send` and `Sync`.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub enum Error {
-    /// A [`Builder`](crate::Builder) setting was refused. The message is `setting: rule`. A setting
-    /// is a plain integer, `Duration` or string, so no error of a type underneath explains the
-    /// refusal, and the error has no source.
+    /// A [`Builder`](crate::Builder) setting was out of range.
+    ///
+    /// The message is `setting: rule`. The error has no source.
     InvalidInput {
         /// The setting's method name.
         setting: &'static str,
         /// The rule it broke: the range it takes.
         rule: String,
     },
-    /// The operation is not available here: the target has no backend, the backend's cargo
-    /// feature is off, the system cannot publish a virtual Endpoint, or the web has no threads.
-    /// The text says which.
+    /// It does not work here. The text says why.
+    ///
+    /// For instance: the target has no MIDI backend, a cargo feature is off, the system cannot create
+    /// a virtual device, or the web has no threads.
     Unsupported(&'static str),
-    /// The operating system's MIDI service is not there.
+    /// The system's MIDI service is not there.
     Unavailable(Unavailable),
     /// The browser refused access to MIDI (`NotAllowedError`, `SecurityError`).
     PermissionDenied,
-    /// The id names no port of the client's list. A stale id never opens another device.
+    /// No port has this id, or the port was unplugged.
+    ///
+    /// A stale id never opens another device.
     NotFound(PortId),
     /// The port does not allow the direction asked for.
     WrongDirection {
@@ -65,53 +70,58 @@ pub enum Error {
         /// The direction the call needed.
         needed: PortDirection,
     },
-    /// Another application holds the port, or this process already has a Core MIDI client.
+    /// Another application has the port to itself, or this process already has a Core MIDI client.
     ResourceBusy,
-    /// The first listing is not complete: wait for [`Event::Ready`](crate::Event::Ready).
+    /// The ports are not listed yet: wait for [`Event::Ready`](crate::Event::Ready).
     NotReady,
-    /// The destination took only part of the packets: `taken` counts the packets it took, and
-    /// the call may be repeated for `&packets[taken..]`.
+    /// The destination is full and took only some of the packets.
+    ///
+    /// Send `&packets[taken..]` again later.
     WouldBlock {
         /// How many of the packets the destination took.
         taken: usize,
     },
-    /// A packet is of a message type the Protocol the port is in does not use: Type 0x4 on a MIDI
-    /// 1.0 port (M2-104 section 3.2), Type 0x2 on a MIDI 2.0 port (section 3.3.1). Nothing was
-    /// sent.
+    /// A packet is of a kind the port's protocol does not use. Nothing was sent.
+    ///
+    /// That is message type 0x4 on a MIDI 1.0 port (M2-104 section 3.2), or 0x2 on a MIDI 2.0 port
+    /// (section 3.3.1).
     NotInProtocol {
         /// The position of the first such packet.
         index: usize,
         /// The Protocol the port is in.
         protocol: Protocol,
     },
-    /// A packet has no bytes on the MIDI 1.0 byte stream the port is (M2-104 section 6.2). Nothing
-    /// was sent.
+    /// A packet cannot be written as MIDI 1.0 bytes, which the port needs. Nothing was sent.
+    ///
+    /// See M2-104 section 6.2.
     NoByteStreamForm {
         /// The position of the first such packet.
         index: usize,
     },
-    /// A message is longer than the system takes in one send, so none of the call was sent: the
-    /// message starts at the packet at `index` (a System Exclusive 8 message, for one, can be as
-    /// long as 65 536 bytes on Core MIDI).
+    /// One message is longer than the system takes in one send. Nothing was sent.
+    ///
+    /// A System Exclusive 8 message, for one, can be up to 65 536 bytes on Core MIDI.
     TooLong {
         /// The position of the first packet of the message.
         index: usize,
     },
     /// The client or the handle is closed.
     Closed,
-    /// A wait for the system ended at its bound. See
-    /// [`Builder::close_timeout`](crate::Builder::close_timeout).
+    /// A wait for the system took longer than its limit.
+    ///
+    /// See [`Builder::close_timeout`](crate::Builder::close_timeout).
     TimedOut {
         /// What it was waiting for.
         waiting_for: &'static str,
-        /// The packets an [`Output`](crate::Output) gave up on at the bound, which are lost with
-        /// it (the output is consumed, so this is where its [`unsent`](crate::Output::unsent) is
-        /// last given): none for a wait that is not an output's.
+        /// The packets an [`Output`](crate::Output) gave up on, which are lost.
+        ///
+        /// `close` consumes the output, so this is the last place its
+        /// [`unsent`](crate::Output::unsent) count can be read. Zero for other waits.
         unsent: Losses,
     },
-    /// A callback of the operating system, or the thread of this crate, panicked.
+    /// A callback of the system, the crate's thread or your notify function panicked.
     Panicked,
-    /// The operating system refused the thread this crate needs.
+    /// The system refused to start the thread this crate needs.
     Thread(Arc<io::Error>),
     /// A call of the operating system failed.
     Os {
@@ -177,7 +187,7 @@ impl StdError for Error {
     }
 }
 
-/// Why the operating system's MIDI service is not there.
+/// Why the system's MIDI service is not there.
 ///
 /// `Unavailable` is `Send` and `Sync`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -202,9 +212,10 @@ impl fmt::Display for Unavailable {
 }
 
 impl Error {
-    /// The operating system's code of the failed call, as [`io::Error::raw_os_error`] gives it:
-    /// `Some` only for [`Error::Os`] where the binding reported one (its code, as the binding
-    /// gives it), and for [`Error::Thread`] where the refusal had one.
+    /// Returns the operating system's error code, if there is one.
+    ///
+    /// It is `Some` only for [`Error::Os`] and [`Error::Thread`], where the system gave a code. It is
+    /// what [`io::Error::raw_os_error`] returns for an I/O error.
     #[must_use]
     pub fn raw_os_error(&self) -> Option<i32> {
         match self {
@@ -214,8 +225,9 @@ impl Error {
         }
     }
 
-    /// A wait that reached its bound with no packets given up on: [`Error::TimedOut`] naming what
-    /// the call waited for.
+    /// Creates an [`Error::TimedOut`] with no packets lost.
+    ///
+    /// A [`custom`](crate::custom) backend returns this when its own wait runs out.
     ///
     /// # Examples
     ///
@@ -233,9 +245,9 @@ impl Error {
         }
     }
 
-    /// This error with `unsent` as the packets an [`Output`](crate::Output)'s wait gave up on, which
-    /// `close` reports because the output is consumed. Any error but [`Error::TimedOut`] is
-    /// returned as it is.
+    /// Records how many packets an output gave up on, in a [`Error::TimedOut`].
+    ///
+    /// Any other error is returned unchanged.
     ///
     /// # Examples
     ///
@@ -243,8 +255,11 @@ impl Error {
     /// use tutti_midi_os::Error;
     /// use tutti_midi_os::tutti_ump::tutti_units::Losses;
     ///
-    /// let error = Error::timed_out("the scheduled packets to be delivered").with_unsent(Losses::lost(2));
+    /// let error = Error::timed_out("the scheduled packets").with_unsent(Losses::lost(2));
     /// assert!(matches!(error, Error::TimedOut { unsent, .. } if unsent == Losses::lost(2)));
+    ///
+    /// let other = Error::Closed.with_unsent(Losses::lost(2));
+    /// assert!(matches!(other, Error::Closed));
     /// ```
     #[must_use]
     pub fn with_unsent(self, unsent: Losses) -> Self {
@@ -288,8 +303,9 @@ impl Error {
         }
     }
 
-    /// A failed call of the operating system: [`Error::Os`] naming the `call`, with its `code`
-    /// where the system gives one and the binding's error as the source.
+    /// Creates an [`Error::Os`] for a failed call of the operating system.
+    ///
+    /// A [`custom`](crate::custom) backend uses it and keeps the system's own error as the source.
     ///
     /// # Examples
     ///
@@ -299,6 +315,7 @@ impl Error {
     ///
     /// let cause = std::io::Error::other("no such device");
     /// let error = Error::from_os_call("open_device", Some(19), cause);
+    /// assert_eq!(error.to_string(), "open_device failed");
     /// assert_eq!(error.raw_os_error(), Some(19));
     /// assert!(error.source().is_some());
     /// ```

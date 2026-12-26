@@ -20,63 +20,59 @@ pub trait CommonTraits: Any + Debug + WasmNotSendSync {}
 
 impl<T: Any + Debug + WasmNotSendSync> CommonTraits for T {}
 
-/// A backend: the connection to a MIDI system that a [`Client`](crate::Client) stands on.
+/// A backend: the connection to a MIDI system that a [`Client`](crate::Client) uses.
 ///
-/// [`Builder::custom`](crate::Builder::custom) takes a function that makes one from a
-/// [`Context`](crate::custom::Context). The client calls these methods on the thread that called
-/// its own (`Client::open_input`, `Client::publish`, a close or a drop), and two threads may call at
-/// once, so they take `&self`. See the [module](crate::custom) for what the client does for the
-/// backend and what the backend must do.
+/// [`Builder::custom`](crate::Builder::custom) takes a function that makes one. Only
+/// [`open_input`](Self::open_input) and [`open_output`](Self::open_output) are required.
 ///
-/// Only [`open_input`](Self::open_input) and [`open_output`](Self::open_output) are required; the
-/// other methods have defaults. A method takes a request struct, so this crate can add a method or
-/// a field to a request without breaking your backend.
+/// The client calls these methods on whichever thread called it, and two threads may call at once,
+/// so they take `&self`. Each takes a request struct, so this crate can add a method or a field
+/// without breaking your backend. The [module](crate::custom) says what the client does for you and
+/// what you must do.
 ///
 /// # Examples
 ///
-/// See the [module](crate::custom) for a complete backend.
+/// See the [module's example](crate::custom#examples), a complete backend.
 pub trait ClientInterface: CommonTraits {
-    /// Opens the port of `request` for input, and delivers what it sends to the request's sink.
+    /// Opens the port of `request` to receive, and delivers to the request's sink.
     ///
-    /// The port is a listed port that allows input, in the protocol it is in: the client has
-    /// checked that the client is open, that the first listing is complete, that the port is
-    /// listed and that it allows input, and has recorded that the port is in use, so that a
-    /// [`Listing`](crate::custom::Listing) without the port while this call runs ends the input with
-    /// [`Error::NotFound`] by itself. Delivery may start before this returns. After it returns, the
-    /// client checks that it is still open; if a close came meanwhile, it calls
-    /// [`release`](InputInterface::release) of the returned input and refuses the open with
-    /// [`Error::Closed`].
+    /// The client has checked that it is open, the first list is complete, and the port is listed and
+    /// allows input. It has noted the port as in use, so a
+    /// [`Listing`](crate::custom::Listing) without it ends the input with [`Error::NotFound`].
+    ///
+    /// Delivery may start before this returns. If the client closed meanwhile, it then calls
+    /// [`release`](InputInterface::release) of your input and refuses the open with [`Error::Closed`].
     ///
     /// # Errors
     ///
     /// [`Error::NotFound`] if the port went away or changed owner since it was listed,
-    /// [`Error::ResourceBusy`] if another application holds it, [`Error::Os`] for a failed call of
-    /// the system, and the other variants where they say what happened. An error only the crate
-    /// gives ([`Error::NotReady`], [`Error::WrongDirection`], [`Error::NotInProtocol`],
-    /// [`Error::NoByteStreamForm`], [`Error::InvalidInput`]) is reported as the backend's mistake, an [`Error::Os`].
+    /// [`Error::ResourceBusy`] if another application has it, [`Error::Os`] for a failed system call,
+    /// and other variants where they say what happened.
+    ///
+    /// An error only the crate gives ([`Error::NotReady`], [`Error::WrongDirection`],
+    /// [`Error::NotInProtocol`], [`Error::NoByteStreamForm`], [`Error::InvalidInput`]) is reported as
+    /// the backend's mistake, an [`Error::Os`].
     fn open_input(&self, request: OpenInput<'_>) -> Result<InputHandle, Error>;
 
-    /// Opens the port of `request` for output, which reports what it could not send to the
-    /// request's sink.
+    /// Opens the port of `request` to send, with the request's sink for what cannot be sent.
     ///
-    /// The same has been checked as for [`open_input`](Self::open_input), for output.
+    /// The client has made the same checks as for [`open_input`](Self::open_input), for output.
     ///
     /// # Errors
     ///
     /// As [`open_input`](Self::open_input).
     fn open_output(&self, request: OpenOutput<'_>) -> Result<OutputHandle, Error>;
 
-    /// Publishes a virtual UMP Endpoint other applications see as a port, from the main thread
-    /// ([`Publish::main`] proves it).
+    /// Creates a virtual UMP Endpoint that other applications see as a port.
     ///
-    /// The default refuses: the backend publishes none, and reports
-    /// [`Capabilities::has_virtual_endpoint`] as `false`.
+    /// The call is on the main thread ([`Publish::main`] proves it). The default refuses; keep it
+    /// unless [`capabilities`](Self::capabilities) says you have virtual Endpoints.
     ///
     /// # Errors
     ///
-    /// [`Error::Unsupported`] by default; [`Error::TimedOut`] where a step is retried up to
-    /// [`Settings::publish_timeout`](crate::custom::Settings::publish_timeout) and keeps being
-    /// refused; [`Error::Os`] for a failed call of the system.
+    /// [`Error::Unsupported`] by default. [`Error::TimedOut`] where a step is still refused at
+    /// [`Settings::publish_timeout`](crate::custom::Settings::publish_timeout), and [`Error::Os`] for a
+    /// failed system call.
     fn publish(&self, request: Publish<'_>) -> Result<VirtualEndpointHandle, Error> {
         let _ = request;
         Err(Error::Unsupported(
@@ -84,24 +80,21 @@ pub trait ClientInterface: CommonTraits {
         ))
     }
 
-    /// What this backend can do, as [`Client::capabilities`](crate::Client::capabilities) reports
-    /// it. The default is none of it.
+    /// Returns what this backend can do. The default is nothing.
     fn capabilities(&self) -> Capabilities {
         Capabilities::default()
     }
 
-    /// Stops what delivers to the client: the client is closing, by
-    /// [`Client::close`](crate::Client::close) or because the last of the client and its handles
-    /// was dropped, and its state is closed already
-    /// ([`Context::is_closed`](crate::custom::Context::is_closed) is `true`, and the
-    /// [`Stop`](crate::custom::Stop) of every thread the backend started is set).
+    /// Stops everything that delivers to the client, which is closing.
     ///
-    /// It is called once, from the thread that closes the client, after every handle still open
-    /// has been released by its own [`release`](InputInterface::release). It wakes the threads the
-    /// backend started and waits for them ([`SpawnedThread::join`](crate::custom::SpawnedThread::join),
-    /// which gives up after [`Settings::close_timeout`](crate::custom::Settings::close_timeout)),
-    /// and waits for nothing else. A panic in it is caught and ends the client with
-    /// [`Error::Panicked`].
+    /// It is closed already: [`Context::is_closed`](crate::custom::Context::is_closed) is `true` and
+    /// every thread's [`Stop`](crate::custom::Stop) is set. It is called once, on the closing thread,
+    /// after every open handle's [`release`](InputInterface::release).
+    ///
+    /// Wake the threads you started and join them
+    /// ([`SpawnedThread::join`](crate::custom::SpawnedThread::join), which gives up after
+    /// [`Settings::close_timeout`](crate::custom::Settings::close_timeout)). Wait for nothing else. A
+    /// panic here is caught and ends the client with [`Error::Panicked`].
     ///
     /// # Errors
     ///

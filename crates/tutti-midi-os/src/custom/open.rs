@@ -3,16 +3,16 @@
 use super::{InputSink, OutputSink};
 use crate::Port;
 
-/// What [`ClientInterface::open_input`](crate::custom::ClientInterface::open_input) is asked for:
-/// the listed port, and the sink that takes what it sends.
+/// The port to open for input, and where to deliver what it sends.
 ///
-/// `OpenInput` is `#[non_exhaustive]`, so a field can be added to it without breaking a backend.
+/// It is the argument of [`ClientInterface::open_input`](crate::custom::ClientInterface::open_input).
+/// It is `#[non_exhaustive]`, so a field can be added without breaking your backend.
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct OpenInput<'a> {
     /// The port to open.
     pub port: &'a Port,
-    /// The sink the input delivers to.
+    /// Where to deliver what arrives.
     pub sink: InputSink,
 }
 
@@ -22,16 +22,16 @@ impl<'a> OpenInput<'a> {
     }
 }
 
-/// What [`ClientInterface::open_output`](crate::custom::ClientInterface::open_output) is asked for:
-/// the listed port, and the sink that takes what the output could not send.
+/// The port to open for output, and where to report what could not be sent.
 ///
-/// `OpenOutput` is `#[non_exhaustive]`.
+/// It is the argument of
+/// [`ClientInterface::open_output`](crate::custom::ClientInterface::open_output).
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct OpenOutput<'a> {
     /// The port to open.
     pub port: &'a Port,
-    /// The sink the output reports to.
+    /// Where to report what could not be sent.
     pub sink: OutputSink,
 }
 

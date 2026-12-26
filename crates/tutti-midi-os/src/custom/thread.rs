@@ -10,13 +10,13 @@ use tutti_rt_lock::Mutex;
 use crate::Error;
 use crate::one_shot::OneShot;
 
-/// A flag that becomes set when the client closes or ends with an error.
+/// A flag that is set when the client closes or ends with an error.
 ///
-/// [`Context::spawn`](crate::custom::Context::spawn) passes one to the body of every thread it
-/// starts. A thread that sleeps waits with [`wait_timeout`](Self::wait_timeout), which returns as
-/// soon as the flag is set. A thread blocked elsewhere (polling a descriptor, say) must be woken by
-/// [`ClientInterface::close`](crate::custom::ClientInterface::close). A thread that ignores the flag
-/// cannot hang the close: [`SpawnedThread::join`] gives up after
+/// [`Context::spawn`](crate::custom::Context::spawn) gives one to each thread it starts. A thread
+/// that sleeps waits with [`wait_timeout`](Self::wait_timeout). One that is blocked elsewhere, such
+/// as polling a descriptor, must be woken by
+/// [`ClientInterface::close`](crate::custom::ClientInterface::close). A thread that ignores the
+/// flag cannot hang the close, because [`SpawnedThread::join`] gives up after
 /// [`Settings::close_timeout`](crate::custom::Settings::close_timeout).
 ///
 /// `Stop` is `Send` and `Sync`.
@@ -29,16 +29,19 @@ impl Stop {
         Self(signal)
     }
 
-    /// Waits until the flag is set, for at most `timeout`, and returns whether it is set. With
-    /// `Duration::ZERO` it only looks.
+    /// Waits up to `timeout` for the flag, and returns `true` if it is set.
+    ///
+    /// It returns as soon as the flag is set. With `Duration::ZERO` it only looks. See
+    /// [`Context::spawn`](crate::custom::Context::spawn) for an example.
     #[must_use]
     pub fn wait_timeout(&self, timeout: Duration) -> bool {
         self.0.wait(timeout).is_some()
     }
 }
 
-/// A thread a backend started with [`Context::spawn`](crate::custom::Context::spawn). It is joined
-/// when this value is dropped, or earlier by [`join`](Self::join).
+/// A thread started with [`Context::spawn`](crate::custom::Context::spawn).
+///
+/// It is joined when this value is dropped, or earlier by [`join`](Self::join).
 ///
 /// `SpawnedThread` is `Send` and `Sync`.
 #[derive(Debug)]

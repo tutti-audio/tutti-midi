@@ -21,42 +21,35 @@ const MAX_NAME_BYTES: Option<usize> = None;
 /// The name of a client opened with no [`name`](Builder::name), when the executable has none.
 const FALLBACK_NAME: &str = "midi";
 
-/// Sets how a [`Client`] is opened, and opens it.
+/// The settings of a [`Client`], and the call that opens it.
 ///
-/// A `Builder` takes plain `std` types (a `&str`, a `Duration`, integers) and [`open`](Self::open)
-/// checks them all: a setting out of range is [`Error::InvalidInput`], which names the setting and
-/// its range. [`Client::open`] is the shortcut for `Builder::new().open()`. Each setting has a
-/// default, chosen by this crate where the operating system has no value of its own.
-///
-/// `Builder` is `Send` and `Sync` (on `wasm32-unknown-unknown` it is neither, as its
-/// [`notify`](Self::notify) function need not be), and not `Clone`: it may hold the function
-/// [`custom`](Self::custom) was given, which runs once.
+/// Use [`Client::open`] if the defaults will do. Use a `Builder` to name your program, to be told
+/// when something arrives, or to change a limit.
 ///
 /// # Examples
 ///
+/// Name the program as other applications will see it, then open:
+///
 /// ```no_run
-/// use std::sync::mpsc;
-/// use std::time::Duration;
 /// use tutti_midi_os::Builder;
 ///
-/// # fn main() -> Result<(), tutti_midi_os::Error> {
-/// let (wake, woken) = mpsc::sync_channel(1);
-/// let client = Builder::new()
-///     .name("my synth")
-///     .event_capacity(1024)
-///     .list_interval(Duration::from_millis(500))
-///     // Called on the thread that delivered: it must not block, so it only signals.
-///     .notify(move || {
-///         let _ = wake.try_send(());
-///     })
-///     .open()?;
-/// woken.recv().unwrap();
-/// while let Some(event) = client.next_event() {
-///     println!("{event:?}");
-/// }
-/// # Ok(())
-/// # }
+/// let client = Builder::new().name("my synth").open()?;
+/// # Ok::<(), tutti_midi_os::Error>(())
 /// ```
+///
+/// [`open`](Self::open) checks every setting, before it touches the system. A value out of range is
+/// refused by name:
+///
+/// ```
+/// use tutti_midi_os::{Builder, Error};
+///
+/// let refused = Builder::new().name("").open();
+/// assert!(matches!(refused, Err(Error::InvalidInput { setting: "name", .. })));
+/// ```
+///
+/// `Builder` is `Send` and `Sync`, except on `wasm32-unknown-unknown`, where its
+/// [`notify`](Self::notify) function need not be. It is not `Clone`, because the function given to
+/// [`custom`](Self::custom) runs once.
 #[derive(Debug)]
 #[must_use = "a Builder does nothing until `open`"]
 pub struct Builder {
@@ -94,8 +87,9 @@ impl Default for Builder {
 }
 
 impl Builder {
-    /// The largest [`event_capacity`](Self::event_capacity): about a million events, which takes some
-    /// hundreds of megabytes for a queue of [`Port`](crate::Port)s.
+    /// The largest [`event_capacity`](Self::event_capacity): about a million events.
+    ///
+    /// A queue of [`Port`](crate::Port)s that size takes some hundreds of megabytes.
     pub const MAX_EVENT_CAPACITY: usize = 1_048_576;
 
     /// The largest [`scheduled_capacity`](Self::scheduled_capacity).
@@ -104,7 +98,7 @@ impl Builder {
     /// The largest [`sysex_capacity`](Self::sysex_capacity): 64 MiB.
     pub const MAX_SYSEX_CAPACITY: usize = 67_108_864;
 
-    /// A builder with every setting at its default.
+    /// Creates a builder with every setting at its default.
     pub fn new() -> Self {
         Self {
             name: None,
@@ -122,150 +116,299 @@ impl Builder {
         }
     }
 
-    /// The client's name, shown to other applications. At least one byte and no NUL; on Linux at
-    /// most 63 bytes (alsa-lib's limit). The default is the executable's file name without its
-    /// extension, else `"midi"`.
+    /// Sets the client's name, which other applications see.
     ///
-    /// [`open`](Self::open) returns [`Error::InvalidInput`] for a name that breaks these rules.
+    /// The default is the executable's file name without its extension, or `"midi"` if it has none.
+    ///
+    /// # Errors
+    ///
+    /// [`open`](Self::open) returns [`Error::InvalidInput`] if the name is empty or contains a NUL, or,
+    /// on Linux, is longer than 63 bytes (alsa-lib's limit).
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_midi_os::Builder;
+    ///
+    /// let client = Builder::new().name("My Sequencer").open()?;
+    /// # Ok::<(), tutti_midi_os::Error>(())
+    /// ```
     pub fn name(mut self, name: &str) -> Self {
         self.name = Some(name.to_owned());
         self
     }
 
-    /// The most events or arrivals each queue holds before it counts the next one lost: one queue
-    /// for the [`Client`]'s events, and one for every [`Input`](crate::Input) and
-    /// [`VirtualEndpoint`](crate::VirtualEndpoint). At least 1 and at most
-    /// [`MAX_EVENT_CAPACITY`](Self::MAX_EVENT_CAPACITY). Default 4096.
+    /// Sets how many unread events or arrivals each queue keeps.
     ///
-    /// Each queue is allocated at its full capacity when it is created, so the default takes about
-    /// 100 KiB for an input and about 900 KiB for the client's events.
+    /// The [`Client`] has one queue for its events, and every [`Input`](crate::Input) and
+    /// [`VirtualEndpoint`](crate::VirtualEndpoint) has one for arrivals. When a queue is full the next
+    /// item is lost and counted. The default is 4096.
     ///
-    /// [`open`](Self::open) returns [`Error::InvalidInput`] for a value out of range.
+    /// Each queue is allocated at full size when it is created. At the default that is about 100 KiB
+    /// for an input and about 900 KiB for the client's events.
+    ///
+    /// # Errors
+    ///
+    /// [`open`](Self::open) returns [`Error::InvalidInput`] unless `events` is between 1 and
+    /// [`MAX_EVENT_CAPACITY`](Self::MAX_EVENT_CAPACITY):
+    ///
+    /// ```
+    /// use tutti_midi_os::{Builder, Error};
+    ///
+    /// let refused = Builder::new().event_capacity(0).open();
+    /// assert!(matches!(refused, Err(Error::InvalidInput { setting: "event_capacity", .. })));
+    /// ```
     pub fn event_capacity(mut self, events: usize) -> Self {
         self.event_capacity = events;
         self
     }
 
-    /// The most packets one [`Output`](crate::Output) keeps for
-    /// [`send_at`](crate::Output::send_at) until their time comes. At least 1 and at most
-    /// [`MAX_SCHEDULED_CAPACITY`](Self::MAX_SCHEDULED_CAPACITY). Default 1024.
+    /// Sets how many packets one output keeps waiting for [`send_at`](crate::Output::send_at).
     ///
-    /// WinMM, Core MIDI and Windows MIDI Services use it: this crate counts the packets that are
-    /// ahead of the clock and refuses a `send_at` that would pass the capacity. ALSA keeps the
-    /// packets in the kernel's output pool and the browser keeps them for Web MIDI, each within its
-    /// own limits, so it does not apply there.
+    /// A `send_at` that would pass the limit is refused. The default is 1024.
     ///
-    /// [`open`](Self::open) returns [`Error::InvalidInput`] for a value out of range.
+    /// WinMM, Core MIDI and Windows MIDI Services use it. ALSA keeps scheduled packets in the kernel
+    /// and the browser keeps them for Web MIDI, each within its own limits, so there it does nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`open`](Self::open) returns [`Error::InvalidInput`] unless `packets` is between 1 and
+    /// [`MAX_SCHEDULED_CAPACITY`](Self::MAX_SCHEDULED_CAPACITY).
+    ///
+    /// # Examples
+    ///
+    /// A value of zero is refused when the client opens, before the system is touched:
+    ///
+    /// ```
+    /// use tutti_midi_os::{Builder, Error};
+    ///
+    /// let refused = Builder::new().scheduled_capacity(0).open();
+    /// assert!(matches!(refused, Err(Error::InvalidInput { setting: "scheduled_capacity", .. })));
+    /// ```
     pub fn scheduled_capacity(mut self, packets: usize) -> Self {
         self.scheduled_capacity = packets;
         self
     }
 
-    /// The most bytes of one System Exclusive message this crate assembles for a backend that
-    /// speaks MIDI 1.0 bytes (WinMM, Web MIDI); a longer one is dropped whole and counted. At
-    /// least 1 and at most [`MAX_SYSEX_CAPACITY`](Self::MAX_SYSEX_CAPACITY). Default 65 536. The
-    /// other backends ignore it: they carry System Exclusive as UMP.
+    /// Sets the longest System Exclusive message that is put together from MIDI 1.0 bytes.
     ///
-    /// [`open`](Self::open) returns [`Error::InvalidInput`] for a value out of range.
+    /// *System Exclusive* is MIDI's message for a maker's own data, of any length. Only WinMM and Web
+    /// MIDI, which deliver bytes, use this. A longer message is dropped whole and counted. The default
+    /// is 65 536 bytes.
+    ///
+    /// # Errors
+    ///
+    /// [`open`](Self::open) returns [`Error::InvalidInput`] unless `bytes` is between 1 and
+    /// [`MAX_SYSEX_CAPACITY`](Self::MAX_SYSEX_CAPACITY).
+    ///
+    /// # Examples
+    ///
+    /// A value of zero is refused when the client opens, before the system is touched:
+    ///
+    /// ```
+    /// use tutti_midi_os::{Builder, Error};
+    ///
+    /// let refused = Builder::new().sysex_capacity(0).open();
+    /// assert!(matches!(refused, Err(Error::InvalidInput { setting: "sysex_capacity", .. })));
+    /// ```
     pub fn sysex_capacity(mut self, bytes: usize) -> Self {
         self.sysex_capacity = bytes;
         self
     }
 
-    /// How often WinMM, whose operating system gives no notice of a change, lists the ports again.
-    /// Non-zero. Default one second. The other backends ignore it: the system tells them of every
-    /// change.
+    /// Sets how often WinMM looks for new and removed ports.
     ///
-    /// [`open`](Self::open) returns [`Error::InvalidInput`] for zero.
+    /// WinMM gives no notice of a change, so the crate lists again. The other backends are told by the
+    /// system and ignore this. The default is one second.
+    ///
+    /// # Errors
+    ///
+    /// [`open`](Self::open) returns [`Error::InvalidInput`] if `interval` is zero.
+    ///
+    /// # Examples
+    ///
+    /// A value of zero is refused when the client opens, before the system is touched:
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// use tutti_midi_os::{Builder, Error};
+    ///
+    /// let refused = Builder::new().list_interval(Duration::ZERO).open();
+    /// assert!(matches!(refused, Err(Error::InvalidInput { setting: "list_interval", .. })));
+    /// ```
     pub fn list_interval(mut self, interval: Duration) -> Self {
         self.list_interval = interval;
         self
     }
 
-    /// How long the operating system's MIDI service may take to start. Non-zero. Default 30
-    /// seconds; starting a stopped Windows MIDI Services took a little over ten seconds on Windows
-    /// 11 25H2 (Preview 15).
+    /// Sets how long the system's MIDI service may take to start.
+    ///
+    /// Past it the client ends with [`Error::TimedOut`], which [`Client::error`] returns and the
+    /// [`notify`](Self::notify) function reports. The default is 30 seconds; starting a stopped Windows
+    /// MIDI Services took a little over ten seconds on Windows 11 25H2 (Preview 15).
     ///
     /// - Windows MIDI Services: the time to start the service if it is stopped.
     /// - Core MIDI: the time to retry making the client while the MIDI server starts.
-    /// - The other backends ignore it. Web MIDI may be waiting for the user's permission, which
-    ///   this does not bound.
+    /// - The other backends ignore it. Web MIDI may be waiting for the user's permission, which this
+    ///   does not limit.
     ///
-    /// If the start takes longer, the client ends with [`Error::TimedOut`], which
-    /// [`Client::error`] returns and the [`notify`](Self::notify) function reports. The call to
-    /// the operating system cannot be cancelled: [`Client::close`] and dropping the client wait for
-    /// it for at most [`close_timeout`](Self::close_timeout), then leave it on its thread.
+    /// The call into the system cannot be cancelled. [`Client::close`] and dropping the client wait for
+    /// it at most [`close_timeout`](Self::close_timeout), then leave it on its thread.
     ///
-    /// [`open`](Self::open) returns [`Error::InvalidInput`] for zero.
+    /// # Errors
+    ///
+    /// [`open`](Self::open) returns [`Error::InvalidInput`] if `timeout` is zero.
+    ///
+    /// # Examples
+    ///
+    /// A value of zero is refused when the client opens, before the system is touched:
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// use tutti_midi_os::{Builder, Error};
+    ///
+    /// let refused = Builder::new().start_timeout(Duration::ZERO).open();
+    /// assert!(matches!(refused, Err(Error::InvalidInput { setting: "start_timeout", .. })));
+    /// ```
     pub fn start_timeout(mut self, timeout: Duration) -> Self {
         self.start_timeout = timeout;
         self
     }
 
-    /// How long [`Client::publish`] retries each step on Core MIDI while the system refuses it
-    /// (`kMIDINotPermitted`); the call blocks the calling thread meanwhile. Non-zero. Default 2
-    /// seconds. The other backends ignore it.
+    /// Sets how long [`Client::publish`] retries each step on Core MIDI.
     ///
-    /// [`open`](Self::open) returns [`Error::InvalidInput`] for zero.
+    /// Core MIDI may refuse a step for a while (`kMIDINotPermitted`), and the call blocks while it
+    /// retries. The other backends ignore this. The default is 2 seconds.
+    ///
+    /// # Errors
+    ///
+    /// [`open`](Self::open) returns [`Error::InvalidInput`] if `timeout` is zero.
+    ///
+    /// # Examples
+    ///
+    /// A value of zero is refused when the client opens, before the system is touched:
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// use tutti_midi_os::{Builder, Error};
+    ///
+    /// let refused = Builder::new().publish_timeout(Duration::ZERO).open();
+    /// assert!(matches!(refused, Err(Error::InvalidInput { setting: "publish_timeout", .. })));
+    /// ```
     pub fn publish_timeout(mut self, timeout: Duration) -> Self {
         self.publish_timeout = timeout;
         self
     }
 
-    /// How long [`Output::close`](crate::Output::close), [`Input::close`](crate::Input::close) and
-    /// [`VirtualEndpoint::close`](crate::VirtualEndpoint::close) wait: an output for the packets it
-    /// scheduled with [`send_at`](crate::Output::send_at) to be delivered, an input for the system
-    /// to release the port (on WinMM an input, for each of three steps, and an output twice: the
-    /// scheduled packets, then the release). A wait that reaches the bound ends with
-    /// [`Error::TimedOut`]. Non-zero. Default 5 seconds.
+    /// Sets the longest a `close` waits.
     ///
-    /// [`open`](Self::open) returns [`Error::InvalidInput`] for zero.
+    /// It limits [`Output::close`](crate::Output::close), which waits for scheduled packets to be sent,
+    /// and [`Input::close`](crate::Input::close) and
+    /// [`VirtualEndpoint::close`](crate::VirtualEndpoint::close), which wait for the system. A wait
+    /// that reaches it ends with [`Error::TimedOut`]. The default is 5 seconds.
+    ///
+    /// On WinMM the limit applies to each step: three for an input, and two for an output (the
+    /// scheduled packets, then the release).
+    ///
+    /// # Errors
+    ///
+    /// [`open`](Self::open) returns [`Error::InvalidInput`] if `timeout` is zero.
+    ///
+    /// # Examples
+    ///
+    /// A value of zero is refused when the client opens, before the system is touched:
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// use tutti_midi_os::{Builder, Error};
+    ///
+    /// let refused = Builder::new().close_timeout(Duration::ZERO).open();
+    /// assert!(matches!(refused, Err(Error::InvalidInput { setting: "close_timeout", .. })));
+    /// ```
     pub fn close_timeout(mut self, timeout: Duration) -> Self {
         self.close_timeout = timeout;
         self
     }
 
-    /// Whether Web MIDI may send and receive System Exclusive messages (`MIDIOptions.sysex`).
-    /// Default `true`. Other backends ignore it.
+    /// Sets whether Web MIDI may send and receive System Exclusive messages.
     ///
-    /// Without it the browser refuses a System Exclusive message on a send, and the output counts it
-    /// lost. With it the browser may ask the user for permission when [`open`](Self::open) starts
-    /// the request, and the answer takes as long as the user does:
-    /// [`start_timeout`](Self::start_timeout) does not bound it.
+    /// The default is `true`, and other backends ignore it. With it, the browser may ask the user for
+    /// permission when the client opens, and [`start_timeout`](Self::start_timeout) does not limit how
+    /// long the user takes. Without it, the browser refuses such a message and the output counts it
+    /// lost.
+    ///
+    /// # Examples
+    ///
+    /// A web page that needs no System Exclusive, so the browser has less to ask the user:
+    ///
+    /// ```no_run
+    /// use tutti_midi_os::Builder;
+    ///
+    /// let client = Builder::new().sysex(false).open()?;
+    /// # Ok::<(), tutti_midi_os::Error>(())
+    /// ```
     pub fn sysex(mut self, enabled: bool) -> Self {
         self.sysex = enabled;
         self
     }
 
-    /// Sets a function the crate calls when something may be ready to read: after an event is
-    /// queued on the [`Client`], after an arrival is queued on an [`Input`](crate::Input) or
-    /// [`VirtualEndpoint`](crate::VirtualEndpoint), and when the client or one of its handles ends
-    /// with an error. Use it to wake the thread that calls `next_event` instead of polling.
+    /// Sets a function to call when something may be ready to read.
     ///
-    /// The function takes no argument, may run on any thread, and must not block: signal a channel
-    /// or wake a task. It is called with none of this crate's locks taken, so it may call the
-    /// client. It runs at most once per batch of deliveries, and may run when there is nothing to
-    /// read. It is not called for data you send, but it is called when a send fails for good (a
+    /// Use it to wake the thread that calls `next_event`, so that it does not have to poll. It is
+    /// called after an event or an arrival is queued, and when the client or one of its handles ends
+    /// with an error. It may also be called when there is nothing to read.
+    ///
+    /// The function may run on any thread and must not block: signal a channel, or wake a task. It may
+    /// call the client. It runs at most once for each batch of deliveries. It is not called for
+    /// packets you send, but it is when a send fails for good (a
     /// [`send_at`](crate::Output::send_at) the system refuses).
     ///
     /// If it panics, the panic is caught and the client, or the input it was called for, ends with
     /// [`Error::Panicked`] (the [`custom`](crate::custom) module has the table). After the client
-    /// closes or ends with an error the function is dropped and never called again.
+    /// closes or ends with an error, the function is dropped and never called again.
     ///
-    /// On `wasm32-unknown-unknown` nothing crosses threads, so the function need only be `'static`
-    /// and may hold the page's own objects; `Builder` is then neither `Send` nor `Sync`.
+    /// On `wasm32-unknown-unknown` the function need only be `'static`, so it may keep the page's own
+    /// objects.
+    ///
+    /// # Examples
+    ///
+    /// A channel with room for one signal wakes a waiting thread:
+    ///
+    /// ```no_run
+    /// use std::sync::mpsc;
+    /// use tutti_midi_os::Builder;
+    ///
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let (wake, woken) = mpsc::sync_channel(1);
+    /// let client = Builder::new()
+    ///     // A signal that is already waiting is enough, so a full channel is fine.
+    ///     .notify(move || {
+    ///         let _ = wake.try_send(());
+    ///     })
+    ///     .open()?;
+    ///
+    /// woken.recv()?; // Sleeps until the client has something.
+    /// while let Some(event) = client.next_event() {
+    ///     println!("{event:?}");
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn notify(mut self, notify: impl Fn() + WasmNotSendSync + 'static) -> Self {
         self.notify = Some(Notify::new(notify));
         self
     }
 
-    /// Opens the client on a backend outside this crate: `open` is called once, with the
-    /// [`Context`] the backend reaches the client's shared state through, and makes the backend.
-    /// See the [`custom`](crate::custom) module for what a backend is and for an example.
+    /// Sets a backend of your own for the client to use.
     ///
-    /// `open` runs inside [`open`](Self::open), after the settings are checked, on the calling
-    /// thread. An error it returns is [`Builder::open`]'s. Choosing a backend with
-    /// [`backend`](Self::backend) as well is [`Error::InvalidInput`] at `open`.
+    /// `open` is called once, by [`Builder::open`], on the calling thread, after the settings are
+    /// checked. It receives a [`Context`] and returns the backend. See the [`custom`](crate::custom)
+    /// module, which has a complete example.
+    ///
+    /// # Errors
+    ///
+    /// [`open`](Self::open) returns what `open` returns, and [`Error::InvalidInput`] if
+    /// [`backend`](Self::backend) was called too.
     pub fn custom<C: ClientInterface>(
         self,
         open: impl FnOnce(Context) -> Result<C, Error> + Send + 'static,
@@ -278,23 +421,26 @@ impl Builder {
 
     /// Checks the settings and opens the [`Client`].
     ///
-    /// It returns at once. A step that can wait, such as the start of the operating system's
-    /// service, finishes on the thread of this crate. When it succeeds the client queues
-    /// [`Event::Ready`](crate::Event::Ready); when it fails, or does not finish within
-    /// [`start_timeout`](Self::start_timeout), the client ends with an error you read from
-    /// [`Client::error`], and the [`notify`](Self::notify) function is called.
+    /// It returns at once. A step that can wait, such as starting the system's MIDI service, finishes
+    /// on the crate's thread. Then the client queues [`Event::Ready`](crate::Event::Ready). If the
+    /// step fails, or takes longer than [`start_timeout`](Self::start_timeout), the client ends with an
+    /// error that [`Client::error`] returns.
     ///
     /// # Errors
     ///
-    /// - [`Error::InvalidInput`] for a setting out of range, naming it, and for a
-    ///   [`backend`](Self::backend) chosen together with a [`custom`](Self::custom) one.
-    /// - [`Error::Unsupported`] for a target with no backend, a Linux build without alsa-lib 1.2.13
-    ///   or newer, and on Windows a backend whose cargo feature is off, or neither on.
-    /// - [`Error::Unavailable`], [`Error::PermissionDenied`] or [`Error::Os`] where the operating system
-    ///   refuses the first call.
-    /// - [`Error::ResourceBusy`] on macOS when the process already has a `Client`.
-    /// - [`Error::Thread`] if the operating system refuses the thread.
-    /// - What the function given to [`custom`](Self::custom) returns.
+    /// - [`Error::InvalidInput`] if a setting is out of range, or both [`backend`](Self::backend) and
+    ///   [`custom`](Self::custom) were called.
+    /// - [`Error::Unsupported`] on a target with no backend, on Linux without alsa-lib 1.2.13 or newer,
+    ///   and on Windows if the chosen backend's cargo feature is off.
+    /// - [`Error::Unavailable`], [`Error::PermissionDenied`] or [`Error::Os`] if the system refuses the
+    ///   first call.
+    /// - [`Error::ResourceBusy`] on macOS if the process already has a `Client`.
+    /// - [`Error::Thread`] if the system refuses a thread.
+    /// - Whatever the function given to [`custom`](Self::custom) returns.
+    ///
+    /// # Examples
+    ///
+    /// See the [type's examples](Self#examples).
     pub fn open(self) -> Result<Client, Error> {
         let custom = self.custom.lock().take();
         if custom.is_some() && self.backend.is_some() {

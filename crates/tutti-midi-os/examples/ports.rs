@@ -1,4 +1,4 @@
-//! Lists the MIDI ports of the system, then prints each one that appears or vanishes.
+//! Lists the MIDI ports of the computer, then prints each one that is plugged in or unplugged.
 //!
 //! `cargo run -p tutti-midi-os --example ports`
 

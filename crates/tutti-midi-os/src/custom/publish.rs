@@ -7,23 +7,25 @@ use tutti_ump::discovery::Endpoint;
 use super::{InputSink, OutputHandle, OutputSink, VirtualEndpointInterface};
 use crate::PortId;
 
-/// What [`ClientInterface::publish`](crate::custom::ClientInterface::publish) is asked for: the
-/// Endpoint, the proof that the call is on the main thread, and the sinks of the Endpoint's two
-/// directions.
+/// The virtual Endpoint to publish, and where its traffic goes.
 ///
-/// `Publish` is `#[non_exhaustive]`.
+/// It is the argument of [`ClientInterface::publish`](crate::custom::ClientInterface::publish), and
+/// is `#[non_exhaustive]`.
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct Publish<'a> {
-    /// Proof that the call is on the main thread, which macOS needs and every other target takes
-    /// for the same shape.
+    /// Proof that the call is on the main thread.
+    ///
+    /// macOS needs this; other targets take it so the signature is the same.
     pub main: MainThreadMarker,
-    /// The Endpoint to publish. In its [`protocol`](Endpoint::protocol) it takes the message types
-    /// that Protocol uses (M2-104 sections 3.2 and 3.3.1).
+    /// The Endpoint to publish.
+    ///
+    /// In its [`protocol`](Endpoint::protocol) it takes the message types that protocol uses (M2-104
+    /// sections 3.2 and 3.3.1).
     pub endpoint: &'a Endpoint,
-    /// The sink that takes what other applications write to the Endpoint.
+    /// Where to deliver what other applications write to the Endpoint.
     pub input: InputSink,
-    /// The sink that takes what the Endpoint could not send.
+    /// Where to report what the Endpoint could not send.
     pub output: OutputSink,
 }
 
@@ -43,14 +45,15 @@ impl<'a> Publish<'a> {
     }
 }
 
-/// The backend's half of a virtual Endpoint it published: the port other applications subscribe
-/// to, the Endpoint object that receives and ends it, and the handle that sends.
+/// What your backend returns for a virtual Endpoint it published.
 ///
-/// The Endpoint object is neither `Send` nor `Sync` (see
-/// [`VirtualEndpointInterface`]), so this handle is neither: it is made, used and dropped on the
-/// thread that published. Dropping it calls the Endpoint's
-/// [`release`](VirtualEndpointInterface::release) if the
-/// [`VirtualEndpoint`](crate::VirtualEndpoint) that holds it has not.
+/// It has the id other applications connect to, the object that receives and ends the Endpoint,
+/// and the handle that sends.
+///
+/// The handle is neither `Send` nor `Sync`, because the Endpoint object is not. It is made, used
+/// and dropped on the thread that published. Dropping it calls the Endpoint's
+/// [`release`](VirtualEndpointInterface::release), if the
+/// [`VirtualEndpoint`](crate::VirtualEndpoint) has not.
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct VirtualEndpointHandle {
@@ -60,9 +63,10 @@ pub struct VirtualEndpointHandle {
 }
 
 impl VirtualEndpointHandle {
-    /// An Endpoint at `port`, made of `endpoint`, which receives and ends it, and `output`, which
-    /// sends. The port is the id other applications subscribe to; it is not in the client's list of
-    /// ports.
+    /// Creates the handle of an Endpoint.
+    ///
+    /// `port` is the id other applications connect to; the client does not list it. `endpoint`
+    /// receives and ends it, and `output` sends.
     #[must_use]
     pub fn new(
         port: PortId,

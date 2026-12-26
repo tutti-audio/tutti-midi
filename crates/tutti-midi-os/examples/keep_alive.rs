@@ -1,5 +1,7 @@
-//! Makes the process's Core MIDI client, prints `client ready`, and waits until standard input closes
-//! or the process is killed. Empty off macOS.
+//! Keeps macOS's MIDI server running while tests run. It does nothing on other systems.
+//!
+//! It makes a Core MIDI client, prints `client ready`, and waits until standard input closes or
+//! the process is killed.
 //!
 //! macOS's MIDI server exits a few seconds after its last client and is started by the next
 //! connection, and a process that connects as it starts or exits gets -304 from every call. An app

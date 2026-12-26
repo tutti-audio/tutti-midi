@@ -15,64 +15,62 @@ use crate::output_state::OutputState;
 use crate::packet_filter::PacketFilter;
 use crate::{Error, PortId};
 
-/// A port opened for writing: the packets sent here go to the port.
+/// A port opened to send to it, such as a synthesizer.
 ///
-/// [`Client::open_output`](crate::Client::open_output) opens one. [`send`](Self::send) sends
-/// now and [`send_at`](Self::send_at) at a time of the client's clock. Neither waits for the
-/// destination: a destination that is full is reported, not waited for.
-///
-/// The Protocol a port is in decides what it takes (M2-104 sections 3.2 and 3.3.1): a MIDI 1.0
-/// port takes every message type but 0x4 (MIDI 2.0 Channel Voice), and a MIDI 2.0 port every
-/// type but 0x2 (MIDI 1.0 Channel Voice). This crate never translates between them, so
-/// [`send`](Self::send) refuses a packet the port does not take with [`Error::NotInProtocol`]
-/// and [`send_at`](Self::send_at) counts it in [`unsent`](Self::unsent). A port whose Protocol is
-/// not agreed (`None`) refuses nothing. On a backend whose wire is a MIDI 1.0 byte stream (WinMM,
-/// Web MIDI; section 6.2) a packet that has no bytes there is refused too, with
-/// [`Error::NoByteStreamForm`].
-///
-/// # Closing and dropping
-///
-/// [`close`](Self::close) waits for the packets scheduled with [`send_at`](Self::send_at) to be
-/// delivered, for at most [`Builder::close_timeout`](crate::Builder::close_timeout), and ends with
-/// [`Error::TimedOut`] if some are still waiting at the bound. Dropping does not wait: the packets
-/// still scheduled are discarded. The count is not readable after a drop; call `close` to learn
-/// what was lost ([`Error::TimedOut`] carries it).
-///
-/// # Calling from an audio callback
-///
-/// [`send`](Self::send) and [`send_at`](Self::send_at) do not wait for the destination, but they
-/// may take a short lock and allocate: they copy the packets for the thread that sends them
-/// (WinMM), take the lock of the system's queue (ALSA), or call the system's API (Windows MIDI
-/// Services). Do not call them from an audio callback; hand the packets to another thread.
-///
-/// # Thread safety
-///
-/// `Output` is `Send` and `Sync`, except on `wasm32-unknown-unknown`, where a browser's MIDI objects
-/// cannot cross threads and it is neither.
+/// [`Client::open_output`](crate::Client::open_output) opens one. [`send`](Self::send) sends now
+/// and [`send_at`](Self::send_at) at a time you choose. Neither waits for the destination: a full
+/// one is reported instead.
 ///
 /// # Examples
+///
+/// Play middle C for half a second:
 ///
 /// ```no_run
 /// use std::time::Duration;
 /// use tutti_midi_os::tutti_ump::Ump;
 ///
-/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
-/// let client = tutti_midi_os::Client::open()?;
-/// # while !matches!(client.next_event(), Some(tutti_midi_os::Event::Ready)) {
-/// #     std::thread::yield_now();
-/// # }
-/// let port = client.ports().into_iter().find(|port| port.direction.is_output()).unwrap();
-/// let output = client.open_output(&port)?;
+/// # fn play(client: &tutti_midi_os::Client, output: tutti_midi_os::Output)
+/// # -> Result<(), Box<dyn std::error::Error>> {
+/// // MIDI 1.0 Note On and Note Off for key 60 (0x3C) on the first channel.
 /// let note_on = Ump::masked([0x2090_3C64, 0, 0, 0]);
 /// let note_off = Ump::masked([0x2080_3C00, 0, 0, 0]);
 /// output.send(&[note_on])?;
-/// // The note ends half a second from now, by the client's clock.
 /// output.send_at(client.now() + Duration::from_millis(500), &[note_off])?;
-/// // Closing waits for the note off to be delivered; dropping the output instead would lose it.
+/// // `close` waits for the Note Off. Dropping the output now would lose it.
 /// output.close()?;
 /// # Ok(())
 /// # }
 /// ```
+///
+/// # What a port takes
+///
+/// A port's protocol decides which packets it takes (M2-104 sections 3.2 and 3.3.1):
+///
+/// | Port speaks | Refuses |
+/// |---|---|
+/// | MIDI 1.0 | message type 0x4 (MIDI 2.0 Channel Voice) |
+/// | MIDI 2.0 | message type 0x2 (MIDI 1.0 Channel Voice) |
+/// | not yet agreed (`None`) | nothing |
+///
+/// This crate never translates between the two. [`send`](Self::send) refuses such a packet with
+/// [`Error::NotInProtocol`], and [`send_at`](Self::send_at) counts it in [`unsent`](Self::unsent).
+///
+/// A port that speaks MIDI 1.0 as bytes (WinMM, Web MIDI) also refuses a packet with no byte form,
+/// with [`Error::NoByteStreamForm`] (section 6.2).
+///
+/// # Closing and dropping
+///
+/// [`close`](Self::close) waits for scheduled packets to be sent. Dropping does not wait: the
+/// packets still scheduled are discarded, and nothing tells you how many. Call `close` to learn
+/// what was lost.
+///
+/// # Calling from an audio callback
+///
+/// Do not send from an audio callback; hand the packets to another thread. A send does not wait for
+/// the destination, but it may take a short lock and allocate. It copies the packets for a sending
+/// thread (WinMM), locks the system's queue (ALSA) or calls the system (Windows MIDI Services).
+///
+/// `Output` is `Send` and `Sync`, except on `wasm32-unknown-unknown`, where it is neither.
 #[derive(Debug)]
 pub struct Output {
     owner: Arc<Owner>,
@@ -106,31 +104,31 @@ impl Output {
         &*self.backend
     }
 
-    /// The backend's own object for this output, as the type `T`, or `None` for a built-in backend
-    /// or another type. A backend given to [`Builder::custom`](crate::Builder::custom) returns it
-    /// from [`open_output`](crate::custom::ClientInterface::open_output); see the example in the
+    /// Returns the object your own backend made for this output, if it is a `T`.
+    ///
+    /// Returns `None` for a built-in backend or another type. See the example in the
     /// [`custom`](crate::custom) module.
     #[must_use]
     pub fn as_custom<T: OutputInterface>(&self) -> Option<&T> {
         self.backend_as_any().downcast_ref()
     }
 
-    /// Sends `packets` now, in order. It does not wait for the destination.
+    /// Sends `packets` now, in order, without waiting for the destination.
     ///
-    /// A destination that is full takes a prefix of whole messages: the call returns
-    /// [`Error::WouldBlock`] with `taken` packets taken, and may be repeated for
-    /// `&packets[taken..]`. A message of several packets (a System Exclusive message) that the
-    /// destination fills inside is cut: it is taken whole, its head sent, and its tail counted
-    /// in [`unsent`](Self::unsent), because the head cannot be sent twice. When that message is the
-    /// last of the call, every packet is taken and the call returns `Ok(())`.
+    /// A full destination takes whole messages from the front and returns [`Error::WouldBlock`] with
+    /// the number of packets `taken`. You may send `&packets[taken..]` again later.
+    ///
+    /// A message of several packets (System Exclusive) that the destination fills part-way through is
+    /// counted as taken: its start is sent and the rest is counted in [`unsent`](Self::unsent),
+    /// because the start cannot be sent twice. If it is the last message, the call returns `Ok(())`.
     ///
     /// # Errors
     ///
-    /// - [`Error::NotInProtocol`] or [`Error::NoByteStreamForm`] with the position of the first
-    ///   packet the port does not take. Nothing is sent.
-    /// - [`Error::WouldBlock`] as above.
-    /// - [`Error::Closed`] if the output or the client is closed, and [`Error::Os`] for a call of
-    ///   the system that failed.
+    /// - [`Error::NotInProtocol`] or [`Error::NoByteStreamForm`], with the position of the first packet
+    ///   the port does not take. Nothing is sent.
+    /// - [`Error::WouldBlock`] if the destination is full.
+    /// - [`Error::Closed`] if the output or the client is closed.
+    /// - [`Error::Os`] if a call of the system failed.
     ///
     /// # Examples
     ///
@@ -139,10 +137,11 @@ impl Output {
     /// use tutti_midi_os::tutti_ump::Ump;
     ///
     /// # fn demo(output: &tutti_midi_os::Output) -> Result<(), Error> {
+    /// // Two Note Ons: keys 60 and 62.
     /// let packets = [Ump::masked([0x2090_3C64, 0, 0, 0]), Ump::masked([0x2090_3E64, 0, 0, 0])];
     /// match output.send(&packets) {
     ///     Ok(()) => {}
-    ///     // The destination took a prefix: send `&packets[taken..]` when it has room again.
+    ///     // Send `&packets[taken..]` when there is room again.
     ///     Err(Error::WouldBlock { taken }) => println!("{taken} packets taken"),
     ///     Err(error) => return Err(error),
     /// }
@@ -178,25 +177,24 @@ impl Output {
         sent
     }
 
-    /// Sends `packets` at `at`, an instant of the client's clock ([`Client::now`](crate::Client::now));
-    /// an `at` already past sends them now. ALSA's queue, Core MIDI, Windows MIDI Services and the
-    /// browser hold the packets until their time; WinMM sends at once, so this crate's thread holds
-    /// them. Where this crate counts the packets that wait, at most
-    /// [`scheduled_capacity`](crate::Builder::scheduled_capacity) wait at once.
-    /// Like [`send`](Self::send), it does not wait for the destination.
+    /// Schedules `packets` to be sent at `at`, a time of the client's clock.
     ///
-    /// A packet the port does not take is not scheduled and is counted in
-    /// [`unsent`](Self::unsent); the call is otherwise accepted. A packet that cannot be sent
-    /// when its time comes is counted there too.
+    /// A time that has passed means now. ALSA, Core MIDI, Windows MIDI Services and the browser keep
+    /// the packets until then. WinMM can only send at once, so the crate's thread keeps them. Where the
+    /// crate counts them, at most [`scheduled_capacity`](crate::Builder::scheduled_capacity) wait at
+    /// once.
+    ///
+    /// A packet the port does not take is left out and counted in [`unsent`](Self::unsent), and the
+    /// rest is accepted. So is a packet that cannot be sent when its time comes.
     ///
     /// # Errors
     ///
-    /// - [`TrySendError::Full`] with every packet of the call if it cannot be taken whole: the
-    ///   scheduled capacity is reached, the system's pool has no room for all of it, the call is
-    ///   larger than the system takes at once, or `at` is beyond the system's window. None is
-    ///   scheduled.
-    /// - [`TrySendError::Disconnected`] with every packet if the output or the client is closed
-    ///   or the port is gone ([`error`](Self::error) says why).
+    /// Either error gives back every packet of the call, and none is scheduled:
+    ///
+    /// - [`TrySendError::Full`] if the call cannot be taken whole. The scheduled capacity or the
+    ///   system's buffer is full, the call is too large, or `at` is too far ahead for the system.
+    /// - [`TrySendError::Disconnected`] if the output or client is closed or the port is gone;
+    ///   [`error`](Self::error) says why.
     ///
     /// # Examples
     ///
@@ -207,9 +205,10 @@ impl Output {
     ///
     /// # fn demo(client: &tutti_midi_os::Client, output: &tutti_midi_os::Output) {
     /// let note_off = Ump::masked([0x2080_3C00, 0, 0, 0]);
-    /// match output.send_at(client.now() + Duration::from_millis(250), &[note_off]) {
+    /// let in_a_quarter_second = client.now() + Duration::from_millis(250);
+    /// match output.send_at(in_a_quarter_second, &[note_off]) {
     ///     Ok(()) => {}
-    ///     // Refused whole: nothing is scheduled, and the packets come back.
+    ///     // Nothing is scheduled, and the packets come back.
     ///     Err(TrySendError::Full(packets)) => println!("{} packets refused", packets.len()),
     ///     Err(TrySendError::Disconnected(_)) => println!("closed: {:?}", output.error()),
     /// }
@@ -255,43 +254,49 @@ impl Output {
         Ok(())
     }
 
-    /// The port this output writes.
+    /// Returns the id of the port this output sends to.
     #[must_use]
     pub fn port(&self) -> PortId {
         self.port
     }
 
-    /// The protocol the port was in when the output was opened, as
-    /// [`Port::protocol`](crate::Port::protocol) reports it: `None` if none was agreed.
+    /// Returns the protocol the port spoke when the output was opened.
+    ///
+    /// `None` if none was agreed; see [`Port::protocol`](crate::Port::protocol).
     #[must_use]
     pub fn protocol(&self) -> Option<Protocol> {
         self.protocol
     }
 
-    /// How many packets this crate holds for [`send_at`](Self::send_at): 0 where the system
-    /// holds them.
+    /// Returns how many packets the crate itself is keeping for [`send_at`](Self::send_at).
+    ///
+    /// It is 0 where the system keeps them.
     #[must_use]
     pub fn scheduled(&self) -> usize {
         self.backend.scheduled()
     }
 
-    /// The packets taken and then not sent: refused when their time came, cut inside a message,
-    /// refused because the port's protocol does not use them, or discarded at close. The count is
-    /// cumulative and is not reset by reading it.
+    /// Returns how many packets were accepted and then not sent.
+    ///
+    /// They were refused when their time came, cut off inside a message, not usable in the port's
+    /// protocol, or discarded at close. The count only grows.
     #[must_use]
     pub fn unsent(&self) -> Losses {
         self.state.unsent()
     }
 
-    /// Whether the output is closed: it was closed, the port is gone, a send failed for good, or
-    /// the client is closed. [`error`](Self::error) says why, if an error ended it.
+    /// Returns `true` if nothing more can be sent.
+    ///
+    /// That is so if the output or the client was closed, the port is gone, or a send failed for good.
+    /// [`error`](Self::error) says why, if an error ended it.
     #[must_use]
     pub fn is_closed(&self) -> bool {
         self.state.status.is_closed() || self.owner.core.is_closed()
     }
 
-    /// Why the output ended, if an error ended it. The
-    /// [`Builder::notify`](crate::Builder::notify) function is called when it happens.
+    /// Returns the error that ended the output, if one did.
+    ///
+    /// The [`Builder::notify`](crate::Builder::notify) function is called when it happens.
     #[must_use]
     pub fn error(&self) -> Option<Error> {
         self.state
@@ -300,29 +305,37 @@ impl Output {
             .or_else(|| self.owner.core.status.error())
     }
 
-    /// Waits for the packets scheduled with [`send_at`](Self::send_at) to be delivered, for at most
-    /// [`Builder::close_timeout`](crate::Builder::close_timeout), then releases the port.
+    /// Waits for the scheduled packets to be sent, then releases the port.
     ///
-    /// On WinMM the call can take up to twice that bound. The thread that owns the port releases it:
-    /// `close` waits once for the scheduled packets to be sent, and when that wait ends at the bound
-    /// it has the thread discard them and waits once more for the release, because the thread may
-    /// still be inside a `midiOutShortMsg` or `midiOutLongMsg` that the driver has not returned from.
+    /// The wait is at most [`Builder::close_timeout`](crate::Builder::close_timeout). On WinMM it can
+    /// be twice that: once for the scheduled packets, then, after discarding them, once for the
+    /// release, because the driver may not have returned from a send.
     ///
-    /// Do not call it from the [`Builder::notify`](crate::Builder::notify) function: the wait
-    /// would block the thread that calls the function.
+    /// Sent means the system has delivered the packets, which can be an instant before the other
+    /// application has read them. Do not call `close` from the
+    /// [`Builder::notify`](crate::Builder::notify) function: the wait would block the thread that calls
+    /// that function.
     ///
     /// # Errors
     ///
-    /// [`Error::TimedOut`] if packets are still scheduled at the bound. They are lost with the
-    /// output, as at a drop, and the count is in the error (`unsent`), because `close` consumes the
-    /// output and [`unsent`](Self::unsent) cannot be read after it. So close earlier, or give a longer
-    /// [`Builder::close_timeout`](crate::Builder::close_timeout), to have them delivered.
-    /// [`Error::Os`] where the system cannot say how many packets it holds, or refuses to close the
-    /// port.
+    /// [`Error::TimedOut`] if packets are still waiting at the limit. They are lost, and the error's
+    /// `unsent` says how many, since the output is gone. Close earlier, or allow a longer timeout, to
+    /// have them sent. [`Error::Os`] if the system cannot say how many it has left, or refuses to close
+    /// the port.
     ///
-    /// The queue reports no packets once the last has left it, which can be an instant before the
-    /// receiver has it: `close` ends when the system has delivered, not when the application at
-    /// the other end has read.
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_midi_os::Error;
+    ///
+    /// # fn demo(output: tutti_midi_os::Output) {
+    /// match output.close() {
+    ///     Ok(()) => println!("everything was sent"),
+    ///     Err(Error::TimedOut { unsent, .. }) => println!("not sent: {unsent:?}"),
+    ///     Err(error) => println!("{error}"),
+    /// }
+    /// # }
+    /// ```
     pub fn close(self) -> Result<(), Error> {
         self.close_shared()
     }

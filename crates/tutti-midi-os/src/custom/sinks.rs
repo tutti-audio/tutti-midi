@@ -10,14 +10,14 @@ use crate::input_state::InputState;
 use crate::output_state::OutputState;
 use crate::{Arrival, Error};
 
-/// Where a backend puts what an input receives: the queue [`Input::next_event`](crate::Input::next_event)
-/// reads, the input's losses and its error.
+/// Where a backend delivers what an input receives.
 ///
-/// [`ClientInterface::open_input`](crate::custom::ClientInterface::open_input) gives one per input.
-/// It is cheap to clone, `Send` and `Sync` (except on the web), and its methods never block. Once
-/// the input is closed (by the application, by an error, because its port went away, or because the
-/// client closed) the sink takes nothing more: [`push`](Self::push) and [`lose`](Self::lose) do
-/// nothing, so what arrives after a close is not delivered and not counted.
+/// [`ClientInterface::open_input`](crate::custom::ClientInterface::open_input) gets one for each
+/// input. It is cheap to clone, `Send` and `Sync` (except on the web), and never blocks.
+///
+/// Once the input is closed, by the application, an error, a lost port or a closed client,
+/// [`push`](Self::push) and [`lose`](Self::lose) do nothing. What arrives then is neither
+/// delivered nor counted.
 #[derive(Clone, Debug)]
 pub struct InputSink {
     core: Arc<Core>,
@@ -29,20 +29,18 @@ impl InputSink {
         Self { core, state }
     }
 
-    /// Queues `arrival`, kept to what [`Arrival::arrived_at`](crate::Arrival::arrived_at) promises: its instant is
-    /// brought into `[the instant of the one before it on this input, now]`, so a backend that
-    /// stamps late or early still gives times that never run backward and are never ahead of the
-    /// clock. A packet the input's port does not take (its
-    /// [`Port::protocol`](crate::Port::protocol) does not use the message type: Type 0x4 on
-    /// `Some(Protocol::Midi1)`, Type 0x2 on `Some(Protocol::Midi2)`) is counted lost and not
-    /// queued; on an input whose protocol is `None` every packet is queued. If the queue holds
-    /// [`Settings::event_capacity`](crate::custom::Settings::event_capacity) arrivals already, the
-    /// arrival is counted in [`Input::losses`](crate::Input::losses) instead.
+    /// Queues `arrival` for [`Input::next_event`](crate::Input::next_event).
     ///
-    /// It does not call the function set with [`Builder::notify`](crate::Builder::notify): call
-    /// [`notify`](Self::notify) once after a batch.
+    /// It does not call the notify function: call [`notify`](Self::notify) once after a batch.
+    ///
+    /// The time is moved, if needed, into the range from the previous arrival's time to now, so times
+    /// never run backward or ahead of the clock. A packet the port's protocol does not use is counted
+    /// lost instead. So is one that finds the queue full, at
+    /// [`Settings::event_capacity`](crate::custom::Settings::event_capacity).
     ///
     /// # Examples
+    ///
+    /// An input that has one packet waiting when it is opened:
     ///
     /// ```
     /// use tutti_midi_os::custom::{
@@ -51,7 +49,6 @@ impl InputSink {
     /// use tutti_midi_os::tutti_ump::Ump;
     /// use tutti_midi_os::{Arrival, Builder, Error, OsPortIdentity, Port, PortDirection, PortId};
     ///
-    /// /// An input that has one packet waiting when it is opened.
     /// #[derive(Debug)]
     /// struct Waiting;
     ///
@@ -102,17 +99,41 @@ impl InputSink {
         }
     }
 
-    /// Counts `losses` of arrivals that never reached the queue: data the system delivered that
-    /// was unreadable or invalid, or that its own buffer overran.
+    /// Counts data that never reached the queue.
+    ///
+    /// For instance, data that was unreadable or invalid, or that the system's own buffer overran.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use tutti_midi_os::custom::InputSink;
+    /// use tutti_midi_os::tutti_ump::tutti_units::Losses;
+    ///
+    /// fn buffer_overran(sink: &InputSink) {
+    ///     sink.lose(Losses::lost(1));
+    /// }
+    /// ```
     pub fn lose(&self, losses: Losses) {
         if !self.is_closed() {
             self.state.lose(losses);
         }
     }
 
-    /// Ends the input with `error`: [`Input::error`](crate::Input::error) returns the first one, the
-    /// input is closed, and the function set with [`Builder::notify`](crate::Builder::notify) is
-    /// called. It does nothing for an input that is closed already.
+    /// Ends the input with `error`.
+    ///
+    /// [`Input::error`](crate::Input::error) returns the first one, the input is closed, and the notify
+    /// function is called. It does nothing if the input is closed already.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use tutti_midi_os::custom::InputSink;
+    /// use tutti_midi_os::Error;
+    ///
+    /// fn read_failed(sink: &InputSink, cause: std::io::Error) {
+    ///     sink.fail(Error::from_os_call("read", cause.raw_os_error(), cause));
+    /// }
+    /// ```
     pub fn fail(&self, error: Error) {
         if self.is_closed() {
             return;
@@ -122,35 +143,35 @@ impl InputSink {
         }
     }
 
-    /// Calls the function set with [`Builder::notify`](crate::Builder::notify): something may be
-    /// waiting in this input. It does nothing for an input that is closed, which the application no
-    /// longer reads. The sink never blocks in it, and if the function panics this input ends with
-    /// [`Error::Panicked`]. Call it while holding none of the backend's locks.
+    /// Calls the notify function: something may be waiting in this input.
+    ///
+    /// It does nothing if the input is closed. If the function panics, this input ends with
+    /// [`Error::Panicked`]. Hold none of your own locks while calling it.
+    ///
+    /// See [`push`](Self::push) for an example.
     pub fn notify(&self) {
         if !self.is_closed() && !self.core.call_hook() {
             self.state.status.fail(Error::Panicked);
         }
     }
 
-    /// Whether the input is closed: by the application, by an error, because its port went away,
-    /// or because the client is closed. A backend that reads for it stops reading.
+    /// Returns `true` if the input was closed, by anyone or anything. Stop reading for it.
     #[must_use]
     pub fn is_closed(&self) -> bool {
         self.state.status.is_closed() || self.core.is_closed()
     }
 
-    /// The client's current time, for the instant an [`Arrival`] is stamped with.
+    /// Returns the client's current time, to stamp an [`Arrival`] with.
     #[must_use]
     pub fn now(&self) -> Instant {
         self.core.clock.now()
     }
 }
 
-/// Where a backend reports what an output could not send: the packets taken and not sent, and the
-/// output's error.
+/// Where a backend reports what an output could not send.
 ///
-/// [`ClientInterface::open_output`](crate::custom::ClientInterface::open_output) gives one per
-/// output. It is cheap to clone, `Send` and `Sync` (except on the web), and its methods never block.
+/// [`ClientInterface::open_output`](crate::custom::ClientInterface::open_output) gets one for each
+/// output. It is cheap to clone, `Send` and `Sync` (except on the web), and never blocks.
 #[derive(Clone, Debug)]
 pub struct OutputSink {
     core: Arc<Core>,
@@ -162,16 +183,30 @@ impl OutputSink {
         Self { core, state }
     }
 
-    /// Counts packets the output took and did not send, in [`Output::unsent`](crate::Output::unsent):
-    /// refused by the system when their time came, cut inside a message, or discarded at close.
+    /// Counts packets the output accepted and did not send.
+    ///
+    /// For instance: refused by the system when their time came, cut inside a message, or discarded at
+    /// close. The application reads the count from [`Output::unsent`](crate::Output::unsent).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use tutti_midi_os::custom::OutputSink;
+    /// use tutti_midi_os::tutti_ump::tutti_units::Losses;
+    ///
+    /// fn discarded_at_close(sink: &OutputSink, waiting: u64) {
+    ///     sink.lose(Losses::lost(waiting));
+    /// }
+    /// ```
     pub fn lose(&self, losses: Losses) {
         self.state.lose(losses);
     }
 
-    /// Ends the output with `error`: [`Output::error`](crate::Output::error) returns the first one,
-    /// the output is closed, and the function set with
-    /// [`Builder::notify`](crate::Builder::notify) is called, on the calling thread. It does nothing
-    /// for an output that is closed already.
+    /// Ends the output with `error`.
+    ///
+    /// [`Output::error`](crate::Output::error) returns the first one, the output is closed, and the
+    /// notify function is called on this thread. It does nothing if the output is closed already. See
+    /// [`InputSink::fail`] for an example.
     pub fn fail(&self, error: Error) {
         if self.is_closed() {
             return;
@@ -181,14 +216,13 @@ impl OutputSink {
         }
     }
 
-    /// Whether the output is closed: by the application, by an error, because its port went away,
-    /// or because the client is closed.
+    /// Returns `true` if the output was closed, by anyone or anything.
     #[must_use]
     pub fn is_closed(&self) -> bool {
         self.state.status.is_closed() || self.core.is_closed()
     }
 
-    /// The client's current time.
+    /// Returns the client's current time.
     #[must_use]
     pub fn now(&self) -> Instant {
         self.core.clock.now()

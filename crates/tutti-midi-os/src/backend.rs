@@ -21,46 +21,35 @@ use crate::{Builder, Error};
 )]
 pub(crate) const THREAD_NAME: &str = "tutti-midi-os";
 
-/// An operating system's MIDI interface that a [`Client`] can use: ALSA, Core MIDI, Windows MIDI
-/// Services, WinMM or Web MIDI.
+/// One of the operating system's MIDI interfaces, such as ALSA or Core MIDI.
 ///
-/// A target has one backend, or on Windows two. [`Backend::available`] lists the ones this build
-/// includes, the first of them is the default, and [`Builder::backend`] chooses another. A backend
-/// of your own is not listed: [`Builder::custom`] plugs it in, and
-/// [`Client::backend`](crate::Client::backend) is `None` for it.
-///
-/// # Choosing a backend
-///
-/// A backend this build does not include (its cargo feature is off, or alsa-lib was too old when
-/// the crate was built) is refused with [`Error::Unsupported`] when the client opens. Nothing falls
-/// back to another backend. When Windows MIDI Services is missing or stopped, [`Builder::open`]
-/// returns [`Error::Unavailable`] if the system says so at once, and otherwise the client ends with
-/// it ([`Client::error`](crate::Client::error), and the [`Builder::notify`] function is called);
-/// the application may then open WinMM with [`Builder::backend`].
-///
-/// | Backend | Target | Cargo feature | Speaks | Thread of this crate | `send_at` of an [`Output`](crate::Output) |
-/// |---|---|---|---|---|---|
-/// | `Alsa` | Linux | none; alsa-lib 1.2.13 or newer when built | UMP | one, polls the sequencer | the kernel's queue holds the packets |
-/// | `CoreMidi` | macOS 15 and later | none | UMP | one, runs Core MIDI's run loop for the rest of the process and is never joined | Core MIDI holds the packets, up to [`scheduled_capacity`](Builder::scheduled_capacity) |
-/// | `MidiServices` | Windows | `midi-services` (default) | UMP, MIDI 1.0 and 2.0 | two, only while the service starts: one the client owns that waits for the start, and one that starts the service; the API's own threads deliver after | the service holds the packets, within a window it sets, up to [`scheduled_capacity`](Builder::scheduled_capacity) |
-/// | `WinMm` | Windows | `winmm` | MIDI 1.0 bytes, packed into UMP and back | one: lists the ports every [`list_interval`](Builder::list_interval), owns the outputs, writes scheduled packets when they are due | this crate holds the packets, up to [`scheduled_capacity`](Builder::scheduled_capacity) |
-/// | `WebMidi` | `wasm32-unknown-unknown` | none | MIDI 1.0 bytes, packed into UMP and back | none: it runs on the page's thread | the browser holds the packets: `send(data, timestamp)` |
-///
-/// On Windows MIDI Services a port is one endpoint, which reads and writes. On WinMM a port is one
-/// input or one output of a driver, and most drivers refuse a port that another application has
-/// open with [`Error::ResourceBusy`]. Neither Windows backend publishes a virtual Endpoint.
+/// You need this only on Windows, which has two, or to report which one is in use.
+/// [`Backend::available`] lists the ones this build includes. The first is the default, and
+/// [`Builder::backend`] chooses another. A backend of your own ([`Builder::custom`]) is not listed,
+/// and [`Client::backend`](crate::Client::backend) is `None` for it.
 ///
 /// # Examples
+///
+/// Name what this build can use:
+///
+/// ```
+/// use tutti_midi_os::Backend;
+///
+/// for backend in Backend::available() {
+///     println!("{backend}");
+/// }
+/// ```
+///
+/// Nothing falls back from one backend to another. Your program does that, for instance by trying
+/// each in turn:
 ///
 /// ```no_run
 /// use tutti_midi_os::{Backend, Builder, Error};
 ///
-/// // The first backend that opens: one that is missing or stopped is `Unavailable`, and the
-/// // application, not the crate, goes on to the next. (Windows MIDI Services says so through
-/// // `Client::error` once it has tried to start, so a client that did not open is read there.)
 /// let mut opened = None;
 /// for backend in Backend::available() {
 ///     match Builder::new().backend(*backend).open() {
+///         // Missing or stopped: try the next one.
 ///         Err(Error::Unavailable(_)) => continue,
 ///         result => {
 ///             opened = Some(result);
@@ -70,6 +59,41 @@ pub(crate) const THREAD_NAME: &str = "tutti-midi-os";
 /// }
 /// ```
 ///
+/// Windows MIDI Services may only find out after it has tried to start. Then `open` succeeds and
+/// the client ends with [`Error::Unavailable`] ([`Client::error`](crate::Client::error)).
+///
+/// # What each backend does
+///
+/// | Backend | Target | Speaks | Needs |
+/// |---|---|---|---|
+/// | `Alsa` | Linux | UMP | alsa-lib 1.2.13 or newer when built |
+/// | `CoreMidi` | macOS 15 and later | UMP | nothing |
+/// | `MidiServices` | Windows | UMP, MIDI 1.0 and 2.0 | the `midi-services` feature (default) |
+/// | `WinMm` | Windows | MIDI 1.0 bytes, turned into UMP and back | the `winmm` feature |
+/// | `WebMidi` | `wasm32-unknown-unknown` | MIDI 1.0 bytes, turned into UMP and back | nothing |
+///
+/// On macOS 15 and later the system discovers UMP Endpoints, Function Blocks and MIDI-CI devices
+/// itself. The backend reads what it found and sends no UMP Stream discovery.
+///
+/// On Windows MIDI Services a port is one endpoint, which reads and writes. On WinMM a port is one
+/// input or one output, and most drivers refuse one that another application has open
+/// ([`Error::ResourceBusy`]). Neither Windows backend creates a virtual device.
+///
+/// # Threads and scheduled packets
+///
+/// The last column says who keeps the packets of [`Output::send_at`](crate::Output::send_at).
+///
+/// | Backend | Threads of this crate | Scheduled packets |
+/// |---|---|---|
+/// | `Alsa` | one, polls the sequencer | the kernel's queue |
+/// | `CoreMidi` | one, for Core MIDI's run loop, never joined | Core MIDI |
+/// | `MidiServices` | two, only while the service starts | the service, within a window it sets |
+/// | `WinMm` | one, lists ports, owns outputs, sends on time | this crate |
+/// | `WebMidi` | none | the browser |
+///
+/// For `CoreMidi`, `MidiServices` and `WinMm` the number waiting is limited by
+/// [`scheduled_capacity`](Builder::scheduled_capacity).
+///
 /// [`Client`]: crate::Client
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -77,35 +101,26 @@ pub enum Backend {
     /// ALSA's UMP sequencer, on Linux.
     #[cfg(target_os = "linux")]
     Alsa,
-    /// Core MIDI, on macOS: UMP end to end, with the host clock's timestamps.
+    /// Core MIDI, on macOS.
     #[cfg(target_os = "macos")]
     CoreMidi,
-    /// Web MIDI, on `wasm32-unknown-unknown`: MIDI 1.0 bytes, on the page thread.
+    /// Web MIDI, in a web browser.
     #[cfg(web_backend)]
     WebMidi,
-    /// Windows MIDI Services: UMP end to end, with the service's timestamps. Needs the
-    /// `midi-services` feature.
+    /// Windows MIDI Services. Needs the `midi-services` feature.
     #[cfg(windows)]
     MidiServices,
-    /// Windows Multimedia (`winmm.dll`): MIDI 1.0 bytes. Needs the `winmm` feature.
+    /// Windows Multimedia (`winmm.dll`). Needs the `winmm` feature.
     #[cfg(windows)]
     WinMm,
 }
 
 impl Backend {
-    /// The backends this build includes, most preferred first. [`Builder::open`] uses the first
-    /// when [`Builder::backend`] is not called. The slice is empty where no backend is built: a
-    /// target with none, Linux without alsa-lib 1.2.13 or newer, Windows with neither feature.
+    /// Returns the backends this build includes, the preferred one first.
     ///
-    /// # Examples
-    ///
-    /// ```
-    /// use tutti_midi_os::Backend;
-    ///
-    /// for backend in Backend::available() {
-    ///     println!("{backend:?}");
-    /// }
-    /// ```
+    /// [`Builder::open`] uses the first unless you call [`Builder::backend`]. The slice is empty on a
+    /// target with no backend, on Linux without alsa-lib 1.2.13 or newer, and on Windows with neither
+    /// feature. See the [type's example](Backend#examples).
     #[must_use]
     pub fn available() -> &'static [Backend] {
         const COMPILED: &[Backend] = &[
@@ -212,12 +227,15 @@ pub(crate) fn open(backend: Backend, context: Context) -> Result<Arc<dyn ClientI
 }
 
 impl Builder {
-    /// Chooses the backend the client uses, one of those [`Backend::available`] lists. Without
-    /// this call the first of them is used.
+    /// Chooses the backend the client uses.
     ///
-    /// [`open`](Self::open) returns [`Error::Unsupported`], naming the backend, if this build does
-    /// not include it, and never uses another in its place. Together with
-    /// [`custom`](Self::custom) it is [`Error::InvalidInput`].
+    /// Choose one that [`Backend::available`] lists; see
+    /// [`Backend`](crate::Backend#examples).
+    ///
+    /// # Errors
+    ///
+    /// [`open`](Self::open) returns [`Error::Unsupported`] if this build does not include `backend`,
+    /// and [`Error::InvalidInput`] if [`custom`](Self::custom) was called too.
     ///
     /// [`Error::Unsupported`]: crate::Error::Unsupported
     /// [`Error::InvalidInput`]: crate::Error::InvalidInput

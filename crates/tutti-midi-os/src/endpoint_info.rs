@@ -6,27 +6,28 @@ use tutti_ump::midi1::device_inquiry::IdentityReply;
 use tutti_ump::reserved::MaybeReserved;
 use tutti_ump::stream::{ProductInstanceId, Protocol, UmpVersion};
 
-/// What the operating system reports of a UMP Endpoint (M2-104 section 7.1).
+/// What the system reports about a MIDI 2.0 device behind a port.
 ///
-/// The values are copied from the operating system as it reported them, including values the
-/// specification reserves; this crate does not check them, so deciding what to believe is the
-/// application's. A field the backend cannot report is `None` or empty.
+/// MIDI 2.0 calls the device a *UMP Endpoint* (M2-104 section 7.1). It is divided into *Function
+/// Blocks*, such as the keyboard part and the drum-pad part of one instrument.
 ///
-/// `EndpointInfo` is `Send` and `Sync`.
+/// The values are copied as the system gave them, including ones the specification reserves. This
+/// crate does not check them, so your application decides what to believe. A field the backend
+/// cannot report is `None` or empty.
 ///
 /// # Examples
 ///
 /// ```no_run
-/// # fn main() -> Result<(), tutti_midi_os::Error> {
-/// let client = tutti_midi_os::Client::open()?;
+/// # fn demo(client: &tutti_midi_os::Client) {
 /// for port in client.ports() {
 ///     if let Some(endpoint) = &port.endpoint {
 ///         println!("{}: {} blocks", port.name, endpoint.blocks.len());
 ///     }
 /// }
-/// # Ok(())
 /// # }
 /// ```
+///
+/// `EndpointInfo` is `Send` and `Sync`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct EndpointInfo {

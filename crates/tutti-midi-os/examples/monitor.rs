@@ -1,4 +1,6 @@
-//! Opens the input port named on the command line (or the first one) and prints what arrives.
+//! Prints what a MIDI keyboard or other input sends, as it arrives.
+//!
+//! Give the port's name, or nothing to take the first input:
 //!
 //! `cargo run -p tutti-midi-os --example monitor -- "Keystep: Keystep MIDI 1"`
 

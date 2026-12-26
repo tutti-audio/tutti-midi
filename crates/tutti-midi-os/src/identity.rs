@@ -2,63 +2,78 @@
 
 use core::fmt;
 
-/// How the operating system names a MIDI port in a way that survives a restart.
+/// What names a MIDI port after a restart, as the operating system knows it.
 ///
-/// Which variant a [`Port`](crate::Port) carries depends on the backend: ALSA client and port
-/// names, Core MIDI's unique id, a Windows MIDI Services endpoint id, a WinMM port with its
-/// direction, a Web MIDI port's id or, for a backend outside this crate, [`Other`](Self::Other).
-/// Which device is which across restarts is the application's to decide: it may build its own
-/// identity from [`EndpointInfo::product_instance_id`](crate::EndpointInfo::product_instance_id)
-/// when the device reports one.
+/// Save this to reopen the device the user picked last time. A [`PortId`](crate::PortId) will not
+/// do, because it lasts only while the program runs. Which variant a [`Port`](crate::Port) has
+/// depends on the backend.
+///
+/// How sure the match is depends on the variant. A device that reports a serial number gives a
+/// better one, [`EndpointInfo::product_instance_id`](crate::EndpointInfo::product_instance_id),
+/// and you may build your own identity from it.
 ///
 /// With the `serde` feature the identity is written by variant name, so a saved file stops reading
 /// if a variant is renamed.
 ///
-/// `OsPortIdentity` is `Send` and `Sync`.
-///
 /// # Examples
+///
+/// On Linux only the names are known:
 ///
 /// ```
 /// use tutti_midi_os::OsPortIdentity;
 ///
 /// let identity = OsPortIdentity::alsa("Keystep", "Keystep MIDI 1");
-/// // ALSA names only: another unit of the same name has the same identity.
+/// // A second unit of the same model has the same identity.
 /// assert_eq!(identity, OsPortIdentity::alsa("Keystep", "Keystep MIDI 1"));
+/// assert_eq!(identity.to_string(), "alsa:Keystep/Keystep MIDI 1");
 /// ```
+///
+/// `OsPortIdentity` is `Send` and `Sync`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub enum OsPortIdentity {
-    /// Core MIDI's `MIDIUniqueID`, persistent across restarts.
+    /// macOS: Core MIDI's `MIDIUniqueID`, which stays the same across restarts.
     CoreMidi(i32),
-    /// ALSA names only: a client number is good only for the current connection, so the client
-    /// and port name stand in. Another unit of the same name has the same identity.
+    /// Linux: the client and port names.
+    ///
+    /// ALSA's numbers last only as long as the connection, so the names stand in. Another unit of the
+    /// same name has the same identity.
     Alsa {
         /// The sequencer client's name.
         client: String,
         /// The port's name.
         port: String,
     },
-    /// A Windows Multimedia (WinMM) input port. The direction is part of the identity because
-    /// an input and an output of one unit share what names the device.
+    /// Windows Multimedia (WinMM): an input port.
+    ///
+    /// The direction is part of the identity because the input and the output of one device share the
+    /// rest.
     WinMmInput(WinMmPort),
-    /// A Windows Multimedia (WinMM) output port; see [`WinMmInput`](Self::WinMmInput).
+    /// Windows Multimedia (WinMM): an output port; see [`WinMmInput`](Self::WinMmInput).
     WinMmOutput(WinMmPort),
-    /// A Windows MIDI Services endpoint, by the service's endpoint device id: the device
-    /// interface path, which survives a replug. One id names both directions of the endpoint.
+    /// Windows MIDI Services: the endpoint device id.
+    ///
+    /// It is the device interface path, which survives unplugging and plugging in again. One id names
+    /// both directions.
     MidiServices(String),
-    /// A Web MIDI port, by its `MIDIPort.id`: the browser's own identifier of the port, kept
-    /// across sessions where the browser can (W3C Web MIDI API, `MIDIPort`, `id`). An input and
-    /// an output have different ids.
+    /// Web browsers: the port's `MIDIPort.id`.
+    ///
+    /// The browser keeps it across sessions where it can (W3C Web MIDI API, `MIDIPort`, `id`). An input
+    /// and an output have different ids.
     WebMidi(String),
-    /// A port of a backend outside this crate, named by an identifier that backend gives. It must
-    /// name one unit of the device and stay the same across restarts, as the identifiers of the
-    /// other variants do.
+    /// A port of a [`custom`](crate::custom) backend.
+    ///
+    /// The identifier must name one unit of the device and stay the same across restarts.
     Other(String),
 }
 
 impl OsPortIdentity {
-    /// An ALSA port, known by its client and port name.
+    /// Creates the identity of an ALSA port from its client and port names.
+    ///
+    /// # Examples
+    ///
+    /// See the [type's example](Self#examples).
     #[must_use]
     pub fn alsa(client: impl Into<String>, port: impl Into<String>) -> Self {
         Self::Alsa {
@@ -67,26 +82,42 @@ impl OsPortIdentity {
         }
     }
 
-    /// A WinMM input port.
+    /// Creates the identity of a WinMM input port.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_midi_os::{OsPortIdentity, WinMmPort};
+    ///
+    /// let port = WinMmPort::Named { name: "USB MIDI".into(), manufacturer: 0x41, product: 0x12 };
+    /// assert_eq!(OsPortIdentity::winmm_input(port).to_string(), "winmm-in:USB MIDI/0041:0012");
+    /// ```
     #[must_use]
     pub fn winmm_input(port: WinMmPort) -> Self {
         Self::WinMmInput(port)
     }
 
-    /// A WinMM output port.
+    /// Creates the identity of a WinMM output port.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_midi_os::{OsPortIdentity, WinMmPort};
+    ///
+    /// let port = WinMmPort::Named { name: "USB MIDI".into(), manufacturer: 0x41, product: 0x12 };
+    /// assert_eq!(OsPortIdentity::winmm_output(port).to_string(), "winmm-out:USB MIDI/0041:0012");
+    /// ```
     #[must_use]
     pub fn winmm_output(port: WinMmPort) -> Self {
         Self::WinMmOutput(port)
     }
 }
 
-/// The name of a WinMM port, as well as the driver gives one.
+/// What Windows Multimedia (WinMM) knows about a port.
 ///
-/// WinMM numbers ports by position in a list that shifts when a device comes or goes. A driver
-/// that reports a device interface path gives a name that survives a replug; one that does not
-/// leaves the product name (cut to 31 characters) and the driver's ids.
-///
-/// `WinMmPort` is `Send` and `Sync`.
+/// WinMM numbers ports by their place in a list, which shifts when a device comes or goes. A driver
+/// that reports a device interface path gives a name that survives unplugging. One that does not
+/// leaves the product name (cut to 31 characters) and its ids.
 ///
 /// # Examples
 ///
@@ -96,6 +127,8 @@ impl OsPortIdentity {
 /// let port = WinMmPort::Named { name: "USB MIDI".into(), manufacturer: 0x41, product: 0x12 };
 /// assert_eq!(port.to_string(), "USB MIDI/0041:0012");
 /// ```
+///
+/// `WinMmPort` is `Send` and `Sync`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]

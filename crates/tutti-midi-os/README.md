@@ -1,45 +1,93 @@
 # tutti-midi-os
 
-[![crates.io](https://img.shields.io/crates/v/tutti-midi-os.svg)](https://crates.io/crates/tutti-midi-os)
-[![docs.rs](https://docs.rs/tutti-midi-os/badge.svg)](https://docs.rs/tutti-midi-os)
-[![license](https://img.shields.io/crates/l/tutti-midi-os.svg)](#license)
+[![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
+[![rust 1.100+](https://img.shields.io/badge/rust-1.100%2B-orange.svg)](https://github.com/tutti-audio/tutti-midi/blob/main/Cargo.toml)
 
-The operating system's MIDI service as a Rust API: list the MIDI ports, read from an input, write
-to an output, and publish a virtual UMP Endpoint. Packets are Universal MIDI Packets (UMP), the
-packet format of MIDI 2.0, on every platform.
+Talk to the MIDI keyboards, synthesizers and other music devices connected to a computer.
 
-```rust,no_run
-let client = tutti_midi_os::Client::open()?;
-// The first listing is complete at `Event::Ready`; `next_event` never waits.
-while let Some(event) = client.next_event() {
-    println!("{event:?}");
-}
-# Ok::<(), tutti_midi_os::Error>(())
+- List the devices, and notice when one is plugged in or unplugged.
+- Receive the notes played on a keyboard, and the knobs turned on a controller.
+- Send notes to a synthesizer, now or at a set time.
+- Appear as a device that other applications connect to (Linux and macOS).
+- One API on Linux, macOS, Windows and web browsers, with MIDI 1.0 and MIDI 2.0.
+
+## Example
+
+The crate is not on crates.io yet, so depend on it from git:
+
+```toml
+[dependencies]
+tutti-midi-os = { git = "https://github.com/tutti-audio/tutti-midi" }
 ```
 
-| Target | Backend | Publish a virtual Endpoint |
-|---|---|---|
-| Linux (alsa-lib 1.2.13 or newer, at build time) | ALSA's UMP sequencer | yes |
-| macOS 15 and later | Core MIDI | yes |
-| Windows | Windows MIDI Services and WinMM, chosen at run time | no |
-| `wasm32-unknown-unknown` | Web MIDI | no |
+Print every note you press on the first MIDI keyboard:
 
-On macOS 15 and later the system does Endpoint, Function Block and MIDI-CI discovery itself and the
-backend reads what it found; it never sends UMP Stream discovery.
+```rust,no_run
+use std::sync::mpsc;
+use tutti_midi_os::tutti_ump::Message;
+use tutti_midi_os::{Builder, Event};
 
-On every other target `Client::open` returns `Error::Unsupported`, so the same code compiles
-everywhere. The [API documentation](https://docs.rs/tutti-midi-os) has the rest: waiting for
-events, the backends, what a port carries, time, errors, features and how to plug in a backend of
-your own.
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // The crate calls this function when there may be something to read.
+    let (wake, woken) = mpsc::sync_channel(1);
+    let client = Builder::new()
+        .notify(move || {
+            let _ = wake.try_send(());
+        })
+        .open()?;
 
-It builds on the specification crates of [tutti-midi-spec](https://github.com/tutti-audio/tutti-midi-spec) (`tutti-ump`), on [tutti-rt](https://github.com/tutti-audio/tutti-rt) and on the bindings of [tutti-midi-platform](https://github.com/tutti-audio/tutti-midi-platform), and re-exports `tutti_ump` and `tutti_rt_main_thread`, whose types its API exposes.
+    // The ports are listed after `open` returns. `Ready` says the list is complete.
+    while !std::iter::from_fn(|| client.next_event()).any(|event| event == Event::Ready) {
+        if let Some(error) = client.error() {
+            return Err(error.into());
+        }
+        woken.recv()?;
+    }
 
-Part of [tutti-midi](https://github.com/tutti-audio/tutti-midi): MIDI 2.0 crates for Rust.
+    // An input is a port the computer reads from.
+    let port = client
+        .ports()
+        .into_iter()
+        .find(|port| port.direction.is_input())
+        .ok_or("no MIDI input")?;
+    println!("listening to {}", port.name);
+    let input = client.open_input(&port)?;
+
+    loop {
+        while let Some(arrival) = input.next_event() {
+            if let Ok(message) = Message::try_from(arrival.ump)
+                && let Some((_channel, note)) = message.started_note()
+            {
+                // 60 is middle C.
+                println!("note {} pressed", note.get());
+            }
+        }
+        // Unplugging the keyboard ends the input with an error.
+        if let Some(error) = input.error() {
+            return Err(error.into());
+        }
+        woken.recv()?;
+    }
+}
+```
+
+On Linux the first input may be the system's "Midi Through" port, which plays nothing by
+itself. The [`monitor` example](https://github.com/tutti-audio/tutti-midi/blob/main/crates/tutti-midi-os/examples/monitor.rs)
+takes a port name.
+
+## More
+
+- The [documentation of the crate](https://github.com/tutti-audio/tutti-midi/blob/main/crates/tutti-midi-os/src/lib.rs) shows how to send notes
+  and what each platform needs. Build it with `cargo doc --open -p tutti-midi-os`.
+- Building on Linux needs `libasound2-dev` and `pkg-config`, and alsa-lib 1.2.13 or newer.
+- macOS needs version 15 or later.
+- Needs Rust 1.100 or newer.
+- To work on the crate, see [CONTRIBUTING.md](https://github.com/tutti-audio/tutti-midi/blob/main/CONTRIBUTING.md).
 
 ## License
 
-Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or
-[MIT license](LICENSE-MIT) at your option.
+Licensed under either of [Apache License, Version 2.0](https://github.com/tutti-audio/tutti-midi/blob/main/LICENSE-APACHE) or
+[MIT license](https://github.com/tutti-audio/tutti-midi/blob/main/LICENSE-MIT) at your option.
 
 Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion
 in this crate by you, as defined in the Apache-2.0 license, shall be dual licensed as above,
