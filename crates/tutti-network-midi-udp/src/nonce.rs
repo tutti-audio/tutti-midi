@@ -15,10 +15,15 @@ use tutti_network_midi::authentication::{CryptoNonce, CryptoNonceError, CryptoNo
 /// [`nonce`](CryptoNonceSource::nonce) returns [`CryptoNonceError`] if the system cannot provide random
 /// bytes.
 ///
+/// # Platform-specific behavior
+///
+/// The bytes come from the `getrandom` crate, which asks the system's generator: the
+/// `getrandom` system call on Linux, for example. Its documentation lists each system's source.
+///
 /// # Examples
 ///
 /// ```
-/// use tutti_network_midi::authentication::CryptoNonceSource;
+/// use tutti_network_midi_udp::tutti_network_midi::authentication::CryptoNonceSource;
 /// use tutti_network_midi_udp::OsNonceSource;
 ///
 /// let first = OsNonceSource.nonce().unwrap();

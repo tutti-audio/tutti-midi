@@ -1,143 +1,147 @@
-#![doc = include_str!("../README.md")]
+//! Play MIDI from one device to another over a network.
 //!
-//! # Examples
+//! This crate speaks *Network MIDI 2.0* (the standard M2-124), which carries MIDI messages over
+//! UDP. One device is the *Host* and waits to be joined. The other is the *Client* and invites
+//! itself. Once the Host accepts, the two have a *Session* and either may send.
 //!
-//! Connect a Client to a Host, send a note and close. [`NetworkLink::connect`] (or
-//! [`Builder::connect`]) makes the Client. The link starts one thread of its own that reads the
-//! socket and runs the Session timers; the application starts nothing and polls
-//! [`next_event`](NetworkLink::next_event), which never waits and returns an [`Arrival`]: the
-//! event and the time it arrived. [`Builder::notify`] sets a hook the thread calls when an event
-//! may be waiting, here to wake the thread that reads events.
-//! [`Event::Established`](tutti_network_midi::Event::Established) says the Host accepted the
-//! Invitation:
+//! With this crate you can join a Host, be a Host, and find the Hosts on your local network.
+//!
+//! # Quick start
+//!
+//! Join another device on the network and play middle C on it. The device you join is the *Host*,
+//! and your program is the *Client*. Put your Host's address in place of the one here:
 //!
 //! ```no_run
 //! use std::sync::mpsc;
-//! use tutti_network_midi::{EndpointIdentity, Event};
 //! use tutti_network_midi_udp::Builder;
-//! use tutti_ump::midi1::{MidiChannel, channel_voice::NoteNumber};
-//! use tutti_ump::midi2::{ChannelVoice, Velocity};
-//! use tutti_ump::{Message, Ump};
+//! use tutti_network_midi_udp::tutti_network_midi::{EndpointIdentity, Event};
+//! use tutti_network_midi_udp::tutti_ump::Ump;
 //!
-//! let (wake, woken) = mpsc::sync_channel(1);
-//! let identity = EndpointIdentity::new("Laptop", "LAPTOP-1")?;
-//! let link = Builder::new()
-//!     // Called on the link's thread: it must not block, so it only signals.
-//!     .notify(move || {
-//!         let _ = wake.try_send(());
-//!     })
-//!     .connect("192.168.1.20:5673", identity)?;
+//! fn main() -> Result<(), Box<dyn std::error::Error>> {
+//!     // The link calls this function when an event may be waiting.
+//!     let (wake, woken) = mpsc::sync_channel(1);
+//!     // Your name, and an identifier of this device, as the Host sees them.
+//!     let identity = EndpointIdentity::new("Laptop", "LAPTOP-1")?;
+//!     let link = Builder::new()
+//!         .notify(move || {
+//!             let _ = wake.try_send(());
+//!         })
+//!         .connect("192.168.1.20:5673", identity)?;
 //!
-//! // Read events until the Host's answer arrives.
-//! 'established: loop {
-//!     woken.recv()?;
-//!     while let Some(arrival) = link.next_event() {
-//!         if matches!(arrival.event, Event::Established { .. }) {
-//!             break 'established;
+//!     // Wait for the Host to accept.
+//!     loop {
+//!         match link.next_event().map(|arrival| arrival.event) {
+//!             Some(Event::Established { .. }) => break,
+//!             Some(Event::Closed { reason, .. }) => {
+//!                 return Err(format!("the Host said no: {reason:?}").into());
+//!             }
+//!             Some(_) => {}
+//!             None => {
+//!                 if let Some(error) = link.error() {
+//!                     return Err(error.into());
+//!                 }
+//!                 woken.recv()?;
+//!             }
 //!         }
 //!     }
+//!
+//!     // Note On, then Note Off, for middle C (MIDI 1.0 messages in MIDI 2.0 packets).
+//!     link.send(&[Ump::masked([0x2090_3C64, 0, 0, 0])])?;
+//!     link.send(&[Ump::masked([0x2080_3C00, 0, 0, 0])])?;
+//!     // Says goodbye to the Host and stops the link's thread.
+//!     link.close();
+//!     Ok(())
 //! }
-//!
-//! // The Session is open: send MIDI now, or at a time of the link's clock.
-//! let note_on: Ump = Message::midi2(
-//!     MidiChannel::new(0).unwrap(),
-//!     ChannelVoice::note_on(NoteNumber::new(60).unwrap(), Velocity::new(0xC000)),
-//! )
-//! .into();
-//! link.send(&[note_on])?;
-//! link.send_at(link.now() + std::time::Duration::from_millis(20), &[note_on])?;
-//!
-//! // Closing sends a Bye, repeats it until the Host answers (or the repeat timeout passes), stops
-//! // the link's thread and joins it. Dropping the link sends the Bye once and does not wait.
-//! link.close();
-//! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
-//! A [`Builder`] chooses the settings that must be known before the link exists, such as forward
-//! error correction on a network that loses UDP packets. This Client repeats each UMP Data Command
-//! twice and uses a socket the application bound:
+//! # Being the Host
+//!
+//! Accept whoever invites you, and print the notes they send:
 //!
 //! ```no_run
-//! use std::net::UdpSocket;
-//! use tutti_network_midi::EndpointIdentity;
+//! use std::sync::mpsc;
 //! use tutti_network_midi_udp::Builder;
+//! use tutti_network_midi_udp::tutti_network_midi::{EndpointIdentity, Event};
 //!
-//! let identity = EndpointIdentity::new("Laptop", "LAPTOP-1")?;
-//! let link = Builder::new()
-//!     .fec(Some(2))
-//!     .socket(UdpSocket::bind("0.0.0.0:0")?)
-//!     .connect("192.168.1.20:5673", identity)?;
-//! # drop(link);
-//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! fn main() -> Result<(), Box<dyn std::error::Error>> {
+//!     let (wake, woken) = mpsc::sync_channel(1);
+//!     let identity = EndpointIdentity::new("Studio", "HOST-1")?;
+//!     // Port 5673 on every network interface.
+//!     let host = Builder::new()
+//!         .notify(move || {
+//!             let _ = wake.try_send(());
+//!         })
+//!         .host("0.0.0.0:5673", identity)?;
+//!
+//!     loop {
+//!         while let Some(arrival) = host.next_event() {
+//!             match arrival.event {
+//!                 Event::Invitation { peer, .. } => host.accept(peer)?,
+//!                 Event::Ump { peer, packet } => println!("{peer}: {:08x?}", packet.words()),
+//!                 _ => {}
+//!             }
+//!         }
+//!         if let Some(error) = host.error() {
+//!             return Err(error.into());
+//!         }
+//!         woken.recv()?;
+//!     }
+//! }
 //! ```
 //!
-//! A Host is made with [`NetworkLink::host`]. It reports each Invitation as an
-//! [`Event::Invitation`](tutti_network_midi::Event::Invitation), which the application answers with
-//! [`accept`](NetworkLink::accept) or [`reject`](NetworkLink::reject). A [`Builder`] can instead
-//! make it admit every Client ([`admit_all`](Builder::admit_all)), or those that know a shared
-//! secret or have a user ([`shared_secret`](Builder::shared_secret), [`users`](Builder::users)); the
-//! Client gives the same with [`secret`](Builder::secret) and [`user`](Builder::user), all as
-//! plain strings:
+//! To admit Clients without asking, or only those that know a password, see
+//! [`Builder::admit_all`], [`Builder::shared_secret`] and [`Builder::users`].
 //!
-//! ```no_run
-//! use tutti_network_midi::EndpointIdentity;
-//! use tutti_network_midi_udp::Builder;
+//! # Which type do you need?
 //!
-//! let host = Builder::new()
-//!     .users([("ada", "lovelace"), ("grace", "hopper")])
-//!     .host("0.0.0.0:5673", EndpointIdentity::new("Studio", "HOST-1")?)?;
-//! let client = Builder::new()
-//!     .user("ada", "lovelace")
-//!     .connect("192.168.1.20:5673", EndpointIdentity::new("Laptop", "LAPTOP-1")?)?;
-//! # drop((host, client));
-//! # Ok::<(), Box<dyn std::error::Error>>(())
-//! ```
+//! **To join or to be a Host**, use [`NetworkLink`]: its [`connect`](NetworkLink::connect) makes a
+//! Client and its [`host`](NetworkLink::host) a Host.
+//!
+//! **To change a setting**, such as repeating data on a network that loses packets, use a
+//! [`Builder`].
+//!
+//! **To find Hosts** instead of typing an address, use an [`mdns::Browser`].
+//!
+//! **To be found**, keep an [`mdns::Advertisement`] while your Host runs.
+//!
+//! # Sending on time
+//!
+//! Every time is an [`Instant`](tutti_ump::Instant), a count of microseconds from when the link was
+//! made. [`NetworkLink::now`] reads it, [`NetworkLink::send_at`] sends at it, and each received
+//! event has one in [`Arrival::queued_at`]. Instants of two links cannot be compared.
 //!
 //! # Errors
 //!
-//! Every fallible call returns [`Error`], one type for the crate: a refused setting
-//! ([`Error::InvalidInput`], whose message is `setting: rule`), a socket that failed
-//! ([`Error::Socket`]), a send that no open Session can take ([`Error::Endpoint`]), a closed
-//! link ([`Error::Closed`]), a thread that could not start or panicked ([`Error::Thread`],
-//! [`Error::Panicked`]) and the causes of mDNS discovery. It is [`Clone`] and converts into
-//! [`std::io::Error`]. A link whose thread ends records the error for [`NetworkLink::error`].
-//!
-//! A failure that ends a link is read with [`NetworkLink::error`]; print it with its causes by
-//! following [`source`](std::error::Error::source):
-//!
-//! ```no_run
-//! use std::error::Error as _;
-//! # fn demo(link: tutti_network_midi_udp::NetworkLink<tutti_network_midi::Client>) {
-//! if let Some(error) = link.error() {
-//!     eprintln!("the link ended: {error}");
-//!     let mut cause = error.source();
-//!     while let Some(e) = cause {
-//!         eprintln!("  caused by: {e}");
-//!         cause = e.source();
-//!     }
-//! }
-//! # }
-//! ```
+//! Every call that can fail returns [`Error`]. A failure that ends a link later is read with
+//! [`NetworkLink::error`].
 //!
 //! # Threads
 //!
-//! A [`NetworkLink`] starts one thread, named `tutti-network-midi-udp`, and a [`mdns::Browser`]
-//! one, named `tutti-network-midi-udp-mdns`. [`close`](NetworkLink::close) or dropping the link
-//! stops and joins its thread; dropping the browser stops and joins its thread unless the mDNS
-//! daemon does not stop in time (see [`mdns::Browser`]). A panic of a thread is caught and reported as
-//! [`Error::Panicked`] by `error()`; it does not reach the application. [`NetworkLink`],
-//! [`mdns::Browser`], [`mdns::Advertisement`], [`Builder`] and [`Error`] are `Send` and `Sync`.
+//! A [`NetworkLink`] starts one thread, named `tutti-network-midi-udp`. An [`mdns::Browser`] starts
+//! one, named `tutti-network-midi-udp-mdns`. Closing or dropping the value stops and joins it
+//! (a browser gives up on an mDNS service that does not stop in time).
 //!
-//! # Types of the API
+//! A panic on a thread is caught and reported by `error()` as [`Error::Panicked`]; it does not
+//! reach your program. [`NetworkLink`], [`mdns::Browser`], [`mdns::Advertisement`], [`Builder`] and
+//! [`Error`] are `Send` and `Sync`.
 //!
-//! The types of the API come from four crates this one re-exports under their own names, so an
-//! application names them through this crate and has the version the link was built with:
-//! [`tutti_network_midi`] (`Event`, `EndpointIdentity`, `Client`, `Host`), [`tutti_ump`] (`Ump`,
-//! `Instant`), [`tutti_units`] (`Losses`, the type of the loss counts) and [`mdns_sd`] (the cause
-//! inside [`Error::Mdns`], and the `ResolvedService` that [`mdns::FoundHost`] reads):
+//! # Platform support
+//!
+//! The crate needs `std`, a network and native 64-bit atomics. It does not build for
+//! `wasm32-unknown-unknown`, where its socket and mDNS dependencies have nothing to stand on.
+//!
+//! # Types from other crates
+//!
+//! Four crates whose types appear here are re-exported. Name them through this crate and you have
+//! the version it was built with:
+//!
+//! - [`tutti_network_midi`]: the protocol itself (`Event`, `EndpointIdentity`, `Client`, `Host`).
+//! - [`tutti_ump`]: MIDI 2.0 packets (`Ump`, `Instant`).
+//! - [`tutti_units`]: `Losses`, the type of the loss counts.
+//! - [`mdns_sd`]: the error inside [`Error::Mdns`], and the service that [`mdns::FoundHost`] reads.
 //!
 //! ```no_run
-//! use tutti_network_midi_udp::{tutti_network_midi, tutti_ump, tutti_units, NetworkLink};
+//! use tutti_network_midi_udp::{NetworkLink, tutti_network_midi, tutti_ump, tutti_units};
 //!
 //! # fn demo(link: NetworkLink<tutti_network_midi::Host>) {
 //! let _: tutti_ump::Instant = link.now();
@@ -145,16 +149,6 @@
 //! let _: Option<tutti_network_midi::Event> = link.next_event().map(|arrival| arrival.event);
 //! # }
 //! ```
-//!
-//! # Time
-//!
-//! A [`Client`](tutti_network_midi::Client) and a [`Host`](tutti_network_midi::Host) never read a
-//! clock: they take the current time as a [`tutti_ump::Instant`], a count of microseconds from an
-//! origin. A [`NetworkLink`] picks its origin when it is made and converts the system clock to that
-//! count, so [`NetworkLink::now`], [`Arrival::queued_at`] and the `at` of
-//! [`send_at`](NetworkLink::send_at) share it (the first example uses `link.now() + duration`).
-//! Instants of two links do not compare.
-
 #![forbid(unsafe_code)]
 
 #[cfg(not(target_has_atomic = "64"))]
@@ -179,3 +173,8 @@ pub use role::Role;
 pub use tutti_network_midi;
 pub use tutti_ump;
 pub use tutti_units;
+
+// The README's examples are compiled as tests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;

@@ -8,35 +8,31 @@ use tutti_network_midi::discovery::{self, HostnameError};
 use tutti_network_midi::session::SendError;
 use tutti_ump::unicode::BoundedTextError;
 
-/// The error of this crate: a setting was refused, a socket or thread failed, a link is closed, or
-/// mDNS discovery failed.
+/// Why a call of this crate failed.
 ///
-/// One type serves the whole crate: [`Builder`](crate::Builder), [`NetworkLink`](crate::NetworkLink)
-/// and the [`mdns`](crate::mdns) module return it. It is [`Clone`], so
-/// [`NetworkLink::error`](crate::NetworkLink::error) can return the error that ended a link again
-/// and again with its [source](StdError::source) intact, and it converts into an [`io::Error`] for
-/// a caller that wants one (`io::Error::from(error)`, or `?` in a function that returns
-/// `io::Result`).
-///
-/// `Error` is `Send` and `Sync`.
+/// The whole crate uses this one type. It converts into an [`io::Error`], so `?` works in a
+/// function that returns [`io::Result`].
 ///
 /// # Examples
 ///
+/// Match on the case you can do something about:
+///
 /// ```no_run
-/// use tutti_network_midi::EndpointIdentity;
 /// use tutti_network_midi_udp::{Builder, Error};
+/// use tutti_network_midi_udp::tutti_network_midi::EndpointIdentity;
 ///
 /// let identity = EndpointIdentity::new("Laptop", "LAPTOP-1")?;
 /// match Builder::new().event_capacity(0).connect("192.168.1.20:5673", identity) {
-///     Err(Error::InvalidInput { setting, rule, .. }) => {
-///         eprintln!("{setting} must be {rule}");
-///     }
+///     Err(Error::InvalidInput { setting, rule, .. }) => eprintln!("{setting} must be {rule}"),
 ///     Err(Error::Socket(e)) => eprintln!("the socket failed: {e}"),
 ///     Err(e) => eprintln!("{e}"),
 ///     Ok(link) => drop(link),
 /// }
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// The error is `Clone`, so [`NetworkLink::error`](crate::NetworkLink::error) can give you the same
+/// one again, with its [source](StdError::source). It is `Send` and `Sync`.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub enum Error {
@@ -50,26 +46,32 @@ pub enum Error {
         /// The error of the range-checked type underneath, if there is one.
         source: Option<Arc<dyn StdError + Send + Sync>>,
     },
-    /// The Client or Host has no Session in the Established state, so it did not send the packets.
+    /// There is no Established Session, so the packets were not sent.
+    ///
     /// The cause is a [`SendError`].
     Endpoint(SendError),
-    /// An operation on the UDP socket failed: binding it, getting its address, reading from it or
-    /// sending on it. The [`io::Error`] is the [`source`](StdError::source).
+    /// The UDP socket failed: binding, reading, sending, or asking its address.
+    ///
+    /// The [`io::Error`] is the [`source`](StdError::source).
     Socket(Arc<io::Error>),
     /// The link is closed.
     Closed,
-    /// The operating system could not start the link's thread. The [`io::Error`] is the
-    /// [`source`](StdError::source).
+    /// The system could not start a thread.
+    ///
+    /// The [`io::Error`] is the [`source`](StdError::source).
     Thread(Arc<io::Error>),
-    /// The link's thread panicked. The link is closed.
+    /// A thread of this crate, or your notify function on it, panicked. The link is closed.
     Panicked,
-    /// The mDNS library failed, for example because it could not open a network socket;
+    /// The mDNS library failed, for instance because it could not open a socket.
+    ///
     /// [`source`](StdError::source) is its error.
     Mdns(mdns_sd::Error),
     /// The host name cannot be used in a DNS record, for example it is not ASCII.
     Hostname(HostnameError),
-    /// A DNS-SD TXT record (the key and value text a Host publishes) lacks a required key or has an
-    /// invalid value, so it does not describe a Network MIDI 2.0 Host.
+    /// A service's TXT record (the key and value text a Host publishes) does not describe a Network
+    /// MIDI 2.0 Host.
+    ///
+    /// A required key is missing or a value is invalid.
     Discovery(Arc<discovery::Error>),
     /// The Host's service instance name is longer than a DNS label allows (63 bytes).
     ServiceInstanceName(BoundedTextError),

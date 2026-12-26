@@ -26,62 +26,38 @@ const fn millis(count: u64) -> Duration {
     Duration::from_millis(count)
 }
 
-/// Chooses the settings of a [`NetworkLink`] before it exists, then makes it with
-/// [`connect`](Self::connect) or [`host`](Self::host).
+/// The settings of a [`NetworkLink`], and the calls that make one.
 ///
-/// [`NetworkLink::connect`] and [`NetworkLink::host`] use the defaults below. A builder is for a
-/// link whose settings differ, in the shape of [`std::thread::Builder`] and
-/// [`OpenOptions`](std::fs::OpenOptions): [`new`](Self::new), one chained method per setting, then
-/// the finishing call.
-///
-/// Where M2-124 gives a setting or a recommendation the default is that setting, and the method
-/// cites it. Where it gives none, the method says "M2-124 does not specify a value."
-/// Forward error correction, retransmission and Retransmit Requests are off by default, as in
-/// [`SessionConfig::new`]: turn them on for a network that loses UDP packets, and off again with
-/// `None`.
-///
-/// Durations are [`Duration`]s and counts are integers. Nothing is checked until
-/// [`connect`](Self::connect) or [`host`](Self::host): a value outside the range its method names
-/// makes them return an [`Error::InvalidInput`] whose message names the setting and the range, and
-/// whose [`source`](std::error::Error::source) is the type's own error. A secret, a username and a
-/// password are given as `&str`; a username that is empty, contains a NUL or a leading Byte Order
-/// Mark, or is longer than 988 bytes is refused the same way.
-///
-/// A setting that does not apply to the link's role is ignored: [`secret`](Self::secret) and
-/// [`user`](Self::user) are for [`connect`](Self::connect), and
-/// [`admit_all`](Self::admit_all), [`shared_secret`](Self::shared_secret),
-/// [`users`](Self::users), [`max_sessions`](Self::max_sessions),
-/// [`max_auth_failures`](Self::max_auth_failures) and
-/// [`auth_failure_delay`](Self::auth_failure_delay) for [`host`](Self::host).
-///
-/// `Builder` is `Send` and `Sync`.
+/// [`NetworkLink::connect`] and [`NetworkLink::host`] use the defaults. Use a builder when a link
+/// needs something else: call [`new`](Self::new), one method per setting, then
+/// [`connect`](Self::connect) or [`host`](Self::host), as with [`std::thread::Builder`].
 ///
 /// # Examples
 ///
-/// A Client that keeps 512 sent commands for Retransmit Requests and waits for the Host at most
-/// 50 ms at a time:
+/// A Client that repeats data, for a network that loses packets:
 ///
 /// ```no_run
 /// use std::time::Duration;
-/// use tutti_network_midi::EndpointIdentity;
 /// use tutti_network_midi_udp::Builder;
+/// use tutti_network_midi_udp::tutti_network_midi::EndpointIdentity;
 ///
 /// let identity = EndpointIdentity::new("Laptop", "LAPTOP-1")?;
 /// let link = Builder::new()
+///     // Send each packet of data again with the next two.
 ///     .fec(Some(2))
+///     // Keep 512 sent commands, to resend what the other side asks for.
 ///     .retransmit_buffer(Some(512))
 ///     .retransmit_request_limit(Some(5))
 ///     .max_wait(Duration::from_millis(50))
 ///     .connect("192.168.1.20:5673", identity)?;
-/// # drop(link);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 ///
-/// A Host that admits the Clients that know a shared secret, and a Client that knows it:
+/// A Host with a password, and a Client that knows it:
 ///
 /// ```no_run
-/// use tutti_network_midi::EndpointIdentity;
 /// use tutti_network_midi_udp::Builder;
+/// use tutti_network_midi_udp::tutti_network_midi::EndpointIdentity;
 ///
 /// let host = Builder::new()
 ///     .shared_secret("1234")
@@ -89,9 +65,33 @@ const fn millis(count: u64) -> Duration {
 /// let client = Builder::new()
 ///     .secret("1234")
 ///     .connect("192.168.1.20:5673", EndpointIdentity::new("Laptop", "LAPTOP-1")?)?;
-/// # drop((host, client));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Defaults and checks
+///
+/// Where the standard M2-124 gives a value or a recommendation, it is the default, and the method
+/// cites it. Otherwise the method says "M2-124 does not specify a value."
+///
+/// Recovering lost data (forward error correction, retransmission and Retransmit Requests) is off
+/// by default, as in [`SessionConfig::new`]. Turn it on for a network that loses UDP packets.
+///
+/// Nothing is checked until [`connect`](Self::connect) or [`host`](Self::host). A value out of
+/// range then gives [`Error::InvalidInput`], naming the setting and the range, with the type's own
+/// error as its [`source`](std::error::Error::source). A username that is empty, contains a NUL or
+/// a leading Byte Order Mark, or is longer than 988 bytes is refused the same way.
+///
+/// # Settings of one role
+///
+/// A setting that does not apply to the role is ignored:
+///
+/// - For [`connect`](Self::connect) only: [`secret`](Self::secret), [`user`](Self::user).
+/// - For [`host`](Self::host) only: [`admit_all`](Self::admit_all),
+///   [`shared_secret`](Self::shared_secret), [`users`](Self::users),
+///   [`max_sessions`](Self::max_sessions), [`max_auth_failures`](Self::max_auth_failures),
+///   [`auth_failure_delay`](Self::auth_failure_delay).
+///
+/// `Builder` is `Send` and `Sync`.
 #[derive(Debug)]
 pub struct Builder {
     ping_interval: Duration,
@@ -161,57 +161,93 @@ impl Builder {
         }
     }
 
-    /// Sets the most the link's thread waits for a UDP packet in one read. It is also how late
-    /// the thread notices a deadline or a close if the UDP packet that wakes it is lost.
+    /// Sets the longest the link's thread waits for a packet in one read.
     ///
-    /// The default is 100 ms: M2-124 does not specify a value.
+    /// It is also how late the thread may notice a deadline or a close, if the packet that wakes it is
+    /// lost. The default is 100 ms: M2-124 does not specify a value.
+    ///
+    /// # Examples
+    ///
+    /// See the [type's examples](Self#examples).
     #[must_use]
     pub fn max_wait(mut self, wait: Duration) -> Self {
         self.waits.max = wait;
         self
     }
 
-    /// Sets the least the link's thread waits for a UDP packet in one read, so a timer that is
-    /// due again at once does not make it spin. It must not be zero: the socket refuses a
-    /// zero read timeout, and [`connect`](Self::connect) and [`host`](Self::host) return
-    /// [`Error::InvalidInput`].
+    /// Sets the shortest the link's thread waits for a packet in one read.
     ///
-    /// The default is 1 ms: M2-124 does not specify a value.
+    /// It keeps a timer that is due again at once from making the thread spin. The default is 1 ms:
+    /// M2-124 does not specify a value.
+    ///
+    /// # Errors
+    ///
+    /// [`connect`](Self::connect) and [`host`](Self::host) return [`Error::InvalidInput`] if it is zero,
+    /// because a socket refuses a zero read timeout.
+    ///
+    /// # Examples
+    ///
+    /// A value out of range is refused when the Client is made, before anything is sent:
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// use tutti_network_midi_udp::{Builder, Error};
+    /// use tutti_network_midi_udp::tutti_network_midi::EndpointIdentity;
+    ///
+    /// let identity = EndpointIdentity::new("Laptop", "LAPTOP-1")?;
+    /// let refused = Builder::new().min_wait(Duration::ZERO).connect("192.168.1.20:5673", identity);
+    /// assert!(matches!(refused, Err(Error::InvalidInput { setting: "min_wait", .. })));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     #[must_use]
     pub fn min_wait(mut self, wait: Duration) -> Self {
         self.waits.min = wait;
         self
     }
 
-    /// Sets how many UMP packets [`send_at`](NetworkLink::send_at) schedules at once;
-    /// a call that would pass it is refused whole with [`TrySendError::Full`](std::sync::mpsc::TrySendError::Full),
-    /// which returns its packets. Zero refuses every `send_at`.
+    /// Sets how many packets [`send_at`](NetworkLink::send_at) keeps waiting at once.
     ///
-    /// The default is 1024: M2-124 does not specify a value.
+    /// A call that would pass it is refused whole with
+    /// [`TrySendError::Full`](std::sync::mpsc::TrySendError::Full), which returns its packets. Zero
+    /// refuses every `send_at`. The default is 1024: M2-124 does not specify a value.
+    ///
+    /// # Examples
+    ///
+    /// Room for more scheduled packets than the default:
+    ///
+    /// ```no_run
+    /// use tutti_network_midi_udp::Builder;
+    /// use tutti_network_midi_udp::tutti_network_midi::EndpointIdentity;
+    ///
+    /// let link = Builder::new()
+    ///     .scheduled_capacity(8192)
+    ///     .connect("192.168.1.20:5673", EndpointIdentity::new("Laptop", "LAPTOP-1")?)?;
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     #[must_use]
     pub fn scheduled_capacity(mut self, packets: usize) -> Self {
         self.scheduled_capacity = packets;
         self
     }
 
-    /// Sets a function the link's thread calls when an event may be waiting: after a UDP packet
-    /// arrived or a timer fired, and when the thread ends on an error
-    /// ([`error`](NetworkLink::error)). Respond by calling
-    /// [`next_event`](NetworkLink::next_event) until it returns `None`; a call may find nothing,
-    /// because not every UDP packet produces an event. It is not called for an event your own call
-    /// produced (for example the `Closed` that [`close_session`](NetworkLink::close_session)
-    /// queues): the caller knows, and reads it with `next_event`.
+    /// Sets a function to call when an event may be waiting.
     ///
-    /// The hook runs on the link's thread, without the link's lock, so it may call the link. It
-    /// must not block: the thread reads the socket and runs the Session timers, and a hook that
-    /// waits delays both. Wake a thread, signal a channel or set a flag in it.
+    /// Call [`next_event`](NetworkLink::next_event) until it returns `None`; a call may find nothing,
+    /// because not every packet produces an event. It is called after a packet arrives or a timer
+    /// fires, and when the thread ends on an error ([`error`](NetworkLink::error)). It is not called
+    /// for events your own call produced, such as the `Closed` of
+    /// [`close_session`](NetworkLink::close_session).
+    ///
+    /// The function runs on the link's thread and may call the link. It must not block, because the
+    /// thread also reads the socket and runs the timers: signal a channel or set a flag. By default
+    /// there is none, and you poll.
     ///
     /// # Examples
     ///
     /// ```no_run
     /// use std::sync::mpsc;
-    /// use tutti_network_midi::EndpointIdentity;
     /// use tutti_network_midi_udp::Builder;
+    /// use tutti_network_midi_udp::tutti_network_midi::EndpointIdentity;
     ///
     /// let (wake, woken) = mpsc::sync_channel(1);
     /// let link = Builder::new()
@@ -225,50 +261,60 @@ impl Builder {
     /// }
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
-    ///
-    /// By default there is no hook and the application polls.
     #[must_use]
     pub fn notify(mut self, notify: impl Fn() + Send + Sync + 'static) -> Self {
         self.notify = Some(Notify(Arc::new(notify)));
         self
     }
 
-    /// Uses `socket`, which must already be bound, in place of binding one. It is the address
-    /// the peer sees. For [`host`](Self::host), whose `bind_addr` is then not bound, it is the
-    /// port the Host listens on and sends from (M2-124 section 3.2).
+    /// Makes the link use a socket you bound, instead of binding one.
+    ///
+    /// Its address is the one the peer sees. For [`host`](Self::host), the `bind_addr` given there is
+    /// then ignored, and this is the port the Host listens on and sends from (M2-124 section 3.2).
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use std::net::UdpSocket;
+    /// use tutti_network_midi_udp::Builder;
+    /// use tutti_network_midi_udp::tutti_network_midi::EndpointIdentity;
+    ///
+    /// let socket = UdpSocket::bind("0.0.0.0:5004")?;
+    /// let link = Builder::new()
+    ///     .socket(socket)
+    ///     .connect("192.168.1.20:5673", EndpointIdentity::new("Laptop", "LAPTOP-1")?)?;
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     #[must_use]
     pub fn socket(mut self, socket: UdpSocket) -> Self {
         self.socket = Some(socket);
         self
     }
 
-    /// Makes a Client link that invites the Host at `host_addr` as `identity`, and sends the
-    /// Invitation.
+    /// Makes a Client that invites the Host at `host_addr`, introducing itself as `identity`.
     ///
     /// `host_addr` is anything [`UdpSocket::connect`] takes, such as `"192.168.1.20:5673"` or
-    /// `("studio.local", 5673)`. A name is resolved here and the first address it yields is
-    /// the Host's. Unless [`socket`](Self::socket) gave one, the link binds a UDP socket to an
-    /// ephemeral port of that address's family. It counts time from its own origin, which it
-    /// takes here. The link starts its thread here.
+    /// `("studio.local", 5673)`. A name is resolved here, and the first address it gives is used.
+    ///
+    /// Unless [`socket`](Self::socket) gave one, the link binds a free UDP port of that address's
+    /// family. It starts counting time, and its thread, here.
     ///
     /// # Errors
     ///
-    /// [`Error::InvalidInput`] if a setting is out of its range (the message names the setting
-    /// and the range, and the source is the type's own error), if the least wait is zero, or
-    /// if `host_addr` yields no address; otherwise [`Error::Socket`] for resolving the name,
-    /// binding the socket or sending the Invitation, and [`Error::Thread`] if the thread cannot
-    /// start.
+    /// - [`Error::InvalidInput`] if a setting is out of range, the least wait is zero, or `host_addr`
+    ///   gives no address.
+    /// - [`Error::Socket`] if resolving, binding or sending the Invitation fails.
+    /// - [`Error::Thread`] if the thread cannot start.
     ///
     /// # Examples
     ///
     /// ```no_run
-    /// use tutti_network_midi::EndpointIdentity;
     /// use tutti_network_midi_udp::Builder;
+    /// use tutti_network_midi_udp::tutti_network_midi::EndpointIdentity;
     ///
     /// let link = Builder::new()
     ///     .fec(Some(2))
     ///     .connect("studio.local:5673", EndpointIdentity::new("Laptop", "LAPTOP-1")?)?;
-    /// # drop(link);
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn connect(
@@ -305,32 +351,31 @@ impl Builder {
         link.start()
     }
 
-    /// Makes a Host link that listens on `bind_addr` as `identity`, with CryptoNonces from the
-    /// operating system ([`OsNonceSource`]).
+    /// Makes a Host that listens on `bind_addr`, introducing itself as `identity`.
     ///
-    /// `bind_addr` is anything [`UdpSocket::bind`] takes, such as `"0.0.0.0:5673"`: the link
-    /// binds the first address it yields that binds. Unless [`socket`](Self::socket) gave one,
-    /// the link binds a UDP socket to it; a given socket is used as it is and `bind_addr` is
-    /// ignored. It counts time from its own origin, which it takes here. The link starts its thread
-    /// here.
+    /// `bind_addr` is anything [`UdpSocket::bind`] takes, such as `"0.0.0.0:5673"`; the first address
+    /// that can be bound is used. A socket given with [`socket`](Self::socket) is used as it is, and
+    /// `bind_addr` is ignored.
+    ///
+    /// The random values of password checks come from the operating system ([`OsNonceSource`]). The
+    /// link starts counting time, and its thread, here.
     ///
     /// # Errors
     ///
-    /// [`Error::InvalidInput`] if a setting is out of its range (the message names the setting
-    /// and the range, and the source is the type's own error), if the least wait is zero, or
-    /// if `bind_addr` yields no address; otherwise [`Error::Socket`] for resolving or binding,
-    /// and [`Error::Thread`] if the thread cannot start.
+    /// - [`Error::InvalidInput`] if a setting is out of range, the least wait is zero, or `bind_addr`
+    ///   gives no address.
+    /// - [`Error::Socket`] if resolving or binding fails.
+    /// - [`Error::Thread`] if the thread cannot start.
     ///
     /// # Examples
     ///
     /// ```no_run
-    /// use tutti_network_midi::EndpointIdentity;
     /// use tutti_network_midi_udp::Builder;
+    /// use tutti_network_midi_udp::tutti_network_midi::EndpointIdentity;
     ///
     /// let host = Builder::new()
     ///     .admit_all()
     ///     .host("0.0.0.0:5673", EndpointIdentity::new("Studio", "HOST-1")?)?;
-    /// # drop(host);
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn host(

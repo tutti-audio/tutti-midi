@@ -1,41 +1,81 @@
 # tutti-network-midi-udp
 
-[![crates.io](https://img.shields.io/crates/v/tutti-network-midi-udp.svg)](https://crates.io/crates/tutti-network-midi-udp)
-[![docs.rs](https://docs.rs/tutti-network-midi-udp/badge.svg)](https://docs.rs/tutti-network-midi-udp)
-[![license](https://img.shields.io/crates/l/tutti-network-midi-udp.svg)](#license)
+[![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
+[![rust 1.100+](https://img.shields.io/badge/rust-1.100%2B-orange.svg)](https://github.com/tutti-audio/tutti-midi/blob/main/Cargo.toml)
 
-Send and receive MIDI 2.0 messages between two devices over a network, with Network MIDI 2.0, which runs over UDP and is specified by M2-124. One device is the *Host* and listens for connections; the other is the *Client* and invites the Host to a *Session*. A `NetworkLink` is one end of that connection. `mdns::Browser` finds Hosts on the local network and `mdns::Advertisement` makes yours findable.
+Play MIDI from one device to another over a network.
 
-A Client connects to a Host, waits for it to accept, sends a note and closes:
+- Join another device over Wi-Fi or cable, or let others join you (Network MIDI 2.0).
+- Send notes now or at a set time, and receive them.
+- Find the devices on your local network without typing addresses.
+- Ask for a password, and repeat data on a network that loses packets.
 
-```rust,no_run
-use tutti_network_midi::{EndpointIdentity, Event};
-use tutti_network_midi_udp::NetworkLink;
-use tutti_ump::Ump;
+## Example
 
-let identity = EndpointIdentity::new("Laptop", "LAPTOP-1")?;
-let link = NetworkLink::connect("192.168.1.20:5673", identity)?;
-// `next_event` never waits; `Builder::notify` wakes a program that would rather not poll.
-while !link.next_event().is_some_and(|arrival| matches!(arrival.event, Event::Established { .. })) {
-    std::thread::yield_now();
-}
-// A MIDI 1.0 Note On of middle C.
-link.send(&[Ump::masked([0x2090_3C64, 0, 0, 0])])?;
-link.close();
-# Ok::<(), Box<dyn std::error::Error>>(())
+The crate is not on crates.io yet, so depend on it from git:
+
+```toml
+[dependencies]
+tutti-network-midi-udp = { git = "https://github.com/tutti-audio/tutti-midi" }
 ```
 
-[`tutti-network-midi`](https://docs.rs/tutti-network-midi) implements the protocol (Sessions, Invitations, retransmission) without touching the network. This crate connects it to real sockets and runs one thread for each link.
+Join another device on the network and play middle C on it. The device you join is the *Host*,
+and your program is the *Client*. Put your Host's address in place of the one here:
 
-## Platforms
+```rust,no_run
+use std::sync::mpsc;
+use tutti_network_midi_udp::Builder;
+use tutti_network_midi_udp::tutti_network_midi::{EndpointIdentity, Event};
+use tutti_network_midi_udp::tutti_ump::Ump;
 
-It needs `std` and a network, so it does not build for `wasm32-unknown-unknown`: its socket and mDNS dependencies have no backend for that target. It builds on [`tutti-network-midi`](https://docs.rs/tutti-network-midi), [`tutti-ump`](https://docs.rs/tutti-ump), [`tutti-units`](https://docs.rs/tutti-units) and [`mdns-sd`](https://docs.rs/mdns-sd), and re-exports all four, whose types appear in its API.
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // The link calls this function when an event may be waiting.
+    let (wake, woken) = mpsc::sync_channel(1);
+    // Your name, and an identifier of this device, as the Host sees them.
+    let identity = EndpointIdentity::new("Laptop", "LAPTOP-1")?;
+    let link = Builder::new()
+        .notify(move || {
+            let _ = wake.try_send(());
+        })
+        .connect("192.168.1.20:5673", identity)?;
 
-Part of [tutti-midi](https://github.com/tutti-audio/tutti-midi): MIDI 2.0 crates for Rust.
+    // Wait for the Host to accept.
+    loop {
+        match link.next_event().map(|arrival| arrival.event) {
+            Some(Event::Established { .. }) => break,
+            Some(Event::Closed { reason, .. }) => {
+                return Err(format!("the Host said no: {reason:?}").into());
+            }
+            Some(_) => {}
+            None => {
+                if let Some(error) = link.error() {
+                    return Err(error.into());
+                }
+                woken.recv()?;
+            }
+        }
+    }
+
+    // Note On, then Note Off, for middle C (MIDI 1.0 messages in MIDI 2.0 packets).
+    link.send(&[Ump::masked([0x2090_3C64, 0, 0, 0])])?;
+    link.send(&[Ump::masked([0x2080_3C00, 0, 0, 0])])?;
+    // Says goodbye to the Host and stops the link's thread.
+    link.close();
+    Ok(())
+}
+```
+
+## More
+
+- The [documentation of the crate](https://github.com/tutti-audio/tutti-midi/blob/main/crates/tutti-network-midi-udp/src/lib.rs) shows how to be
+  the Host. Build it with `cargo doc --open -p tutti-network-midi-udp`.
+- It needs `std` and a network, so it does not build for `wasm32-unknown-unknown`.
+- Needs Rust 1.100 or newer.
 
 ## License
 
-Licensed under either of Apache License, Version 2.0 or MIT license at your option.
+Licensed under either of [Apache License, Version 2.0](https://github.com/tutti-audio/tutti-midi/blob/main/LICENSE-APACHE) or
+[MIT license](https://github.com/tutti-audio/tutti-midi/blob/main/LICENSE-MIT) at your option.
 
 Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion
 in this crate by you, as defined in the Apache-2.0 license, shall be dual licensed as above,
