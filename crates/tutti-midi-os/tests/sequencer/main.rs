@@ -12,6 +12,7 @@
 //! No test asserts a time: waits are for an event, with a generous bound that only guards a hang.
 #![cfg(all(target_os = "linux", alsa_backend, feature = "sequencer-tests"))]
 
+mod legacy;
 mod lifecycle;
 mod list;
 mod publish;

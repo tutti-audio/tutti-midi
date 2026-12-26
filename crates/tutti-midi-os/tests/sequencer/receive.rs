@@ -2,7 +2,8 @@
 
 use tutti_midi_os::tutti_ump::Ump;
 use tutti_midi_os::tutti_ump::midi1::channel_voice::{Message as Voice, NoteNumber};
-use tutti_midi_os::tutti_ump::midi1::{MidiChannel, U7};
+use tutti_midi_os::tutti_ump::midi1::system::{self, Common, RealTime};
+use tutti_midi_os::tutti_ump::midi1::{MidiChannel, U7, U14};
 use tutti_midi_os::tutti_ump::stream::Protocol;
 use tutti_midi_os::{Arrival, Input};
 
@@ -47,6 +48,59 @@ fn a_legacy_peers_note_arrives_as_midi1_ump() {
         arrival.arrived_at <= read,
         "an arrival is never after the read"
     );
+}
+
+/// A legacy peer's system messages arrive as UMP System messages, their data bytes as sent
+/// (M2-104 section 7.6 and Appendix D.3.7).
+#[test]
+fn a_legacy_peers_system_messages_arrive_as_ump_system_messages() {
+    let _slot = crate::support::slot();
+    let rig = Rig::open("receive");
+    let device = Device::legacy("device", source());
+    let input = rig
+        .client
+        .open_input(&rig.listed(&device.listed_as()))
+        .expect("an input");
+    // Song Position Pointer at beat 0x10 << 7 | 0x64: LSB 0x64 first.
+    let position = U14::new((0x10 << 7) | 0x64).unwrap();
+    for message in [
+        system::Message::Common(Common::SongPositionPointer(position)),
+        system::Message::RealTime(RealTime::Start),
+    ] {
+        device
+            .client
+            .send_system(device.port, &message)
+            .expect("a send");
+    }
+    let got = arrivals(&rig, &input, 2);
+    assert_eq!(got[0].ump.words(), [0x10F2_6410]);
+    assert_eq!(got[1].ump.words(), [0x10FA_0000]);
+}
+
+/// A legacy peer's System Exclusive message longer than one packet arrives as the SysEx7 packets
+/// of M2-104 section 7.7, Start, Continue and End, without its `0xF0` and `0xF7` (Appendix
+/// D.3.7).
+#[test]
+fn a_legacy_peers_long_sysex_arrives_as_sysex7_packets() {
+    let _slot = crate::support::slot();
+    let rig = Rig::open("receive");
+    let device = Device::legacy("device", source());
+    let input = rig
+        .client
+        .open_input(&rig.listed(&device.listed_as()))
+        .expect("an input");
+    let payload: Vec<U7> = std::iter::once(0x7D)
+        .chain(0x01..=0x0D)
+        .map(|byte| U7::new(byte).unwrap())
+        .collect();
+    device
+        .client
+        .send_sysex(device.port, &payload)
+        .expect("a send");
+    let got = arrivals(&rig, &input, 3);
+    assert_eq!(got[0].ump.words(), [0x3016_7D01, 0x0203_0405]);
+    assert_eq!(got[1].ump.words(), [0x3026_0607, 0x0809_0A0B]);
+    assert_eq!(got[2].ump.words(), [0x3032_0C0D, 0x0000_0000]);
 }
 
 /// Arrivals keep the order they came in, and their times never run backward.
