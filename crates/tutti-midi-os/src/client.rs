@@ -389,6 +389,16 @@ impl Client {
     /// that the signature is the same. Windows and web browsers have no virtual device and return
     /// [`Error::Unsupported`].
     ///
+    /// # Platform-specific behavior
+    ///
+    /// On Linux the kernel translates what a MIDI 2.0 Endpoint sends to a program that takes
+    /// MIDI 1.0 UMP, and from 6.5 up to at least 7.4 does it wrong: a very soft Note On (velocity
+    /// below `0x0200`) arrives as a Note Off, Registered and Assignable Controllers are dropped,
+    /// and a Program Change with a bank carries a stray byte (fixed in the kernel's main branch,
+    /// in no release up to 7.4). If such programs matter, publish in MIDI 1.0, and end a note
+    /// with a Note Off: the same kernels hand a Note On of velocity 0 on to a MIDI 2.0 program as
+    /// a Note On.
+    ///
     /// # Errors
     ///
     /// - [`Error::Closed`] if the client is closed.
