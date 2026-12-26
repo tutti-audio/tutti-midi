@@ -91,8 +91,8 @@ impl Builder {
     /// Sets the delay between the repeats of an Invitation, Session Reset or Bye (M2-124 section
     /// 6.2).
     ///
-    /// The default is 300 ms, [`RepeatDelay::MIN_RECOMMENDED`]: the low end of the delays section
-    /// 6.2 recommends ("A delay between 300ms and 2 seconds is recommended."). It is that of
+    /// The default is 300 ms, [`RepeatDelay::MIN_RECOMMENDED`]: the low end of the range of
+    /// delays, 300 ms to 2 s, that section 6.2 recommends. It is that of
     /// [`SessionConfig::default`].
     ///
     /// Must be between 1 ms and 1 h.
@@ -176,11 +176,9 @@ impl Builder {
     /// Sets how long after sending data the first Zero Length UMP Data Command follows
     /// (M2-124 section 7.2.1).
     ///
-    /// The default is 300 ms, [`IdleInterval::MAX`]: the most section 7.2.1 allows for the first
-    /// ("That first Zero Length UMP Data Command shall be sent within 300ms after the most recent
-    /// UMP Data Command which had a non-zero length"; a shorter interval "should be used for
-    /// timing-critical applications"). It is that of
-    /// [`SessionConfig::default`].
+    /// The default is 300 ms, [`IdleInterval::MAX`]: section 7.2.1 requires the first one no later
+    /// than that after the last command that carried data, and recommends a shorter interval where
+    /// timing matters. It is that of [`SessionConfig::default`].
     ///
     /// Must be between 1 ms and 300 ms.
     ///
@@ -235,8 +233,7 @@ impl Builder {
     /// for it (M2-124 section 7.2.3).
     ///
     /// The default is 10 ms, [`RetransmitRequestDelay::EXAMPLE`]: the delay section 7.2.3 gives as
-    /// an example ("for example 10 milliseconds"). It is that of
-    /// [`SessionConfig::default`].
+    /// an example. It is that of [`SessionConfig::default`].
     ///
     /// Must be between 1 ms and 1 h.
     ///

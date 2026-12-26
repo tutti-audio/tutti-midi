@@ -16,9 +16,9 @@ fn a_refusal_of_access_is_denied() {
     ));
 }
 
-/// `NotSupportedError` is what the Web MIDI text names for a rejection that is none of the others
-/// ("or otherwise"), not a browser with no Web MIDI, which has no `requestMIDIAccess` to call: it
-/// is an `Os` error that keeps the exception's name.
+/// `NotSupportedError` is the Web MIDI specification's name for a rejection that has none of the
+/// other causes (`requestMIDIAccess`), not for a browser with no Web MIDI, which has no such
+/// method to call: it is an `Os` error that keeps the exception's name.
 #[test]
 fn not_supported_is_the_catch_all_and_an_os_error() {
     let error = open_failure("NotSupportedError", "no");

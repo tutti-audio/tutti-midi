@@ -291,10 +291,10 @@ mod tests;
 /// translating MIDI 2.0 down drops resolution and messages (M2-104 Appendix D). It is safe towards
 /// a receiver that speaks MIDI 1.0 because Core MIDI translates to the protocol of the connection
 /// that receives: an input port's (`MIDIInputPortCreateWithProtocol`) and a destination's
-/// (`MIDIDestinationCreateWithProtocol`), "the system will automatically convert to this protocol
-/// as needed" (`MIDIServices.h`). ALSA translates too, but not to the specification up to at
-/// least Linux 7.4 (see [`Client::publish`](crate::Client::publish)), so an output there is opened
-/// in the destination's protocol and the kernel translates nothing for it.
+/// (`MIDIDestinationCreateWithProtocol`): the system converts what arrives to the protocol named
+/// there (`MIDIServices.h`). ALSA translates too, but not to the specification up to at least
+/// Linux 7.4 (see [`Client::publish`](crate::Client::publish)), so an output there is opened in
+/// the destination's protocol and the kernel translates nothing for it.
 #[cfg(any(alsa_backend, target_os = "macos", test))]
 pub(crate) fn protocol_to_ask(protocol: Option<Protocol>) -> Protocol {
     protocol.unwrap_or(Protocol::Midi2)

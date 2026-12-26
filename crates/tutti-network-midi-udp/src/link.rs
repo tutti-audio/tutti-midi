@@ -728,9 +728,9 @@ impl<E: Role> NetworkLink<E> {
     ///
     /// It sends each peer a Bye (reason Power Down, or "Invitation Canceled" for a pending
     /// Invitation). It repeats the Bye until the peer answers or
-    /// [`repeat_timeout`](Builder::repeat_timeout) passes, then stops and joins the thread. M2-124
-    /// section 6.16 says a Bye "should be sent repeatedly until a Bye Reply Command is received, or
-    /// until a timeout occurs".
+    /// [`repeat_timeout`](Builder::repeat_timeout) passes, then stops and joins the thread. The
+    /// repeats are what M2-124 section 6.16 recommends for a Bye: send it again until it is
+    /// answered or the sender gives up.
     ///
     /// Afterwards, calls that talk to a peer return [`Error::Closed`], and
     /// [`next_event`](Self::next_event) still returns what was queued. Closing again does nothing,
