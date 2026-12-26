@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use tutti_rt_metrics::SharedCounter;
+use tutti_rt_metrics::{SharedCounterWriter, shared_counter};
 use tutti_ump::tutti_units::Losses;
 
 use crate::status::Status;
@@ -11,7 +11,7 @@ use crate::status::Status;
 /// closed.
 #[derive(Debug)]
 pub(crate) struct OutputState {
-    unsent: SharedCounter<Losses>,
+    unsent: SharedCounterWriter<Losses>,
     pub(crate) status: Arc<Status>,
 }
 
@@ -20,14 +20,14 @@ impl OutputState {
     /// [`VirtualEndpoint`](crate::VirtualEndpoint).
     pub(crate) fn new(status: Arc<Status>) -> Self {
         Self {
-            unsent: SharedCounter::new(),
+            unsent: shared_counter().0,
             status,
         }
     }
 
     /// The packets taken and then not sent.
     pub(crate) fn unsent(&self) -> Losses {
-        self.unsent.get()
+        self.unsent.reader().get()
     }
 
     /// Counts packets taken and then not sent.

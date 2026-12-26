@@ -16,7 +16,7 @@ fn shared(capacity: usize) -> (Shared, Arc<AtomicUsize>) {
     (
         Shared {
             hosts: ArrayQueue::new(capacity),
-            hosts_lost: SharedCounter::new(),
+            hosts_lost: shared_counter().0,
             state: Mutex::new(State {
                 failed: None,
                 closing: false,
@@ -57,7 +57,7 @@ fn the_pump_queues_the_host_events_in_order_and_calls_the_hook_for_each() {
         ["Keys._midi2._udp.local.", "Synth._midi2._udp.local."]
     );
     assert_eq!(calls.load(Ordering::Relaxed), 2);
-    assert_eq!(shared.hosts_lost.get(), Losses::ZERO);
+    assert_eq!(shared.hosts_lost.reader().get(), Losses::ZERO);
 }
 
 /// A full queue drops the event and counts it; the oldest events stay.
@@ -70,7 +70,7 @@ fn a_full_queue_drops_the_newest_event_and_counts_it() {
         queued_names(&shared),
         ["A._midi2._udp.local.", "B._midi2._udp.local."]
     );
-    assert_eq!(shared.hosts_lost.get(), Losses::lost(2));
+    assert_eq!(shared.hosts_lost.reader().get(), Losses::lost(2));
 }
 
 /// The room is taken when the queue is built and the queue never holds more than it.
@@ -82,7 +82,7 @@ fn the_queue_holds_no_more_than_its_capacity() {
     pump(|| events.next(), &shared);
     assert_eq!(shared.hosts.capacity(), 4);
     assert_eq!(shared.hosts.len(), 4);
-    assert_eq!(shared.hosts_lost.get(), Losses::lost(96));
+    assert_eq!(shared.hosts_lost.reader().get(), Losses::lost(96));
 }
 
 /// The thread's end is recorded and announced, unless the browser is being dropped.

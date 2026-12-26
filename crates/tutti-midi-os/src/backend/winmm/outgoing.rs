@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use tutti_rt_lock::Mutex;
-use tutti_rt_metrics::SharedCounter;
+use tutti_rt_metrics::{SharedCounterWriter, shared_counter};
 use tutti_ump::tutti_units::Losses;
 use tutti_ump::{Instant, Ump};
 
@@ -48,7 +48,7 @@ pub(super) struct Outgoing {
     /// The packets the thread has taken from the schedule and not yet sent.
     current: AtomicUsize,
     /// The packets taken and not sent so far, counted as the thread counts them.
-    lost: SharedCounter<Losses>,
+    lost: SharedCounterWriter<Losses>,
     /// What closing the port came to, given once, when the thread has released it.
     released: OneShot<Result<(), Error>>,
 }
@@ -62,7 +62,7 @@ impl Outgoing {
                 end: None,
             }),
             current: AtomicUsize::new(0),
-            lost: SharedCounter::new(),
+            lost: shared_counter().0,
             released: OneShot::default(),
         }
     }
@@ -147,7 +147,7 @@ impl Outgoing {
 
     /// The packets taken and not sent so far.
     pub(super) fn losses(&self) -> Losses {
-        self.lost.get()
+        self.lost.reader().get()
     }
 
     /// Gives what closing the port came to.

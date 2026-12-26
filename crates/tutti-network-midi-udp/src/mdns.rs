@@ -42,7 +42,7 @@ use tutti_network_midi::discovery::{
 
 use crossbeam_queue::ArrayQueue;
 use tutti_rt_lock::Mutex;
-use tutti_rt_metrics::SharedCounter;
+use tutti_rt_metrics::{SharedCounterWriter, shared_counter};
 use tutti_rt_panic::catch;
 use tutti_units::Losses;
 use web_time::Instant;
@@ -380,7 +380,7 @@ impl Builder {
         };
         let shared = Arc::new(Shared {
             hosts: ArrayQueue::new(self.event_capacity),
-            hosts_lost: SharedCounter::new(),
+            hosts_lost: shared_counter().0,
             state: Mutex::new(State {
                 failed: None,
                 closing: false,
@@ -408,7 +408,7 @@ struct Shared {
     /// was made. A Host event that finds it full is dropped and counted in `hosts_lost`.
     hosts: ArrayQueue<HostEvent>,
     /// The Host events dropped because `hosts` was full: cumulative, never reset on read.
-    hosts_lost: SharedCounter<Losses>,
+    hosts_lost: SharedCounterWriter<Losses>,
     state: Mutex<State>,
     notify: Option<Notify>,
 }
@@ -554,7 +554,7 @@ impl Browser {
     /// ([`Builder::event_capacity`]). The count only grows.
     #[must_use]
     pub fn losses(&self) -> Losses {
-        self.shared.hosts_lost.get()
+        self.shared.hosts_lost.reader().get()
     }
 
     /// Returns why the browser stopped looking for Hosts, or `None` while it runs:
