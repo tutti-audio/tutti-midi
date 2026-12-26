@@ -79,7 +79,7 @@ impl Builder {
     ///
     /// # Examples
     ///
-    /// See [`Builder::host`](Self::host).
+    /// See [`Builder::host`](Self::host) for an example.
     #[must_use]
     pub fn admit_all(mut self) -> Self {
         self.admit = Admit::All;

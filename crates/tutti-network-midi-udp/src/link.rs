@@ -437,7 +437,7 @@ impl NetworkLink<Host> {
     ///
     /// # Examples
     ///
-    /// See [`sessions`](Self::sessions).
+    /// See [`sessions`](Self::sessions) for an example.
     #[must_use]
     pub fn state(&self, peer: SocketAddr) -> session::State {
         self.shared.lock().endpoint.state(peer)
