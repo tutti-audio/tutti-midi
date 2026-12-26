@@ -1,11 +1,12 @@
 use tutti_ump::function_block::Count;
+use tutti_ump::reserved::MaybeReserved;
 use tutti_ump::stream::UmpVersion;
 
 use super::*;
 use tutti_alsa::MidiVersion as Version;
 use tutti_ump::discovery::Protocols;
 
-fn endpoint(protocol: Option<MaybeReserved<Protocol>>) -> EndpointReport {
+fn endpoint() -> EndpointReport {
     EndpointReport {
         name: None,
         version: Some(UmpVersion { major: 1, minor: 1 }),
@@ -14,7 +15,7 @@ fn endpoint(protocol: Option<MaybeReserved<Protocol>>) -> EndpointReport {
         protocols: None,
         rx_jr: false,
         tx_jr: false,
-        protocol,
+        protocol: None,
         identity: None,
         product_instance_id: None,
         blocks: Vec::new(),
@@ -53,48 +54,36 @@ fn a_name_is_the_client_then_the_port_unless_the_port_repeats_the_client() {
     assert_eq!(display_name("", "Port"), "Port");
 }
 
-/// The kernel delivers MIDI 1.0 to a client that declared it, or declared nothing (a legacy
-/// client), whatever its record says. A client that declared MIDI 2.0 is in the protocol its
-/// record has in use, and in MIDI 2.0 if the record names none or a reserved one.
+/// The kernel delivers in the version the client declared, and in MIDI 1.0 to a legacy client,
+/// which declares none.
 #[test]
 fn a_ports_protocol_is_what_the_kernel_delivers_to_it() {
-    let versions = [None, Some(Version::Midi1), Some(Version::Midi2)];
-    let declared = [Protocol::Midi1, Protocol::Midi1, Protocol::Midi2];
     for keeps_midi1 in [None, Some(false)] {
-        let of = |record: Option<&EndpointReport>| {
-            versions.map(|version| protocol_of(record, version, keeps_midi1))
-        };
-        assert_eq!(of(None), declared);
-        assert_eq!(of(Some(&endpoint(None))), declared);
-        let reserved = endpoint(Some(MaybeReserved::from_raw(0)));
-        assert_eq!(of(Some(&reserved)), declared);
-        for protocol in [Protocol::Midi1, Protocol::Midi2] {
-            let record = endpoint(Some(MaybeReserved::Value(protocol)));
-            assert_eq!(
-                of(Some(&record)),
-                [Protocol::Midi1, Protocol::Midi1, protocol]
-            );
-        }
+        assert_eq!(protocol_of(None, keeps_midi1), Protocol::Midi1);
+        assert_eq!(
+            protocol_of(Some(Version::Midi1), keeps_midi1),
+            Protocol::Midi1
+        );
+        assert_eq!(
+            protocol_of(Some(Version::Midi2), keeps_midi1),
+            Protocol::Midi2
+        );
     }
 }
 
 /// A port flagged to keep MIDI 1.0 (`SNDRV_SEQ_PORT_FLG_IS_MIDI1`, as a MIDI 1.0 Function
-/// Block's port is) is in MIDI 1.0, whatever its client declared and its record says.
+/// Block's port is) is in MIDI 1.0, whatever its client declared.
 #[test]
 fn a_port_that_keeps_midi1_is_in_midi1() {
-    let record = endpoint(Some(MaybeReserved::Value(Protocol::Midi2)));
-    for record in [None, Some(&record)] {
-        assert_eq!(
-            protocol_of(record, Some(Version::Midi2), Some(true)),
-            Protocol::Midi1
-        );
+    for version in [None, Some(Version::Midi1), Some(Version::Midi2)] {
+        assert_eq!(protocol_of(version, Some(true)), Protocol::Midi1);
     }
 }
 
 /// The protocols a client supports are its record's, else only the one it is in.
 #[test]
 fn a_clients_protocols_are_its_records_or_the_one_it_is_in() {
-    let mut record = endpoint(None);
+    let mut record = endpoint();
     record.protocols = Some(Protocols::Both);
     assert_eq!(
         protocols_of(Some(&record), Some(Version::Midi2)),

@@ -2,7 +2,6 @@
 
 use tutti_alsa::{Address, Client, ClientId, MidiVersion, PortCaps};
 use tutti_ump::discovery::{EndpointReport, Protocols};
-use tutti_ump::reserved::MaybeReserved;
 use tutti_ump::stream::Protocol;
 
 use crate::{OsPortIdentity, Port, PortDirection, PortId};
@@ -41,25 +40,19 @@ pub(super) fn display_name(client: &str, port: &str) -> String {
 
 /// The protocol a port takes: what the kernel delivers to it and takes from it.
 ///
-/// Delivery goes by the client's `midi_version` and the port's MIDI 1.0 flag, never by the
+/// That goes by the version the client declared and the port's MIDI 1.0 flag, never by the
 /// client's UMP Endpoint record (`snd_seq_deliver_from_ump` and `snd_seq_deliver_to_ump` in the
-/// kernel's `sound/core/seq/seq_ump_convert.c`, the same in 7.2.8 and in its main branch). So a
-/// port that keeps MIDI 1.0, or whose client did not declare MIDI 2.0, is in MIDI 1.0; a legacy
-/// client declares none. A client that declared MIDI 2.0 is given packets as they were sent, and
-/// is in the protocol its record has in use, or in MIDI 2.0 if the record names none or a
-/// reserved one.
+/// kernel's `sound/core/seq/seq_ump_convert.c`, the same in 7.2.8 and in its main branch). A
+/// legacy client declares none and is in MIDI 1.0, through the kernel's converter.
 pub(super) fn protocol_of(
-    endpoint: Option<&EndpointReport>,
     client_version: Option<MidiVersion>,
     keeps_midi1: Option<bool>,
 ) -> Protocol {
-    if keeps_midi1 == Some(true) || client_protocol(client_version) == Protocol::Midi1 {
-        return Protocol::Midi1;
+    if keeps_midi1 == Some(true) {
+        Protocol::Midi1
+    } else {
+        client_protocol(client_version)
     }
-    endpoint
-        .and_then(|endpoint| endpoint.protocol)
-        .and_then(MaybeReserved::value)
-        .unwrap_or(Protocol::Midi2)
 }
 
 /// The protocols a client supports: its UMP Endpoint record's, else only the one it is in.
@@ -119,7 +112,7 @@ pub(super) fn list_ports(seq: &Client, is_own: impl Fn(ClientId) -> bool) -> Opt
         let endpoint = seq.endpoint_info(client.id).ok()?;
         let protocols = protocols_of(endpoint.as_ref(), client.midi_version);
         for (port, direction) in listed {
-            let protocol = protocol_of(endpoint.as_ref(), client.midi_version, port.keeps_midi1);
+            let protocol = protocol_of(client.midi_version, port.keeps_midi1);
             ports.push(Port {
                 id: port_id(port.address),
                 identity: OsPortIdentity::alsa(client.name.as_str(), port.name.as_str()),

@@ -44,4 +44,4 @@
 - `EndpointInfo` is `tutti_ump::discovery::EndpointReport`, which the bindings give: `has_static_function_blocks`, `can_receive_jr_timestamps` and `can_transmit_jr_timestamps` are `static_function_blocks`, `rx_jr` and `tx_jr`, and a custom backend can make one.
 - `unsent` counts each packet of a System Exclusive message given up, not one for the message.
 - `Client::publish` refuses an Endpoint with no Device Identity (`Error::NoDeviceIdentity`): macOS no longer records the MIDI 2.0 non-commercial identity for it.
-- On Linux `Port::protocol` is always what the kernel delivers to the port: a client whose Endpoint record names no protocol is in the one it declared, and a port that keeps MIDI 1.0 is in MIDI 1.0, where an `Output` to it was in MIDI 2.0 and the kernel translated.
+- On Linux `Port::protocol` is always what the kernel delivers to the port, whatever the Endpoint record of its client says: the version the client declared, or MIDI 1.0 for a port that keeps it. An `Output` is opened in that protocol, so the kernel translates nothing for it.
