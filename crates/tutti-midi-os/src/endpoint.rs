@@ -23,7 +23,7 @@ use crate::{Arrival, Error, Output, PortId};
 
 /// A device that your program pretends to be, which other applications see as a MIDI port.
 ///
-/// [`Client::publish`](crate::Client::publish) makes one, on Linux and macOS. What other
+/// [`Client::publish`](crate::Client::publish) makes one. What other
 /// applications write to it, you read with [`next_event`](Self::next_event); what you
 /// [`send`](Self::send), they read. MIDI 2.0 calls such a device a *UMP Endpoint*.
 ///
@@ -71,6 +71,10 @@ use crate::{Arrival, Error, Output, PortId};
 /// is_send_and_sync::<tutti_midi_os::virtual_endpoint::Sender>();
 /// is_send_and_sync::<tutti_midi_os::virtual_endpoint::Receiver>();
 /// ```
+///
+/// # Platform-specific behavior
+///
+/// Linux and macOS can publish one; Windows and web browsers cannot.
 #[derive(Debug)]
 pub struct VirtualEndpoint {
     receiver: Receiver,
@@ -216,14 +220,35 @@ impl VirtualEndpoint {
     ///
     /// # Examples
     ///
-    /// See [`Output::send_at`](crate::Output::send_at), which takes the same arguments.
+    /// # Examples
+    ///
+    /// A note now, and its Note Off half a second later:
+    ///
+    /// ```no_run
+    /// use std::time::Duration;
+    /// use tutti_midi_os::tutti_ump::{Instant, Ump};
+    ///
+    /// # fn demo(client: &tutti_midi_os::Client, device: &tutti_midi_os::VirtualEndpoint) -> Result<(), Box<dyn std::error::Error>> {
+    /// // Middle C pressed, then released.
+    /// let note_on = Ump::masked([0x2090_3C64, 0, 0, 0]);
+    /// let note_off = Ump::masked([0x2080_3C00, 0, 0, 0]);
+    /// let now: Instant = client.now();
+    /// device.send_at(now, &[note_on])?;
+    /// device.send_at(now + Duration::from_millis(500), &[note_off])?;
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn send_at(&self, at: Instant, packets: &[Ump]) -> Result<(), TrySendError<Vec<Ump>>> {
         self.sender.send_at(at, packets)
     }
 
     /// Returns the numbers of the Function Blocks (parts of the device) that other applications see.
     ///
-    /// They are in block order. Core MIDI numbers the blocks itself.
+    /// They are in block order.
+    ///
+    /// # Platform-specific behavior
+    ///
+    /// Core MIDI numbers the blocks itself.
     #[must_use]
     pub fn blocks(&self) -> &[Number] {
         &self.blocks
@@ -289,6 +314,11 @@ impl VirtualEndpoint {
     ///
     /// Each of the two waits is at most [`Builder::close_timeout`](crate::Builder::close_timeout), so
     /// the call can take twice that.
+    ///
+    /// # Platform-specific behavior
+    ///
+    /// On macOS scheduled packets cannot be taken back: at the limit they are counted as lost, and may
+    /// still be delivered.
     ///
     /// # Errors
     ///

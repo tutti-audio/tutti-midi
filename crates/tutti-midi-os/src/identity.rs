@@ -15,6 +15,12 @@ use core::fmt;
 /// With the `serde` feature the identity is written by variant name, so a saved file stops reading
 /// if a variant is renamed.
 ///
+/// # Platform-specific behavior
+///
+/// Linux has only names, so two identical devices can be told apart only by their order. macOS has
+/// a unique number, and Windows MIDI Services and web browsers an id string. WinMM has the
+/// device's interface path, or its name and product numbers.
+///
 /// # Examples
 ///
 /// On Linux only the names are known:

@@ -148,25 +148,48 @@ pub struct Port {
     /// What names the device after a restart.
     pub identity: OsPortIdentity,
     /// The name to show to a person, as the system reports it.
+    ///
+    /// # Platform-specific behavior
+    ///
+    /// On Linux the name is built from the application's or device's client name and the port name.
     pub name: String,
     /// Whether you can read from it, send to it, or both.
+    ///
+    /// # Platform-specific behavior
+    ///
+    /// A Windows MIDI Services port is always `Bidirectional`, and a Linux port can be. On macOS,
+    /// WinMM and in a browser a port is `Input` or `Output`.
     pub direction: PortDirection,
     /// The protocols the device supports, or `None` if the system does not say.
     ///
     /// This is its Endpoint Info Notification (M2-104 section 7.1.2).
+    ///
+    /// # Platform-specific behavior
+    ///
+    /// WinMM and web browsers carry only MIDI 1.0, so they report `Midi1`. Linux and macOS may report
+    /// `None`.
     pub protocols: Option<Protocols>,
     /// The protocol in use, MIDI 1.0 or MIDI 2.0, or `None` if none is agreed yet.
     ///
-    /// `None` is what Windows MIDI Services reports before the two sides negotiate. The specification
-    /// gives no default and no backend invents one. The value is from the Stream Configuration
+    /// The specification gives no default and no backend invents one. The value is from the Stream Configuration
     /// Notification (M2-104 section 7.1.6).
     ///
     /// A port refuses the other version's channel messages; see
     /// [what a port takes](crate::Output#what-a-port-takes). With `None` it refuses nothing.
+    ///
+    /// # Platform-specific behavior
+    ///
+    /// Windows MIDI Services reports `None` before the two sides negotiate.
+    ///
+    /// WinMM and web browsers always report `Midi1`.
     pub protocol: Option<Protocol>,
     /// What the system reports about the MIDI 2.0 device behind the port.
     ///
     /// `None` for a port with no such record.
+    ///
+    /// # Platform-specific behavior
+    ///
+    /// Linux, macOS and Windows MIDI Services can report it. WinMM and web browsers never do.
     pub endpoint: Option<EndpointInfo>,
 }
 
@@ -218,7 +241,7 @@ impl Port {
     ///
     /// # Examples
     ///
-    /// See [`new`](Self::new).
+    /// See the example of [`new`](Self::new).
     #[must_use]
     pub fn with_protocols(mut self, protocols: Protocols) -> Self {
         self.protocols = Some(protocols);
@@ -229,7 +252,7 @@ impl Port {
     ///
     /// # Examples
     ///
-    /// See [`new`](Self::new).
+    /// See the example of [`new`](Self::new).
     #[must_use]
     pub fn with_protocol(mut self, protocol: Protocol) -> Self {
         self.protocol = Some(protocol);
@@ -240,7 +263,7 @@ impl Port {
     ///
     /// # Examples
     ///
-    /// See [`new`](Self::new), which adds the protocols the same way.
+    /// See the example of [`new`](Self::new), which adds the protocols the same way.
     #[must_use]
     pub fn with_endpoint(mut self, endpoint: EndpointInfo) -> Self {
         self.endpoint = Some(endpoint);

@@ -26,6 +26,11 @@ const FALLBACK_NAME: &str = "midi";
 /// Use [`Client::open`] if the defaults will do. Use a `Builder` to name your program, to be told
 /// when something arrives, or to change a limit.
 ///
+/// # Platform-specific behavior
+///
+/// `Builder` is `Send` and `Sync`, except on `wasm32-unknown-unknown`, where the
+/// [`notify`](Self::notify) function need not be either.
+///
 /// # Examples
 ///
 /// Name the program as other applications will see it, then open:
@@ -47,8 +52,7 @@ const FALLBACK_NAME: &str = "midi";
 /// assert!(matches!(refused, Err(Error::InvalidInput { setting: "name", .. })));
 /// ```
 ///
-/// `Builder` is `Send` and `Sync`, except on `wasm32-unknown-unknown`, where its
-/// [`notify`](Self::notify) function need not be. It is not `Clone`, because the function given to
+/// `Builder` is not `Clone`, because the function given to
 /// [`custom`](Self::custom) runs once.
 #[derive(Debug)]
 #[must_use = "a Builder does nothing until `open`"]
@@ -120,10 +124,16 @@ impl Builder {
     ///
     /// The default is the executable's file name without its extension, or `"midi"` if it has none.
     ///
+    /// # Platform-specific behavior
+    ///
+    /// On Linux the name is set with `snd_seq_set_client_name` and may be at most 63 bytes. No other
+    /// system limits its length here. On macOS the first client of the process names it, and a later
+    /// client with another name uses that one.
+    ///
     /// # Errors
     ///
-    /// [`open`](Self::open) returns [`Error::InvalidInput`] if the name is empty or contains a NUL, or,
-    /// on Linux, is longer than 63 bytes (alsa-lib's limit).
+    /// [`open`](Self::open) returns [`Error::InvalidInput`] if the name is empty or contains a NUL, or is
+    /// longer than the system allows.
     ///
     /// # Examples
     ///
@@ -167,8 +177,11 @@ impl Builder {
     ///
     /// A `send_at` that would pass the limit is refused. The default is 1024.
     ///
-    /// WinMM, Core MIDI and Windows MIDI Services use it. ALSA keeps scheduled packets in the kernel
-    /// and the browser keeps them for Web MIDI, each within its own limits, so there it does nothing.
+    /// # Platform-specific behavior
+    ///
+    /// WinMM, Core MIDI and Windows MIDI Services use this limit. On Linux the kernel's queue keeps
+    /// scheduled packets and in a browser Web MIDI does, each within its own limits, so there it does
+    /// nothing.
     ///
     /// # Errors
     ///
@@ -192,9 +205,13 @@ impl Builder {
 
     /// Sets the longest System Exclusive message that is put together from MIDI 1.0 bytes.
     ///
-    /// *System Exclusive* is MIDI's message for a maker's own data, of any length. Only WinMM and Web
-    /// MIDI, which deliver bytes, use this. A longer message is dropped whole and counted. The default
+    /// *System Exclusive* is MIDI's message for a maker's own data, of any length. A longer message is dropped whole and counted. The default
     /// is 65 536 bytes.
+    ///
+    /// # Platform-specific behavior
+    ///
+    /// Only WinMM and Web MIDI, which deliver bytes, use this. The other systems deliver whole
+    /// packets.
     ///
     /// # Errors
     ///
@@ -218,8 +235,12 @@ impl Builder {
 
     /// Sets how often WinMM looks for new and removed ports.
     ///
-    /// WinMM gives no notice of a change, so the crate lists again. The other backends are told by the
-    /// system and ignore this. The default is one second.
+    /// The default is one second.
+    ///
+    /// # Platform-specific behavior
+    ///
+    /// WinMM gives no notice of a change, so the crate lists again. The other systems report changes
+    /// themselves and ignore this.
     ///
     /// # Errors
     ///
@@ -244,16 +265,18 @@ impl Builder {
     /// Sets how long the system's MIDI service may take to start.
     ///
     /// Past it the client ends with [`Error::TimedOut`], which [`Client::error`] returns and the
-    /// [`notify`](Self::notify) function reports. The default is 30 seconds; starting a stopped Windows
-    /// MIDI Services took a little over ten seconds on Windows 11 25H2 (Preview 15).
-    ///
-    /// - Windows MIDI Services: the time to start the service if it is stopped.
-    /// - Core MIDI: the time to retry making the client while the MIDI server starts.
-    /// - The other backends ignore it. Web MIDI may be waiting for the user's permission, which this
-    ///   does not limit.
+    /// [`notify`](Self::notify) function reports. The default is 30 seconds.
     ///
     /// The call into the system cannot be cancelled. [`Client::close`] and dropping the client wait for
     /// it at most [`close_timeout`](Self::close_timeout), then leave it on its thread.
+    ///
+    /// # Platform-specific behavior
+    ///
+    /// - Windows MIDI Services: the time to start the service if it is stopped. Starting it took a
+    ///   little over ten seconds on Windows 11 25H2 (Preview 15).
+    /// - macOS: the time to retry making the client while the MIDI server starts.
+    /// - Other systems ignore it. A browser may be waiting for the user's permission, which this does
+    ///   not limit.
     ///
     /// # Errors
     ///
@@ -277,8 +300,12 @@ impl Builder {
 
     /// Sets how long [`Client::publish`] retries each step on Core MIDI.
     ///
+    /// The default is 2 seconds.
+    ///
+    /// # Platform-specific behavior
+    ///
     /// Core MIDI may refuse a step for a while (`kMIDINotPermitted`), and the call blocks while it
-    /// retries. The other backends ignore this. The default is 2 seconds.
+    /// retries. Other systems ignore this.
     ///
     /// # Errors
     ///
@@ -307,6 +334,8 @@ impl Builder {
     /// [`VirtualEndpoint::close`](crate::VirtualEndpoint::close), which wait for the system. A wait
     /// that reaches it ends with [`Error::TimedOut`]. The default is 5 seconds.
     ///
+    /// # Platform-specific behavior
+    ///
     /// On WinMM the limit applies to each step: three for an input, and two for an output (the
     /// scheduled packets, then the release).
     ///
@@ -332,10 +361,14 @@ impl Builder {
 
     /// Sets whether Web MIDI may send and receive System Exclusive messages.
     ///
-    /// The default is `true`, and other backends ignore it. With it, the browser may ask the user for
+    /// The default is `true`. With it, the browser may ask the user for
     /// permission when the client opens, and [`start_timeout`](Self::start_timeout) does not limit how
     /// long the user takes. Without it, the browser refuses such a message and the output counts it
     /// lost.
+    ///
+    /// # Platform-specific behavior
+    ///
+    /// Only a web browser uses this (`MIDIOptions.sysex`). Other systems ignore it.
     ///
     /// # Examples
     ///
@@ -366,6 +399,8 @@ impl Builder {
     /// If it panics, the panic is caught and the client, or the input it was called for, ends with
     /// [`Error::Panicked`] (the [`custom`](crate::custom) module has the table). After the client
     /// closes or ends with an error, the function is dropped and never called again.
+    ///
+    /// # Platform-specific behavior
     ///
     /// On `wasm32-unknown-unknown` the function need only be `'static`, so it may keep the page's own
     /// objects.
@@ -426,15 +461,20 @@ impl Builder {
     /// step fails, or takes longer than [`start_timeout`](Self::start_timeout), the client ends with an
     /// error that [`Client::error`] returns.
     ///
+    /// # Platform-specific behavior
+    ///
+    /// On Linux with an alsa-lib older than 1.2.13, on a target with no backend, and on Windows with
+    /// the chosen backend's cargo feature off, this returns [`Error::Unsupported`]. On macOS a second
+    /// client in one process is [`Error::ResourceBusy`].
+    ///
     /// # Errors
     ///
     /// - [`Error::InvalidInput`] if a setting is out of range, or both [`backend`](Self::backend) and
     ///   [`custom`](Self::custom) were called.
-    /// - [`Error::Unsupported`] on a target with no backend, on Linux without alsa-lib 1.2.13 or newer,
-    ///   and on Windows if the chosen backend's cargo feature is off.
+    /// - [`Error::Unsupported`] if there is no backend to open.
     /// - [`Error::Unavailable`], [`Error::PermissionDenied`] or [`Error::Os`] if the system refuses the
     ///   first call.
-    /// - [`Error::ResourceBusy`] on macOS if the process already has a `Client`.
+    /// - [`Error::ResourceBusy`] if the system allows no further client.
     /// - [`Error::Thread`] if the system refuses a thread.
     /// - Whatever the function given to [`custom`](Self::custom) returns.
     ///

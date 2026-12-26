@@ -118,9 +118,13 @@ pub enum Backend {
 impl Backend {
     /// Returns the backends this build includes, the preferred one first.
     ///
-    /// [`Builder::open`] uses the first unless you call [`Builder::backend`]. The slice is empty on a
-    /// target with no backend, on Linux without alsa-lib 1.2.13 or newer, and on Windows with neither
-    /// feature. See the [type's example](Backend#examples).
+    /// [`Builder::open`] uses the first unless you call [`Builder::backend`]. The slice is empty where
+    /// there is none. See the [type's example](Backend#examples).
+    ///
+    /// # Platform-specific behavior
+    ///
+    /// Linux has one backend, and none with an alsa-lib older than 1.2.13. Windows can have two,
+    /// chosen by cargo features. macOS and web browsers have one.
     #[must_use]
     pub fn available() -> &'static [Backend] {
         const COMPILED: &[Backend] = &[

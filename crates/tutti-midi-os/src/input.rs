@@ -54,6 +54,8 @@ use crate::{Arrival, Error, PortId};
 /// releases it too, without a result and without waiting. An `Input` keeps working after the
 /// [`Client`](crate::Client) value is dropped.
 ///
+/// # Platform-specific behavior
+///
 /// `Input` is `Send` and `Sync`, except on `wasm32-unknown-unknown`, where it is neither.
 #[derive(Debug)]
 pub struct Input {
@@ -134,6 +136,11 @@ impl Input {
     /// An arrival is lost if the queue was full, if the system's data was unreadable or invalid, or if
     /// the port's protocol does not use it. The count only grows, and what arrives after the input is
     /// closed is not counted.
+    ///
+    /// # Platform-specific behavior
+    ///
+    /// On WinMM and in a browser a System Exclusive message longer than
+    /// [`sysex_capacity`](crate::Builder::sysex_capacity) is lost too.
     #[must_use]
     pub fn losses(&self) -> Losses {
         self.state.losses()
@@ -178,13 +185,16 @@ impl Input {
 
     /// Releases the port and waits until the system has let go of it.
     ///
-    /// ALSA waits for the sequencer to release the port, and WinMM for the driver to confirm, each for
-    /// at most [`Builder::close_timeout`](crate::Builder::close_timeout). WinMM waits that long for
-    /// each of three steps: callbacks in progress, the thread that returns buffers, and the driver.
-    /// Windows MIDI Services waits for nothing. Arrivals you have not read are dropped.
+    /// It waits at most [`Builder::close_timeout`](crate::Builder::close_timeout). Arrivals you have not read are dropped.
     ///
     /// Do not call it from the [`Builder::notify`](crate::Builder::notify) function: the release is
-    /// made by the thread that calls that function, or, on WinMM, waits for it.
+    /// made by the thread that calls that function, or waits for it.
+    ///
+    /// # Platform-specific behavior
+    ///
+    /// Linux waits for the sequencer to release the port. WinMM waits for the driver, up to the
+    /// timeout for each of three steps: callbacks in progress, the thread that returns buffers, and
+    /// the close itself (`midiInClose`). Windows MIDI Services waits for nothing.
     ///
     /// # Errors
     ///

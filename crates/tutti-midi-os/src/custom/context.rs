@@ -13,7 +13,7 @@ use crate::one_shot::OneShot;
 /// A backend's way into the client: its settings, clock, port list, notify function and error.
 ///
 /// [`Builder::custom`](crate::Builder::custom) hands one to your function. It is cheap to clone, so
-/// keep one for each thread that needs it. It is `Send` and `Sync`, except on the web.
+/// keep one for each thread that needs it.
 ///
 /// # What it keeps alive
 ///
@@ -28,6 +28,10 @@ use crate::one_shot::OneShot;
 /// # Examples
 ///
 /// See the [module's example](crate::custom#examples).
+///
+/// # Platform-specific behavior
+///
+/// `Context` is `Send` and `Sync`, except on `wasm32-unknown-unknown`, where it need not be.
 #[derive(Clone, Debug)]
 pub struct Context {
     core: Arc<Core>,

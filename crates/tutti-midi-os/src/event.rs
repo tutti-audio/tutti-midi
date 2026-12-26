@@ -73,6 +73,12 @@ pub struct Arrival {
     /// The packet, in the protocol the input was opened in.
     pub ump: Ump,
     /// When it arrived, by the client's clock.
+    ///
+    /// # Platform-specific behavior
+    ///
+    /// The time comes from the system's stamp: the kernel's on Linux, the host clock on macOS, the
+    /// driver's on WinMM, the service's on Windows MIDI Services and the event's `timeStamp` in a
+    /// browser. Where a stamp is missing or unusable, it is the time the crate read the data.
     pub arrived_at: Instant,
 }
 

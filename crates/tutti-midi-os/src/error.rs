@@ -57,7 +57,11 @@ pub enum Error {
     Unsupported(&'static str),
     /// The system's MIDI service is not there.
     Unavailable(Unavailable),
-    /// The browser refused access to MIDI (`NotAllowedError`, `SecurityError`).
+    /// The system refused access to MIDI.
+    ///
+    /// # Platform-specific behavior
+    ///
+    /// A web browser gives this, for `NotAllowedError` and `SecurityError`.
     PermissionDenied,
     /// No port has this id, or the port was unplugged.
     ///
@@ -70,7 +74,12 @@ pub enum Error {
         /// The direction the call needed.
         needed: PortDirection,
     },
-    /// Another application has the port to itself, or this process already has a Core MIDI client.
+    /// The port or the system's client is already in use.
+    ///
+    /// # Platform-specific behavior
+    ///
+    /// On macOS it also means the process already has a client. Most WinMM drivers give it for a port
+    /// another application has open.
     ResourceBusy,
     /// The ports are not listed yet: wait for [`Event::Ready`](crate::Event::Ready).
     NotReady,
@@ -216,6 +225,11 @@ impl Error {
     ///
     /// It is `Some` only for [`Error::Os`] and [`Error::Thread`], where the system gave a code. It is
     /// what [`io::Error::raw_os_error`] returns for an I/O error.
+    ///
+    /// # Platform-specific behavior
+    ///
+    /// The code is an `errno` value on Linux, an `OSStatus` on macOS, an `MMRESULT` on WinMM and an
+    /// `HRESULT` on Windows MIDI Services.
     #[must_use]
     pub fn raw_os_error(&self) -> Option<i32> {
         match self {

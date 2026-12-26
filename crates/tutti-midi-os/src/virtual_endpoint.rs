@@ -60,7 +60,24 @@ impl Sender {
     ///
     /// # Examples
     ///
-    /// See [`Output::send_at`](crate::Output::send_at), which takes the same arguments.
+    /// # Examples
+    ///
+    /// A note now, and its Note Off half a second later:
+    ///
+    /// ```no_run
+    /// use std::time::Duration;
+    /// use tutti_midi_os::tutti_ump::{Instant, Ump};
+    ///
+    /// # fn demo(client: &tutti_midi_os::Client, device: &tutti_midi_os::virtual_endpoint::Sender) -> Result<(), Box<dyn std::error::Error>> {
+    /// // Middle C pressed, then released.
+    /// let note_on = Ump::masked([0x2090_3C64, 0, 0, 0]);
+    /// let note_off = Ump::masked([0x2080_3C00, 0, 0, 0]);
+    /// let now: Instant = client.now();
+    /// device.send_at(now, &[note_on])?;
+    /// device.send_at(now + Duration::from_millis(500), &[note_off])?;
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn send_at(&self, at: Instant, packets: &[Ump]) -> Result<(), TrySendError<Vec<Ump>>> {
         self.output.send_at(at, packets)
     }

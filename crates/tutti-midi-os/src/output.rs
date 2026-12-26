@@ -60,17 +60,25 @@ use crate::{Error, PortId};
 ///
 /// # Closing and dropping
 ///
-/// [`close`](Self::close) waits for scheduled packets to be sent. Dropping does not wait: the
-/// packets still scheduled are discarded, and nothing tells you how many. Call `close` to learn
-/// what was lost.
+/// [`close`](Self::close) keeps the scheduled packets from being lost. Dropping does not wait, so
+/// packets still scheduled may be lost without your being told. Call `close` to learn what was
+/// lost.
 ///
 /// # Calling from an audio callback
 ///
 /// Do not send from an audio callback; hand the packets to another thread. A send does not wait for
-/// the destination, but it may take a short lock and allocate. It copies the packets for a sending
-/// thread (WinMM), locks the system's queue (ALSA) or calls the system (Windows MIDI Services).
+/// the destination, but it may take a short lock and allocate.
+///
+/// # Platform-specific behavior
+///
+/// On WinMM a send copies the packets for the crate's sending thread. On Linux it takes the lock
+/// of the sequencer client, and on Windows MIDI Services it calls into the system.
 ///
 /// `Output` is `Send` and `Sync`, except on `wasm32-unknown-unknown`, where it is neither.
+///
+/// Dropping an output discards the packets still scheduled, except in a web browser, which still
+/// delivers them. On macOS the discard cancels everything scheduled to that destination, other
+/// applications' packets included.
 #[derive(Debug)]
 pub struct Output {
     owner: Arc<Owner>,
@@ -121,6 +129,19 @@ impl Output {
     /// A message of several packets (System Exclusive) that the destination fills part-way through is
     /// counted as taken: its start is sent and the rest is counted in [`unsent`](Self::unsent),
     /// because the start cannot be sent twice. If it is the last message, the call returns `Ok(())`.
+    ///
+    /// # Platform-specific behavior
+    ///
+    /// This calls `snd_seq_ump_event_output_direct` on Linux, `MIDISendEventList` on macOS and
+    /// `MIDIOutput.send` in a browser. On WinMM the crate's thread later calls `midiOutShortMsg`, or
+    /// `midiOutLongMsg` for System Exclusive. On Windows MIDI Services it sends through the endpoint
+    /// connection.
+    ///
+    /// WinMM and web browsers send whole System Exclusive messages, joined up to
+    /// [`sysex_capacity`](crate::Builder::sysex_capacity); a longer one is counted in
+    /// [`unsent`](Self::unsent). A browser also refuses System Exclusive without
+    /// [`Builder::sysex`](crate::Builder::sysex), and it is counted there. macOS refuses a single
+    /// message larger than one event list (65,536 bytes) with [`Error::TooLong`].
     ///
     /// # Errors
     ///
@@ -179,13 +200,22 @@ impl Output {
 
     /// Schedules `packets` to be sent at `at`, a time of the client's clock.
     ///
-    /// A time that has passed means now. ALSA, Core MIDI, Windows MIDI Services and the browser keep
-    /// the packets until then. WinMM can only send at once, so the crate's thread keeps them. Where the
-    /// crate counts them, at most [`scheduled_capacity`](crate::Builder::scheduled_capacity) wait at
-    /// once.
+    /// A time that has passed means now.
     ///
     /// A packet the port does not take is left out and counted in [`unsent`](Self::unsent), and the
     /// rest is accepted. So is a packet that cannot be sent when its time comes.
+    ///
+    /// # Platform-specific behavior
+    ///
+    /// Linux, macOS, Windows MIDI Services and web browsers keep the packets until their time. WinMM
+    /// can only send at once, so the crate's thread keeps them.
+    ///
+    /// On macOS and both Windows backends at most
+    /// [`scheduled_capacity`](crate::Builder::scheduled_capacity) packets wait at once.
+    ///
+    /// [`TrySendError::Full`] also means: on Linux, that the kernel's event pool is full; on macOS,
+    /// that the call is larger than one event list (65,536 bytes); on Windows MIDI Services, that
+    /// `at` is further ahead than the service accepts.
     ///
     /// # Errors
     ///
@@ -270,7 +300,12 @@ impl Output {
 
     /// Returns how many packets the crate itself is keeping for [`send_at`](Self::send_at).
     ///
-    /// It is 0 where the system keeps them.
+    /// It is 0 where the system keeps them instead.
+    ///
+    /// # Platform-specific behavior
+    ///
+    /// Only WinMM counts here. Linux, macOS, Windows MIDI Services and web browsers keep scheduled
+    /// packets themselves, so it is 0.
     #[must_use]
     pub fn scheduled(&self) -> usize {
         self.backend.scheduled()
@@ -305,16 +340,26 @@ impl Output {
             .or_else(|| self.owner.core.status.error())
     }
 
-    /// Waits for the scheduled packets to be sent, then releases the port.
+    /// Releases the port, without losing the packets still scheduled.
     ///
-    /// The wait is at most [`Builder::close_timeout`](crate::Builder::close_timeout). On WinMM it can
-    /// be twice that: once for the scheduled packets, then, after discarding them, once for the
-    /// release, because the driver may not have returned from a send.
+    /// The wait is at most [`Builder::close_timeout`](crate::Builder::close_timeout).
     ///
-    /// Sent means the system has delivered the packets, which can be an instant before the other
-    /// application has read them. Do not call `close` from the
+    /// The call may wait until they are sent, which can be an instant before the other application has
+    /// read them. Do not call `close` from the
     /// [`Builder::notify`](crate::Builder::notify) function: the wait would block the thread that calls
     /// that function.
+    ///
+    /// # Platform-specific behavior
+    ///
+    /// On WinMM the call can take twice the limit: once for the scheduled packets, then, after
+    /// discarding them, once for the release, because the driver may not have returned from a send.
+    ///
+    /// Linux waits until the kernel's queue has delivered. macOS and Windows MIDI Services report no
+    /// delivery, so the call waits until the time of the last packet. A web browser returns at once:
+    /// the port is left open and the page delivers what is due.
+    ///
+    /// On macOS, packets still scheduled at the limit are cancelled together with everything else
+    /// scheduled to that destination, other applications' packets included.
     ///
     /// # Errors
     ///

@@ -29,6 +29,20 @@ use tutti_midi_time::Clock;
 /// disappears, and opens a port as an [`Input`] or an [`Output`]. Make one with [`Client::open`],
 /// or with a [`Builder`] to change a setting.
 ///
+/// # Platform-specific behavior
+///
+/// On Linux the thread polls ALSA's sequencer. On macOS it runs Core MIDI's run loop, and it is
+/// never joined: it lasts as long as the process, because Apple says not to dispose of the
+/// process's client. So a process can have one open `Client` on macOS.
+///
+/// On Windows, WinMM's thread lists the ports and sends on time. It may be inside
+/// `midiOutShortMsg`, which may not return until the device has the message. Windows MIDI Services
+/// starts two threads while its service starts and none after, because the system's own threads
+/// deliver.
+///
+/// A web browser needs no thread. There `Client` is neither `Send` nor `Sync`, because a browser's
+/// MIDI objects cannot cross threads; elsewhere it is both.
+///
 /// # Examples
 ///
 /// Ports are listed after opening returns, and [`Event::Ready`] says the list is complete. This
@@ -79,34 +93,22 @@ use tutti_midi_time::Clock;
 /// # What blocks
 ///
 /// [`next_event`](Self::next_event), [`ports`](Self::ports) and the sends never wait. Of the methods
-/// here only [`close`](Self::close) and, on Core MIDI, [`publish`](Self::publish) can block, each
-/// for a time the [`Builder`] limits.
+/// here only [`close`](Self::close) and [`publish`](Self::publish) can block, each for a time the
+/// [`Builder`] limits.
 ///
 /// Inputs, outputs and virtual Endpoints share the client's state, so they keep working after the
 /// `Client` value is dropped.
 ///
 /// # Threads
 ///
-/// Some systems need a thread that waits: ALSA's poll loop, Core MIDI's run loop, WinMM's port
-/// list and timed sends. The client starts it and names it `tutti-midi-os`.
-///
-/// Windows MIDI Services starts two threads while its service starts and none after, because the
-/// system's own threads deliver. Web MIDI needs none.
-///
-/// [`close`](Self::close), or dropping the last of the client and its handles, stops and joins the
-/// thread. Core MIDI's thread is the exception: it runs for the rest of the process and is never
-/// joined, because Apple says not to dispose of the process's client.
+/// Where the system needs something waiting, the client starts a thread and names it
+/// `tutti-midi-os`. [`close`](Self::close), or dropping the last of the client and its handles,
+/// stops and joins it.
 ///
 /// That last drop waits for what the thread is doing, which may be a call into a system driver.
-/// WinMM's `midiOutShortMsg`, for one, may not return until the device has the message. Windows
-/// MIDI Services may still be starting.
-///
 /// The wait is at most [`Builder::close_timeout`](crate::Builder::close_timeout), and a call still
 /// in progress then is left on its thread. Do not drop a client on a thread that must not block,
 /// such as an audio callback.
-///
-/// `Client` is `Send` and `Sync`. On `wasm32-unknown-unknown` it is neither, because a browser's
-/// MIDI objects cannot cross threads.
 ///
 /// # Time
 ///
@@ -123,6 +125,17 @@ impl Client {
     /// Opens a client with the default settings.
     ///
     /// This is `Builder::new().open()`. It returns at once, so the list of ports is still empty.
+    ///
+    /// # Platform-specific behavior
+    ///
+    /// This calls `snd_seq_open` on Linux, `MIDIClientCreate` on macOS, `MidiSession.Create` on
+    /// Windows MIDI Services and `navigator.requestMIDIAccess` in a browser. WinMM has no call that
+    /// opens a client: the ports are listed.
+    ///
+    /// A browser may ask the user for permission, and no port is listed until they answer.
+    ///
+    /// On macOS and in a browser `open` returns before the client has started. A process can have one
+    /// client on macOS, and a second is refused with [`Error::ResourceBusy`].
     ///
     /// # Errors
     ///
@@ -172,6 +185,13 @@ impl Client {
     /// It does not ask the system: it reads the client's own list, which is empty until
     /// [`Event::Ready`].
     ///
+    /// # Platform-specific behavior
+    ///
+    /// On WinMM the list is read again every
+    /// [`list_interval`](crate::Builder::list_interval), so a change shows that much later. A web
+    /// browser lists only the ports that are connected. On Linux the list usually includes the
+    /// system's "Midi Through" port.
+    ///
     /// # Examples
     ///
     /// The ports you can send to:
@@ -194,6 +214,11 @@ impl Client {
     /// call it again. If events arrive faster than they are read, the excess is discarded and counted
     /// in [`losses`](Self::losses).
     ///
+    /// # Platform-specific behavior
+    ///
+    /// WinMM reports no changes, so they are found when the list is read again. On macOS a port is
+    /// reported as present again when the system learns something new about its MIDI 2.0 device.
+    ///
     /// # Examples
     ///
     /// Read every event that is waiting:
@@ -215,6 +240,15 @@ impl Client {
     /// `port` is a `&Port`, a [`PortId`] or the id's number. The input is opened in the protocol the
     /// port is in ([`Port::protocol`]), so the system converts nothing. If your application
     /// negotiates another protocol, open the port again.
+    ///
+    /// # Platform-specific behavior
+    ///
+    /// This calls `snd_seq_connect_from` on Linux, `MIDIInputPortCreateWithProtocol` and
+    /// `MIDIPortConnectSource` on macOS, `midiInOpen` and `midiInStart` on WinMM, and
+    /// `MidiSession.CreateEndpointConnection` on Windows MIDI Services. In a browser it listens on the
+    /// `MIDIInput`.
+    ///
+    /// Most WinMM drivers refuse a port another application has open, with [`Error::ResourceBusy`].
     ///
     /// # Errors
     ///
@@ -280,6 +314,12 @@ impl Client {
     /// `port` is a `&Port`, a [`PortId`] or the id's number. The output is opened for the protocol the
     /// port is in ([`Port::protocol`]).
     ///
+    /// # Platform-specific behavior
+    ///
+    /// This calls `snd_seq_connect_to` on Linux, `MIDIOutputPortCreate` on macOS, `midiOutOpen` on
+    /// WinMM and `MidiSession.CreateEndpointConnection` on Windows MIDI Services. In a browser it uses
+    /// the `MIDIOutput`.
+    ///
     /// # Errors
     ///
     /// As [`open_input`](Self::open_input), with [`Error::WrongDirection`] if the port does not allow
@@ -338,10 +378,16 @@ impl Client {
     /// this thread; its [`sender`](VirtualEndpoint::sender) and
     /// [`receiver`](VirtualEndpoint::receiver) can cross threads.
     ///
-    /// `main` proves that the call is on the main thread, which Core MIDI needs; get it with
-    /// [`MainThreadMarker::new`]. Other targets take the argument so the signature is the same. On
-    /// Core MIDI the call blocks while the system refuses a step, for at most
-    /// [`Builder::publish_timeout`](crate::Builder::publish_timeout).
+    /// `main` proves that the call is on the main thread; get it with [`MainThreadMarker::new`].
+    ///
+    /// # Platform-specific behavior
+    ///
+    /// On Linux this calls `snd_seq_create_ump_endpoint`. On macOS it creates a
+    /// `MIDIUMPMutableEndpoint`, which must be done on the main thread; the call blocks while the
+    /// system refuses a step, for at most
+    /// [`Builder::publish_timeout`](crate::Builder::publish_timeout). Linux takes `main` only so that
+    /// the signature is the same. Windows and web browsers have no virtual device and return
+    /// [`Error::Unsupported`].
     ///
     /// # Errors
     ///
@@ -426,6 +472,12 @@ impl Client {
     /// panicked. When one happens the [`Builder::notify`] function is called and every handle is
     /// closed. The returned error is a clone that keeps its source.
     ///
+    /// # Platform-specific behavior
+    ///
+    /// In a web browser a refusal by the user or the page's policy arrives here as
+    /// [`Error::PermissionDenied`]. On macOS and Windows MIDI Services the client starts after `open`
+    /// returns, so a failed start arrives here too.
+    ///
     /// # Examples
     ///
     /// A closed client has no error if you closed it yourself:
@@ -454,8 +506,10 @@ impl Client {
 
     /// Returns what this client's backend can do.
     ///
+    /// # Platform-specific behavior
+    ///
     /// Windows MIDI Services learns more about its system after it starts, so read this after
-    /// [`Event::Ready`].
+    /// [`Event::Ready`] there. [`Capabilities`] lists what each system reports.
     ///
     /// # Examples
     ///
@@ -519,11 +573,16 @@ impl Client {
     ///
     /// The call joins the crate's thread, if there is one. It waits at most
     /// [`Builder::close_timeout`](crate::Builder::close_timeout) for what that thread is doing, which
-    /// may be a call into a driver. A start of Windows MIDI Services cannot be cancelled: at the limit
-    /// its thread is left to finish, and [`error`](Self::error) is [`Error::TimedOut`].
+    /// may be a call into a driver.
     ///
     /// Closing a closed client does nothing. Called from the [`Builder::notify`] function, it does not
     /// join the thread it is running on.
+    ///
+    /// # Platform-specific behavior
+    ///
+    /// A start of Windows MIDI Services cannot be cancelled: at the limit its thread is left to
+    /// finish, and [`error`](Self::error) is [`Error::TimedOut`]. On macOS the process's Core MIDI
+    /// client is kept, and its run-loop thread is not joined.
     ///
     /// # Examples
     ///

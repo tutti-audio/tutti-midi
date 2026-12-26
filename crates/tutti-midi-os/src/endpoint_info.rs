@@ -15,6 +15,11 @@ use tutti_ump::stream::{ProductInstanceId, Protocol, UmpVersion};
 /// crate does not check them, so your application decides what to believe. A field the backend
 /// cannot report is `None` or empty.
 ///
+/// # Platform-specific behavior
+///
+/// WinMM and web browsers report no endpoint. On macOS the system does the MIDI 2.0 discovery,
+/// and this is what it found.
+///
 /// # Examples
 ///
 /// ```no_run
