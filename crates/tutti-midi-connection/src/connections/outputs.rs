@@ -3,13 +3,18 @@
 //! Sending takes no lock that stays locked while a port is opened or closed, or while a function of
 //! the app runs. A connection sends through its [`SendRoute`], which the thread of `Ports` points
 //! at the open port.
+//!
+//! A route keeps a [`Record`] of what it has sent and not ended, and sends the ends itself: see
+//! [`OpenRoute::send_note_ends`]. Its lock is taken after the lock of the outputs, never before.
 
 use std::cell::Cell;
 use std::sync::mpsc::TrySendError;
 use std::sync::{Arc, Weak};
 
 use tutti_midi_os::tutti_midi_time::Clock;
+use tutti_midi_os::tutti_ump;
 use tutti_midi_os::tutti_ump::Ump;
+use tutti_midi_os::tutti_ump::sender::Record;
 use tutti_midi_os::tutti_ump::stream::Protocol;
 use tutti_midi_os::tutti_units::Losses;
 use tutti_midi_os::{Client, Error, Output, Port, PortDirection};
@@ -17,8 +22,13 @@ use tutti_rt_lock::{Mutex, RwLock};
 use web_time::Instant;
 
 use super::Connections;
+use super::note_end_retry::NoteEndRetry;
 use super::ports_and_connections::{ConnectionEntry, PortKind, PortsAndConnections};
 use crate::output::OutputEvent;
+
+/// The most notes that a connection keeps, to end them: more than 128 keys on 8 channels at once.
+/// Its record takes about 26 KiB.
+const MAX_SOUNDING_NOTES: usize = 1024;
 
 thread_local! {
     static IS_SENDING: Cell<bool> = const { Cell::new(false) };
@@ -54,6 +64,8 @@ pub(crate) struct OutputPort {
     /// each other.
     output: RwLock<Option<Output>>,
     protocol: Option<Protocol>,
+    /// The clock of the client.
+    clock: Clock,
 }
 
 impl OutputPort {
@@ -97,13 +109,99 @@ impl OpenOutputPorts {
 #[derive(Default)]
 pub(crate) struct SendRoute(Mutex<OpenRoute>);
 
-#[derive(Default)]
 struct OpenRoute {
     port: Option<Arc<OutputPort>>,
     /// What the port had not sent before the connection knew of it.
     known_unsent: Losses,
-    /// What the ports before this one did not send.
+    /// What the ports before this one did not send, and the ends that were given up.
     earlier_losses: Losses,
+    /// What was sent to the port and has not ended.
+    sounding_notes: Record,
+    /// The latest time of what the port has taken.
+    latest_send_time: Option<tutti_ump::Instant>,
+    /// The time of the latest ends. Nothing is sent before it, or an end of an old note could
+    /// stop a new one.
+    note_ends_time: Option<tutti_ump::Instant>,
+    note_end_retry: NoteEndRetry,
+}
+
+impl Default for OpenRoute {
+    fn default() -> Self {
+        Self {
+            port: None,
+            known_unsent: Losses::ZERO,
+            earlier_losses: Losses::ZERO,
+            sounding_notes: Record::new(MAX_SOUNDING_NOTES),
+            latest_send_time: None,
+            note_ends_time: None,
+            note_end_retry: NoteEndRetry::default(),
+        }
+    }
+}
+
+impl OpenRoute {
+    /// Sends what ends every note and lifts the pedals, not before anything that was sent. What
+    /// the port does not take stays in the record, as pending.
+    fn send_note_ends(&mut self) -> Result<(), TrySendError<()>> {
+        if self.sounding_notes.release_count() == 0 {
+            self.note_end_retry.record_offer(Instant::now(), false);
+            return Ok(());
+        }
+        let Some(port) = self.port.clone() else {
+            return self.keep_note_ends_pending();
+        };
+        let _mark = SendingGuard::new();
+        let output = port.output.read();
+        let Some(output) = output.as_ref() else {
+            return self.keep_note_ends_pending();
+        };
+        let now = port.clock.to_instant(Instant::now());
+        let end_time = self.latest_send_time.map_or(now, |latest| latest.max(now));
+        let mut result = Ok(());
+        let mut is_any_taken = false;
+        self.sounding_notes.release(|packet| {
+            // After one that is refused, the rest waits too, so that the order stays.
+            if result.is_ok() {
+                result = output
+                    .send_at(end_time, &[packet])
+                    .map_err(error_without_packets);
+                is_any_taken |= result.is_ok();
+            }
+            result.is_ok()
+        });
+        if is_any_taken {
+            self.latest_send_time = Some(end_time);
+            self.note_ends_time = Some(end_time);
+        }
+        let are_waiting = self.are_note_ends_waiting();
+        self.note_end_retry
+            .record_offer(Instant::now(), are_waiting);
+        result
+    }
+
+    /// Keeps all the ends for the next port, as there is none to take them.
+    fn keep_note_ends_pending(&mut self) -> Result<(), TrySendError<()>> {
+        self.sounding_notes.release(|_| false);
+        self.note_end_retry.pause_offers();
+        Err(TrySendError::Disconnected(()))
+    }
+
+    fn are_note_ends_waiting(&self) -> bool {
+        self.sounding_notes.pending() != 0
+    }
+}
+
+fn error_without_packets(error: TrySendError<Vec<Ump>>) -> TrySendError<()> {
+    match error {
+        TrySendError::Full(_) => TrySendError::Full(()),
+        TrySendError::Disconnected(_) => TrySendError::Disconnected(()),
+    }
+}
+
+/// Whether the packet starts a note, which the record then has to keep.
+fn starts_note(packet: Ump) -> bool {
+    let message = packet.decode();
+    message.is_ok_and(|message| message.started_note().is_some())
 }
 
 impl SendRoute {
@@ -114,19 +212,63 @@ impl SendRoute {
         packets: &[Ump],
     ) -> Result<(), TrySendError<Vec<Ump>>> {
         let disconnected = || TrySendError::Disconnected(packets.to_vec());
-        let port = self.0.lock().port.clone().ok_or_else(disconnected)?;
+        let full = || TrySendError::Full(packets.to_vec());
+        let mut route = self.0.lock();
+        let port = route.port.clone().ok_or_else(disconnected)?;
+        // Ends that wait go first, or an end of an old note could stop a new one.
+        if route.are_note_ends_waiting() {
+            let result = route.send_note_ends();
+            if result.is_err() {
+                connections.wake();
+            }
+            result.map_err(|error| match error {
+                TrySendError::Full(()) => full(),
+                TrySendError::Disconnected(()) => disconnected(),
+            })?;
+        }
+        // A note that the record had no room for could not be ended.
+        let room = route.sounding_notes.capacity();
+        let room = room.saturating_sub(route.sounding_notes.release_count());
+        if packets
+            .iter()
+            .filter(|&&packet| starts_note(packet))
+            .count()
+            > room
+        {
+            return Err(full());
+        }
         let at = connections.clock().to_instant(at);
+        let at = route
+            .note_ends_time
+            .map_or(at, |note_ends_time| at.max(note_ends_time));
+        let output = port.output.read();
+        let output = output.as_ref().ok_or_else(disconnected)?;
         let sent = {
             let _mark = SendingGuard::new();
-            let output = port.output.read();
-            let output = output.as_ref().ok_or_else(disconnected)?;
             output.send_at(at, packets)
         };
-        if matches!(sent, Err(TrySendError::Disconnected(_))) {
+        match &sent {
+            Ok(()) => {
+                // What the port does not take was left out, and starts and ends nothing.
+                for &packet in packets.iter().filter(|&&packet| output.takes(packet)) {
+                    // It was taken, and there is room for it.
+                    let _ = route.sounding_notes.send(packet, |_| true);
+                }
+                route.latest_send_time = route.latest_send_time.max(Some(at));
+            }
             // The system need not have said that the port has ended.
-            connections.wake();
+            Err(TrySendError::Disconnected(_)) => connections.wake(),
+            Err(TrySendError::Full(_)) => {}
         }
         sent
+    }
+
+    /// Ends what was sent. What the port refuses is offered again by the thread of `Ports`.
+    pub(crate) fn release(&self, connections: &Connections) {
+        let result = self.0.lock().send_note_ends();
+        if result.is_err() {
+            connections.wake();
+        }
     }
 
     pub(crate) fn losses(&self) -> Losses {
@@ -164,6 +306,7 @@ impl PortKind for OutputPorts {
         let port = Arc::new(OutputPort {
             output: RwLock::new(Some(output)),
             protocol,
+            clock: connections.clock(),
         });
         connections.open_output_ports.add(&port);
         Ok(port)
@@ -190,6 +333,11 @@ impl PortKind for OutputPorts {
         let mut target = route.0.lock();
         target.port = Some(Arc::clone(port));
         target.known_unsent = known_losses;
+        // Before the app is told, so that they come before what it sends then.
+        if target.are_note_ends_waiting() {
+            // What is refused is offered again.
+            let _ = target.send_note_ends();
+        }
     }
 
     fn detach(route: &mut Arc<SendRoute>) {
@@ -198,6 +346,51 @@ impl PortKind for OutputPorts {
             let losses = port.unsent_losses().saturating_sub(target.known_unsent);
             target.earlier_losses += losses;
         }
+        // The port is gone or starts anew, so it gets the ends when it is back.
+        let _ = target.send_note_ends();
+        target.latest_send_time = None;
+        target.note_ends_time = None;
+    }
+
+    fn give_up_note_ends(route: &mut Arc<SendRoute>) {
+        let mut target = route.0.lock();
+        // What is refused is counted below.
+        let _ = target.send_note_ends();
+        let pending = target.sounding_notes.pending();
+        if pending != 0 {
+            target.earlier_losses += Losses::lost(pending as u64);
+            target.sounding_notes = Record::new(MAX_SOUNDING_NOTES);
+            target.note_end_retry.pause_offers();
+        }
+    }
+
+    fn end_notes_at_drop(route: &mut Arc<SendRoute>) -> bool {
+        let mut target = route.0.lock();
+        // What is refused is offered again, if the connection is kept for that.
+        let _ = target.send_note_ends();
+        let is_kept = target.port.is_some() && target.are_note_ends_waiting();
+        if is_kept {
+            target.note_end_retry.start_give_up_timer(Instant::now());
+        }
+        is_kept
+    }
+
+    fn retry_note_ends(route: &mut Arc<SendRoute>, now: Instant) {
+        let mut target = route.0.lock();
+        if target.note_end_retry.is_offer_due(now) {
+            // What is refused is offered again.
+            let _ = target.send_note_ends();
+        }
+    }
+
+    fn next_note_end_retry(route: &Arc<SendRoute>) -> Option<Instant> {
+        route.0.lock().note_end_retry.next_due_at()
+    }
+
+    fn is_finished_after_drop(route: &Arc<SendRoute>, now: Instant) -> bool {
+        let target = route.0.lock();
+        let are_waiting = target.are_note_ends_waiting();
+        target.note_end_retry.is_finished(now, are_waiting)
     }
 
     fn close(port: Arc<OutputPort>) -> Losses {

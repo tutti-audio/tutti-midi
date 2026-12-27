@@ -69,6 +69,20 @@ fn a_midi1_port_refuses_type_4_before_the_backend() {
     assert_eq!(taken, 0);
 }
 
+#[test]
+fn an_output_says_what_it_takes_of_its_protocol() {
+    let rig = Rig::open(vec![port_in(
+        1,
+        PortDirection::Output,
+        Some(Protocol::Midi1),
+    )]);
+    let output = rig.client.open_output(PortId::from(1)).unwrap();
+    assert!(output.takes(NOTE));
+    assert!(output.takes(FLEX_DATA));
+    // A MIDI 2.0 note.
+    assert!(!output.takes(NOTE_2));
+}
+
 /// Flex Data is a type the MIDI 1.0 Protocol uses (section 3.2.1.2): it is sent.
 #[test]
 fn a_midi1_port_takes_flex_data() {

@@ -299,6 +299,28 @@ impl Output {
         self.protocol
     }
 
+    /// Returns whether the port takes `packet`, see [what a port takes](Self#what-a-port-takes).
+    ///
+    /// [`send`](Self::send) refuses a call with one that it does not take, and
+    /// [`send_at`](Self::send_at) leaves it out. So what keeps track of what was sent, to end
+    /// notes, asks this first.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_midi_os::tutti_ump::Ump;
+    ///
+    /// # fn demo(output: tutti_midi_os::Output, packet: Ump) {
+    /// if !output.takes(packet) {
+    ///     println!("this port does not take it");
+    /// }
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn takes(&self, packet: Ump) -> bool {
+        !self.filter.refuses(packet)
+    }
+
     /// Returns how many packets the crate itself is keeping for [`send_at`](Self::send_at).
     ///
     /// It is 0 where the system keeps them instead.

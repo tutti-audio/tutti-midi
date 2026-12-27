@@ -53,6 +53,30 @@ pub(crate) trait PortKind: Sized {
     /// connection ends.
     fn detach(record: &mut Self::ConnectionState);
 
+    /// Ends what the connection sent, as far as the port takes it, because the connection has
+    /// ended. The rest is counted as lost.
+    fn give_up_note_ends(_: &mut Self::ConnectionState) {}
+
+    /// Ends what the connection sent, because it is dropped. Returns whether the port refused some,
+    /// so that the connection is kept to offer them again.
+    fn end_notes_at_drop(_: &mut Self::ConnectionState) -> bool {
+        false
+    }
+
+    /// Offers the port what it refused, if that is due at `now`.
+    fn retry_note_ends(_: &mut Self::ConnectionState, _now: Instant) {}
+
+    /// Returns when [`retry_note_ends`](Self::retry_note_ends) or
+    /// [`is_finished_after_drop`](Self::is_finished_after_drop) has something to do.
+    fn next_note_end_retry(_: &Self::ConnectionState) -> Option<Instant> {
+        None
+    }
+
+    /// Whether a connection that was kept after its drop can go.
+    fn is_finished_after_drop(_: &Self::ConnectionState, _now: Instant) -> bool {
+        false
+    }
+
     /// Closes a port and returns what was lost by that. It can wait for the system, so no lock is
     /// taken.
     fn close(handle: Self::Handle) -> Losses;
@@ -93,7 +117,9 @@ pub(crate) struct ConnectionEntry<K: PortKind> {
     id: u64,
     /// The one port it asks for, or `None` for all of them.
     pub(super) chosen_port: Option<OsPortIdentity>,
-    on_event: Box<dyn FnMut(K::Event) + Send>,
+    on_event: EventFunction<K>,
+    /// Whether the app has dropped it, and it stays only to end what it sent.
+    is_dropped_by_app: bool,
     /// The open ports that it has been told of.
     pub(crate) open_ports: Vec<ReportedOpenPort>,
     /// The ports that could not be opened, of which it has been told, and why.
@@ -107,6 +133,9 @@ pub(crate) struct ReportedOpenPort {
     /// What the port had lost when the connection was last told, or before it knew of the port.
     pub(super) known_losses: Losses,
 }
+
+/// The function of the app.
+pub(super) type EventFunction<K> = Box<dyn FnMut(<K as PortKind>::Event) + Send>;
 
 struct OpenPort<K: PortKind> {
     port: Port,
@@ -144,9 +173,34 @@ impl<K: PortKind> PortsAndConnections<K> {
         id
     }
 
-    pub(super) fn remove(&mut self, id: u64) -> Option<ConnectionEntry<K>> {
-        let index = self.entries.iter().position(|entry| entry.id == id);
-        index.map(|index| self.entries.swap_remove(index))
+    /// Removes a connection that the app has dropped, or keeps it until what it sent has ended.
+    /// Returns the app's function, which is called no more.
+    pub(super) fn remove(&mut self, id: u64) -> Option<EventFunction<K>> {
+        let index = self.entries.iter().position(|entry| entry.id == id)?;
+        let entry = &mut self.entries[index];
+        if K::end_notes_at_drop(&mut entry.state) && entry.error.is_none() {
+            entry.is_dropped_by_app = true;
+            return Some(std::mem::replace(&mut entry.on_event, Box::new(|_| {})));
+        }
+        Some(self.entries.swap_remove(index).on_event)
+    }
+
+    /// Offers the ports what they refused, and removes the dropped connections that are finished.
+    pub(super) fn retry_note_ends(&mut self, now: Instant) {
+        for entry in &mut self.entries {
+            K::retry_note_ends(&mut entry.state, now);
+        }
+        // The app's function of a dropped one is gone already.
+        self.entries.retain(|entry| {
+            !(entry.is_dropped_by_app && K::is_finished_after_drop(&entry.state, now))
+        });
+    }
+
+    pub(super) fn next_note_end_retry(&self) -> Option<Instant> {
+        let entries = self.entries.iter();
+        entries
+            .filter_map(|entry| K::next_note_end_retry(&entry.state))
+            .min()
     }
 
     pub(super) fn find_connection(&self, id: u64) -> &ConnectionEntry<K> {
@@ -349,6 +403,7 @@ impl<K: PortKind> PortsAndConnections<K> {
     pub(super) fn end_connections(&mut self, error: &Error) {
         for entry in &mut self.entries {
             entry.send(K::ended_event(error.clone()));
+            K::give_up_note_ends(&mut entry.state);
             entry.error.get_or_insert_with(|| error.clone());
         }
     }
@@ -365,6 +420,7 @@ impl<K: PortKind> ConnectionEntry<K> {
             id: 0,
             chosen_port,
             on_event,
+            is_dropped_by_app: false,
             open_ports: Vec::new(),
             ports_not_opened: Vec::new(),
             error: None,
@@ -377,6 +433,7 @@ impl<K: PortKind> ConnectionEntry<K> {
         if self.error.is_none() && catch(|| (self.on_event)(event)).is_err() {
             // The thread closes the ports that no other connection asks for.
             self.error = Some(Error::Panicked);
+            K::give_up_note_ends(&mut self.state);
             K::detach(&mut self.state);
         }
     }

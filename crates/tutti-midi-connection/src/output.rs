@@ -65,8 +65,9 @@ impl OutputConfig {
 pub enum OutputEvent {
     /// The port is open. [`send_at`](OutputConnection::send_at) reaches it from now on.
     ///
-    /// A device that was unplugged may have forgotten its settings, and the ends of notes that were
-    /// down have not reached it: this is the time to send them.
+    /// A device that was unplugged may have forgotten its settings: this is the time to send them.
+    /// The ends of the notes that were down when it went have been offered to it before this event,
+    /// see [the connection](OutputConnection#notes-and-pedals).
     Opened(Port),
     /// The port was closed. Its device was unplugged, or it changed its version of MIDI and is
     /// opened again at once.
@@ -99,12 +100,29 @@ pub enum OutputEvent {
 /// [`Ports::connect_output`](crate::Ports::connect_output) makes one. It can be shared between
 /// threads.
 ///
+/// # Notes and pedals
+///
+/// The connection passes every packet on as given, and keeps which notes are on and which pedals
+/// are down. It ends them itself when it is [released](Self::release) or dropped, and when its
+/// function panics. After a port is gone, the ends are sent when it is opened again, before
+/// [`OutputEvent::Opened`]. They come after everything that was sent before, also what is
+/// scheduled for later, and nothing sent after them comes before them.
+///
+/// Ends that the port refuses are offered again until it takes them. While some wait,
+/// [`send_at`](Self::send_at) offers them first, and is [`Full`](TrySendError::Full) if they are
+/// still refused.
+///
+/// It keeps at most 1024 notes, which takes about 26 KiB for each connection. Connections that
+/// share a port do not know of each other: each can end a note of the same key that another has on.
+///
 /// # Dropping
 ///
-/// When it is dropped, its function is not called again. What was sent before still comes out: the
-/// thread of [`Ports`](crate::Ports) closes a port that no connection uses with
-/// [`Output::close`](tutti_midi_os::Output::close), which waits for the scheduled packets. The drop
-/// itself does not wait for that.
+/// When it is dropped, its function is not called again. It ends its notes and pedals, and does
+/// not wait for the port to take them: ends that the port refuses are offered for one more second.
+///
+/// What was sent before still comes out: the thread of [`Ports`](crate::Ports) closes a port that
+/// no connection uses with [`Output::close`](tutti_midi_os::Output::close), which waits for the
+/// scheduled packets. The drop itself does not wait for that.
 ///
 /// Closing a port waits at most
 /// [`Builder::close_timeout`](tutti_midi_os::Builder::close_timeout), 5 seconds unless set. Packets
@@ -180,7 +198,11 @@ impl OutputConnection {
     /// - [`TrySendError::Disconnected`] while the port is missing, and after the connection has
     ///   ended.
     /// - [`TrySendError::Full`] if the call cannot be taken whole, as in
-    ///   [`Output::send_at`](tutti_midi_os::Output::send_at).
+    ///   [`Output::send_at`](tutti_midi_os::Output::send_at); if ends of notes wait that the port
+    ///   still refuses; or if the call starts more notes than there is
+    ///   [room to keep](Self#notes-and-pedals).
+    ///
+    /// A packet that is given back is not kept or sent by the connection, a Note Off neither.
     ///
     /// # Examples
     ///
@@ -203,6 +225,29 @@ impl OutputConnection {
         self.route.send_at(&self.ports.connections, at, packets)
     }
 
+    /// Ends every note and lifts the pedals that are down: what sent them is gone, or plays no
+    /// more.
+    ///
+    /// Each Note On that went out and has no Note Off yet gets one of its own, so a key struck twice
+    /// gets two. Until then every byte passes as given. Then the damper, the sostenuto and Hold 2
+    /// are lifted where they are down. Other controllers and the pitch wheel stay where they are.
+    ///
+    /// The ends are sent after everything that was sent before. What the port refuses is offered
+    /// again, and while the port is missing, they wait for it. It does not wait, and can be called
+    /// from the functions of connections, as [`send_at`](Self::send_at).
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # use tutti_midi_connection::OutputConnection;
+    /// # fn stop(synth: &OutputConnection) {
+    /// synth.release();
+    /// # }
+    /// ```
+    pub fn release(&self) {
+        self.route.release(&self.ports.connections);
+    }
+
     /// Returns the port, if it is open now.
     #[must_use]
     pub fn open_port(&self) -> Option<Port> {
@@ -220,7 +265,8 @@ impl OutputConnection {
 
     /// Returns how many packets were accepted and then not sent, since the connection was made.
     ///
-    /// It counts [`Output::unsent`](tutti_midi_os::Output::unsent) from when the connection knew
+    /// It counts the ends of notes that were given up as the connection ended, and
+    /// [`Output::unsent`](tutti_midi_os::Output::unsent) from when the connection knew
     /// the port. Connections that share a port cannot be told apart: each counts what all of them
     /// lost on it.
     ///

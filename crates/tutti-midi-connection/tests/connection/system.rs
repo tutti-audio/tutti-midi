@@ -45,6 +45,9 @@ struct SystemState {
     scheduled: Vec<Scheduled>,
     busy_outputs: Vec<PortId>,
     full: Vec<PortId>,
+    refusing_note_offs: Vec<PortId>,
+    /// How many more sends with a Note Off any port refuses.
+    note_off_refusals: usize,
     output_close_delay: Duration,
     send_delay: Duration,
     send_failure: Option<SendFailure>,
@@ -254,6 +257,30 @@ impl TestSystem {
         }
     }
 
+    /// Sets whether the port has no room for a send with a Note Off, while it takes all else.
+    pub(crate) fn set_refusing_note_offs(&self, port: &Port, is_refusing: bool) {
+        let mut system = self.lock();
+        system
+            .refusing_note_offs
+            .retain(|refusing| *refusing != port.id);
+        if is_refusing {
+            system.refusing_note_offs.push(port.id);
+        }
+    }
+
+    /// Lets the next `count` sends with a Note Off be refused.
+    pub(crate) fn refuse_note_offs(&self, count: usize) {
+        self.lock().note_off_refusals = count;
+    }
+
+    /// Returns what the port was given, with the time of each, also what is not due yet.
+    pub(crate) fn scheduled(&self, port: &Port) -> Vec<(tutti_ump::Instant, Ump)> {
+        let system = self.lock();
+        let scheduled = system.scheduled.iter();
+        let of_port = scheduled.filter(|one| system.outputs[one.output].port == port.id);
+        of_port.map(|one| (one.due, one.packet)).collect()
+    }
+
     /// Sets how long the system takes to close an output.
     pub(crate) fn set_output_close_delay(&self, delay: Duration) {
         self.lock().output_close_delay = delay;
@@ -388,6 +415,19 @@ impl OutputInterface for TestOutput {
         }
         if system.full.contains(&port) {
             return Err(TrySendError::Full(()));
+        }
+        let ends_a_note = |packet: &Ump| {
+            let message = packet.decode();
+            message.is_ok_and(|message| message.ended_note().is_some())
+        };
+        if packets.iter().any(ends_a_note) {
+            if system.refusing_note_offs.contains(&port) {
+                return Err(TrySendError::Full(()));
+            }
+            if system.note_off_refusals > 0 {
+                system.note_off_refusals -= 1;
+                return Err(TrySendError::Full(()));
+            }
         }
         let ahead = at.saturating_duration_since(sink.now());
         for &packet in packets {

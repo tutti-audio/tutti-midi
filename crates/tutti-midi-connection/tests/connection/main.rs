@@ -7,6 +7,7 @@
 mod input;
 mod list;
 mod output;
+mod output_notes;
 mod ready;
 mod system;
 
@@ -14,6 +15,7 @@ use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 use tutti_midi_connection::tutti_midi_os::tutti_ump::midi1::channel_voice::{self, NoteNumber};
+use tutti_midi_connection::tutti_midi_os::tutti_ump::midi1::control_change::ControllerNumber;
 use tutti_midi_connection::tutti_midi_os::tutti_ump::midi1::{MidiChannel, U7};
 use tutti_midi_connection::tutti_midi_os::tutti_ump::{Message, Ump, midi2};
 
@@ -46,6 +48,32 @@ fn midi1_note_on(key: u8) -> Ump {
 /// A MIDI 1.0 note.
 pub(crate) fn note() -> Ump {
     midi1_note_on(60)
+}
+
+/// The MIDI 1.0 Note Off that ends a note of `key`, of the MIDI 1.0 notes here.
+fn midi1_note_off(key: u8) -> Ump {
+    let note = NoteNumber::new(key).expect("a note number");
+    let velocity = U7::new(64).expect("seven bits");
+    let voice = channel_voice::Message::note_off(note, velocity);
+    Ump::from(Message::midi1(MidiChannel::MIN, voice))
+}
+
+/// The Note Off that ends [`note`].
+pub(crate) fn note_end() -> Ump {
+    midi1_note_off(60)
+}
+
+/// The Note Off that ends [`other_note`].
+pub(crate) fn other_note_end() -> Ump {
+    midi1_note_off(62)
+}
+
+/// A MIDI 1.0 damper pedal, down or up.
+pub(crate) fn damper(is_down: bool) -> Ump {
+    let value = if is_down { U7::MAX } else { U7::MIN };
+    let number = ControllerNumber::DAMPER_PEDAL;
+    let voice = channel_voice::Message::control_change(number, value);
+    Ump::from(Message::midi1(MidiChannel::MIN, voice))
 }
 
 /// A second MIDI 1.0 note, of another key.

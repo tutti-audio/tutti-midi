@@ -12,7 +12,7 @@ use tutti_midi_connection::{
 };
 
 use crate::system::{SendFailure, TestSystem, keyboard, port};
-use crate::{HANG_GUARD, assert_silent, midi2_note, note, other_note, wait_until};
+use crate::{HANG_GUARD, assert_silent, midi2_note, note, note_end, other_note, wait_until};
 
 /// A call that must not wait is much quicker than this, and what it must not wait for takes longer.
 const NO_WAIT: Duration = Duration::from_secs(1);
@@ -99,7 +99,8 @@ fn a_synthesizer_is_found_again_and_no_other_port_takes_its_place() {
     system.list(&[drums.clone(), piano.clone()]);
     assert_eq!(next(&events), "Piano opened");
     send(&connection, other_note());
-    assert_eq!(system.delivered(&piano), [other_note()]);
+    // The end of the note that was on when it went comes first.
+    assert_eq!(system.delivered(&piano), [note_end(), other_note()]);
     assert!(system.delivered(&drums).is_empty());
     assert!(connection.error().is_none());
 }
@@ -247,7 +248,7 @@ fn what_was_sent_before_a_drop_still_comes_out() {
     assert!(start.elapsed() < NO_WAIT);
     assert!(system.delivered(&piano).is_empty());
     wait_until(|| system.count_open_outputs(&piano) == 0);
-    assert_eq!(system.delivered(&piano), [note()]);
+    assert_eq!(system.delivered(&piano), [note(), note_end()]);
 }
 
 #[test]
@@ -261,7 +262,7 @@ fn dropping_everything_waits_for_what_is_scheduled() {
     let at = Instant::now() + Duration::from_millis(300);
     connection.send_at(at, &[note()]).unwrap();
     drop((ports, connection));
-    assert_eq!(system.delivered(&piano), [note()]);
+    assert_eq!(system.delivered(&piano), [note(), note_end()]);
 }
 
 #[test]
@@ -479,8 +480,9 @@ fn a_port_that_changes_to_midi_2_is_opened_again_and_loses_nothing() {
     assert_eq!(system.delivered(&piano), [note()]);
     send(&connection, midi2_note());
     assert_eq!(system.delivered(&piano), [note(), midi2_note()]);
-    // That of the closed port still counts.
-    assert_eq!(connection.losses().total(), 1);
+    // That of the closed port still counts, and so does the end of the MIDI 1.0 note, which a
+    // port of MIDI 2.0 does not take.
+    assert_eq!(connection.losses().total(), 2);
 }
 
 #[test]
@@ -497,7 +499,8 @@ fn what_a_close_gives_up_on_is_counted() {
     system.list(&[piano.with_protocol(Protocol::Midi2)]);
     assert_eq!(next(&events), "Piano closed");
     assert_eq!(next(&events), "Piano opened");
-    assert_eq!(connection.losses().total(), 2);
+    // The two notes, and their ends, which a port of MIDI 2.0 does not take.
+    assert_eq!(connection.losses().total(), 4);
 }
 
 #[test]

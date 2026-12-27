@@ -6,11 +6,13 @@
 
 mod failed_ports;
 mod inputs;
+mod note_end_retry;
 mod outputs;
 mod ports_and_connections;
 mod progress;
 
 use std::sync::{Arc, OnceLock, Weak};
+use std::thread;
 use std::time::Duration;
 
 use tutti_midi_os::tutti_midi_time::Clock;
@@ -40,7 +42,7 @@ pub(crate) struct Connections {
     outputs: Mutex<PortsAndConnections<OutputPorts>>,
     open_output_ports: OpenOutputPorts,
     /// Those to notify when the list of ports changes.
-    change_notifiers: Mutex<Vec<Notifier>>,
+    port_list_notifiers: Mutex<Vec<Notifier>>,
     progress: Arc<ThreadProgress>,
 }
 
@@ -51,7 +53,7 @@ impl Connections {
             inputs: Mutex::new(PortsAndConnections::default()),
             outputs: Mutex::new(PortsAndConnections::default()),
             open_output_ports: OpenOutputPorts::default(),
-            change_notifiers: Mutex::new(Vec::new()),
+            port_list_notifiers: Mutex::new(Vec::new()),
             progress: Arc::default(),
         }
     }
@@ -76,9 +78,9 @@ impl Connections {
     }
 
     pub(crate) fn remove_connection<K: PortKind>(&self, id: u64) {
-        let removed = K::table(self).lock().remove(id);
+        let on_event = K::table(self).lock().remove(id);
         // What the app's function holds can run any code when it is dropped, so no lock is held.
-        drop(removed);
+        drop(on_event);
         self.wake();
     }
 
@@ -137,15 +139,15 @@ impl Connections {
     }
 
     pub(crate) fn add_change_notifier(&self, notifier: Notifier) {
-        let mut change_notifiers = self.change_notifiers.lock();
-        change_notifiers.retain(|notifier| !notifier.is_closed());
-        change_notifiers.push(notifier);
+        let mut port_list_notifiers = self.port_list_notifiers.lock();
+        port_list_notifiers.retain(|notifier| !notifier.is_closed());
+        port_list_notifiers.push(notifier);
     }
 
-    fn notify_change(&self) {
-        let mut change_notifiers = self.change_notifiers.lock();
-        change_notifiers.retain(|notifier| !notifier.is_closed());
-        change_notifiers.iter().for_each(Notifier::notify);
+    fn notify_port_list_change(&self) {
+        let mut port_list_notifiers = self.port_list_notifiers.lock();
+        port_list_notifiers.retain(|notifier| !notifier.is_closed());
+        port_list_notifiers.iter().for_each(Notifier::notify);
     }
 
     /// Stops the thread, and waits until it has closed the ports, for at most `timeout`.
@@ -165,27 +167,29 @@ impl Connections {
     /// Opens and closes ports until it is stopped.
     pub(crate) fn run(&self, client: &Client) {
         let clock = self.clock();
-        let mut listed_before = Vec::new();
-        let mut has_failed = false;
+        let mut last_listed_ports = Vec::new();
+        let mut has_notified_failure = false;
         loop {
             self.take_events(client);
             let ports = client.ports();
-            if ports != listed_before {
-                listed_before.clone_from(&ports);
-                self.notify_change();
+            if ports != last_listed_ports {
+                last_listed_ports.clone_from(&ports);
+                self.notify_port_list_change();
             }
             if !ports.is_empty() {
                 // `Ready` is lost if the client's queue is too short for all events before it.
                 self.progress.set_ready(Ok(()));
             }
+            // Before the ports are looked at, so that one that is no longer used is closed now.
+            self.outputs.lock().retry_note_ends(Instant::now());
             // After the ports, so that a failure in between is seen.
             let next_update = if let Some(error) = client.error() {
                 self.end_connections::<InputPorts>(&error, clock);
                 self.end_connections::<OutputPorts>(&error, clock);
                 self.progress.set_ready(Err(error));
-                if !has_failed {
-                    has_failed = true;
-                    self.notify_change();
+                if !has_notified_failure {
+                    has_notified_failure = true;
+                    self.notify_port_list_change();
                 }
                 None
             } else {
@@ -195,13 +199,32 @@ impl Connections {
                 } else {
                     self.update_ports::<OutputPorts>(client, ports, clock)
                 };
-                next_input.into_iter().chain(next_output).min()
+                let next_note_end = self.outputs.lock().next_note_end_retry();
+                let next_times = next_input.into_iter().chain(next_output);
+                next_times.chain(next_note_end).min()
             };
             if self.progress.wait_for_change(next_update) {
+                self.send_note_ends_before_close();
                 self.close_all_ports::<InputPorts>();
                 self.close_all_ports::<OutputPorts>();
                 return;
             }
+        }
+    }
+
+    /// Goes on offering the ends that dropped connections still have to send, before the ports
+    /// are closed. No connection is left but those, and each gives up in a bounded time.
+    fn send_note_ends_before_close(&self) {
+        loop {
+            let now = Instant::now();
+            let mut outputs = self.outputs.lock();
+            outputs.retry_note_ends(now);
+            let next_note_end = outputs.next_note_end_retry();
+            drop(outputs);
+            let Some(next_note_end) = next_note_end else {
+                return;
+            };
+            thread::sleep(next_note_end.saturating_duration_since(now));
         }
     }
 
