@@ -104,8 +104,8 @@ fn one_keyboard_is_found_again_and_no_other_takes_its_place() {
     system.play(&piano, OTHER_NOTE);
     assert_eq!(next(&events), "1 sent 62");
 
-    // What it sent before it was unplugged is not lost.
-    system.play(&piano, NOTE);
+    // What it sent just before it was unplugged is not lost.
+    system.push(&piano, NOTE, 1);
     system.list(std::slice::from_ref(&drums));
     assert_eq!(next(&events), "1 sent 60");
     assert_eq!(next(&events), "Piano closed");
@@ -191,6 +191,8 @@ fn a_keyboard_in_use_is_reported_once_and_tried_again() {
     // Something else changes. That is no reason to say it again.
     system.list(&[piano.clone(), keyboard(2, "Drums")]);
     assert_eq!(next(&events), "Drums opened");
+    wait_until(|| system.count_refused() >= 2);
+    assert_silent(&events);
     system.set_busy(&piano, false);
     assert_eq!(next(&events), "Piano opened");
     assert!(connection.error().is_none());
