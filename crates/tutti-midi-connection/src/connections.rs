@@ -301,6 +301,12 @@ impl Connections {
                 // The next look at the client ends all connections, and says why.
                 return Some(Instant::now());
             }
+            if opened.is_ok() && !client.ports().iter().any(|listed| is_same(listed, &port)) {
+                // Its number belongs to another device by now, and that one was opened. The change
+                // of the list wakes the thread again.
+                drop(opened);
+                continue;
+            }
             let mut inputs = self.inputs.lock();
             match opened {
                 Ok(input) => inputs.add_open(port, input),
@@ -494,8 +500,7 @@ impl PortsAndConnections {
                     Losses::ZERO
                 } else {
                     // What came before is not for this connection.
-                    open.read(&mut self.connected, start);
-                    open.input.losses()
+                    open.read(&mut self.connected, start)
                 };
                 self.connected[index].open(open, known_losses);
             }
@@ -516,8 +521,9 @@ impl PortsAndConnections {
 }
 
 impl OpenInput {
-    /// Gives what has arrived to the connections that know of the port.
-    fn read(&self, connected: &mut [ConnectedInput], start: Instant) {
+    /// Gives what has arrived to the connections that know of the port, and returns the losses that
+    /// they know of now.
+    fn read(&self, connected: &mut [ConnectedInput], start: Instant) -> Losses {
         // What was lost by now came after what is in the queue. What is lost from now on is told the
         // next time, because more can be in the queue before it.
         let losses = self.input.losses();
@@ -540,6 +546,7 @@ impl OpenInput {
                 connected.report_losses(&self.port, losses);
             }
         }
+        losses
     }
 }
 

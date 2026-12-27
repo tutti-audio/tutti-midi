@@ -191,6 +191,20 @@ fn two_connections_to_one_of_two_equal_keyboards_share_it() {
 }
 
 #[test]
+fn a_device_that_takes_a_number_while_it_is_opened_has_its_own_name() {
+    let system = TestSystem::default();
+    system.set_open_delay(Duration::from_millis(300));
+    let ports = system.open();
+    let piano = keyboard(1, "Piano");
+    system.list(std::slice::from_ref(&piano));
+    let (_connection, events) = connect(&ports, InputConfig::default());
+    // The piano is being opened.
+    std::thread::sleep(Duration::from_millis(100));
+    system.list_replaced(&[keyboard(1, "Drums")], [piano.id]);
+    assert_eq!(next(&events), "Drums opened");
+}
+
+#[test]
 fn what_a_port_sends_while_it_is_opened_is_heard() {
     let system = TestSystem::default();
     system.set_first_packet(NOTE);

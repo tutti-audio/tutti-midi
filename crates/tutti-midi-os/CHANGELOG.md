@@ -40,4 +40,4 @@
 - On ALSA `Client::open_input` and `Client::open_output` of a port that went away since the listing are `Error::NotFound`, where the kernel's refusal came out as `Error::Os`.
 - On WinMM the packets counted in `Output::unsent` for a System Exclusive message the driver refused, or one cut off at close, are those of that message; messages on two Groups at once were counted together.
 - On Windows MIDI Services an Endpoint with an empty Product Instance Id has none, as on the other systems.
-- On Core MIDI the notify function is called when packets were lost.
+- On Core MIDI the notify function is called when the thread has counted lost packets, which it does when the list of ports changes.
