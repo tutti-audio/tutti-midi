@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 use tutti_midi_connection::Ports;
 use tutti_midi_connection::tutti_midi_os::custom::{
@@ -26,6 +27,10 @@ struct SystemState {
     open: BTreeMap<PortId, Vec<InputSink>>,
     busy: Vec<PortId>,
     refused_count: usize,
+    opened_count: usize,
+    open_delay: Duration,
+    /// Whether each input ends as soon as it is open.
+    is_flapping: bool,
 }
 
 impl TestSystem {
@@ -109,6 +114,21 @@ impl TestSystem {
         self.lock().refused_count
     }
 
+    /// Returns how often a port was opened.
+    pub(crate) fn count_opened(&self) -> usize {
+        self.lock().opened_count
+    }
+
+    /// Sets how long the system takes to open a port.
+    pub(crate) fn set_open_delay(&self, delay: Duration) {
+        self.lock().open_delay = delay;
+    }
+
+    /// Lets each input end as soon as it is open, while its port stays listed.
+    pub(crate) fn set_flapping(&self) {
+        self.lock().is_flapping = true;
+    }
+
     /// Sets whether another program has the port to itself.
     pub(crate) fn set_busy(&self, port: &Port, is_busy: bool) {
         let mut system = self.lock();
@@ -127,6 +147,8 @@ impl fmt::Debug for TestSystem {
 
 impl ClientInterface for TestSystem {
     fn open_input(&self, request: OpenInput<'_>) -> Result<InputHandle, Error> {
+        let open_delay = self.lock().open_delay;
+        std::thread::sleep(open_delay);
         let mut system = self.lock();
         let id = request.port.id;
         if system.busy.contains(&id) {
@@ -135,6 +157,11 @@ impl ClientInterface for TestSystem {
         }
         let sinks = system.open.entry(id).or_default();
         sinks.push(request.sink.clone());
+        system.opened_count += 1;
+        if system.is_flapping {
+            drop(system);
+            request.sink.fail(Error::NotFound(id));
+        }
         Ok(TestInput.into())
     }
 

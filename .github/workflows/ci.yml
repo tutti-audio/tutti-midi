@@ -38,6 +38,7 @@ jobs:
       # The suite is linted above (clippy builds every target of every feature) and run locally.
       - run: cargo test --workspace --locked
       - run: cargo test -p tutti-midi-os --features serde --locked
+      - run: cargo test -p tutti-midi-connection --features serde --locked
       - run: cargo test --workspace --all-features --doc --locked
       - run: cargo doc --workspace --no-deps --locked
         env:

@@ -31,6 +31,7 @@ cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 cargo clippy --workspace --all-targets --no-default-features --locked -- -D warnings
 cargo test --workspace --locked
 cargo test -p tutti-midi-os --features serde --locked
+cargo test -p tutti-midi-connection --features serde --locked
 cargo test --workspace --all-features --doc --locked
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features --locked
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features --document-private-items --locked

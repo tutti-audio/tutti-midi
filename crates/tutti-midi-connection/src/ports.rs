@@ -2,18 +2,23 @@
 
 use std::fmt;
 use std::sync::Arc;
-use std::thread::{self, JoinHandle};
+use std::thread;
 use std::time::Duration;
 
 use tutti_midi_os::{Builder, Client, Error, Port};
+use web_time::Instant;
 
 use crate::connections::Connections;
 use crate::input::{InputConfig, InputConnection, InputEvent};
 
+/// How long a drop waits for the system to close the ports.
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
+
 /// The MIDI ports of the computer, and what keeps connections to them.
 ///
 /// Clones are the same `Ports`, and only they are equal. When the last one and the last connection
-/// are dropped, all ports are closed.
+/// are dropped, all ports are closed. That drop waits for the system, for at most a second, so do
+/// not let it happen on the audio thread. A port that takes longer is closed afterwards.
 ///
 /// # Examples
 ///
@@ -35,12 +40,11 @@ use crate::input::{InputConfig, InputConnection, InputEvent};
 /// # Ok::<(), tutti_midi_connection::tutti_midi_os::Error>(())
 /// ```
 #[derive(Clone)]
-pub struct Ports(Arc<OpenPorts>);
+pub struct Ports(Arc<MidiSystem>);
 
-pub(crate) struct OpenPorts {
+pub(crate) struct MidiSystem {
     client: Arc<Client>,
     pub(crate) connections: Arc<Connections>,
-    thread: Option<JoinHandle<()>>,
 }
 
 impl Ports {
@@ -77,22 +81,21 @@ impl Ports {
     pub fn open_with(builder: Builder) -> Result<Self, Error> {
         let connections = Arc::new(Connections::new());
         let notified = Arc::clone(&connections);
-        // It must not hold the client, which holds this function.
-        let client = builder.notify(move || {
-            notified.read_inputs();
-            notified.wake();
-        });
-        let client = Arc::new(client.open()?);
-        connections.set_start(&client);
+        let client = Arc::new(builder.notify(move || notified.read_client()).open()?);
+        connections.set_client(Arc::downgrade(&client), find_start(&client));
         let thread = thread::Builder::new().name("tutti-midi-connection".to_owned());
         let thread = thread.spawn({
             let (client, connections) = (Arc::clone(&client), Arc::clone(&connections));
-            move || connections.run(&client)
+            move || {
+                connections.run(&client);
+                drop(client);
+                connections.set_ended();
+            }
         });
-        Ok(Self(Arc::new(OpenPorts {
+        thread.map_err(|error| Error::Thread(Arc::new(error)))?;
+        Ok(Self(Arc::new(MidiSystem {
             client,
             connections,
-            thread: Some(thread.map_err(|error| Error::Thread(Arc::new(error)))?),
         })))
     }
 
@@ -104,7 +107,8 @@ impl Ports {
     ///
     /// [`Error::TimedOut`] after `timeout`, and the error of the system if it failed.
     pub fn wait_until_ready(&self, timeout: Duration) -> Result<(), Error> {
-        self.0.connections.wait_until_ready(timeout)
+        self.0.connections.wait_until_ready(timeout)?;
+        self.error().map_or(Ok(()), Err)
     }
 
     /// Returns the ports that are there now.
@@ -123,6 +127,8 @@ impl Ports {
 
     /// Connects the ports that `config` asks for, now and whenever they are plugged in, until the
     /// connection is dropped.
+    ///
+    /// Any number of connections can share a port, which is open once for all of them.
     ///
     /// `on_event` gets what they send, and is told when one opens or closes. It is called for one
     /// event at a time, on a thread of the system or of these `Ports`. All connections wait for it,
@@ -149,14 +155,22 @@ impl PartialEq for Ports {
 
 impl Eq for Ports {}
 
-impl Drop for OpenPorts {
+impl Drop for MidiSystem {
     fn drop(&mut self) {
-        self.connections.stop();
-        if let Some(thread) = self.thread.take() {
-            // It catches the panics of the app's functions, and has none of its own.
-            let _ = thread.join();
-        }
+        self.connections.stop(CLOSE_TIMEOUT);
     }
+}
+
+/// Returns when the clock of the client was at zero.
+fn find_start(client: &Client) -> Instant {
+    // The two clocks are read one after the other. The quickest of some readings is the best.
+    let readings = (0..8).map(|_| {
+        let before = Instant::now();
+        let age = Duration::from_micros(client.now().as_micros());
+        (before.elapsed(), before.checked_sub(age).unwrap_or(before))
+    });
+    let quickest = readings.min_by_key(|(took, _)| *took);
+    quickest.expect("there are some").1
 }
 
 impl fmt::Debug for Ports {

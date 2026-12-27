@@ -22,7 +22,8 @@ winmm = ["tutti-midi-os/winmm"]
 # `Serialize` and `Deserialize` for the configuration, which an app keeps in its settings.
 serde = ["dep:serde", "tutti-midi-os/serde"]
 
-[dependencies]
+# In a browser the crate is empty.
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]
 # The ports of the system.
 tutti-midi-os = { workspace = true }
 # Locks that catch a wait on the audio thread.

@@ -39,8 +39,8 @@
 //! # Threads
 //!
 //! A thread of `Ports` named `tutti-midi-connection` opens and closes the ports. It sleeps while
-//! nothing changes. Messages do not go through it: they come on the thread on which the system
-//! delivers them, so they are not late when a port takes long to open.
+//! no port comes or goes. Messages do not wait for it, not even while a port takes long to open:
+//! they come on the thread on which the system delivers them.
 //!
 //! # Platform support
 //!

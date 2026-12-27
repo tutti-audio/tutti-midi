@@ -1,25 +1,27 @@
 //! What is connected, and the thread that opens and closes the ports.
 
-use std::sync::OnceLock;
+use std::sync::{OnceLock, Weak};
 use std::time::Duration;
 
 use tutti_midi_os::tutti_units::Losses;
-use tutti_midi_os::{Client, Error, Input, Port, PortId};
+use tutti_midi_os::{Client, Error, Event, Input, Port};
 use tutti_rt_lock::{Condvar, Mutex};
 use tutti_rt_panic::catch;
 use web_time::Instant;
 
 use crate::input::{InputConfig, InputEvent};
 
-/// The first wait before a port that failed is tried again, and the longest one.
-const FIRST_RETRY_DELAY: Duration = Duration::from_secs(1);
+/// The second wait before a port that failed is tried again, and the longest one. The first is
+/// the same, or none if the port was gone for a moment.
+const RETRY_DELAY: Duration = Duration::from_secs(1);
 const MAX_RETRY_DELAY: Duration = Duration::from_secs(8);
 
 type OnEvent = Box<dyn FnMut(InputEvent) + Send>;
 
 pub(crate) struct Connections {
-    /// When the clock of the client was at zero.
-    start: OnceLock<Instant>,
+    /// The client, and when its clock was at zero. It is weak because the client holds the function
+    /// that uses this.
+    client: OnceLock<(Weak<Client>, Instant)>,
     /// The functions of the app run while this is locked, so that none runs after its connection
     /// is dropped. No port is opened or closed meanwhile, because the system can take long for it.
     inputs: Mutex<InputList>,
@@ -27,13 +29,13 @@ pub(crate) struct Connections {
     progress_changed: Condvar,
 }
 
+#[derive(Default)]
 struct InputList {
     next_id: u64,
     connected: Vec<ConnectedInput>,
-    /// The ports of dropped connections, for the thread to close.
-    to_close: Vec<OpenInput>,
-    /// Why the client failed.
-    error: Option<Error>,
+    /// Each port once, for all connections that want it. Some systems open a port only once.
+    open: Vec<OpenInput>,
+    failed: Vec<FailedPort>,
 }
 
 #[derive(Default)]
@@ -41,6 +43,7 @@ struct Progress {
     /// Whether the thread has something to look at.
     is_woken: bool,
     is_stopped: bool,
+    has_ended: bool,
     /// Whether the system has listed its ports, or why it never will.
     ready: Option<Result<(), Error>>,
 }
@@ -49,64 +52,68 @@ struct ConnectedInput {
     id: u64,
     config: InputConfig,
     on_event: OnEvent,
-    open: Vec<OpenInput>,
-    failed: Vec<FailedPort>,
-    /// The packets that ports lost which are closed by now.
+    /// The open ports that it has been told of.
+    open: Vec<ConnectedPort>,
+    /// The ports that could not be opened, of which it has been told.
+    refused: Vec<Port>,
+    /// The packets lost from ports that are closed by now.
     lost_before: Losses,
     error: Option<Error>,
+}
+
+struct ConnectedPort {
+    port: Port,
+    /// What the port had lost before the connection was told of it.
+    earlier_losses: Losses,
 }
 
 struct OpenInput {
     port: Port,
     input: Input,
+    opened_at: Instant,
 }
 
-/// A port that is there but does not work.
+/// A port that is there and did not work.
 struct FailedPort {
-    id: PortId,
+    port: Port,
     retry_delay: Duration,
     retry_at: Instant,
+    /// Why it could not be opened, until it is.
+    refusal: Option<Error>,
+}
+
+/// Whether both are the same device under the same number.
+fn is_same(port: &Port, other: &Port) -> bool {
+    port.id == other.id && port.identity == other.identity
 }
 
 impl Connections {
     pub(crate) fn new() -> Self {
         Self {
-            start: OnceLock::new(),
-            inputs: Mutex::new(InputList {
-                next_id: 0,
-                connected: Vec::new(),
-                to_close: Vec::new(),
-                error: None,
-            }),
+            client: OnceLock::new(),
+            inputs: Mutex::new(InputList::default()),
             progress: Mutex::new(Progress::default()),
             progress_changed: Condvar::new(),
         }
     }
 
-    pub(crate) fn set_start(&self, client: &Client) {
-        let now = Instant::now();
-        let age = Duration::from_micros(client.now().as_micros());
-        // The clock of a computer that has just started can be younger than its age says.
-        let _ = self.start.set(now.checked_sub(age).unwrap_or(now));
+    pub(crate) fn set_client(&self, client: Weak<Client>, start: Instant) {
+        let _ = self.client.set((client, start));
     }
 
     pub(crate) fn add_input(&self, config: InputConfig, on_event: OnEvent) -> u64 {
         let mut inputs = self.inputs.lock();
         let id = inputs.next_id;
         inputs.next_id += 1;
-        let mut connected = ConnectedInput {
+        inputs.connected.push(ConnectedInput {
             id,
             config,
             on_event,
             open: Vec::new(),
-            failed: Vec::new(),
-            lost_before: Losses::default(),
+            refused: Vec::new(),
+            lost_before: Losses::ZERO,
             error: None,
-        };
-        if let Some(error) = inputs.error.clone() {
-            connected.end(error);
-        }
-        inputs.connected.push(connected);
+        });
         drop(inputs);
         self.wake();
         id
@@ -114,12 +121,8 @@ impl Connections {
 
     pub(crate) fn remove_input(&self, id: u64) {
         let mut inputs = self.inputs.lock();
-        let place = inputs.connected.iter().position(|input| input.id == id);
-        let mut removed = place.map(|place| inputs.connected.swap_remove(place));
-        if let Some(removed) = &mut removed {
-            // The system can take long to close them.
-            inputs.to_close.append(&mut removed.open);
-        }
+        let index = inputs.connected.iter().position(|input| input.id == id);
+        let removed = index.map(|index| inputs.connected.swap_remove(index));
         drop(inputs);
         // What the app's function holds can run any code when it is dropped, so no lock is held.
         drop(removed);
@@ -127,49 +130,79 @@ impl Connections {
     }
 
     pub(crate) fn open_ports(&self, id: u64) -> Vec<Port> {
-        let open_ports = |input: &ConnectedInput| {
+        self.read_input(id, |input, _| {
             let ports = input.open.iter().map(|open| open.port.clone());
             ports.collect()
-        };
-        self.read_input(id, open_ports)
-    }
-
-    pub(crate) fn losses(&self, id: u64) -> Losses {
-        self.read_input(id, |input| {
-            let lost = input.open.iter().map(|open| open.input.losses());
-            lost.fold(input.lost_before, |sum, losses| sum + losses)
         })
     }
 
-    pub(crate) fn input_error(&self, id: u64) -> Option<Error> {
-        self.read_input(id, |input| input.error.clone())
+    pub(crate) fn losses(&self, id: u64) -> Losses {
+        self.read_input(id, ConnectedInput::losses)
     }
 
-    fn read_input<R>(&self, id: u64, read: impl FnOnce(&ConnectedInput) -> R) -> R {
+    pub(crate) fn input_error(&self, id: u64) -> Option<Error> {
+        self.read_input(id, |input, _| input.error.clone())
+    }
+
+    fn read_input<R>(&self, id: u64, read: impl FnOnce(&ConnectedInput, &[OpenInput]) -> R) -> R {
         let inputs = self.inputs.lock();
         let input = inputs.connected.iter().find(|input| input.id == id);
-        read(input.expect("a connection is removed when it is dropped"))
+        let input = input.expect("a connection is removed when it is dropped");
+        read(input, &inputs.open)
     }
 
-    /// Gives the app what has arrived.
-    pub(crate) fn read_inputs(&self) {
-        // Before that, nothing is open.
-        let Some(start) = self.start.get() else {
+    /// Gives the app what has arrived. The client calls it when something has.
+    ///
+    /// It wakes the thread only for more than packets, as those can come all the time.
+    pub(crate) fn read_client(&self) {
+        // Before that, nothing is open, and the thread looks at the client first.
+        let Some((client, start)) = self.client.get() else {
             return;
         };
-        for connected in &mut self.inputs.lock().connected {
-            connected.read(*start);
+        let has_news = client
+            .upgrade()
+            .is_some_and(|client| self.take_news(&client));
+        let mut inputs = self.inputs.lock();
+        let has_ended = inputs.read_all(*start);
+        drop(inputs);
+        if has_news || has_ended {
+            self.wake();
         }
     }
 
+    /// Takes the events of the client, and returns whether the thread has to look at it.
+    fn take_news(&self, client: &Client) -> bool {
+        let mut has_news = false;
+        while let Some(event) = client.next_event() {
+            has_news = true;
+            if event == Event::Ready {
+                self.set_ready(Ok(()));
+            }
+        }
+        has_news || client.error().is_some()
+    }
+
     /// Lets the thread look at the ports.
-    pub(crate) fn wake(&self) {
+    fn wake(&self) {
         self.progress.lock().is_woken = true;
         self.progress_changed.notify_all();
     }
 
-    pub(crate) fn stop(&self) {
-        self.progress.lock().is_stopped = true;
+    /// Stops the thread, and waits until it has closed the ports, for at most `timeout`.
+    pub(crate) fn stop(&self, timeout: Duration) {
+        let mut progress = self.progress.lock();
+        progress.is_stopped = true;
+        self.progress_changed.notify_all();
+        let is_running = |progress: &mut Progress| !progress.has_ended;
+        let waited = self
+            .progress_changed
+            .wait_timeout_while(progress, timeout, is_running);
+        drop(waited);
+    }
+
+    /// Says that the thread holds nothing any more.
+    pub(crate) fn set_ended(&self) {
+        self.progress.lock().has_ended = true;
         self.progress_changed.notify_all();
     }
 
@@ -187,38 +220,37 @@ impl Connections {
         self.progress_changed.notify_all();
     }
 
-    /// Opens and closes ports until it is stopped or the system fails.
+    /// Opens and closes ports until it is stopped.
     pub(crate) fn run(&self, client: &Client) {
+        let (_, start) = self.client.get().expect("it is set before the thread runs");
         loop {
-            while let Some(event) = client.next_event() {
-                if event == tutti_midi_os::Event::Ready {
-                    self.set_ready(Ok(()));
-                }
+            self.take_news(client);
+            let ports = client.ports();
+            if !ports.is_empty() {
+                // `Ready` is lost if the client's queue is too short for all events before it.
+                self.set_ready(Ok(()));
             }
-            if let Some(error) = client.error() {
-                self.end(&error);
+            // After the ports, which are gone if the client has failed.
+            let next_update = if let Some(error) = client.error() {
+                self.end(&error, *start);
                 self.set_ready(Err(error));
-                return;
-            }
-            let next_retry = self.update_ports(client);
-            if self.wait_for_change(next_retry) {
-                self.close_dropped();
+                None
+            } else {
+                self.update_ports(client, ports, *start)
+            };
+            if self.wait_for_change(next_update) {
+                let open = std::mem::take(&mut self.inputs.lock().open);
+                drop(open);
                 return;
             }
         }
     }
 
-    /// Closes the ports of dropped connections.
-    fn close_dropped(&self) {
-        let to_close = std::mem::take(&mut self.inputs.lock().to_close);
-        drop(to_close);
-    }
-
     /// Waits until there is something to do, and returns whether that is to stop.
-    fn wait_for_change(&self, next_retry: Option<Instant>) -> bool {
+    fn wait_for_change(&self, next_update: Option<Instant>) -> bool {
         let progress = self.progress.lock();
         let is_idle = |progress: &mut Progress| !progress.is_woken && !progress.is_stopped;
-        let mut progress = match next_retry {
+        let mut progress = match next_update {
             Some(at) => {
                 let timeout = at.saturating_duration_since(Instant::now());
                 let waited = self
@@ -232,61 +264,229 @@ impl Connections {
         progress.is_stopped
     }
 
-    /// Closes the ports that are gone and opens those that are missing. Returns when to try one
-    /// again that failed.
-    fn update_ports(&self, client: &Client) -> Option<Instant> {
-        // First, as some ports can be open only once.
-        self.close_dropped();
-        let start = *self.start.get().expect("it is set before the thread runs");
-        let mut ports = client.ports();
+    /// Closes the ports that are gone and opens those that are missing. Returns when to look
+    /// again, if nothing changes before.
+    fn update_ports(
+        &self,
+        client: &Client,
+        mut ports: Vec<Port>,
+        start: Instant,
+    ) -> Option<Instant> {
         ports.retain(|port| port.direction.is_input());
-        let mut closed = Vec::new();
-        let mut to_open = Vec::new();
-        for connected in &mut self.inputs.lock().connected {
-            let wanted = connected.find_wanted(&ports);
-            closed.append(&mut connected.close_ports(&wanted, start));
-            let missing = connected.find_missing(&wanted);
-            to_open.extend(missing.map(|port| (connected.id, port.clone())));
-        }
+        let mut inputs = self.inputs.lock();
+        let closed = inputs.close_ports(&ports, start);
+        let to_open = inputs.find_missing(&ports);
+        drop(inputs);
+        // The old ones first, and not under the lock.
         drop(closed);
-        for (id, port) in to_open {
-            let opened = client.open_input(&port);
+        for port in to_open {
+            let opened = catch(|| client.open_input(&port)).unwrap_or(Err(Error::Panicked));
             if client.error().is_some() {
                 // The next look at the client ends all connections, and says why.
-                break;
+                return Some(Instant::now());
             }
-            let mut opened = Some(opened);
             let mut inputs = self.inputs.lock();
-            // Without a connection by now, the port is closed again, after the lock is released.
-            if let Some(connected) = inputs.connected.iter_mut().find(|input| input.id == id) {
-                connected.add_port(port, opened.take().expect("it is taken once"), start);
+            match opened {
+                Ok(input) => inputs.open.push(OpenInput {
+                    port,
+                    input,
+                    opened_at: Instant::now(),
+                }),
+                Err(error) => inputs.add_failure(&port, Some(error)),
             }
-            drop(inputs);
+            inputs.tell_connections(&ports, start);
         }
-        let inputs = self.inputs.lock();
-        let failed = inputs.connected.iter().flat_map(|input| &input.failed);
-        failed.map(|port| port.retry_at).min()
+        let mut inputs = self.inputs.lock();
+        inputs.tell_connections(&ports, start);
+        // The system may have delivered since before the port was in the list, or a function has
+        // panicked in the meantime.
+        if inputs.read_all(start) {
+            return Some(Instant::now());
+        }
+        inputs.next_retry(&ports)
     }
 
     /// Ends all connections because the system has failed.
-    fn end(&self, error: &Error) {
-        self.close_dropped();
-        let mut closed = Vec::new();
+    fn end(&self, error: &Error, start: Instant) {
         let mut inputs = self.inputs.lock();
-        inputs.error = Some(error.clone());
+        let closed = inputs.close_ports(&[], start);
         for connected in &mut inputs.connected {
-            for open in std::mem::take(&mut connected.open) {
-                connected.lost_before += open.input.losses();
-                connected.send(InputEvent::Closed {
-                    port: open.port.clone(),
-                    error: Some(error.clone()),
-                });
-                closed.push(open);
-            }
-            connected.end(error.clone());
+            connected.send(InputEvent::Ended(error.clone()));
+            connected.error.get_or_insert_with(|| error.clone());
         }
         drop(inputs);
         drop(closed);
+    }
+}
+
+impl InputList {
+    /// Gives the app what has arrived. Returns whether the thread has something to close. `start`
+    /// is when the clock of the client was at zero.
+    fn read_all(&mut self, start: Instant) -> bool {
+        for open in &self.open {
+            open.read(&mut self.connected, start);
+        }
+        let is_unwanted = |open: &OpenInput| !self.connected.iter().any(|input| input.has(open));
+        let mut open = self.open.iter();
+        let has_ended_port = open.any(|open| open.input.is_closed() || is_unwanted(open));
+        let mut connected = self.connected.iter();
+        has_ended_port || connected.any(|input| input.error.is_some() && !input.open.is_empty())
+    }
+
+    /// Takes out the ports that no connection wants, or that do not work.
+    fn close_ports(&mut self, ports: &[Port], start: Instant) -> Vec<OpenInput> {
+        for connected in &mut self.connected {
+            if connected.error.is_some() {
+                connected.lost_before = connected.losses(&self.open);
+                connected.open.clear();
+            }
+        }
+        let connected = &self.connected;
+        let wants = |port: &Port| {
+            let mut connected = connected.iter();
+            connected.any(|input| {
+                input
+                    .find_wanted(ports, &self.failed)
+                    .any(|wanted| wanted == port)
+            })
+        };
+        let is_wanted = |open: &OpenInput| {
+            let listed = ports.iter().find(|port| is_same(port, &open.port));
+            // A port in another version of MIDI has to be opened again.
+            listed.is_some_and(|port| port.protocol == open.input.protocol() && wants(port))
+        };
+        let (kept, closed): (Vec<_>, Vec<_>) = std::mem::take(&mut self.open)
+            .into_iter()
+            .partition(|open| !open.input.is_closed() && is_wanted(open));
+        self.open = kept;
+        let is_listed = |failed: &FailedPort| ports.iter().any(|port| is_same(port, &failed.port));
+        self.failed.retain(is_listed);
+        for open in &closed {
+            // What came before the end belongs to the port.
+            open.read(&mut self.connected, start);
+            let is_listed = ports.iter().any(|port| is_same(port, &open.port));
+            let failure = open.input.error();
+            if let Some(failure) = failure.as_ref().filter(|_| is_listed) {
+                if open.opened_at.elapsed() > MAX_RETRY_DELAY {
+                    // It has worked for long enough to begin with short waits again.
+                    self.failed
+                        .retain(|failed| !is_same(&failed.port, &open.port));
+                }
+                // One that is gone for a moment is tried at once.
+                let is_gone = matches!(failure, Error::NotFound(_));
+                self.add_failure(&open.port, None);
+                if let Some(failed) = self.failed.last_mut().filter(|_| is_gone)
+                    && failed.retry_delay == RETRY_DELAY
+                {
+                    failed.retry_at = Instant::now();
+                }
+            }
+            let failure = failure.filter(|error| !matches!(error, Error::NotFound(_)));
+            for connected in &mut self.connected {
+                connected.close(open, failure.as_ref());
+            }
+        }
+        closed
+    }
+
+    /// Returns the ports to open now.
+    fn find_missing(&self, ports: &[Port]) -> Vec<Port> {
+        let now = Instant::now();
+        let has_to_wait = |port: &Port| {
+            let mut failed = self.failed.iter();
+            failed.any(|failed| is_same(&failed.port, port) && failed.retry_at > now)
+        };
+        let mut missing: Vec<Port> = Vec::new();
+        for connected in &self.connected {
+            for port in connected.find_wanted(ports, &self.failed) {
+                let is_open = self.open.iter().any(|open| is_same(&open.port, port));
+                if !is_open && !has_to_wait(port) && !missing.contains(port) {
+                    missing.push(port.clone());
+                }
+            }
+        }
+        missing
+    }
+
+    /// Returns when a port has to be tried again.
+    fn next_retry(&self, ports: &[Port]) -> Option<Instant> {
+        let is_open = |port: &Port| self.open.iter().any(|open| is_same(&open.port, port));
+        let wanted = self.connected.iter();
+        let wanted = wanted.flat_map(|input| input.find_wanted(ports, &self.failed));
+        let missing = wanted.filter(|port| !is_open(port));
+        let retries = missing.filter_map(|port| {
+            let mut failed = self.failed.iter();
+            failed.find(|failed| is_same(&failed.port, port))
+        });
+        retries.map(|failed| failed.retry_at).min()
+    }
+
+    /// Remembers that the port failed, and when to try it again. It is the last one then.
+    fn add_failure(&mut self, port: &Port, refusal: Option<Error>) {
+        let index = self
+            .failed
+            .iter()
+            .position(|failed| is_same(&failed.port, port));
+        let old_delay = index.map(|index| self.failed.remove(index).retry_delay);
+        let retry_delay = old_delay.map_or(RETRY_DELAY, |delay| (delay * 2).min(MAX_RETRY_DELAY));
+        self.failed.push(FailedPort {
+            port: port.clone(),
+            retry_delay,
+            retry_at: Instant::now() + retry_delay,
+            // One that is not found has just been unplugged.
+            refusal: refusal.filter(|error| !matches!(error, Error::NotFound(_))),
+        });
+    }
+
+    /// Tells each connection of the ports that it wants, and does not know to be open or refused.
+    fn tell_connections(&mut self, ports: &[Port], start: Instant) {
+        for index in 0..self.connected.len() {
+            let connected = &self.connected[index];
+            let wanted: Vec<_> = connected
+                .find_wanted(ports, &self.failed)
+                .cloned()
+                .collect();
+            for port in wanted {
+                let open = self.open.iter().find(|open| is_same(&open.port, &port));
+                if let Some(open) = open {
+                    if !self.connected[index].has(open) {
+                        // What came before is not for it.
+                        open.read(&mut self.connected, start);
+                        self.connected[index].open(open);
+                    }
+                    continue;
+                }
+                let mut failed = self.failed.iter();
+                let failed = failed.find(|failed| is_same(&failed.port, &port));
+                if let Some(error) = failed.and_then(|failed| failed.refusal.clone()) {
+                    self.connected[index].refuse(port, error);
+                }
+            }
+        }
+    }
+}
+
+impl OpenInput {
+    /// Gives what has arrived to the connections that know of the port.
+    fn read(&self, connected: &mut [ConnectedInput], start: Instant) {
+        while let Some(arrival) = self.input.next_event() {
+            let age = Duration::from_micros(arrival.arrived_at.as_micros());
+            for connected in connected.iter_mut().filter(|input| input.has(self)) {
+                connected.send(InputEvent::Received {
+                    port: self.port.id,
+                    packet: arrival.ump,
+                    at: start + age,
+                });
+            }
+        }
+    }
+}
+
+impl ConnectedPort {
+    fn losses(&self, open: &[OpenInput]) -> Losses {
+        let open = open.iter().find(|open| is_same(&open.port, &self.port));
+        let losses = open.map_or(Losses::ZERO, |open| open.input.losses());
+        losses.saturating_sub(self.earlier_losses)
     }
 }
 
@@ -294,127 +494,73 @@ impl ConnectedInput {
     /// Calls the app's function, unless the connection has ended.
     fn send(&mut self, event: InputEvent) {
         if self.error.is_none() && catch(|| (self.on_event)(event)).is_err() {
-            // The thread closes the ports: this can be a thread of the system.
+            // The thread closes the ports that no other connection wants.
             self.error = Some(Error::Panicked);
         }
     }
 
-    fn end(&mut self, error: Error) {
-        self.send(InputEvent::Ended(error.clone()));
-        self.error.get_or_insert(error);
-        self.failed.clear();
+    /// Whether it has been told that the port is open, and still takes what comes.
+    fn has(&self, open: &OpenInput) -> bool {
+        let mut known = self.open.iter();
+        self.error.is_none() && known.any(|known| is_same(&known.port, &open.port))
     }
 
-    /// Gives the app what has arrived. `start` is when the clock of the client was at zero.
-    fn read(&mut self, start: Instant) {
-        for place in 0..self.open.len() {
-            while let Some(arrival) = self.open[place].input.next_event() {
-                let age = Duration::from_micros(arrival.arrived_at.as_micros());
-                self.send(InputEvent::Received {
-                    port: self.open[place].port.id,
-                    packet: arrival.ump,
-                    at: start + age,
-                });
-            }
-        }
+    fn losses(&self, open: &[OpenInput]) -> Losses {
+        let lost = self.open.iter().map(|port| port.losses(open));
+        lost.fold(self.lost_before, |sum, losses| sum + losses)
     }
 
-    /// Returns which of `ports` have to be open.
-    fn find_wanted<'a>(&self, ports: &'a [Port]) -> Vec<&'a Port> {
-        if self.error.is_some() {
-            return Vec::new();
-        }
-        let Some(identity) = &self.config.port else {
-            return ports.iter().collect();
+    /// Returns which of `ports` have to be open for it.
+    fn find_wanted<'a>(
+        &self,
+        ports: &'a [Port],
+        failed: &[FailedPort],
+    ) -> impl Iterator<Item = &'a Port> + use<'a> {
+        let wants_all = self.config.port.is_none() && self.error.is_none();
+        let all_ports = if wants_all { ports } else { &[] };
+        let identity = self.config.port.as_ref();
+        let equal_ports = || {
+            let mut ports = ports.iter();
+            let identity = identity.filter(|_| self.error.is_none());
+            std::iter::from_fn(move || ports.find(|port| Some(&port.identity) == identity))
         };
-        let mut same: Vec<_> = ports
-            .iter()
-            .filter(|port| port.identity == *identity)
-            .collect();
-        // Of equal devices, the one that is open stays.
-        let is_open = |port: &&Port| self.open.iter().any(|open| open.port.id == port.id);
-        let place = same.iter().position(is_open).unwrap_or(0);
-        same.drain(..).skip(place).take(1).collect()
+        // Of equal devices, the one that is open stays, and one that works is better.
+        let is_open = |port: &&Port| self.open.iter().any(|open| is_same(&open.port, port));
+        let works = |port: &&Port| !failed.iter().any(|failed| is_same(&failed.port, port));
+        let one_port = equal_ports()
+            .find(is_open)
+            .or_else(|| equal_ports().find(works))
+            .or_else(|| equal_ports().next());
+        all_ports.iter().chain(one_port)
     }
 
-    /// Takes out the ports that are not wanted or do not work.
-    fn close_ports(&mut self, wanted: &[&Port], start: Instant) -> Vec<OpenInput> {
-        // What came before the end belongs to the port.
-        self.read(start);
-        let is_wanted = |open: &OpenInput| {
-            let same = wanted.iter().find(|port| port.id == open.port.id);
-            // A port in another version of MIDI has to be opened again.
-            same.is_some_and(|port| port.protocol == open.input.protocol())
-        };
-        let has_ended = |open: &mut OpenInput| !is_wanted(open) || open.input.is_closed();
-        let closed: Vec<_> = self.open.extract_if(.., has_ended).collect();
-        self.failed
-            .retain(|failed| wanted.iter().any(|port| port.id == failed.id));
-        for open in &closed {
-            self.lost_before += open.input.losses();
-            // One that is not found is gone, and what has its id now is another device.
-            let is_gone = |error: &Error| !is_wanted(open) || matches!(error, Error::NotFound(_));
-            let error = open.input.error().filter(|error| !is_gone(error));
-            if error.is_some() {
-                self.delay_retry(open.port.id);
-            }
-            self.send(InputEvent::Closed {
-                port: open.port.clone(),
-                error,
-            });
-        }
-        closed
-    }
-
-    /// Returns which of the `wanted` ports are not open and can be tried now.
-    fn find_missing<'a>(&self, wanted: &[&'a Port]) -> impl Iterator<Item = &'a Port> {
-        let now = Instant::now();
-        let is_open = |port: &Port| self.open.iter().any(|open| open.port.id == port.id);
-        let has_to_wait = |port: &Port| {
-            let mut failed = self.failed.iter();
-            failed.any(|failed| failed.id == port.id && failed.retry_at > now)
-        };
-        let missing = wanted
-            .iter()
-            .filter(|port| !is_open(port) && !has_to_wait(port));
-        missing.copied().collect::<Vec<_>>().into_iter()
-    }
-
-    fn add_port(&mut self, port: Port, opened: Result<Input, Error>, start: Instant) {
-        match opened {
-            Ok(input) => {
-                self.failed.retain(|failed| failed.id != port.id);
-                self.open.push(OpenInput {
-                    port: port.clone(),
-                    input,
-                });
-                self.send(InputEvent::Opened(port));
-                // The system may have delivered since before it was in the list.
-                self.read(start);
-            }
-            Err(error) => {
-                let is_first = self.delay_retry(port.id);
-                // One that is not found has just been unplugged.
-                if is_first && !matches!(error, Error::NotFound(_)) {
-                    self.send(InputEvent::Refused { port, error });
-                }
-            }
-        }
-    }
-
-    /// Sets when the port is tried again. Returns whether it has not failed before.
-    fn delay_retry(&mut self, id: PortId) -> bool {
-        let now = Instant::now();
-        if let Some(failed) = self.failed.iter_mut().find(|failed| failed.id == id) {
-            failed.retry_delay = (failed.retry_delay * 2).min(MAX_RETRY_DELAY);
-            failed.retry_at = now + failed.retry_delay;
-            return false;
-        }
-        self.failed.push(FailedPort {
-            id,
-            retry_delay: FIRST_RETRY_DELAY,
-            retry_at: now + FIRST_RETRY_DELAY,
+    fn open(&mut self, open: &OpenInput) {
+        self.refused.retain(|refused| !is_same(refused, &open.port));
+        self.open.push(ConnectedPort {
+            port: open.port.clone(),
+            earlier_losses: open.input.losses(),
         });
-        true
+        self.send(InputEvent::Opened(open.port.clone()));
+    }
+
+    fn refuse(&mut self, port: Port, error: Error) {
+        if !self.refused.iter().any(|refused| is_same(refused, &port)) {
+            self.refused.push(port.clone());
+            self.send(InputEvent::Refused { port, error });
+        }
+    }
+
+    /// Says that the port is closed, if it was open for this connection.
+    fn close(&mut self, closed: &OpenInput, error: Option<&Error>) {
+        let mut open = self.open.iter();
+        let Some(index) = open.position(|open| is_same(&open.port, &closed.port)) else {
+            return;
+        };
+        let known = self.open.remove(index);
+        self.lost_before += known.losses(std::slice::from_ref(closed));
+        self.send(InputEvent::Closed {
+            port: known.port,
+            error: error.cloned(),
+        });
     }
 }

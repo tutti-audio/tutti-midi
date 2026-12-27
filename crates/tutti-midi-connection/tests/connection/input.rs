@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use tutti_midi_connection::tutti_midi_os::tutti_ump::Ump;
 use tutti_midi_connection::tutti_midi_os::tutti_ump::stream::Protocol;
-use tutti_midi_connection::tutti_midi_os::{Builder, Error, Port, PortDirection};
+use tutti_midi_connection::tutti_midi_os::{Builder, Error, PortDirection};
 use tutti_midi_connection::{InputConfig, InputConnection, InputEvent, Ports};
 
 use crate::system::{TestSystem, keyboard, port};
@@ -211,14 +211,18 @@ fn a_dropped_connection_closes_its_ports_and_no_others() {
     let piano = keyboard(1, "Piano");
     system.list(std::slice::from_ref(&piano));
     let (connection, events) = connect(&ports, InputConfig::default());
-    let (_other_connection, other_events) = connect(&ports, InputConfig::default());
+    let (other_connection, other_events) = connect(&ports, InputConfig::default());
     assert_eq!(next(&events), "Piano opened");
     assert_eq!(next(&other_events), "Piano opened");
-    assert_eq!(system.count_open(&piano), 2);
+    // Some systems open a port only once.
+    assert_eq!(system.count_open(&piano), 1);
     drop(connection);
-    wait_until(|| system.count_open(&piano) == 1);
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(system.count_open(&piano), 1);
     system.play(&piano, NOTE);
     assert_eq!(next(&other_events), "1 sent 60");
+    drop(other_connection);
+    wait_until(|| system.count_open(&piano) == 0);
     // The function of the dropped one is gone, and its sender with it.
     assert_eq!(
         events.try_recv().unwrap_err(),
@@ -284,6 +288,49 @@ fn a_function_that_panics_ends_only_its_own_connection() {
 }
 
 #[test]
+fn a_port_is_closed_if_the_function_panics_when_it_opens() {
+    let system = TestSystem::default();
+    let ports = system.open();
+    let piano = keyboard(1, "Piano");
+    system.list(std::slice::from_ref(&piano));
+    let connection = ports.connect_input(InputConfig::default(), |_| panic!("a test"));
+    wait_until(|| connection.error().is_some());
+    wait_until(|| system.count_opened() == 1 && system.count_open(&piano) == 0);
+}
+
+#[test]
+fn a_port_that_ends_at_once_is_opened_less_and_less_often() {
+    let system = TestSystem::default();
+    system.set_flapping();
+    let ports = system.open();
+    system.list(&[keyboard(1, "Piano")]);
+    let (_connection, events) = connect(&ports, InputConfig::default());
+    for _ in 0..2 {
+        // The second time is at once, as the port may have been gone for a moment.
+        assert_eq!(next(&events), "Piano opened");
+        assert_eq!(next(&events), "Piano closed");
+    }
+    // Then after two seconds, and after four.
+    std::thread::sleep(Duration::from_millis(1_500));
+    assert_eq!(system.count_opened(), 2);
+    assert_eq!(next(&events), "Piano opened");
+}
+
+#[test]
+fn a_system_that_hangs_does_not_hold_up_the_app() {
+    let system = TestSystem::default();
+    system.set_open_delay(Duration::from_secs(4));
+    let ports = system.open();
+    system.list(&[keyboard(1, "Piano")]);
+    let (connection, _events) = connect(&ports, InputConfig::default());
+    std::thread::sleep(Duration::from_millis(100));
+    let start = Instant::now();
+    drop((ports, connection));
+    assert!(start.elapsed() < Duration::from_secs(3));
+    assert_eq!(system.count_opened(), 0);
+}
+
+#[test]
 fn a_system_that_fails_ends_every_connection() {
     let system = TestSystem::default();
     let ports = system.open();
@@ -298,9 +345,15 @@ fn a_system_that_fails_ends_every_connection() {
     assert!(matches!(connection.error(), Some(Error::PermissionDenied)));
     assert!(matches!(ports.error(), Some(Error::PermissionDenied)));
     assert!(connection.open_ports().is_empty());
-    // One that comes too late hears it too.
-    let (_connection, events) = connect(&ports, InputConfig::default());
-    assert_eq!(next(&events), ended);
+    // One that comes too late hears it too, and not on the thread that connects it.
+    let this_thread = std::thread::current().id();
+    let (sender, threads) = mpsc::channel();
+    let connection = ports.connect_input(InputConfig::default(), move |event| {
+        assert!(matches!(event, InputEvent::Ended(Error::PermissionDenied)));
+        sender.send(std::thread::current().id()).unwrap();
+    });
+    assert_ne!(threads.recv_timeout(HANG_GUARD).unwrap(), this_thread);
+    assert!(matches!(connection.error(), Some(Error::PermissionDenied)));
 }
 
 #[test]
@@ -318,6 +371,17 @@ fn an_app_waits_for_the_list_of_ports() {
         system.list(std::slice::from_ref(&piano));
         assert_eq!(waiting.join().unwrap(), [piano]);
     });
+
+    // A failure after that is an error too.
+    system.fail(Error::PermissionDenied);
+    let error = ports.wait_until_ready(HANG_GUARD);
+    assert!(matches!(error, Err(Error::PermissionDenied)));
+
+    // The queue is too short for the events of all ports.
+    let system = TestSystem::default();
+    let ports = system.open_with(Builder::new().event_capacity(2));
+    system.list(&[keyboard(1, "Piano"), keyboard(2, "Drums")]);
+    ports.wait_until_ready(HANG_GUARD).unwrap();
 
     let system = TestSystem::default();
     let ports = system.open();
@@ -357,7 +421,7 @@ fn messages_that_come_too_fast_are_counted() {
 #[cfg(feature = "serde")]
 #[test]
 fn the_choice_of_a_keyboard_can_be_saved() {
-    let piano: Port = keyboard(1, "Piano");
+    let piano = keyboard(1, "Piano");
     for config in [InputConfig::default(), InputConfig::port(piano.identity)] {
         let saved = serde_json::to_string(&config).unwrap();
         assert_eq!(serde_json::from_str::<InputConfig>(&saved).unwrap(), config);

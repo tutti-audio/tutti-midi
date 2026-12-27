@@ -8,13 +8,14 @@ use tutti_midi_os::tutti_units::Losses;
 use tutti_midi_os::{Error, OsPortIdentity, Port, PortId};
 use web_time::Instant;
 
-use crate::ports::OpenPorts;
+use crate::ports::MidiSystem;
 
 /// Which ports [`Ports::connect_input`](crate::Ports::connect_input) connects.
 ///
 /// The default is every port that sends to the computer, also those that are plugged in later.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(default))]
 #[non_exhaustive]
 pub struct InputConfig {
     /// The one port to connect, or `None` for all of them.
@@ -23,12 +24,15 @@ pub struct InputConfig {
     ///
     /// # Platform-specific behavior
     ///
-    /// On Linux two equal devices have the same identity, and the first one is connected.
+    /// On Linux two equal devices have the same identity. One of them is connected: the first that
+    /// can be opened.
     pub port: Option<OsPortIdentity>,
 }
 
 impl InputConfig {
     /// Creates the configuration for one port. Its [identity](Port::identity) can be saved.
+    ///
+    /// [`Ports`](crate::Ports) has an example.
     #[must_use]
     pub const fn port(identity: OsPortIdentity) -> Self {
         Self {
@@ -87,13 +91,14 @@ pub enum InputEvent {
 ///
 /// [`Ports::connect_input`](crate::Ports::connect_input) makes one. When it is dropped, its
 /// function is not called again, and the thread of `Ports` closes its ports soon after.
+#[must_use = "the ports are closed when it is dropped"]
 pub struct InputConnection {
-    ports: Arc<OpenPorts>,
+    ports: Arc<MidiSystem>,
     id: u64,
 }
 
 impl InputConnection {
-    pub(crate) const fn new(ports: Arc<OpenPorts>, id: u64) -> Self {
+    pub(crate) const fn new(ports: Arc<MidiSystem>, id: u64) -> Self {
         Self { ports, id }
     }
 

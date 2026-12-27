@@ -34,6 +34,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+The [documentation of the crate](https://github.com/tutti-audio/tutti-midi/blob/main/crates/tutti-midi-connection/src/lib.rs) says more. It needs Rust
+1.100 or newer. Build the pages with `cargo doc --open -p tutti-midi-connection`.
+
 ## License
 
 Licensed under either of [Apache License, Version 2.0](https://github.com/tutti-audio/tutti-midi/blob/main/LICENSE-APACHE) or
