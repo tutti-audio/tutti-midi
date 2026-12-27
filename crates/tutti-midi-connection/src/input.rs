@@ -24,8 +24,8 @@ pub struct InputConfig {
     ///
     /// # Platform-specific behavior
     ///
-    /// On Linux two equal devices have the same identity. One of them is connected: the first that
-    /// can be opened.
+    /// On Linux two equal devices have the same identity. One of them is connected, and if it
+    /// cannot be opened, another is tried.
     pub port: Option<OsPortIdentity>,
 }
 
@@ -90,7 +90,8 @@ pub enum InputEvent {
 /// A connection to the MIDI ports that an [`InputConfig`] asks for.
 ///
 /// [`Ports::connect_input`](crate::Ports::connect_input) makes one. When it is dropped, its
-/// function is not called again, and the thread of `Ports` closes its ports soon after.
+/// function is not called again, and the thread of `Ports` closes the ports that no other
+/// connection uses, as soon as it is not busy with another port.
 #[must_use = "the ports are closed when it is dropped"]
 pub struct InputConnection {
     ports: Arc<MidiSystem>,

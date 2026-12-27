@@ -140,6 +140,69 @@ fn of_two_equal_keyboards_the_open_one_stays() {
 }
 
 #[test]
+fn of_two_equal_keyboards_the_one_that_works_is_opened() {
+    let system = TestSystem::default();
+    let ports = system.open();
+    let (first, second) = (keyboard(1, "Piano"), keyboard(2, "Piano"));
+    system.set_busy(&first, true);
+    system.list(&[first.clone(), second.clone()]);
+    ports.wait_until_ready(HANG_GUARD).unwrap();
+    let config = InputConfig::port(first.identity.clone());
+    let (connection, events) = connect(&ports, config.clone());
+    let refused = format!("Piano refused: {}", Error::ResourceBusy);
+    assert_eq!(next(&events), refused);
+    assert_eq!(next(&events), "Piano opened");
+    assert_eq!(connection.open_ports(), std::slice::from_ref(&second));
+    drop(connection);
+
+    // Both fail, and the second works again.
+    let system = TestSystem::default();
+    let ports = system.open();
+    system.set_busy(&first, true);
+    system.set_busy(&second, true);
+    system.list(&[first, second.clone()]);
+    let (connection, events) = connect(&ports, config);
+    assert_eq!(next(&events), refused);
+    assert_eq!(next(&events), refused);
+    system.set_busy(&second, false);
+    assert_eq!(next(&events), "Piano opened");
+    assert_eq!(connection.open_ports(), [second]);
+}
+
+#[test]
+fn what_a_port_sends_while_it_is_opened_is_heard() {
+    let system = TestSystem::default();
+    system.set_first_packet(NOTE);
+    let ports = system.open();
+    system.list(&[keyboard(1, "Piano")]);
+    let (_connection, events) = connect(&ports, InputConfig::default());
+    assert_eq!(next(&events), "Piano opened");
+    assert_eq!(next(&events), "1 sent 60");
+}
+
+#[test]
+fn a_refusal_is_forgotten_when_the_port_opens_or_goes() {
+    let system = TestSystem::default();
+    let ports = system.open();
+    let piano = keyboard(1, "Piano");
+    system.set_busy(&piano, true);
+    system.list(std::slice::from_ref(&piano));
+    let (connection, events) = connect(&ports, InputConfig::default());
+    let refused = format!("Piano refused: {}", Error::ResourceBusy);
+    assert_eq!(next(&events), refused);
+    system.list(&[]);
+    wait_until(|| ports.list().is_empty());
+    std::thread::sleep(Duration::from_millis(50));
+    system.list(std::slice::from_ref(&piano));
+    assert_eq!(next(&events), refused);
+    system.set_busy(&piano, false);
+    assert_eq!(next(&events), "Piano opened");
+    drop(connection);
+    let (_connection, events) = connect(&ports, InputConfig::default());
+    assert_eq!(next(&events), "Piano opened");
+}
+
+#[test]
 fn another_device_with_the_same_number_is_opened_at_once() {
     let system = TestSystem::default();
     let ports = system.open();
@@ -311,7 +374,7 @@ fn a_port_that_ends_at_once_is_opened_less_and_less_often() {
         assert_eq!(next(&events), "Piano closed");
     }
     // Then after two seconds, and after four.
-    std::thread::sleep(Duration::from_millis(1_500));
+    std::thread::sleep(Duration::from_millis(1_000));
     assert_eq!(system.count_opened(), 2);
     assert_eq!(next(&events), "Piano opened");
 }
@@ -321,13 +384,16 @@ fn a_system_that_hangs_does_not_hold_up_the_app() {
     let system = TestSystem::default();
     system.set_open_delay(Duration::from_secs(4));
     let ports = system.open();
-    system.list(&[keyboard(1, "Piano")]);
+    system.list(&[keyboard(1, "Piano"), keyboard(2, "Drums")]);
     let (connection, _events) = connect(&ports, InputConfig::default());
     std::thread::sleep(Duration::from_millis(100));
     let start = Instant::now();
     drop((ports, connection));
     assert!(start.elapsed() < Duration::from_secs(3));
     assert_eq!(system.count_opened(), 0);
+    // The second port is not opened any more.
+    std::thread::sleep(Duration::from_secs(8));
+    assert_eq!(system.count_opened(), 1);
 }
 
 #[test]

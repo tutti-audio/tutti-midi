@@ -31,6 +31,8 @@ struct SystemState {
     open_delay: Duration,
     /// Whether each input ends as soon as it is open.
     is_flapping: bool,
+    /// What a port sends while it is being opened.
+    first_packet: Option<Ump>,
 }
 
 impl TestSystem {
@@ -119,6 +121,11 @@ impl TestSystem {
         self.lock().opened_count
     }
 
+    /// Lets each port send `packet` while it is being opened.
+    pub(crate) fn set_first_packet(&self, packet: Ump) {
+        self.lock().first_packet = Some(packet);
+    }
+
     /// Sets how long the system takes to open a port.
     pub(crate) fn set_open_delay(&self, delay: Duration) {
         self.lock().open_delay = delay;
@@ -158,6 +165,9 @@ impl ClientInterface for TestSystem {
         let sinks = system.open.entry(id).or_default();
         sinks.push(request.sink.clone());
         system.opened_count += 1;
+        if let Some(packet) = system.first_packet {
+            request.sink.push(Arrival::new(packet, request.sink.now()));
+        }
         if system.is_flapping {
             drop(system);
             request.sink.fail(Error::NotFound(id));

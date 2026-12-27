@@ -43,7 +43,8 @@ const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 pub struct Ports(Arc<MidiSystem>);
 
 pub(crate) struct MidiSystem {
-    client: Arc<Client>,
+    /// Empty only while it is dropped.
+    client: Option<Arc<Client>>,
     pub(crate) connections: Arc<Connections>,
 }
 
@@ -94,7 +95,7 @@ impl Ports {
         });
         thread.map_err(|error| Error::Thread(Arc::new(error)))?;
         Ok(Self(Arc::new(MidiSystem {
-            client,
+            client: Some(client),
             connections,
         })))
     }
@@ -106,6 +107,10 @@ impl Ports {
     /// # Errors
     ///
     /// [`Error::TimedOut`] after `timeout`, and the error of the system if it failed.
+    ///
+    /// # Examples
+    ///
+    /// See [`Ports`].
     pub fn wait_until_ready(&self, timeout: Duration) -> Result<(), Error> {
         self.0.connections.wait_until_ready(timeout)?;
         self.error().map_or(Ok(()), Err)
@@ -114,7 +119,7 @@ impl Ports {
     /// Returns the ports that are there now.
     #[must_use]
     pub fn list(&self) -> Vec<Port> {
-        self.0.client.ports()
+        self.0.client().ports()
     }
 
     /// Returns why the MIDI system failed, or `None` while it works.
@@ -122,7 +127,7 @@ impl Ports {
     /// After a failure nothing is connected any more. Open new `Ports` to try again.
     #[must_use]
     pub fn error(&self) -> Option<Error> {
-        self.0.client.error()
+        self.0.client().error()
     }
 
     /// Connects the ports that `config` asks for, now and whenever they are plugged in, until the
@@ -155,8 +160,16 @@ impl PartialEq for Ports {
 
 impl Eq for Ports {}
 
+impl MidiSystem {
+    fn client(&self) -> &Client {
+        self.client.as_ref().expect("it is taken only by a drop")
+    }
+}
+
 impl Drop for MidiSystem {
     fn drop(&mut self) {
+        // So that the thread has the last one: closing it can take long.
+        drop(self.client.take());
         self.connections.stop(CLOSE_TIMEOUT);
     }
 }
@@ -176,7 +189,7 @@ fn find_start(client: &Client) -> Instant {
 impl fmt::Debug for Ports {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Ports")
-            .field("client", &self.0.client)
+            .field("client", &self.0.client())
             .finish_non_exhaustive()
     }
 }
