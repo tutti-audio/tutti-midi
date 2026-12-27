@@ -1,0 +1,160 @@
+//! [`Ports`]: the MIDI ports of the computer.
+
+use std::fmt;
+use std::sync::Arc;
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+use tutti_midi_os::{Builder, Client, Error, Port};
+
+use crate::connections::Connections;
+use crate::input::{InputConfig, InputConnection, InputEvent};
+
+/// The MIDI ports of the computer, and what keeps connections to them.
+///
+/// Clones are the same `Ports`. When the last one and the last connection are dropped, all ports
+/// are closed.
+///
+/// # Examples
+///
+/// Let the user choose a keyboard:
+///
+/// ```no_run
+/// use std::time::Duration;
+/// use tutti_midi_connection::{InputConfig, Ports};
+///
+/// let ports = Ports::open()?;
+/// ports.wait_until_ready(Duration::from_secs(2))?;
+/// for port in ports.list() {
+///     println!("{}", port.name);
+/// }
+/// # let choice = 0;
+/// // Save this configuration in the settings of the app.
+/// let config = InputConfig::port(ports.list()[choice].identity.clone());
+/// let keyboard = ports.connect_input(config, |event| println!("{event:?}"));
+/// # Ok::<(), tutti_midi_connection::tutti_midi_os::Error>(())
+/// ```
+#[derive(Clone)]
+pub struct Ports(Arc<OpenPorts>);
+
+pub(crate) struct OpenPorts {
+    client: Arc<Client>,
+    pub(crate) connections: Arc<Connections>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Ports {
+    /// Connects to the MIDI system.
+    ///
+    /// It returns at once. The system may need a moment to list its ports: see
+    /// [`wait_until_ready`](Self::wait_until_ready). Connections can be made before.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Builder::open`]. On macOS, one is
+    /// [`ResourceBusy`](Error::ResourceBusy) if the program has a [`Client`] or `Ports` already.
+    pub fn open() -> Result<Self, Error> {
+        Self::open_with(Builder::new())
+    }
+
+    /// Connects to the MIDI system with settings, such as the name that other programs see.
+    ///
+    /// The [`notify`](Builder::notify) function of `builder` is replaced.
+    ///
+    /// # Errors
+    ///
+    /// As [`open`](Self::open).
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_midi_connection::Ports;
+    /// use tutti_midi_connection::tutti_midi_os::Builder;
+    ///
+    /// let ports = Ports::open_with(Builder::new().name("My Studio"))?;
+    /// # Ok::<(), tutti_midi_connection::tutti_midi_os::Error>(())
+    /// ```
+    pub fn open_with(builder: Builder) -> Result<Self, Error> {
+        let connections = Arc::new(Connections::new());
+        let notified = Arc::clone(&connections);
+        // It must not hold the client, which holds this function.
+        let client = builder.notify(move || {
+            notified.read_inputs();
+            notified.wake();
+        });
+        let client = Arc::new(client.open()?);
+        connections.set_start(&client);
+        let thread = thread::Builder::new().name("tutti-midi-connection".to_owned());
+        let thread = thread.spawn({
+            let (client, connections) = (Arc::clone(&client), Arc::clone(&connections));
+            move || connections.run(&client)
+        });
+        Ok(Self(Arc::new(OpenPorts {
+            client,
+            connections,
+            thread: Some(thread.map_err(|error| Error::Thread(Arc::new(error)))?),
+        })))
+    }
+
+    /// Waits until the system has listed its ports, for at most `timeout`.
+    ///
+    /// Without it, [`list`](Self::list) can be empty right after [`open`](Self::open).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::TimedOut`] after `timeout`, and the error of the system if it failed.
+    pub fn wait_until_ready(&self, timeout: Duration) -> Result<(), Error> {
+        self.0.connections.wait_until_ready(timeout)
+    }
+
+    /// Returns the ports that are there now.
+    #[must_use]
+    pub fn list(&self) -> Vec<Port> {
+        self.0.client.ports()
+    }
+
+    /// Returns why the MIDI system failed, or `None` while it works.
+    ///
+    /// After a failure nothing is connected any more. Open new `Ports` to try again.
+    #[must_use]
+    pub fn error(&self) -> Option<Error> {
+        self.0.client.error()
+    }
+
+    /// Connects the ports that `config` asks for, now and whenever they are plugged in, until the
+    /// connection is dropped.
+    ///
+    /// `on_event` gets what they send, and is told when one opens or closes. It is called for one
+    /// event at a time, on a thread of the system or of these `Ports`. All connections wait for it,
+    /// so it must be quick, and it must not call `Ports` or a connection, or drop them: that would
+    /// wait for itself.
+    ///
+    /// If it panics, the connection ends with [`Error::Panicked`]. See [`InputConnection::error`].
+    pub fn connect_input(
+        &self,
+        config: InputConfig,
+        on_event: impl FnMut(InputEvent) + Send + 'static,
+    ) -> InputConnection {
+        let connections = &self.0.connections;
+        let id = connections.add_input(config, Box::new(on_event));
+        InputConnection::new(Arc::clone(&self.0), id)
+    }
+}
+
+impl Drop for OpenPorts {
+    fn drop(&mut self) {
+        self.connections.stop();
+        if let Some(thread) = self.thread.take() {
+            // It catches the panics of the app's functions, and has none of its own.
+            let _ = thread.join();
+        }
+    }
+}
+
+impl fmt::Debug for Ports {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Ports")
+            .field("client", &self.0.client)
+            .finish_non_exhaustive()
+    }
+}

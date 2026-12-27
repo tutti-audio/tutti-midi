@@ -81,6 +81,7 @@ takes a port name.
 | Looking for | Use |
 |---|---|
 | The MIDI devices of this computer: list them, receive from them, send to them, or appear as one | [`tutti-midi-os`](crates/tutti-midi-os) |
+| MIDI from a keyboard, or from all of them, that goes on when one is unplugged and plugged in again | [`tutti-midi-connection`](crates/tutti-midi-connection) |
 | MIDI over a network (Network MIDI 2.0): join a device, be joined, find devices | [`tutti-network-midi-udp`](crates/tutti-network-midi-udp) |
 | A clock and a queue for sending packets on time, to build your own way of carrying MIDI | [`tutti-midi-time`](crates/tutti-midi-time) |
 

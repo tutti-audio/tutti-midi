@@ -1082,6 +1082,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-midi-connection"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tutti-midi-os",
+ "tutti-rt-lock",
+ "tutti-rt-panic",
+ "web-time",
+]
+
+[[package]]
 name = "tutti-midi-derive"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=f971c440e8c5b229c47446e01cf4187564dc42ff#f971c440e8c5b229c47446e01cf4187564dc42ff"

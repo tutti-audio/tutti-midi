@@ -1,0 +1,168 @@
+//! A MIDI system whose ports the test plugs in, unplugs and plays.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use tutti_midi_connection::Ports;
+use tutti_midi_connection::tutti_midi_os::custom::{
+    ClientInterface, Context, InputHandle, InputInterface, InputSink, Listing, OpenInput,
+    OpenOutput, OutputHandle,
+};
+use tutti_midi_connection::tutti_midi_os::tutti_ump::Ump;
+use tutti_midi_connection::tutti_midi_os::tutti_ump::discovery::Protocols;
+use tutti_midi_connection::tutti_midi_os::tutti_ump::stream::Protocol;
+use tutti_midi_connection::tutti_midi_os::{
+    Arrival, Builder, Error, OsPortIdentity, Port, PortDirection, PortId,
+};
+
+#[derive(Clone, Default)]
+pub(crate) struct TestSystem(Arc<Mutex<SystemState>>);
+
+#[derive(Default)]
+struct SystemState {
+    context: Option<Context>,
+    ports: Vec<Port>,
+    open: BTreeMap<PortId, Vec<InputSink>>,
+    busy: Vec<PortId>,
+}
+
+impl TestSystem {
+    fn lock(&self) -> MutexGuard<'_, SystemState> {
+        self.0.lock().unwrap()
+    }
+
+    /// Opens the system with nothing listed yet.
+    pub(crate) fn open(&self) -> Ports {
+        self.open_with(Builder::new())
+    }
+
+    pub(crate) fn open_with(&self, builder: Builder) -> Ports {
+        let system = self.clone();
+        let builder = builder.custom(move |context| {
+            system.lock().context = Some(context);
+            Ok(system.clone())
+        });
+        Ports::open_with(builder).unwrap()
+    }
+
+    /// Lists these ports, and no others.
+    pub(crate) fn list(&self, ports: &[Port]) {
+        self.list_replaced(ports, []);
+    }
+
+    /// Lists these ports, of which `replaced` are now other devices.
+    pub(crate) fn list_replaced<const N: usize>(&self, ports: &[Port], replaced: [PortId; N]) {
+        self.lock().ports = ports.to_vec();
+        let listing = Listing::new(ports.to_vec()).with_replaced(replaced);
+        self.context().list(listing);
+    }
+
+    /// Fails as a whole.
+    pub(crate) fn fail(&self, error: Error) {
+        self.context().fail(error);
+    }
+
+    fn context(&self) -> Context {
+        self.lock().context.clone().unwrap()
+    }
+
+    /// Sends `packet` from the port to each input that is open on it.
+    pub(crate) fn play(&self, port: &Port, packet: Ump) {
+        for sink in self.sinks(port) {
+            sink.push(Arrival::new(packet, sink.now()));
+            sink.notify();
+        }
+    }
+
+    /// Queues `packet` this many times, and tells nobody.
+    pub(crate) fn push(&self, port: &Port, packet: Ump, count: usize) {
+        for sink in self.sinks(port) {
+            for _ in 0..count {
+                sink.push(Arrival::new(packet, sink.now()));
+            }
+        }
+    }
+
+    /// Lets the inputs on the port fail, while it stays listed.
+    pub(crate) fn break_port(&self, port: &Port, error: &Error) {
+        for sink in self.sinks(port) {
+            sink.fail(error.clone());
+        }
+    }
+
+    fn sinks(&self, port: &Port) -> Vec<InputSink> {
+        let system = self.lock();
+        let sinks = system.open.get(&port.id).cloned().unwrap_or_default();
+        drop(system);
+        sinks.into_iter().filter(|sink| !sink.is_closed()).collect()
+    }
+
+    /// Returns how many inputs are open on the port.
+    pub(crate) fn count_open(&self, port: &Port) -> usize {
+        self.sinks(port).len()
+    }
+
+    /// Sets whether another program has the port to itself.
+    pub(crate) fn set_busy(&self, port: &Port, is_busy: bool) {
+        let mut system = self.lock();
+        system.busy.retain(|busy| *busy != port.id);
+        if is_busy {
+            system.busy.push(port.id);
+        }
+    }
+}
+
+impl fmt::Debug for TestSystem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("TestSystem")
+    }
+}
+
+impl ClientInterface for TestSystem {
+    fn open_input(&self, request: OpenInput<'_>) -> Result<InputHandle, Error> {
+        let mut system = self.lock();
+        let id = request.port.id;
+        if system.busy.contains(&id) {
+            return Err(Error::ResourceBusy);
+        }
+        let sinks = system.open.entry(id).or_default();
+        sinks.push(request.sink.clone());
+        Ok(TestInput.into())
+    }
+
+    fn open_output(&self, _: OpenOutput<'_>) -> Result<OutputHandle, Error> {
+        Err(Error::Unsupported("the test has no outputs"))
+    }
+
+    fn close(&self) -> Result<(), Error> {
+        // The context keeps the client alive.
+        let mut system = self.lock();
+        let context = system.context.take();
+        let open = std::mem::take(&mut system.open);
+        drop(system);
+        drop((context, open));
+        Ok(())
+    }
+}
+
+#[derive(Debug)]
+struct TestInput;
+
+impl InputInterface for TestInput {
+    fn close(&self) -> Result<(), Error> {
+        Ok(())
+    }
+}
+
+/// Returns a port that sends to the computer. Ports with the same `name` have the same identity.
+pub(crate) fn keyboard(id: u64, name: &str) -> Port {
+    port(id, name, PortDirection::Input)
+}
+
+pub(crate) fn port(id: u64, name: &str, direction: PortDirection) -> Port {
+    let identity = OsPortIdentity::Other(name.to_owned());
+    Port::new(PortId::from(id), identity, name, direction)
+        .with_protocols(Protocols::Midi1)
+        .with_protocol(Protocol::Midi1)
+}

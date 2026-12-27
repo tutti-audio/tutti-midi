@@ -1,0 +1,42 @@
+[package]
+name = "tutti-midi-connection"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Keep MIDI keyboards connected while they are unplugged and plugged in again"
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+exclude = ["tests/"]
+keywords = ["midi", "midi2", "ump", "keyboard", "hotplug"]
+categories = ["multimedia::audio", "hardware-support"]
+
+[lints]
+workspace = true
+
+[features]
+default = ["midi-services"]
+# The backends of Windows, as in `tutti-midi-os`.
+midi-services = ["tutti-midi-os/midi-services"]
+winmm = ["tutti-midi-os/winmm"]
+# `Serialize` and `Deserialize` for the configuration, which an app keeps in its settings.
+serde = ["dep:serde", "tutti-midi-os/serde"]
+
+[dependencies]
+# The ports of the system.
+tutti-midi-os = { workspace = true }
+# Locks that catch a wait on the audio thread.
+tutti-rt-lock = { workspace = true }
+# Contains a panic of the app's function.
+tutti-rt-panic = { workspace = true }
+# The time of a message, in the clock that also runs in a browser.
+web-time = { workspace = true }
+serde = { workspace = true, optional = true }
+
+[dev-dependencies]
+serde_json = "1.0.100"
+
+[package.metadata.docs.rs]
+all-features = true
+targets = ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]
+rustdoc-args = ["--cfg", "docsrs"]
