@@ -54,17 +54,17 @@ struct ConnectedInput {
     on_event: OnEvent,
     /// The open ports that it has been told of.
     open: Vec<ConnectedPort>,
-    /// The ports that could not be opened, of which it has been told.
-    refused: Vec<Port>,
-    /// The packets lost from ports that are closed by now.
-    lost_before: Losses,
+    /// The ports that could not be opened, of which it has been told, and why.
+    refused: Vec<(Port, Error)>,
+    /// The packets lost, of which it has been told.
+    losses: Losses,
     error: Option<Error>,
 }
 
 struct ConnectedPort {
     port: Port,
-    /// What the port had lost before the connection was told of it.
-    earlier_losses: Losses,
+    /// What the port had lost when the connection was last told, or before it knew of the port.
+    known_losses: Losses,
 }
 
 struct OpenInput {
@@ -120,7 +120,7 @@ impl Connections {
             on_event,
             open: Vec::new(),
             refused: Vec::new(),
-            lost_before: Losses::ZERO,
+            losses: Losses::ZERO,
             error: None,
         });
         drop(inputs);
@@ -139,25 +139,29 @@ impl Connections {
     }
 
     pub(crate) fn open_ports(&self, id: u64) -> Vec<Port> {
-        self.read_input(id, |input, _| {
+        self.read_input(id, |input| {
             let ports = input.open.iter().map(|open| open.port.clone());
             ports.collect()
         })
     }
 
+    pub(crate) fn refused_ports(&self, id: u64) -> Vec<(Port, Error)> {
+        self.read_input(id, |input| input.refused.clone())
+    }
+
     pub(crate) fn losses(&self, id: u64) -> Losses {
-        self.read_input(id, ConnectedInput::losses)
+        self.read_input(id, |input| input.losses)
     }
 
     pub(crate) fn input_error(&self, id: u64) -> Option<Error> {
-        self.read_input(id, |input, _| input.error.clone())
+        self.read_input(id, |input| input.error.clone())
     }
 
-    fn read_input<R>(&self, id: u64, read: impl FnOnce(&ConnectedInput, &[OpenInput]) -> R) -> R {
+    fn read_input<R>(&self, id: u64, read: impl FnOnce(&ConnectedInput) -> R) -> R {
         let inputs = self.inputs.lock();
         let input = inputs.connected.iter().find(|input| input.id == id);
         let input = input.expect("a connection is removed when it is dropped");
-        read(input, &inputs.open)
+        read(input)
     }
 
     /// Gives the app what has arrived. The client calls it when something has.
@@ -350,11 +354,10 @@ impl PortsAndConnections {
     fn close_ports(&mut self, ports: &[Port], start: Instant) -> Vec<OpenInput> {
         for connected in &mut self.connected {
             if connected.error.is_some() {
-                connected.lost_before = connected.losses(&self.open);
                 connected.open.clear();
             }
-            let is_listed = |refused: &Port| ports.iter().any(|port| is_same(port, refused));
-            connected.refused.retain(is_listed);
+            let is_listed = |port: &Port| ports.iter().any(|listed| is_same(listed, port));
+            connected.refused.retain(|(port, _)| is_listed(port));
         }
         let connected = &self.connected;
         let has_taker = |port: &Port| {
@@ -469,14 +472,14 @@ impl PortsAndConnections {
                 if !is_wanted || connected.is_listening_to(open) {
                     continue;
                 }
-                let earlier_losses = if is_new {
+                let known_losses = if is_new {
                     Losses::ZERO
                 } else {
                     // What came before is not for this connection.
                     open.read(&mut self.connected, start);
                     open.input.losses()
                 };
-                self.connected[index].open(open, earlier_losses);
+                self.connected[index].open(open, known_losses);
             }
         }
         for failed in &self.failed {
@@ -508,14 +511,13 @@ impl OpenInput {
                 });
             }
         }
-    }
-}
-
-impl ConnectedPort {
-    fn losses(&self, open: &[OpenInput]) -> Losses {
-        let open = open.iter().find(|open| is_same(&open.port, &self.port));
-        let losses = open.map_or(Losses::ZERO, |open| open.input.losses());
-        losses.saturating_sub(self.earlier_losses)
+        // They came after what was in the queue then.
+        let losses = self.input.losses();
+        for connected in connected {
+            if connected.is_listening_to(self) {
+                connected.report_losses(&self.port, losses);
+            }
+        }
     }
 }
 
@@ -534,9 +536,21 @@ impl ConnectedInput {
         self.error.is_none() && known.any(|known| is_same(&known.port, &open.port))
     }
 
-    fn losses(&self, open: &[OpenInput]) -> Losses {
-        let lost = self.open.iter().map(|port| port.losses(open));
-        lost.fold(self.lost_before, |sum, losses| sum + losses)
+    /// Tells how much the port has lost in total, if it is more than before.
+    fn report_losses(&mut self, port: &Port, total: Losses) {
+        let mut open = self.open.iter_mut();
+        let Some(open) = open.find(|open| is_same(&open.port, port)) else {
+            return;
+        };
+        let losses = total.saturating_sub(open.known_losses);
+        open.known_losses = total;
+        if losses != Losses::ZERO {
+            self.losses += losses;
+            self.send(InputEvent::Lost {
+                port: port.id,
+                losses,
+            });
+        }
     }
 
     /// Whether its configuration allows the port.
@@ -565,18 +579,22 @@ impl ConnectedInput {
         wanted
     }
 
-    fn open(&mut self, open: &OpenInput, earlier_losses: Losses) {
-        self.refused.retain(|refused| !is_same(refused, &open.port));
+    fn open(&mut self, open: &OpenInput, known_losses: Losses) {
+        self.refused.retain(|(port, _)| !is_same(port, &open.port));
         self.open.push(ConnectedPort {
             port: open.port.clone(),
-            earlier_losses,
+            known_losses,
         });
         self.send(InputEvent::Opened(open.port.clone()));
     }
 
     fn refuse(&mut self, port: &Port, error: &Error) {
-        if !self.refused.iter().any(|refused| is_same(refused, port)) {
-            self.refused.push(port.clone());
+        if !self
+            .refused
+            .iter()
+            .any(|(refused, _)| is_same(refused, port))
+        {
+            self.refused.push((port.clone(), error.clone()));
             self.send(InputEvent::Refused {
                 port: port.clone(),
                 error: error.clone(),
@@ -591,7 +609,7 @@ impl ConnectedInput {
             return;
         };
         let known = self.open.remove(index);
-        self.lost_before += known.losses(std::slice::from_ref(closed));
+
         self.send(InputEvent::Closed {
             port: known.port,
             error: error.cloned(),

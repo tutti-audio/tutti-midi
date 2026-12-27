@@ -59,6 +59,18 @@ pub enum InputEvent {
         /// When it arrived.
         at: Instant,
     },
+    /// Packets that a port sent were lost, because they came faster than the connection's function
+    /// takes them, or were not of the version of MIDI that the port has agreed to.
+    ///
+    /// They came somewhere before this event. One of them can have been the end of a note: end the
+    /// notes that are down on the port here.
+    #[non_exhaustive]
+    Lost {
+        /// The port.
+        port: PortId,
+        /// How many, since the last time.
+        losses: Losses,
+    },
     /// A port was closed. Its device was unplugged, or it changed its version of MIDI and is
     /// opened again at once.
     ///
@@ -109,10 +121,14 @@ impl InputConnection {
         self.ports.connections.open_ports(self.id)
     }
 
-    /// Returns how many packets were lost, of all ports since the connection was made.
-    ///
-    /// Packets are lost if they come faster than the connection's function takes them, and if they
-    /// are not of the version of MIDI that the port has agreed to.
+    /// Returns the ports that could not be opened, and why. They are tried again.
+    #[must_use]
+    pub fn refused_ports(&self) -> Vec<(Port, Error)> {
+        self.ports.connections.refused_ports(self.id)
+    }
+
+    /// Returns how many packets were lost, of all ports since the connection was made: the sum of
+    /// what [`InputEvent::Lost`] has told.
     #[must_use]
     pub fn losses(&self) -> Losses {
         self.ports.connections.losses(self.id)

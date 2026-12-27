@@ -41,6 +41,7 @@ fn next(events: &Receiver<InputEvent>) -> String {
             ..
         } => format!("{} closed: {error}", port.name),
         InputEvent::Refused { port, error, .. } => format!("{} refused: {error}", port.name),
+        InputEvent::Lost { port, losses, .. } => format!("{port} lost {}", losses.total()),
         InputEvent::Ended(error) => format!("ended: {error}"),
         event => panic!("{event:?} is unknown"),
     }
@@ -229,7 +230,7 @@ fn a_keyboard_that_changes_to_midi_2_is_opened_again() {
     // A note of MIDI 2.0 from a port that speaks MIDI 1.0 does not count as sent.
     let new_note = Ump::masked([0x4090_3C00, 0xC000_0000, 0, 0]);
     system.play(&piano, new_note);
-    wait_until(|| connection.losses().total() == 1);
+    assert_eq!(next(&events), "1 lost 1");
 
     let piano = piano.with_protocol(Protocol::Midi2);
     system.list(std::slice::from_ref(&piano));
@@ -251,6 +252,8 @@ fn a_keyboard_in_use_is_reported_once_and_tried_again() {
     system.list(std::slice::from_ref(&piano));
     let refused = format!("Piano refused: {}", Error::ResourceBusy);
     assert_eq!(next(&events), refused);
+    let refused_ports = connection.refused_ports();
+    assert!(matches!(&refused_ports[..], [(port, Error::ResourceBusy)] if *port == piano));
     // Something else changes. That is no reason to say it again.
     system.list(&[piano.clone(), keyboard(2, "Drums")]);
     assert_eq!(next(&events), "Drums opened");
@@ -464,7 +467,11 @@ fn messages_that_come_too_fast_are_counted() {
     system.list(std::slice::from_ref(&piano));
     let (started, has_started) = mpsc::channel();
     let (go_on, may_go_on) = mpsc::channel::<()>();
+    let (reported, reports) = mpsc::channel();
     let connection = ports.connect_input(InputConfig::default(), move |event| {
+        if let InputEvent::Lost { losses, .. } = event {
+            reported.send(losses.total()).unwrap();
+        }
         if matches!(event, InputEvent::Received { .. }) {
             started.send(()).unwrap();
             may_go_on.recv().unwrap();
@@ -482,6 +489,11 @@ fn messages_that_come_too_fast_are_counted() {
         }
     });
     assert_eq!(connection.losses().total(), 2);
+    assert_eq!(reports.try_iter().collect::<Vec<_>>(), [2]);
+    // One that comes later did not lose them.
+    let (later, _events) = connect(&ports, InputConfig::default());
+    wait_until(|| later.open_ports().len() == 1);
+    assert_eq!(later.losses().total(), 0);
 }
 
 #[cfg(feature = "serde")]
