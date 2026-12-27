@@ -35,6 +35,11 @@ impl ThreadProgress {
         self.changed.notify_all();
     }
 
+    /// Whether the system has listed its ports.
+    pub(super) fn is_ready(&self) -> bool {
+        matches!(self.flags.lock().ready, Some(Ok(())))
+    }
+
     pub(super) fn is_stopped(&self) -> bool {
         self.flags.lock().is_stopped
     }

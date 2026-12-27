@@ -415,12 +415,12 @@ impl PortKind for OutputPorts {
             let losses = port.unsent_losses().saturating_sub(target.known_unsent);
             target.earlier_losses += losses;
         }
-        let sounding_notes = std::mem::replace(
-            &mut target.sounding_notes,
-            Record::new(MAX_SOUNDING_NOTES),
-        );
+        let sounding_notes =
+            std::mem::replace(&mut target.sounding_notes, Record::new(MAX_SOUNDING_NOTES));
         let mut old = OpenRoute {
-            known_unsent: port.as_ref().map_or(Losses::ZERO, |port| port.unsent_losses()),
+            known_unsent: port
+                .as_ref()
+                .map_or(Losses::ZERO, |port| port.unsent_losses()),
             port,
             sounding_notes,
             latest_send_time: target.latest_send_time.take(),

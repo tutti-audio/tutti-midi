@@ -251,7 +251,7 @@ impl PartialEq for Ports {
 impl Eq for Ports {}
 
 impl MidiSystem {
-    fn client(&self) -> &Client {
+    pub(crate) fn client(&self) -> &Client {
         self.client.as_ref().expect("it is taken only by a drop")
     }
 }

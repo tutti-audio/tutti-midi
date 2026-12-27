@@ -23,6 +23,8 @@ use tutti_rt_notify::Notifier;
 use tutti_rt_panic::catch;
 use web_time::Instant;
 
+use crate::ConnectionState;
+
 use crate::ready::PortsReady;
 
 pub(crate) use inputs::InputPorts;
@@ -92,6 +94,22 @@ impl Connections {
         read: impl FnOnce(&ConnectionEntry<K>) -> R,
     ) -> R {
         read(K::table(self).lock().find_connection(id))
+    }
+
+    pub(crate) fn state<K: PortKind>(&self, id: u64, client: &Client) -> ConnectionState {
+        // Neither is read under the lock of the connections.
+        let is_ready = self.progress.is_ready();
+        let ports = client.ports();
+        let failure = client.error();
+        let table = K::table(self).lock();
+        let entry = table.find_connection(id);
+        if let Some(error) = entry.error.clone().or(failure) {
+            return ConnectionState::Ended(error);
+        }
+        if !is_ready || entry.is_config_pending() {
+            return ConnectionState::Opening;
+        }
+        entry.state(&ports)
     }
 
     /// Gives the app what has arrived. The client calls it when something has, and when a port

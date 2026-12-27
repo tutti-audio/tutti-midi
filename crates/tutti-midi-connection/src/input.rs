@@ -8,6 +8,7 @@ use tutti_midi_os::tutti_units::Losses;
 use tutti_midi_os::{Error, OsPortIdentity, Port, PortId};
 use web_time::Instant;
 
+use crate::ConnectionState;
 use crate::connections::{ConnectionEntry, InputPorts, SharedConfig};
 use crate::ports::MidiSystem;
 
@@ -178,6 +179,15 @@ impl InputConnection {
     #[must_use]
     pub fn losses(&self) -> Losses {
         self.read(|entry| entry.state)
+    }
+
+    /// Returns where the connection is now.
+    ///
+    /// The functions of connections must not call it: that would wait for itself.
+    #[must_use]
+    pub fn state(&self) -> ConnectionState {
+        let client = self.ports.client();
+        self.ports.connections.state::<InputPorts>(self.id, client)
     }
 
     /// Returns why the connection has ended, or `None` while it goes on.

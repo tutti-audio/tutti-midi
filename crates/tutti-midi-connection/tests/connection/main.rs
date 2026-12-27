@@ -8,8 +8,9 @@ mod input;
 mod list;
 mod output;
 mod output_notes;
-mod set_config;
 mod ready;
+mod set_config;
+mod state;
 mod system;
 
 use std::sync::mpsc::Receiver;

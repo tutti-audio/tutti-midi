@@ -14,6 +14,7 @@ use web_time::Instant;
 use super::Connections;
 use super::SharedConfig;
 use super::failed_ports::{FailedPorts, MAX_RETRY_DELAY, RETRY_DELAY};
+use crate::ConnectionState;
 
 /// Whether connections are inputs or outputs, and what differs between them.
 pub(crate) trait PortKind: Sized {
@@ -144,6 +145,8 @@ pub(crate) struct ConnectionEntry<K: PortKind> {
     pub(crate) open_ports: Vec<ReportedOpenPort>,
     /// The ports that could not be opened, of which it has been told, and why.
     pub(crate) ports_not_opened: Vec<(Port, Error)>,
+    /// Why each port that stopped working did, until it is open again.
+    ports_failed: Vec<(Port, Error)>,
     pub(crate) error: Option<Error>,
     pub(crate) state: K::ConnectionState,
 }
@@ -262,6 +265,11 @@ impl<K: PortKind> PortsAndConnections<K> {
             .into_iter()
             .filter(|(port, _)| entry.accepts(port))
             .collect();
+        let ports_failed = std::mem::take(&mut entry.ports_failed);
+        entry.ports_failed = ports_failed
+            .into_iter()
+            .filter(|(port, _)| entry.accepts(port))
+            .collect();
         // Of equal devices, one that asks for one of them keeps one.
         let mut has_kept_one = false;
         let mut left_ports = Vec::new();
@@ -328,6 +336,7 @@ impl<K: PortKind> PortsAndConnections<K> {
             }
             let is_listed = |port: &Port| ports.iter().any(|listed| is_same(listed, port));
             entry.ports_not_opened.retain(|(port, _)| is_listed(port));
+            entry.ports_failed.retain(|(port, _)| is_listed(port));
         }
         let all_open_ports = std::mem::take(&mut self.open_ports);
         let has_connection_for = |port: &Port| {
@@ -512,8 +521,40 @@ impl<K: PortKind> ConnectionEntry<K> {
             is_dropped_by_app: false,
             open_ports: Vec::new(),
             ports_not_opened: Vec::new(),
+            ports_failed: Vec::new(),
             error: None,
             state,
+        }
+    }
+
+    pub(super) fn is_config_pending(&self) -> bool {
+        self.config.is_pending()
+    }
+
+    /// Returns where the connection is, with the config applied and `ports` listed.
+    pub(super) fn state(&self, ports: &[Port]) -> ConnectionState {
+        if let Some(error) = &self.error {
+            return ConnectionState::Ended(error.clone());
+        }
+        if !self.open_ports.is_empty() {
+            return ConnectionState::Running;
+        }
+        // Why each port that it asks for does not work, if none of them is still to be tried.
+        let mut failure = None;
+        let listed = ports
+            .iter()
+            .filter(|port| K::has_direction(port.direction) && self.accepts(port));
+        for port in listed {
+            let mut known = self.ports_not_opened.iter().chain(&self.ports_failed);
+            let Some((_, error)) = known.find(|(other, _)| is_same(other, port)) else {
+                return ConnectionState::Opening;
+            };
+            failure.get_or_insert_with(|| error.clone());
+        }
+        match failure {
+            Some(error) => ConnectionState::Lost(Some(error)),
+            None if self.chosen_port.is_some() => ConnectionState::Lost(None),
+            None => ConnectionState::Running,
         }
     }
 
@@ -579,6 +620,8 @@ impl<K: PortKind> ConnectionEntry<K> {
         let is_only_one = self.chosen_port.is_some();
         self.ports_not_opened
             .retain(|(other, _)| !is_only_one && !is_same(other, port));
+        self.ports_failed
+            .retain(|(other, _)| !is_only_one && !is_same(other, port));
         self.open_ports.push(ReportedOpenPort {
             port: port.clone(),
             known_losses,
@@ -606,6 +649,9 @@ impl<K: PortKind> ConnectionEntry<K> {
             return false;
         };
         let known = self.open_ports.remove(index);
+        if let Some(error) = error {
+            self.ports_failed.push((known.port.clone(), error.clone()));
+        }
         K::detach(&mut self.state);
         self.send(K::closed_event(known.port, error.cloned()));
         true

@@ -91,6 +91,7 @@ mod input;
 mod output;
 mod ports;
 mod ready;
+mod state;
 
 /// Runs the example of the README as a documentation test.
 #[cfg(doctest)]
@@ -101,6 +102,7 @@ pub use input::{InputConfig, InputConnection, InputEvent};
 pub use output::{OutputConfig, OutputConnection, OutputEvent};
 pub use ports::Ports;
 pub use ready::PortsReady;
+pub use state::ConnectionState;
 /// The ports of the system, whose types this crate takes and gives, re-exported.
 pub use tutti_midi_os;
 /// The notifier that [`Ports::add_change_notifier`] takes, re-exported.
