@@ -198,14 +198,14 @@ fn next_event_takes_only_what_is_queued_and_does_not_wait() {
     established(&host);
     established(&client);
     client.send(&[note_on(60)]).unwrap();
-    let mut got = Vec::new();
+    let mut received = Vec::new();
     let hang_guard = OsInstant::now() + HANG_GUARD;
-    while got.is_empty() {
+    while received.is_empty() {
         assert!(OsInstant::now() < hang_guard, "the UMP never arrived");
-        got.extend(host.next_event().map(|arrival| arrival.event));
+        received.extend(host.next_event().map(|arrival| arrival.event));
         std::thread::yield_now();
     }
-    assert!(matches!(&got[..], [Event::Ump { packet, .. }] if *packet == note_on(60)));
+    assert!(matches!(&received[..], [Event::Ump { packet, .. }] if *packet == note_on(60)));
     assert!(
         host.next_event().is_none(),
         "a taken event is not read again"

@@ -11,14 +11,14 @@ use crate::support::{Device, Rig, clients_named, endpoint_peer, sink, source, un
 
 /// Reads `count` arrivals, waiting for the hook between reads.
 fn arrivals(rig: &Rig, input: &Input, count: usize) -> Vec<Arrival> {
-    let mut got = Vec::new();
-    while got.len() < count {
+    let mut received = Vec::new();
+    while received.len() < count {
         match input.next_event() {
-            Some(arrival) => got.push(arrival),
+            Some(arrival) => received.push(arrival),
             None => rig.wait(),
         }
     }
-    got
+    received
 }
 
 /// A legacy peer's Note On arrives as the MIDI 1.0 Channel Voice packet of M2-104 section 7.3
@@ -72,9 +72,9 @@ fn a_legacy_peers_system_messages_arrive_as_ump_system_messages() {
             .send_system(device.port, &message)
             .expect("a send");
     }
-    let got = arrivals(&rig, &input, 2);
-    assert_eq!(got[0].ump.words(), [0x10F2_6410]);
-    assert_eq!(got[1].ump.words(), [0x10FA_0000]);
+    let received = arrivals(&rig, &input, 2);
+    assert_eq!(received[0].ump.words(), [0x10F2_6410]);
+    assert_eq!(received[1].ump.words(), [0x10FA_0000]);
 }
 
 /// A legacy peer's System Exclusive message longer than one packet arrives as the SysEx7 packets
@@ -97,10 +97,10 @@ fn a_legacy_peers_long_sysex_arrives_as_sysex7_packets() {
         .client
         .send_sysex(device.port, &payload)
         .expect("a send");
-    let got = arrivals(&rig, &input, 3);
-    assert_eq!(got[0].ump.words(), [0x3016_7D01, 0x0203_0405]);
-    assert_eq!(got[1].ump.words(), [0x3026_0607, 0x0809_0A0B]);
-    assert_eq!(got[2].ump.words(), [0x3032_0C0D, 0x0000_0000]);
+    let received = arrivals(&rig, &input, 3);
+    assert_eq!(received[0].ump.words(), [0x3016_7D01, 0x0203_0405]);
+    assert_eq!(received[1].ump.words(), [0x3026_0607, 0x0809_0A0B]);
+    assert_eq!(received[2].ump.words(), [0x3032_0C0D, 0x0000_0000]);
 }
 
 /// Arrivals keep the order they came in, and their times never run backward.
@@ -120,11 +120,15 @@ fn arrivals_are_in_order_and_their_times_do_not_run_backward() {
             .send_channel_voice(device.port, MidiChannel::MIN, &note)
             .expect("a send");
     }
-    let got = arrivals(&rig, &input, 8);
-    let keys: Vec<u32> = got.iter().map(|a| (a.ump.words()[0] >> 8) & 0x7F).collect();
+    let received = arrivals(&rig, &input, 8);
+    let keys: Vec<u32> = received
+        .iter()
+        .map(|a| (a.ump.words()[0] >> 8) & 0x7F)
+        .collect();
     assert_eq!(keys, (40..48).collect::<Vec<u32>>());
     assert!(
-        got.windows(2)
+        received
+            .windows(2)
             .all(|pair| pair[0].arrived_at <= pair[1].arrived_at)
     );
 }

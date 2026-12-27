@@ -34,7 +34,7 @@ pub(crate) fn peer_output(name: &str) -> Output {
 
 /// What another application's input on the port named `name` received, owned.
 #[derive(Debug, PartialEq)]
-pub(crate) enum Got {
+pub(crate) enum PeerMessage {
     ChannelVoice(
         tutti_midi_os::tutti_ump::midi1::MidiChannel,
         tutti_midi_os::tutti_ump::midi1::channel_voice::Message,
@@ -48,27 +48,27 @@ pub(crate) enum Got {
 pub(crate) fn peer_input(name: &str) -> (Input, Received) {
     let (tx, rx) = mpsc::channel();
     let input = Input::open(&port::<Input>(name), move |event| {
-        let got = match event {
+        let received = match event {
             Event::ChannelVoice {
                 channel, message, ..
-            } => Got::ChannelVoice(channel, message),
-            Event::System { message, .. } => Got::System(message),
-            Event::Long { data, .. } => Got::Long(data.to_vec()),
-            _ => Got::Other,
+            } => PeerMessage::ChannelVoice(channel, message),
+            Event::System { message, .. } => PeerMessage::System(message),
+            Event::Long { data, .. } => PeerMessage::Long(data.to_vec()),
+            _ => PeerMessage::Other,
         };
         // The test may have ended: a send to a dropped receiver is the end.
-        let _ = tx.send(got);
+        let _ = tx.send(received);
     })
     .expect("the peer's input opens");
     (input, Received(rx))
 }
 
 /// What the peer's input received.
-pub(crate) struct Received(Receiver<Got>);
+pub(crate) struct Received(Receiver<PeerMessage>);
 
 impl Received {
     /// The next event, waiting for it.
-    pub(crate) fn next(&self) -> Got {
+    pub(crate) fn next(&self) -> PeerMessage {
         self.0
             .recv_timeout(HANG_GUARD)
             .expect("the message arrives at the peer")
@@ -80,7 +80,7 @@ impl Received {
         let mut bytes = Vec::new();
         loop {
             match self.next() {
-                Got::Long(part) => bytes.extend(part),
+                PeerMessage::Long(part) => bytes.extend(part),
                 other => panic!("the rest of a System Exclusive message, not {other:?}"),
             }
             if bytes.last() == Some(&0xF7) {

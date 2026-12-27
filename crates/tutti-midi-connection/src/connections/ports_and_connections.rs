@@ -170,10 +170,10 @@ impl<K: PortKind> PortsAndConnections<K> {
         for open in &self.open_ports {
             K::read(&open.port, &open.handle, &mut self.entries, clock);
         }
-        let is_used_by_none =
+        let is_unused =
             |open: &OpenPort<K>| !self.entries.iter().any(|entry| entry.is_using(&open.port));
         let mut open = self.open_ports.iter();
-        let has_unused_port = open.any(|open| K::is_closed(&open.handle) || is_used_by_none(open));
+        let has_unused_port = open.any(|open| K::is_closed(&open.handle) || is_unused(open));
         let mut entries = self.entries.iter();
         has_unused_port
             || entries.any(|entry| entry.error.is_some() && !entry.open_ports.is_empty())

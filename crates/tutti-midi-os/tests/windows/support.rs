@@ -239,12 +239,12 @@ impl Rig {
         self.woken.wait();
     }
 
-    /// Reads events until `want` takes one; events about other ports (the machine has its own) pass
+    /// Reads events until `select` takes one; events about other ports (the machine has its own) pass
     /// by.
-    pub(crate) fn wait_for_event<T>(&self, mut want: impl FnMut(Event) -> Option<T>) -> T {
+    pub(crate) fn wait_for_event<T>(&self, mut select: impl FnMut(Event) -> Option<T>) -> T {
         loop {
             while let Some(event) = self.client.next_event() {
-                if let Some(found) = want(event) {
+                if let Some(found) = select(event) {
                     return found;
                 }
             }
@@ -257,19 +257,19 @@ impl Rig {
         self.wait_for_event(|event| matches!(event, Event::Ready).then_some(()));
     }
 
-    /// The first port of the list `want` takes, waiting for it to be listed.
-    pub(crate) fn listed_where(&self, mut want: impl FnMut(&Port) -> bool) -> Port {
+    /// The first port of the list `is_match` takes, waiting for it to be listed.
+    pub(crate) fn listed_where(&self, mut is_match: impl FnMut(&Port) -> bool) -> Port {
         loop {
-            if let Some(port) = self.client.ports().into_iter().find(&mut want) {
+            if let Some(port) = self.client.ports().into_iter().find(&mut is_match) {
                 return port;
             }
             self.wait();
         }
     }
 
-    /// The port whose name contains `name`, of the direction `want` takes.
-    pub(crate) fn port(&self, name: &str, want: impl Fn(&Port) -> bool) -> Port {
-        self.listed_where(|port| port.name.contains(name) && want(port))
+    /// The port whose name contains `name`, of the direction `is_match` takes.
+    pub(crate) fn port(&self, name: &str, is_match: impl Fn(&Port) -> bool) -> Port {
+        self.listed_where(|port| port.name.contains(name) && is_match(port))
     }
 
     /// Waits until `done` holds, reading nothing: for a reading another handle takes.

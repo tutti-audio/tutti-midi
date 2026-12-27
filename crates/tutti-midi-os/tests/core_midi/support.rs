@@ -50,11 +50,11 @@ impl Rig {
         }
     }
 
-    /// Reads events until `want` takes one, waiting for the hook between reads.
-    pub(crate) fn wait_for_event<T>(&self, mut want: impl FnMut(Event) -> Option<T>) -> T {
+    /// Reads events until `select` takes one, waiting for the hook between reads.
+    pub(crate) fn wait_for_event<T>(&self, mut select: impl FnMut(Event) -> Option<T>) -> T {
         loop {
             while let Some(event) = self.client.next_event() {
-                if let Some(found) = want(event) {
+                if let Some(found) = select(event) {
                     return found;
                 }
             }

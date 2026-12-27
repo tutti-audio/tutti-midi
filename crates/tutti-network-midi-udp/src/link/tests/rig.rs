@@ -73,12 +73,12 @@ impl Rig {
             .expect("no wake-up within the hang guard");
     }
 
-    /// The next event that `want` takes, skipping the others: it reads what is queued, then
+    /// The next event that `select` takes, skipping the others: it reads what is queued, then
     /// waits for the hook, and never sleeps.
-    pub(super) fn wait_for<T>(&self, mut want: impl FnMut(&Event) -> Option<T>) -> T {
+    pub(super) fn wait_for<T>(&self, mut select: impl FnMut(&Event) -> Option<T>) -> T {
         loop {
             while let Some(arrival) = self.link.next_event() {
-                if let Some(found) = want(&arrival.event) {
+                if let Some(found) = select(&arrival.event) {
                     return found;
                 }
             }
