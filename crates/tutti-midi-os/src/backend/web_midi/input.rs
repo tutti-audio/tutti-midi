@@ -5,19 +5,19 @@ use std::fmt;
 use std::rc::Rc;
 
 use js_sys::Promise;
-use tutti_ump::tutti_units::Losses;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::{Event, MidiInput, MidiMessageEvent};
 
 use super::access::{exception, performance_now};
+use super::deliver::deliver;
 use super::open_ports::OpenPorts;
 use super::time::time;
+use crate::Error;
 use crate::custom::{InputInterface, InputSink};
 use crate::midi1::Reader;
 use crate::pairing::{Arrivals, Pairing};
-use crate::{Arrival, Error};
 
 /// The event a `MIDIInput` fires for a message.
 const MESSAGE: &str = "midimessage";
@@ -117,25 +117,14 @@ pub(super) fn open_input(
         let Ok(message) = event.dyn_into::<MidiMessageEvent>() else {
             return;
         };
-        let Ok(bytes) = message.data() else {
-            delivery.lose(Losses::lost(1));
-            return;
-        };
-        let now = delivery.now();
-        // A `timeStamp` that is no positive finite number carries no time: the event is placed by when it
-        // was seen.
-        let stamp = time(message.time_stamp());
-        let at = arrivals.arrival(stamp, now, || pairing_now(&delivery));
-        let mut queued = false;
-        reader.push(&bytes, |ump| {
-            delivery.push(Arrival::new(ump, at));
-            queued = true;
+        let data = message.data().ok();
+        deliver(&delivery, &mut reader, data.as_deref(), || {
+            let now = delivery.now();
+            // A `timeStamp` that is no positive finite number carries no time: the event is placed
+            // by when it was seen.
+            let stamp = time(message.time_stamp());
+            arrivals.arrival(stamp, now, || pairing_now(&delivery))
         });
-        // An event holds one message: nothing of it carries over to the next.
-        reader.end_of_message();
-        if queued {
-            delivery.notify();
-        }
     });
     let key = port.id();
     let closing = open.borrow().closed_when(&key);

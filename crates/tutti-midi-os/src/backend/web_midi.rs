@@ -61,6 +61,7 @@
 //! The web has none: `publish` is [`Error::Unsupported`](crate::Error::Unsupported), and
 //! `Capabilities::has_virtual_endpoint` is `false`.
 
+mod deliver;
 mod failure;
 mod names;
 mod open_ports;
