@@ -49,7 +49,7 @@ impl Drop for SendingMark {
 
 /// A port open for output, which senders and the thread of `Ports` share.
 pub(crate) struct OutputPort {
-    /// /// Empty once it is taken to be closed. Only that writes, so that senders do not wait for
+    /// Empty once it is taken to be closed. Only that writes, so that senders do not wait for
     /// each other.
     output: RwLock<Option<Output>>,
     protocol: Option<Protocol>,

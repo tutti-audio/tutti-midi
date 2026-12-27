@@ -106,8 +106,9 @@ pub enum OutputEvent {
 /// [`Output::close`](tutti_midi_os::Output::close), which waits for the scheduled packets. The drop
 /// itself does not wait for that.
 ///
-/// Packets due later than [`Builder::close_timeout`](tutti_midi_os::Builder::close_timeout) are
-/// lost, which is 5 seconds unless set. Ports are closed one after another on one thread, and
+/// Closing a port waits at most
+/// [`Builder::close_timeout`](tutti_midi_os::Builder::close_timeout), 5 seconds unless set. Packets
+/// due later than that are lost. Ports are closed one after another on one thread, and
 /// meanwhile no other port is opened or closed.
 ///
 /// Dropping the last connection and `Ports` waits for at most a second. A program that ends right
