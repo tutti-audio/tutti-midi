@@ -19,6 +19,7 @@ DSP.
 | Crate | What it holds |
 |---|---|
 | `tutti-midi-os` | The operating system's MIDI service as one safe handle, with `Ump` on every platform. It owns the thread each system needs and joins it. |
+| `tutti-midi-connection` | Connections to the ports of `tutti-midi-os` that last while a device is unplugged and plugged in again. It owns the thread that opens and closes them. |
 | `tutti-midi-time` | The clock and the schedule of `send_at`, used by the two other crates. Builds on the web. |
 | `tutti-network-midi-udp` | Network MIDI 2.0 over a UDP socket with its own thread, mDNS, and nonces from the operating system. |
 
@@ -30,6 +31,7 @@ cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 cargo clippy --workspace --all-targets --no-default-features --locked -- -D warnings
 cargo test --workspace --locked
 cargo test -p tutti-midi-os --features serde --locked
+cargo test -p tutti-midi-connection --features serde --locked
 cargo test --workspace --all-features --doc --locked
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features --locked
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features --document-private-items --locked

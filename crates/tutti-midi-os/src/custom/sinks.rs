@@ -103,6 +103,8 @@ impl InputSink {
     /// Counts data that never reached the queue.
     ///
     /// For instance, data that was unreadable or invalid, or that the system's own buffer overran.
+    /// Call [`notify`](Self::notify) after it, so that the application can end the notes whose end
+    /// was lost.
     ///
     /// # Examples
     ///

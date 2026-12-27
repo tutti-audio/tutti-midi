@@ -36,6 +36,8 @@ impl ConnectedInput {
         let fresh = lost.saturating_sub(before);
         if fresh != Losses::ZERO {
             self.sink.lose(fresh);
+            // A lost packet can have been the end of a note.
+            self.sink.notify();
         }
         if panicked {
             self.sink.fail(Error::Panicked);

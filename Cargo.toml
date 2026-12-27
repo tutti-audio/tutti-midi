@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/tutti-midi-connection",
     "crates/tutti-midi-os",
     "crates/tutti-midi-time",
     "crates/tutti-network-midi-udp",
@@ -46,6 +47,7 @@ tutti-rt-main-thread = { git = "https://github.com/tutti-audio/tutti-rt", rev = 
 tutti-rt-metrics = { git = "https://github.com/tutti-audio/tutti-rt", rev = "5b010a9393c2a2ab08aeb6a7004058f0e3c5358f", version = "0.1.0" }
 tutti-rt-panic = { git = "https://github.com/tutti-audio/tutti-rt", rev = "5b010a9393c2a2ab08aeb6a7004058f0e3c5358f", version = "0.1.0" }
 tutti-rt-lock = { git = "https://github.com/tutti-audio/tutti-rt", rev = "5b010a9393c2a2ab08aeb6a7004058f0e3c5358f", version = "0.1.0" }
+tutti-midi-os = { path = "crates/tutti-midi-os", version = "0.1.0", default-features = false }
 tutti-midi-time = { path = "crates/tutti-midi-time", version = "0.1.0" }
 web-time = "1.1"
 # The bounded queue of an input, shared by the thread that delivers and the reader.

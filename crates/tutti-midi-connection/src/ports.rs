@@ -1,0 +1,195 @@
+//! [`Ports`]: the MIDI ports of the computer.
+
+use std::fmt;
+use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
+
+use tutti_midi_os::{Builder, Client, Error, Port};
+use web_time::Instant;
+
+use crate::connections::Connections;
+use crate::input::{InputConfig, InputConnection, InputEvent};
+
+/// How long a drop waits for the system to close the ports.
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// The MIDI ports of the computer, and what keeps connections to them.
+///
+/// Clones are the same `Ports`, and only they are equal. When the last one and the last connection
+/// are dropped, all ports are closed. That drop waits for the system, for at most a second, so do
+/// not let it happen on the audio thread. A port that takes longer is closed afterwards.
+///
+/// # Examples
+///
+/// Let the user choose a keyboard:
+///
+/// ```no_run
+/// use std::time::Duration;
+/// use tutti_midi_connection::{InputConfig, Ports};
+///
+/// let ports = Ports::open()?;
+/// ports.wait_until_ready(Duration::from_secs(2))?;
+/// for port in ports.list() {
+///     println!("{}", port.name);
+/// }
+/// # let choice = 0;
+/// // Save this configuration in the settings of the app.
+/// let config = InputConfig::port(ports.list()[choice].identity.clone());
+/// let keyboard = ports.connect_input(config, |event| println!("{event:?}"));
+/// # Ok::<(), tutti_midi_connection::tutti_midi_os::Error>(())
+/// ```
+#[derive(Clone)]
+pub struct Ports(Arc<MidiSystem>);
+
+pub(crate) struct MidiSystem {
+    /// Empty only while it is dropped.
+    client: Option<Arc<Client>>,
+    pub(crate) connections: Arc<Connections>,
+}
+
+impl Ports {
+    /// Connects to the MIDI system.
+    ///
+    /// It returns at once. The system may need a moment to list its ports: see
+    /// [`wait_until_ready`](Self::wait_until_ready). Connections can be made before.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Builder::open`]. On macOS, one is
+    /// [`ResourceBusy`](Error::ResourceBusy) if the program has a [`Client`] or `Ports` already.
+    pub fn open() -> Result<Self, Error> {
+        Self::open_with(Builder::new())
+    }
+
+    /// Connects to the MIDI system with settings, such as the name that other programs see.
+    ///
+    /// The [`notify`](Builder::notify) function of `builder` is replaced.
+    ///
+    /// # Errors
+    ///
+    /// As [`open`](Self::open).
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_midi_connection::Ports;
+    /// use tutti_midi_connection::tutti_midi_os::Builder;
+    ///
+    /// let ports = Ports::open_with(Builder::new().name("My Studio"))?;
+    /// # Ok::<(), tutti_midi_connection::tutti_midi_os::Error>(())
+    /// ```
+    pub fn open_with(builder: Builder) -> Result<Self, Error> {
+        let connections = Arc::new(Connections::new());
+        let notified = Arc::clone(&connections);
+        let client = Arc::new(builder.notify(move || notified.read_client()).open()?);
+        connections.set_client(Arc::downgrade(&client), find_start(&client));
+        let thread = thread::Builder::new().name("tutti-midi-connection".to_owned());
+        let thread = thread.spawn({
+            let (client, connections) = (Arc::clone(&client), Arc::clone(&connections));
+            move || {
+                connections.run(&client);
+                drop(client);
+                connections.set_ended();
+            }
+        });
+        thread.map_err(|error| Error::Thread(Arc::new(error)))?;
+        Ok(Self(Arc::new(MidiSystem {
+            client: Some(client),
+            connections,
+        })))
+    }
+
+    /// Waits until the system has listed its ports, for at most `timeout`.
+    ///
+    /// Without it, [`list`](Self::list) can be empty right after [`open`](Self::open).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::TimedOut`] after `timeout`, and the error of the system if it failed.
+    ///
+    /// # Examples
+    ///
+    /// See [`Ports`].
+    pub fn wait_until_ready(&self, timeout: Duration) -> Result<(), Error> {
+        self.0.connections.wait_until_ready(timeout)?;
+        self.error().map_or(Ok(()), Err)
+    }
+
+    /// Returns the ports that are there now.
+    #[must_use]
+    pub fn list(&self) -> Vec<Port> {
+        self.0.client().ports()
+    }
+
+    /// Returns why the MIDI system failed, or `None` while it works.
+    ///
+    /// After a failure nothing is connected any more. Open new `Ports` to try again.
+    #[must_use]
+    pub fn error(&self) -> Option<Error> {
+        self.0.client().error()
+    }
+
+    /// Connects the ports that `config` asks for, now and whenever they are plugged in, until the
+    /// connection is dropped.
+    ///
+    /// Any number of connections can share a port, which is open once for all of them.
+    ///
+    /// `on_event` gets what they send, and is told when one opens or closes. It is called for one
+    /// event at a time, on a thread of the system or of these `Ports`. All connections wait for it,
+    /// so it must be quick, and it must not call `Ports` or a connection, or drop them: that would
+    /// wait for itself.
+    ///
+    /// If it panics, the connection ends with [`Error::Panicked`]. See [`InputConnection::error`].
+    pub fn connect_input(
+        &self,
+        config: InputConfig,
+        on_event: impl FnMut(InputEvent) + Send + 'static,
+    ) -> InputConnection {
+        let connections = &self.0.connections;
+        let id = connections.add_input(config, Box::new(on_event));
+        InputConnection::new(Arc::clone(&self.0), id)
+    }
+}
+
+impl PartialEq for Ports {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for Ports {}
+
+impl MidiSystem {
+    fn client(&self) -> &Client {
+        self.client.as_ref().expect("it is taken only by a drop")
+    }
+}
+
+impl Drop for MidiSystem {
+    fn drop(&mut self) {
+        // So that the thread has the last one: closing it can take long.
+        drop(self.client.take());
+        self.connections.stop(CLOSE_TIMEOUT);
+    }
+}
+
+/// Returns when the clock of the client was at zero.
+fn find_start(client: &Client) -> Instant {
+    // The two clocks are read one after the other. The quickest of some readings is the best.
+    let readings = (0..8).map(|_| {
+        let before = Instant::now();
+        let age = Duration::from_micros(client.now().as_micros());
+        (before.elapsed(), before.checked_sub(age).unwrap_or(before))
+    });
+    let quickest = readings.min_by_key(|(took, _)| *took);
+    quickest.expect("there are some").1
+}
+
+impl fmt::Debug for Ports {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Ports")
+            .field("client", &self.0.client())
+            .finish_non_exhaustive()
+    }
+}
