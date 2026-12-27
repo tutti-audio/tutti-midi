@@ -12,8 +12,8 @@ use crate::input::{InputConfig, InputConnection, InputEvent};
 
 /// The MIDI ports of the computer, and what keeps connections to them.
 ///
-/// Clones are the same `Ports`. When the last one and the last connection are dropped, all ports
-/// are closed.
+/// Clones are the same `Ports`, and only they are equal. When the last one and the last connection
+/// are dropped, all ports are closed.
 ///
 /// # Examples
 ///
@@ -140,6 +140,14 @@ impl Ports {
         InputConnection::new(Arc::clone(&self.0), id)
     }
 }
+
+impl PartialEq for Ports {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for Ports {}
 
 impl Drop for OpenPorts {
     fn drop(&mut self) {

@@ -30,6 +30,8 @@ pub(crate) struct Connections {
 struct InputList {
     next_id: u64,
     connected: Vec<ConnectedInput>,
+    /// The ports of dropped connections, for the thread to close.
+    to_close: Vec<OpenInput>,
     /// Why the client failed.
     error: Option<Error>,
 }
@@ -73,6 +75,7 @@ impl Connections {
             inputs: Mutex::new(InputList {
                 next_id: 0,
                 connected: Vec::new(),
+                to_close: Vec::new(),
                 error: None,
             }),
             progress: Mutex::new(Progress::default()),
@@ -112,10 +115,15 @@ impl Connections {
     pub(crate) fn remove_input(&self, id: u64) {
         let mut inputs = self.inputs.lock();
         let place = inputs.connected.iter().position(|input| input.id == id);
-        let removed = place.map(|place| inputs.connected.swap_remove(place));
+        let mut removed = place.map(|place| inputs.connected.swap_remove(place));
+        if let Some(removed) = &mut removed {
+            // The system can take long to close them.
+            inputs.to_close.append(&mut removed.open);
+        }
         drop(inputs);
-        // The ports are closed here, and not under the lock.
+        // What the app's function holds can run any code when it is dropped, so no lock is held.
         drop(removed);
+        self.wake();
     }
 
     pub(crate) fn open_ports(&self, id: u64) -> Vec<Port> {
@@ -194,9 +202,16 @@ impl Connections {
             }
             let next_retry = self.update_ports(client);
             if self.wait_for_change(next_retry) {
+                self.close_dropped();
                 return;
             }
         }
+    }
+
+    /// Closes the ports of dropped connections.
+    fn close_dropped(&self) {
+        let to_close = std::mem::take(&mut self.inputs.lock().to_close);
+        drop(to_close);
     }
 
     /// Waits until there is something to do, and returns whether that is to stop.
@@ -220,6 +235,8 @@ impl Connections {
     /// Closes the ports that are gone and opens those that are missing. Returns when to try one
     /// again that failed.
     fn update_ports(&self, client: &Client) -> Option<Instant> {
+        // First, as some ports can be open only once.
+        self.close_dropped();
         let start = *self.start.get().expect("it is set before the thread runs");
         let mut ports = client.ports();
         ports.retain(|port| port.direction.is_input());
@@ -253,6 +270,7 @@ impl Connections {
 
     /// Ends all connections because the system has failed.
     fn end(&self, error: &Error) {
+        self.close_dropped();
         let mut closed = Vec::new();
         let mut inputs = self.inputs.lock();
         inputs.error = Some(error.clone());

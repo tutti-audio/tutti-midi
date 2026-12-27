@@ -216,7 +216,7 @@ fn a_dropped_connection_closes_its_ports_and_no_others() {
     assert_eq!(next(&other_events), "Piano opened");
     assert_eq!(system.count_open(&piano), 2);
     drop(connection);
-    assert_eq!(system.count_open(&piano), 1);
+    wait_until(|| system.count_open(&piano) == 1);
     system.play(&piano, NOTE);
     assert_eq!(next(&other_events), "1 sent 60");
     // The function of the dropped one is gone, and its sender with it.
@@ -230,6 +230,8 @@ fn a_dropped_connection_closes_its_ports_and_no_others() {
 fn a_connection_keeps_the_ports_open() {
     let system = TestSystem::default();
     let ports = system.open();
+    assert_eq!(ports, ports.clone());
+    assert_ne!(ports, TestSystem::default().open());
     let piano = keyboard(1, "Piano");
     system.list(std::slice::from_ref(&piano));
     let (connection, events) = connect(&ports, InputConfig::default());

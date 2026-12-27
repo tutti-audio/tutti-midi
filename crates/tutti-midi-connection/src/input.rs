@@ -78,15 +78,15 @@ pub enum InputEvent {
         /// Why.
         error: Error,
     },
-    /// The MIDI system failed. A `Closed` came before for each port that was open, and nothing comes
-    /// after this.
+    /// The MIDI system failed. A `Closed` came before for each port that was open, and nothing
+    /// comes after this.
     Ended(Error),
 }
 
 /// A connection to the MIDI ports that an [`InputConfig`] asks for.
 ///
-/// [`Ports::connect_input`](crate::Ports::connect_input) makes one. When it is dropped, its ports
-/// are closed, and its function is not called again.
+/// [`Ports::connect_input`](crate::Ports::connect_input) makes one. When it is dropped, its
+/// function is not called again, and the thread of `Ports` closes its ports soon after.
 pub struct InputConnection {
     ports: Arc<OpenPorts>,
     id: u64,
