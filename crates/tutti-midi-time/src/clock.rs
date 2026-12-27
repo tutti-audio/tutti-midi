@@ -1,5 +1,7 @@
 //! [`Clock`]: time as [`Instant`]s counted from when the clock was made.
 
+use std::time::Duration;
+
 use tutti_ump::Instant;
 
 /// A clock that counts microseconds from the moment it was made.
@@ -75,6 +77,34 @@ impl Clock {
     pub fn to_instant(self, reading: web_time::Instant) -> Instant {
         let micros = reading.saturating_duration_since(self.origin).as_micros();
         Instant::from_micros(u64::try_from(micros).unwrap_or(u64::MAX))
+    }
+
+    /// Converts a time of this clock to the program's clock: the reading `instant` after the
+    /// clock was made.
+    ///
+    /// It is exact: [`to_instant`](Self::to_instant) of the result is `instant`. Use it to
+    /// compare a time of this clock, such as when a packet arrived, with a reading of your own.
+    ///
+    /// # Platform-specific behavior
+    ///
+    /// The result is a `web_time::Instant`, which is [`std::time::Instant`] except on
+    /// `wasm32-unknown-unknown`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// use tutti_midi_time::Clock;
+    /// use tutti_ump::Instant;
+    ///
+    /// let clock = Clock::new();
+    /// let origin = clock.to_reading(Instant::from_micros(0));
+    /// let later = clock.to_reading(Instant::from_micros(3_000));
+    /// assert_eq!(later - origin, Duration::from_millis(3));
+    /// ```
+    #[must_use]
+    pub fn to_reading(self, instant: Instant) -> web_time::Instant {
+        self.origin + Duration::from_micros(instant.as_micros())
     }
 }
 

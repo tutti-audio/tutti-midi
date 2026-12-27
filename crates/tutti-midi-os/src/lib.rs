@@ -159,8 +159,9 @@
 //!
 //! # Types from other crates
 //!
-//! [`tutti_ump`] (packets and messages), [`tutti_rt_main_thread`] and [`tutti_units`] (`Losses`,
-//! the type of the loss counts) are re-exported. Name their types through this crate and you have
+//! [`tutti_ump`] (packets and messages), [`tutti_midi_time`] (the clock),
+//! [`tutti_rt_main_thread`] and [`tutti_units`] (`Losses`, the type of the loss counts) are
+//! re-exported. Name their types through this crate and you have
 //! the version it was built with.
 //!
 //! # Crate features
@@ -248,6 +249,8 @@ pub use identity::{OsPortIdentity, WinMmPort};
 pub use input::Input;
 pub use output::Output;
 pub use port::{Port, PortDirection, PortId};
+/// The crate of [`Clock`](tutti_midi_time::Clock), the clock of a [`Client`], re-exported.
+pub use tutti_midi_time;
 pub use tutti_rt_main_thread;
 pub use tutti_ump;
 

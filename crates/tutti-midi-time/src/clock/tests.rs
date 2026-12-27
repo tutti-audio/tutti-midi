@@ -55,3 +55,23 @@ fn a_reading_past_the_range_of_an_instant_saturates() {
     let before = clock.origin + Duration::from_micros(u64::MAX - 1);
     assert_eq!(clock.to_instant(before).as_micros(), u64::MAX - 1);
 }
+
+/// A time is that many microseconds past the origin, and converts back to itself, up to the last
+/// one there is.
+#[test]
+fn a_time_is_the_reading_that_many_microseconds_after_the_origin() {
+    let origin = web_time::Instant::now();
+    let clock = Clock { origin };
+    let time = Instant::from_micros(3_000_001);
+    assert_eq!(
+        clock.to_reading(time),
+        origin + Duration::from_micros(3_000_001)
+    );
+    for time in [
+        Instant::from_micros(0),
+        time,
+        Instant::from_micros(u64::MAX),
+    ] {
+        assert_eq!(clock.to_instant(clock.to_reading(time)), time);
+    }
+}

@@ -466,6 +466,30 @@ impl Client {
         self.owner.core.clock.now()
     }
 
+    /// Returns the client's clock, which [`now`](Self::now) reads and arrivals are stamped by.
+    ///
+    /// Use it to convert between the client's times and your own `web_time::Instant`
+    /// ([`std::time::Instant`] except in a browser). The copy stays valid after the client is
+    /// gone.
+    ///
+    /// # Examples
+    ///
+    /// When a packet arrived, and when to send in a quarter of a second of your own time:
+    ///
+    /// ```no_run
+    /// use std::time::{Duration, Instant};
+    ///
+    /// # fn demo(client: &tutti_midi_os::Client, arrival: tutti_midi_os::Arrival) {
+    /// let clock = client.clock();
+    /// let arrived: Instant = clock.to_reading(arrival.arrived_at);
+    /// let send_at = clock.to_instant(Instant::now() + Duration::from_millis(250));
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn clock(&self) -> Clock {
+        self.owner.core.clock
+    }
+
     /// Returns how many events were lost because the queue was full before they were read.
     ///
     /// The count only grows: reading it does not reset it.

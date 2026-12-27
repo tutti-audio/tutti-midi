@@ -9,6 +9,19 @@ use tutti_midi_os::{Builder, Client, Error, PortDirection, PortId};
 
 use crate::loopback::{HANG_GUARD, Loopback, Rig, port};
 
+/// The clock of a client counts from when it was opened, whatever its backend.
+#[test]
+fn the_clock_of_a_client_counts_from_its_opening() {
+    let before = std::time::Instant::now();
+    let rig = Rig::open(Vec::new());
+    let after = std::time::Instant::now();
+    let origin = rig
+        .client
+        .clock()
+        .to_reading(tutti_midi_os::tutti_ump::Instant::from_micros(0));
+    assert!(before <= origin && origin <= after);
+}
+
 /// Closing stops the backend once, and joins the thread it started.
 #[test]
 fn close_stops_the_backend_and_joins_its_thread() {
