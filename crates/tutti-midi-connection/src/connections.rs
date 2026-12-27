@@ -19,7 +19,7 @@ use tutti_rt_lock::Mutex;
 use tutti_rt_panic::catch;
 use web_time::Instant;
 
-use crate::ready::Ready;
+use crate::ready::PortsReady;
 
 pub(crate) use inputs::InputPorts;
 use outputs::{OpenOutputPorts, is_sending};
@@ -142,8 +142,8 @@ impl Connections {
         self.progress.mark_thread_ended();
     }
 
-    pub(crate) fn ready(&self) -> Ready {
-        Ready::new(Arc::clone(&self.progress))
+    pub(crate) fn ready(&self) -> PortsReady {
+        PortsReady::new(Arc::clone(&self.progress))
     }
 
     /// Opens and closes ports until it is stopped.

@@ -100,7 +100,7 @@ struct ReadmeDoctests;
 pub use input::{InputConfig, InputConnection, InputEvent};
 pub use output::{OutputConfig, OutputConnection, OutputEvent};
 pub use ports::Ports;
-pub use ready::Ready;
+pub use ready::PortsReady;
 /// The ports of the system, whose types this crate takes and gives, re-exported.
 pub use tutti_midi_os;
 /// The clock of [`InputEvent::Received`], re-exported.

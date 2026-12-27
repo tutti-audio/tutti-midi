@@ -11,7 +11,7 @@ use tutti_midi_os::{Builder, Client, Error, Port};
 use crate::connections::{ConnectionEntry, Connections, InputPorts, OutputPorts, SendRoute};
 use crate::input::{InputConfig, InputConnection, InputEvent};
 use crate::output::{OutputConfig, OutputConnection, OutputEvent};
-use crate::ready::Ready;
+use crate::ready::PortsReady;
 
 /// How long a drop waits for the system to close the ports.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
@@ -109,15 +109,15 @@ impl Ports {
     }
 
     /// Returns what waits until the system has listed its ports: a future, which also has a
-    /// blocking [`recv_timeout`](Ready::recv_timeout).
+    /// blocking [`recv_timeout`](PortsReady::recv_timeout).
     ///
     /// Without waiting, [`list`](Self::list) can be empty right after [`open`](Self::open). Any
     /// number of callers can wait at once.
     ///
     /// # Examples
     ///
-    /// See [`Ports`] and [`Ready`].
-    pub fn ready(&self) -> Ready {
+    /// See [`Ports`] and [`PortsReady`].
+    pub fn ready(&self) -> PortsReady {
         self.0.connections.ready()
     }
 
