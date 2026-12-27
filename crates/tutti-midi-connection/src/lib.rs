@@ -1,4 +1,4 @@
-//! Keep MIDI keyboards connected while they are unplugged and plugged in again.
+//! Keep MIDI keyboards and synthesizers connected while they are unplugged and plugged in again.
 //!
 //! The crate `tutti-midi-os` lists the MIDI ports of a computer and opens them. An open port ends
 //! when its device is unplugged. A connection from this crate stays: it opens the port again when
@@ -30,6 +30,32 @@
 //! # Ok::<(), tutti_midi_connection::tutti_midi_os::Error>(())
 //! ```
 //!
+//! # Inputs and outputs
+//!
+//! **To receive**, from one keyboard or from all of them, use
+//! [`Ports::connect_input`] with an [`InputConfig`].
+//!
+//! **To send** to one synthesizer or other device, use [`Ports::connect_output`] with an
+//! [`OutputConfig`].
+//!
+//! For example, play what comes from any keyboard on a synthesizer that the user has chosen:
+//!
+//! ```no_run
+//! use tutti_midi_connection::tutti_midi_os::OsPortIdentity;
+//! use tutti_midi_connection::{InputConfig, InputEvent, OutputConfig, Ports};
+//!
+//! # fn play_through(ports: &Ports, saved: OsPortIdentity) {
+//! let synth = ports.connect_output(OutputConfig::port(saved), |event| println!("{event:?}"));
+//! let _keyboards = ports.connect_input(InputConfig::default(), move |event| {
+//!     if let InputEvent::Received { packet, at, .. } = event {
+//!         // While the synthesizer is unplugged, what is played is dropped.
+//!         let _ = synth.send_at(at, &[packet]);
+//!     }
+//! });
+//! # std::thread::park();
+//! # }
+//! ```
+//!
 //! # One `Ports` for a program
 //!
 //! [`Ports`] owns the program's link to the MIDI system. Make one and clone it for each part of the
@@ -39,9 +65,14 @@
 //! # Threads
 //!
 //! A thread of `Ports` named `tutti-midi-connection` opens and closes the ports. It sleeps while
-//! there is nothing to do. Messages do not wait for it, not even while a port takes long to open:
-//! most come on the thread on which the system delivers them. Only those around the opening and the
-//! closing of a port can come on the thread of `Ports`.
+//! there is nothing to do.
+//!
+//! Received messages do not wait for it, not even while a port takes long to open. Most come on the
+//! thread on which the system delivers them. Only those around the opening and the closing of a
+//! port can come on the thread of `Ports`.
+//!
+//! [`OutputConnection::send_at`] sends on the thread that calls it. Closing an output waits for its
+//! scheduled packets, and other ports are opened and closed after that.
 //!
 //! # Platform support
 //!
@@ -51,12 +82,13 @@
 //! # Crate features
 //!
 //! - `midi-services` (on by default) and `winmm`: the Windows backends, as in `tutti-midi-os`.
-//! - `serde`: `Serialize` and `Deserialize` for [`InputConfig`].
+//! - `serde`: `Serialize` and `Deserialize` for [`InputConfig`] and [`OutputConfig`].
 #![cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 #![forbid(unsafe_code)]
 
 mod connections;
 mod input;
+mod output;
 mod ports;
 
 /// Runs the example of the README as a documentation test.
@@ -65,6 +97,7 @@ mod ports;
 struct ReadmeDoctests;
 
 pub use input::{InputConfig, InputConnection, InputEvent};
+pub use output::{OutputConfig, OutputConnection, OutputEvent};
 pub use ports::Ports;
 /// The ports of the system, whose types this crate takes and gives, re-exported.
 pub use tutti_midi_os;

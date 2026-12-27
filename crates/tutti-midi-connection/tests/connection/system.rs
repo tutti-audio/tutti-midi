@@ -2,17 +2,20 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::sync::mpsc::TrySendError;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use tutti_midi_connection::Ports;
 use tutti_midi_connection::tutti_midi_os::custom::{
     ClientInterface, Context, InputHandle, InputInterface, InputSink, Listing, OpenInput,
-    OpenOutput, OutputHandle,
+    OpenOutput, OutputHandle, OutputInterface, OutputSink,
 };
+use tutti_midi_connection::tutti_midi_os::tutti_ump;
 use tutti_midi_connection::tutti_midi_os::tutti_ump::Ump;
 use tutti_midi_connection::tutti_midi_os::tutti_ump::discovery::Protocols;
 use tutti_midi_connection::tutti_midi_os::tutti_ump::stream::Protocol;
+use tutti_midi_connection::tutti_midi_os::tutti_units::Losses;
 use tutti_midi_connection::tutti_midi_os::{
     Arrival, Builder, Error, OsPortIdentity, Port, PortDirection, PortId,
 };
@@ -34,6 +37,43 @@ struct SystemState {
     is_flapping: bool,
     /// What a port sends while it is being opened.
     first_packet: Option<Ump>,
+    /// How long a close waits for scheduled packets, as the builder says.
+    close_timeout: Duration,
+    /// Every output that was opened.
+    outputs: Vec<OpenedOutput>,
+    /// What the outputs took, and have not discarded.
+    scheduled: Vec<Scheduled>,
+    busy_outputs: Vec<PortId>,
+    full: Vec<PortId>,
+    output_close_delay: Duration,
+    send_delay: Duration,
+    send_failure: Option<SendFailure>,
+}
+
+struct OpenedOutput {
+    port: PortId,
+    sink: OutputSink,
+    is_open: bool,
+}
+
+/// A packet that an output took.
+struct Scheduled {
+    /// The index of the output in the system.
+    output: usize,
+    /// When it is due, in the client's clock.
+    due: tutti_ump::Instant,
+    /// How long after the call that is.
+    ahead: Duration,
+    packet: Ump,
+}
+
+/// How the next send ends an output.
+#[derive(Clone, Copy)]
+pub(crate) enum SendFailure {
+    /// The system says so as well, on the sender's thread.
+    Reported,
+    /// Only the send says that the output has ended.
+    Unreported,
 }
 
 impl TestSystem {
@@ -49,6 +89,8 @@ impl TestSystem {
     pub(crate) fn open_with(&self, builder: Builder) -> Ports {
         let system = self.clone();
         let builder = builder.custom(move |context| {
+            let close_timeout = context.settings().close_timeout;
+            system.lock().close_timeout = close_timeout;
             system.lock().context = Some(context);
             Ok(system.clone())
         });
@@ -148,6 +190,89 @@ impl TestSystem {
         self.lock().is_flapping = true;
     }
 
+    /// Returns how many outputs the system has not let go of on the port. One that is still being
+    /// closed counts.
+    pub(crate) fn count_open_outputs(&self, port: &Port) -> usize {
+        let system = self.lock();
+        let outputs = system.outputs.iter();
+        outputs
+            .filter(|output| output.port == port.id && output.is_open)
+            .count()
+    }
+
+    /// Returns how many outputs were ever opened.
+    pub(crate) fn count_opened_outputs(&self) -> usize {
+        self.lock().outputs.len()
+    }
+
+    /// Returns what has reached the port by now.
+    pub(crate) fn delivered(&self, port: &Port) -> Vec<Ump> {
+        let system = self.lock();
+        let now = system.context.as_ref().map(Context::now);
+        let scheduled = system.scheduled.iter();
+        let delivered = scheduled.filter(|one| {
+            system.outputs[one.output].port == port.id && now.is_none_or(|now| one.due <= now)
+        });
+        delivered.map(|one| one.packet).collect()
+    }
+
+    /// Returns how long before its time each packet for the port was sent.
+    pub(crate) fn times_ahead(&self, port: &Port) -> Vec<Duration> {
+        let system = self.lock();
+        let scheduled = system.scheduled.iter();
+        let of_port = scheduled.filter(|one| system.outputs[one.output].port == port.id);
+        of_port.map(|one| one.ahead).collect()
+    }
+
+    fn output_sinks(&self, port: &Port) -> Vec<OutputSink> {
+        let system = self.lock();
+        let outputs = system.outputs.iter();
+        let open = outputs.filter(|output| output.port == port.id && output.is_open);
+        let sinks: Vec<_> = open.map(|output| output.sink.clone()).collect();
+        drop(system);
+        sinks.into_iter().filter(|sink| !sink.is_closed()).collect()
+    }
+
+    /// Lets the outputs on the port fail, while it stays listed.
+    pub(crate) fn break_output(&self, port: &Port, error: &Error) {
+        for sink in self.output_sinks(port) {
+            sink.fail(error.clone());
+        }
+    }
+
+    /// Lets the next send to any port end its output.
+    pub(crate) fn fail_next_send(&self, failure: SendFailure) {
+        self.lock().send_failure = Some(failure);
+    }
+
+    /// Sets whether the port has no room for what is sent.
+    pub(crate) fn set_full(&self, port: &Port, is_full: bool) {
+        let mut system = self.lock();
+        system.full.retain(|full| *full != port.id);
+        if is_full {
+            system.full.push(port.id);
+        }
+    }
+
+    /// Sets how long the system takes to close an output.
+    pub(crate) fn set_output_close_delay(&self, delay: Duration) {
+        self.lock().output_close_delay = delay;
+    }
+
+    /// Sets how long the system takes for each call that sends.
+    pub(crate) fn set_send_delay(&self, delay: Duration) {
+        self.lock().send_delay = delay;
+    }
+
+    /// Sets whether another program has the port to itself for output, while input works.
+    pub(crate) fn set_busy_for_output(&self, port: &Port, is_busy: bool) {
+        let mut system = self.lock();
+        system.busy_outputs.retain(|busy| *busy != port.id);
+        if is_busy {
+            system.busy_outputs.push(port.id);
+        }
+    }
+
     /// Sets whether another program has the port to itself.
     pub(crate) fn set_busy(&self, port: &Port, is_busy: bool) {
         let mut system = self.lock();
@@ -187,8 +312,26 @@ impl ClientInterface for TestSystem {
         Ok(TestInput.into())
     }
 
-    fn open_output(&self, _: OpenOutput<'_>) -> Result<OutputHandle, Error> {
-        Err(Error::Unsupported("the test has no outputs"))
+    fn open_output(&self, request: OpenOutput<'_>) -> Result<OutputHandle, Error> {
+        let open_delay = self.lock().open_delay;
+        std::thread::sleep(open_delay);
+        let mut system = self.lock();
+        let id = request.port.id;
+        if system.busy.contains(&id) || system.busy_outputs.contains(&id) {
+            system.refused_count += 1;
+            return Err(Error::ResourceBusy);
+        }
+        let output = system.outputs.len();
+        system.outputs.push(OpenedOutput {
+            port: id,
+            sink: request.sink,
+            is_open: true,
+        });
+        Ok(TestOutput {
+            system: self.clone(),
+            output,
+        }
+        .into())
     }
 
     fn close(&self) -> Result<(), Error> {
@@ -210,6 +353,94 @@ struct TestInput;
 impl InputInterface for TestInput {
     fn close(&self) -> Result<(), Error> {
         Ok(())
+    }
+}
+
+struct TestOutput {
+    system: TestSystem,
+    /// Its index in the system.
+    output: usize,
+}
+
+impl fmt::Debug for TestOutput {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("TestOutput")
+    }
+}
+
+impl OutputInterface for TestOutput {
+    fn send(&self, _: &[Ump]) -> Result<(), Error> {
+        Err(Error::Unsupported("the connection sends at a time"))
+    }
+
+    fn send_at(&self, at: tutti_ump::Instant, packets: &[Ump]) -> Result<(), TrySendError<()>> {
+        let delay = self.system.lock().send_delay;
+        std::thread::sleep(delay);
+        let mut system = self.system.lock();
+        let opened = &system.outputs[self.output];
+        let (port, sink) = (opened.port, opened.sink.clone());
+        if let Some(failure) = system.send_failure.take() {
+            drop(system);
+            if matches!(failure, SendFailure::Reported) {
+                sink.fail(Error::ResourceBusy);
+            }
+            return Err(TrySendError::Disconnected(()));
+        }
+        if system.full.contains(&port) {
+            return Err(TrySendError::Full(()));
+        }
+        let ahead = at.saturating_duration_since(sink.now());
+        for &packet in packets {
+            system.scheduled.push(Scheduled {
+                output: self.output,
+                due: at,
+                ahead,
+                packet,
+            });
+        }
+        Ok(())
+    }
+
+    /// Waits for what is scheduled, for at most the close timeout.
+    fn close(&self) -> Result<(), Error> {
+        let system = self.system.lock();
+        let (delay, timeout) = (system.output_close_delay, system.close_timeout);
+        let sink = system.outputs[self.output].sink.clone();
+        let scheduled = system.scheduled.iter();
+        let own = scheduled.filter(|one| one.output == self.output);
+        let last = own.map(|one| one.due).max();
+        drop(system);
+        std::thread::sleep(delay);
+        let wait = last.map_or(Duration::ZERO, |last| {
+            last.saturating_duration_since(sink.now())
+        });
+        std::thread::sleep(wait.min(timeout));
+        let given_up = self.discard_later(sink.now());
+        self.system.lock().outputs[self.output].is_open = false;
+        if given_up == 0 {
+            return Ok(());
+        }
+        let unsent = Losses::lost(given_up);
+        sink.lose(unsent);
+        Err(Error::timed_out("the scheduled packets").with_unsent(unsent))
+    }
+
+    fn release(&self) {
+        let sink = self.system.lock().outputs[self.output].sink.clone();
+        self.discard_later(sink.now());
+        self.system.lock().outputs[self.output].is_open = false;
+    }
+}
+
+impl TestOutput {
+    /// Discards what is due after `now`, and returns how much that is.
+    fn discard_later(&self, now: tutti_ump::Instant) -> u64 {
+        let mut system = self.system.lock();
+        let before = system.scheduled.len();
+        system
+            .scheduled
+            .retain(|one| one.output != self.output || one.due <= now);
+        (before - system.scheduled.len()) as u64
     }
 }
 

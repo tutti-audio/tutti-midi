@@ -5,11 +5,13 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
+use tutti_midi_os::tutti_units::Losses;
 use tutti_midi_os::{Builder, Client, Error, Port};
 use web_time::Instant;
 
-use crate::connections::Connections;
+use crate::connections::{Connected, Connections, InputPorts, OutputPorts, SendRoute};
 use crate::input::{InputConfig, InputConnection, InputEvent};
+use crate::output::{OutputConfig, OutputConnection, OutputEvent};
 
 /// How long a drop waits for the system to close the ports.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
@@ -19,6 +21,8 @@ const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 /// Clones are the same `Ports`, and only they are equal. When the last one and the last connection
 /// are dropped, all ports are closed. That drop waits for the system, for at most a second, so do
 /// not let it happen on the audio thread. A port that takes longer is closed afterwards.
+///
+/// Within that second, what was sent to an output and is due by then still comes out.
 ///
 /// # Examples
 ///
@@ -137,8 +141,9 @@ impl Ports {
     ///
     /// `on_event` gets what they send, and is told when one opens or closes. It is called for one
     /// event at a time, on a thread of the system or of these `Ports`. All connections wait for it,
-    /// so it must be quick, and it must not call `Ports` or a connection, or drop them: that would
-    /// wait for itself.
+    /// so it must be quick. It may call [`OutputConnection::send_at`], such as to pass on what a
+    /// keyboard plays. It must not call anything else of `Ports` or of a connection, or print or
+    /// drop them: that would wait for itself.
     ///
     /// If it panics, the connection ends with [`Error::Panicked`]. See [`InputConnection::error`].
     pub fn connect_input(
@@ -146,9 +151,60 @@ impl Ports {
         config: InputConfig,
         on_event: impl FnMut(InputEvent) + Send + 'static,
     ) -> InputConnection {
-        let connections = &self.0.connections;
-        let id = connections.add_input(config, Box::new(on_event));
+        let connected = Connected::<InputPorts>::new(config.port, Box::new(on_event), Losses::ZERO);
+        let id = self.0.connections.add_connection(connected);
         InputConnection::new(Arc::clone(&self.0), id)
+    }
+
+    /// Connects the port that `config` names, to send to it, now and whenever it is plugged in,
+    /// until the connection is dropped.
+    ///
+    /// Any number of connections can share a port, which is open once for all of them.
+    ///
+    /// There is no way to connect to every port, so that nothing is sent to a device that the user
+    /// did not choose.
+    ///
+    /// `on_event` is told when the port opens or closes. It is called for one event at a time, on
+    /// the thread of these `Ports`. The opening and closing of ports, and most calls of output
+    /// connections, wait for it, so it must be quick. It may call [`OutputConnection::send_at`],
+    /// but nothing else of `Ports` or of a connection, and it must not print or drop them: that
+    /// would wait for itself.
+    ///
+    /// If it panics, the connection ends with [`Error::Panicked`]. See
+    /// [`OutputConnection::error`].
+    ///
+    /// # Examples
+    ///
+    /// Set up a synthesizer each time it is plugged in:
+    ///
+    /// ```no_run
+    /// use std::sync::mpsc;
+    /// use tutti_midi_connection::tutti_midi_os::OsPortIdentity;
+    /// use tutti_midi_connection::{OutputConfig, OutputEvent, Ports};
+    ///
+    /// # fn set_up(ports: &Ports, saved: OsPortIdentity) {
+    /// let (opened, openings) = mpsc::channel();
+    /// let _synth = ports.connect_output(OutputConfig::port(saved), move |event| {
+    ///     if let OutputEvent::Opened(port) = event {
+    ///         let _ = opened.send(port);
+    ///     }
+    /// });
+    /// for port in openings {
+    ///     println!("{} is back: send its settings", port.name);
+    /// }
+    /// # }
+    /// ```
+    pub fn connect_output(
+        &self,
+        config: OutputConfig,
+        on_event: impl FnMut(OutputEvent) + Send + 'static,
+    ) -> OutputConnection {
+        let route = Arc::new(SendRoute::default());
+        let state = Arc::clone(&route);
+        let chosen = Some(config.port);
+        let connected = Connected::<OutputPorts>::new(chosen, Box::new(on_event), state);
+        let id = self.0.connections.add_connection(connected);
+        OutputConnection::new(Arc::clone(&self.0), id, route)
     }
 }
 
