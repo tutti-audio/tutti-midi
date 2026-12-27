@@ -19,8 +19,8 @@ use tutti_rt_panic::catch;
 use web_time::Instant;
 
 pub(crate) use inputs::InputPorts;
+use outputs::{OpenOutputPorts, is_sending};
 pub(crate) use outputs::{OutputPorts, SendRoute};
-use outputs::{WatchedOutputs, is_sending};
 use ports_and_connections::{ClosedPort, is_same};
 pub(crate) use ports_and_connections::{Connected, PortKind, PortsAndConnections};
 use progress::ThreadProgress;
@@ -34,7 +34,7 @@ pub(crate) struct Connections {
     /// long for it. They are apart, so that what arrives does not wait for an output's function.
     inputs: Mutex<PortsAndConnections<InputPorts>>,
     outputs: Mutex<PortsAndConnections<OutputPorts>>,
-    watched_outputs: WatchedOutputs,
+    open_output_ports: OpenOutputPorts,
     progress: ThreadProgress,
 }
 
@@ -44,7 +44,7 @@ impl Connections {
             client: OnceLock::new(),
             inputs: Mutex::new(PortsAndConnections::default()),
             outputs: Mutex::new(PortsAndConnections::default()),
-            watched_outputs: WatchedOutputs::default(),
+            open_output_ports: OpenOutputPorts::default(),
             progress: ThreadProgress::default(),
         }
     }
@@ -102,7 +102,7 @@ impl Connections {
             .upgrade()
             .is_some_and(|client| self.take_events(&client));
         let must_close = self.inputs.lock().read_all(*start);
-        if has_events || must_close || self.watched_outputs.has_closed_port() {
+        if has_events || must_close || self.open_output_ports.has_closed_port() {
             self.wake();
         }
     }
@@ -223,7 +223,7 @@ impl Connections {
         table.next_retry(&ports)
     }
 
-    /// Closes ports that have been taken out of their table. No lock is held meanwhile.
+    /// Closes ports that have been taken out of their table, with no lock taken.
     fn close_ports<K: PortKind>(&self, closed: Vec<ClosedPort<K>>) {
         for closed in closed {
             let (connection_ids, handle) = closed.into_parts();

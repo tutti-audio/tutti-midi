@@ -1,8 +1,8 @@
 //! What is particular to outputs: sending, and closing without losing what was sent.
 //!
-//! Sending takes no lock that is held while a port is opened or closed, or while a function of the
-//! app runs. A connection sends through its [`SendRoute`], which the thread of `Ports` points at
-//! the open port.
+//! Sending takes no lock that stays locked while a port is opened or closed, or while a function of
+//! the app runs. A connection sends through its [`SendRoute`], which the thread of `Ports` points
+//! at the open port.
 
 use std::cell::Cell;
 use std::sync::mpsc::TrySendError;
@@ -72,9 +72,9 @@ impl OutputPort {
 
 /// The open output ports, for the system's threads to see when one has failed.
 #[derive(Default)]
-pub(super) struct WatchedOutputs(Mutex<Vec<Weak<OutputPort>>>);
+pub(super) struct OpenOutputPorts(Mutex<Vec<Weak<OutputPort>>>);
 
-impl WatchedOutputs {
+impl OpenOutputPorts {
     fn add(&self, port: &Arc<OutputPort>) {
         let mut ports = self.0.lock();
         ports.retain(|port| port.strong_count() > 0);
@@ -161,7 +161,7 @@ impl PortKind for OutputPorts {
             output: Mutex::new(Some(output)),
             protocol,
         });
-        connections.watched_outputs.add(&port);
+        connections.open_output_ports.add(&port);
         Ok(port)
     }
 

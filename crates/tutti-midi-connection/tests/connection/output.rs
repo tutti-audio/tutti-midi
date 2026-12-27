@@ -278,7 +278,7 @@ fn sending_does_not_wait_while_another_port_is_opened_or_closed() {
     std::thread::sleep(Duration::from_millis(100));
     let start = Instant::now();
     send(&connection, OTHER_NOTE);
-    // No lock is held while a port is closed, so a look at a connection does not wait either.
+    // A port is closed with no lock taken, so a look at a connection does not wait either.
     assert_eq!(open_name(&connection).as_deref(), Some("Piano"));
     assert!(start.elapsed() < NO_WAIT);
     assert_eq!(system.count_open_outputs(&drums), 1);

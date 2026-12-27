@@ -53,7 +53,7 @@ pub(crate) trait PortKind: Sized {
     fn detach(record: &mut Self::KindRecord);
 
     /// Closes a port and returns what was lost by that. It can wait for the system, so no lock is
-    /// held.
+    /// taken.
     fn close(handle: Self::Handle) -> Losses;
 
     /// Lets go of a port that was never used, without waiting.
