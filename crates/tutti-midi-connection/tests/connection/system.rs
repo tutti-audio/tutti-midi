@@ -29,6 +29,7 @@ struct SystemState {
     refused_count: usize,
     opened_count: usize,
     open_delay: Duration,
+    close_delay: Duration,
     /// Whether each input ends as soon as it is open.
     is_flapping: bool,
     /// What a port sends while it is being opened.
@@ -83,12 +84,18 @@ impl TestSystem {
         }
     }
 
-    /// Queues `packet` this many times, and tells nobody.
+    /// Queues `packet` this many times, and tells nobody. Call [`notify`](Self::notify) for that.
     pub(crate) fn push(&self, port: &Port, packet: Ump, count: usize) {
         for sink in self.sinks(port) {
             for _ in 0..count {
                 sink.push(Arrival::new(packet, sink.now()));
             }
+        }
+    }
+
+    pub(crate) fn notify(&self, port: &Port) {
+        for sink in self.sinks(port) {
+            sink.notify();
         }
     }
 
@@ -129,6 +136,11 @@ impl TestSystem {
     /// Sets how long the system takes to open a port.
     pub(crate) fn set_open_delay(&self, delay: Duration) {
         self.lock().open_delay = delay;
+    }
+
+    /// Sets how long the system takes to close.
+    pub(crate) fn set_close_delay(&self, delay: Duration) {
+        self.lock().close_delay = delay;
     }
 
     /// Lets each input end as soon as it is open, while its port stays listed.
@@ -180,6 +192,8 @@ impl ClientInterface for TestSystem {
     }
 
     fn close(&self) -> Result<(), Error> {
+        let close_delay = self.lock().close_delay;
+        std::thread::sleep(close_delay);
         // The context keeps the client alive.
         let mut system = self.lock();
         let context = system.context.take();

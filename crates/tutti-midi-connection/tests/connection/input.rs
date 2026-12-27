@@ -148,12 +148,15 @@ fn of_two_equal_keyboards_the_one_that_works_is_opened() {
     system.set_busy(&first, true);
     system.list(&[first.clone(), second.clone()]);
     ports.wait_until_ready(HANG_GUARD).unwrap();
+    // Nothing else wakes the thread while it tries them.
+    std::thread::sleep(Duration::from_millis(50));
     let config = InputConfig::port(first.identity.clone());
     let (connection, events) = connect(&ports, config.clone());
     let refused = format!("Piano refused: {}", Error::ResourceBusy);
     assert_eq!(next(&events), refused);
     assert_eq!(next(&events), "Piano opened");
     assert_eq!(connection.open_ports(), std::slice::from_ref(&second));
+    assert!(connection.refused_ports().is_empty());
     drop(connection);
 
     // Both fail, and the second works again.
@@ -168,6 +171,23 @@ fn of_two_equal_keyboards_the_one_that_works_is_opened() {
     system.set_busy(&second, false);
     assert_eq!(next(&events), "Piano opened");
     assert_eq!(connection.open_ports(), [second]);
+}
+
+#[test]
+fn two_connections_to_one_of_two_equal_keyboards_share_it() {
+    let system = TestSystem::default();
+    let ports = system.open();
+    let (first, second) = (keyboard(1, "Piano"), keyboard(2, "Piano"));
+    let config = InputConfig::port(first.identity.clone());
+    system.list(std::slice::from_ref(&second));
+    let (_connection, events) = connect(&ports, config.clone());
+    assert_eq!(next(&events), "Piano opened");
+    // Now the other one comes first in the list.
+    system.list(&[first, second.clone()]);
+    wait_until(|| ports.list().len() == 2);
+    let (other_connection, events) = connect(&ports, config);
+    assert_eq!(next(&events), "Piano opened");
+    assert_eq!(other_connection.open_ports(), [second]);
 }
 
 #[test]
@@ -400,6 +420,19 @@ fn a_system_that_hangs_does_not_hold_up_the_app() {
 }
 
 #[test]
+fn a_system_that_closes_slowly_does_not_hold_up_the_app() {
+    let system = TestSystem::default();
+    system.set_close_delay(Duration::from_secs(5));
+    let ports = system.open_with(Builder::new().close_timeout(Duration::from_secs(10)));
+    system.list(&[keyboard(1, "Piano")]);
+    let (connection, events) = connect(&ports, InputConfig::default());
+    assert_eq!(next(&events), "Piano opened");
+    let start = Instant::now();
+    drop((ports, connection));
+    assert!(start.elapsed() < Duration::from_secs(3));
+}
+
+#[test]
 fn a_system_that_fails_ends_every_connection() {
     let system = TestSystem::default();
     let ports = system.open();
@@ -487,6 +520,8 @@ fn messages_that_come_too_fast_are_counted() {
         for _ in 0..5 {
             go_on.send(()).unwrap();
         }
+        // It waits for the function, which has the rest first.
+        system.notify(&piano);
     });
     assert_eq!(connection.losses().total(), 2);
     assert_eq!(reports.try_iter().collect::<Vec<_>>(), [2]);

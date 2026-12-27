@@ -307,6 +307,8 @@ impl Connections {
                 Err(error) => inputs.add_failure(&port, Some(error)),
             }
             inputs.tell_connections(&ports, start);
+            // The next port can take long to open.
+            inputs.read_all(start);
         }
         let mut inputs = self.inputs.lock();
         inputs.tell_connections(&ports, start);
@@ -359,22 +361,37 @@ impl PortsAndConnections {
             let is_listed = |port: &Port| ports.iter().any(|listed| is_same(listed, port));
             connected.refused.retain(|(port, _)| is_listed(port));
         }
-        let connected = &self.connected;
+        let all_open = std::mem::take(&mut self.open);
         let has_taker = |port: &Port| {
-            let mut connected = connected.iter();
-            connected.any(|input| input.find_wanted(ports, &self.failed).contains(&port))
+            let mut connected = self.connected.iter();
+            connected.any(|input| {
+                let wanted = input.find_wanted(ports, &all_open, &self.failed);
+                wanted.contains(&port)
+            })
         };
         let is_wanted = |open: &OpenInput| {
             let listed = ports.iter().find(|port| is_same(port, &open.port));
             // A port in another version of MIDI has to be opened again.
             listed.is_some_and(|port| port.protocol == open.input.protocol() && has_taker(port))
         };
-        let (kept, closed): (Vec<_>, Vec<_>) = std::mem::take(&mut self.open)
-            .into_iter()
-            .partition(|open| !open.input.is_closed() && is_wanted(open));
-        self.open = kept;
-        let is_listed = |failed: &FailedPort| ports.iter().any(|port| is_same(port, &failed.port));
-        self.failed.retain(is_listed);
+        let kept = all_open.iter();
+        let kept: Vec<_> = kept
+            .map(|open| !open.input.is_closed() && is_wanted(open))
+            .collect();
+        let mut closed = Vec::new();
+        for (open, is_kept) in all_open.into_iter().zip(kept) {
+            if is_kept {
+                self.open.push(open);
+            } else {
+                closed.push(open);
+            }
+        }
+        // A port that is gone, or that nobody asks for any more, starts anew.
+        self.failed.retain(|failed| {
+            let mut connected = self.connected.iter();
+            ports.iter().any(|port| is_same(port, &failed.port))
+                && connected.any(|input| input.error.is_none() && input.accepts(&failed.port))
+        });
         for open in &closed {
             // What came before the end belongs to the port.
             open.read(&mut self.connected, start);
@@ -409,7 +426,7 @@ impl PortsAndConnections {
         let has_to_wait = |port: &Port| find_retry(&self.failed, port) > Some(now);
         let mut missing: Vec<Port> = Vec::new();
         for connected in &self.connected {
-            for port in connected.find_wanted(ports, &self.failed) {
+            for port in connected.find_wanted(ports, &self.open, &self.failed) {
                 let is_open = self.open.iter().any(|open| is_same(&open.port, port));
                 if !is_open && !has_to_wait(port) && !missing.contains(port) {
                     missing.push(port.clone());
@@ -423,7 +440,7 @@ impl PortsAndConnections {
     fn next_retry(&self, ports: &[Port]) -> Option<Instant> {
         let is_open = |port: &Port| self.open.iter().any(|open| is_same(&open.port, port));
         let wanted = self.connected.iter();
-        let wanted = wanted.flat_map(|input| input.find_wanted(ports, &self.failed));
+        let wanted = wanted.flat_map(|input| input.find_wanted(ports, &self.open, &self.failed));
         let missing = wanted.filter(|port| !is_open(port));
         // One that has not failed is wanted since another failed, and is tried at once.
         missing
@@ -463,11 +480,12 @@ impl PortsAndConnections {
 
     /// Tells each connection of the ports that it wants, and does not know to be open or refused.
     fn tell_connections(&mut self, ports: &[Port], start: Instant) {
-        for open in &mut self.open {
-            let is_new = std::mem::take(&mut open.is_new);
+        for open_index in 0..self.open.len() {
+            let is_new = std::mem::take(&mut self.open[open_index].is_new);
             for index in 0..self.connected.len() {
+                let open = &self.open[open_index];
                 let connected = &self.connected[index];
-                let wanted = connected.find_wanted(ports, &self.failed);
+                let wanted = connected.find_wanted(ports, &self.open, &self.failed);
                 let is_wanted = wanted.iter().any(|port| is_same(port, &open.port));
                 if !is_wanted || connected.is_listening_to(open) {
                     continue;
@@ -487,7 +505,9 @@ impl PortsAndConnections {
                 continue;
             };
             for connected in &mut self.connected {
-                if connected.accepts(&failed.port) {
+                // One that has found another device does not try this one any more.
+                let has_found = connected.config.port.is_some() && !connected.open.is_empty();
+                if connected.accepts(&failed.port) && !has_found {
                     connected.refuse(&failed.port, error);
                 }
             }
@@ -498,6 +518,9 @@ impl PortsAndConnections {
 impl OpenInput {
     /// Gives what has arrived to the connections that know of the port.
     fn read(&self, connected: &mut [ConnectedInput], start: Instant) {
+        // What was lost by now came after what is in the queue. What is lost from now on is told the
+        // next time, because more can be in the queue before it.
+        let losses = self.input.losses();
         while let Some(arrival) = self.input.next_event() {
             let age = Duration::from_micros(arrival.arrived_at.as_micros());
             for connected in connected
@@ -511,8 +534,7 @@ impl OpenInput {
                 });
             }
         }
-        // They came after what was in the queue then.
-        let losses = self.input.losses();
+
         for connected in connected {
             if connected.is_listening_to(self) {
                 connected.report_losses(&self.port, losses);
@@ -560,19 +582,28 @@ impl ConnectedInput {
     }
 
     /// Returns which of `ports` have to be open for it.
-    fn find_wanted<'a>(&self, ports: &'a [Port], failed: &[FailedPort]) -> Vec<&'a Port> {
+    fn find_wanted<'a>(
+        &self,
+        ports: &'a [Port],
+        open: &[OpenInput],
+        failed: &[FailedPort],
+    ) -> Vec<&'a Port> {
         if self.error.is_some() {
             return Vec::new();
         }
         let mut wanted: Vec<_> = ports.iter().filter(|port| self.accepts(port)).collect();
         if self.config.port.is_some() {
-            // Of equal devices, the one that is open stays. Else it is the next to try, and one
-            // that has not failed comes first.
-            let is_open = |port: &Port| self.open.iter().any(|open| is_same(&open.port, port));
+            // Of equal devices, the one that is open stays. Else it is one that another connection
+            // has, or the next to try. One that has not failed comes first.
+            let is_known = |port: &Port| self.open.iter().any(|known| is_same(&known.port, port));
+            let is_open = |port: &Port| {
+                let mut open = open.iter();
+                open.any(|open| !open.input.is_closed() && is_same(&open.port, port))
+            };
             let best = wanted
                 .iter()
                 .copied()
-                .min_by_key(|port| (!is_open(port), find_retry(failed, port)));
+                .min_by_key(|port| (!is_known(port), !is_open(port), find_retry(failed, port)));
             wanted.clear();
             wanted.extend(best);
         }
@@ -580,7 +611,9 @@ impl ConnectedInput {
     }
 
     fn open(&mut self, open: &OpenInput, known_losses: Losses) {
-        self.refused.retain(|(port, _)| !is_same(port, &open.port));
+        let is_only_one = self.config.port.is_some();
+        self.refused
+            .retain(|(port, _)| !is_only_one && !is_same(port, &open.port));
         self.open.push(ConnectedPort {
             port: open.port.clone(),
             known_losses,
