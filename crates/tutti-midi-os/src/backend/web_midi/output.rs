@@ -16,7 +16,6 @@ use super::failure::{SendFailure, send_failure};
 use super::time::{time, timestamp};
 use crate::Error;
 use crate::custom::{Context, OutputInterface, OutputSink};
-use crate::midi1::not_sent;
 use crate::pairing::Pairing;
 
 /// The backend half of an output.
@@ -65,7 +64,7 @@ impl WebOutput {
             let pushed = writer.push(ump);
             bytes.clear();
             bytes.extend(pushed.wire.bytes());
-            let given_up = not_sent(&pushed, false);
+            let given_up = pushed.not_sent(false);
             if given_up != Losses::ZERO {
                 self.sink.lose(given_up);
             }

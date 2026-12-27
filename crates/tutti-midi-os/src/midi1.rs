@@ -9,11 +9,5 @@ pub(crate) use bytes::Reader;
 #[cfg(any(winmm_backend, web_backend, test))]
 mod bytes;
 
-#[cfg(any(winmm_backend, web_backend, test))]
-pub(crate) use sent::not_sent;
-
-#[cfg(any(winmm_backend, web_backend, test))]
-mod sent;
-
 #[cfg(test)]
 mod tests;

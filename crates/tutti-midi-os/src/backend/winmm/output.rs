@@ -19,7 +19,6 @@ use super::outgoing::{Closing, Outgoing, Refusal};
 use super::sending::Sending;
 use super::sysex::sysex_timeout;
 use crate::custom::{Context, OutputInterface, OutputSink};
-use crate::midi1::not_sent;
 use crate::{Error, Port};
 
 /// How often the thread looks at a System Exclusive message the driver has not returned.
@@ -115,7 +114,7 @@ impl ThreadOutput {
         if written.is_err() {
             bound = None;
         }
-        let lost = not_sent(&pushed, written.is_err());
+        let lost = pushed.not_sent(written.is_err());
         if lost != Losses::ZERO {
             self.lose(lost);
         }
