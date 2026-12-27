@@ -83,7 +83,7 @@ pub enum OutputEvent {
     /// It is tried again, at first after a second and then less often. This event does not come
     /// again until it has been open.
     #[non_exhaustive]
-    Refused {
+    NotOpened {
         /// The port.
         port: Port,
         /// Why.
@@ -215,7 +215,7 @@ impl OutputConnection {
     /// open instead.
     #[must_use]
     pub fn refused_ports(&self) -> Vec<(Port, Error)> {
-        self.read(|connected| connected.refused.clone())
+        self.read(|connected| connected.not_opened.clone())
     }
 
     /// Returns how many packets were accepted and then not sent, since the connection was made.
@@ -234,7 +234,7 @@ impl OutputConnection {
     /// Returns why the connection has ended, or `None` while it goes on.
     ///
     /// The MIDI system can fail, and the connection's function can panic. A port that is missing or
-    /// refused does not end the connection.
+    /// could not be opened does not end the connection.
     #[must_use]
     pub fn error(&self) -> Option<Error> {
         self.read(|connected| connected.error.clone())

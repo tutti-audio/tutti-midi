@@ -29,7 +29,7 @@ struct SystemState {
     ports: Vec<Port>,
     open: BTreeMap<PortId, Vec<InputSink>>,
     busy: Vec<PortId>,
-    refused_count: usize,
+    not_opened_count: usize,
     opened_count: usize,
     open_delay: Duration,
     close_delay: Duration,
@@ -161,8 +161,8 @@ impl TestSystem {
     }
 
     /// Returns how often a port could not be opened because another program has it.
-    pub(crate) fn count_refused(&self) -> usize {
-        self.lock().refused_count
+    pub(crate) fn count_not_opened(&self) -> usize {
+        self.lock().not_opened_count
     }
 
     /// Returns how often a port was opened.
@@ -296,7 +296,7 @@ impl ClientInterface for TestSystem {
         let mut system = self.lock();
         let id = request.port.id;
         if system.busy.contains(&id) {
-            system.refused_count += 1;
+            system.not_opened_count += 1;
             return Err(Error::ResourceBusy);
         }
         let sinks = system.open.entry(id).or_default();
@@ -318,7 +318,7 @@ impl ClientInterface for TestSystem {
         let mut system = self.lock();
         let id = request.port.id;
         if system.busy.contains(&id) || system.busy_outputs.contains(&id) {
-            system.refused_count += 1;
+            system.not_opened_count += 1;
             return Err(Error::ResourceBusy);
         }
         let output = system.outputs.len();

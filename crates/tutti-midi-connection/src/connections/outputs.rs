@@ -232,8 +232,8 @@ impl PortKind for OutputPorts {
         OutputEvent::Closed { port, error }
     }
 
-    fn refused(port: Port, error: Error) -> OutputEvent {
-        OutputEvent::Refused { port, error }
+    fn not_opened(port: Port, error: Error) -> OutputEvent {
+        OutputEvent::NotOpened { port, error }
     }
 
     fn ended(error: Error) -> OutputEvent {

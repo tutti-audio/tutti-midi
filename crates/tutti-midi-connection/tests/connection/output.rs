@@ -43,7 +43,7 @@ fn next(events: &Receiver<OutputEvent>) -> String {
             error: Some(error),
             ..
         } => format!("{} closed: {error}", port.name),
-        OutputEvent::Refused { port, error, .. } => format!("{} refused: {error}", port.name),
+        OutputEvent::NotOpened { port, error, .. } => format!("{} not opened: {error}", port.name),
         OutputEvent::Ended(error) => format!("ended: {error}"),
         event => panic!("{event:?} is unknown"),
     }
@@ -167,12 +167,12 @@ fn an_input_and_an_output_of_one_port_do_not_disturb_each_other() {
     });
     assert!(heard.recv_timeout(HANG_GUARD).unwrap(), "it opens");
     let (connection, events) = connect(&ports, &piano);
-    let refused = format!("Piano refused: {}", Error::ResourceBusy);
-    assert_eq!(next(&events), refused);
+    let not_opened = format!("Piano not opened: {}", Error::ResourceBusy);
+    assert_eq!(next(&events), not_opened);
     assert!(input.refused_ports().is_empty());
 
     // It is said once, and the port is tried again.
-    wait_until(|| system.count_refused() >= 2);
+    wait_until(|| system.count_not_opened() >= 2);
     assert_silent(&events);
     assert!(
         matches!(&connection.refused_ports()[..], [(port, Error::ResourceBusy)] if *port == piano)
@@ -220,8 +220,8 @@ fn of_two_equal_synthesizers_the_one_that_works_is_opened_and_stays() {
     system.set_busy(&first, true);
     system.list(&[first.clone(), second.clone()]);
     let (connection, events) = connect(&ports, &first);
-    let refused = format!("Piano refused: {}", Error::ResourceBusy);
-    assert_eq!(next(&events), refused);
+    let not_opened = format!("Piano not opened: {}", Error::ResourceBusy);
+    assert_eq!(next(&events), not_opened);
     assert_eq!(next(&events), "Piano opened");
     assert_eq!(connection.open_port(), Some(second.clone()));
     assert!(connection.refused_ports().is_empty());

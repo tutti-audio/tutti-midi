@@ -33,8 +33,8 @@ fn next(events: &Receiver<InputEvent>) -> String {
             error: Some(error),
             ..
         } => format!("{} closed: {error}", port.name),
-        InputEvent::Refused { port, error, .. } => format!("{} refused: {error}", port.name),
-        InputEvent::Lost { port, losses, .. } => format!("{port} lost {}", losses.total()),
+        InputEvent::NotOpened { port, error, .. } => format!("{} not opened: {error}", port.name),
+        InputEvent::PacketsLost { port, losses, .. } => format!("{port} lost {}", losses.total()),
         InputEvent::Ended(error) => format!("ended: {error}"),
         event => panic!("{event:?} is unknown"),
     }
@@ -131,8 +131,8 @@ fn of_two_equal_keyboards_the_one_that_works_is_opened() {
     std::thread::sleep(Duration::from_millis(50));
     let config = InputConfig::port(first.identity.clone());
     let (connection, events) = connect(&ports, config.clone());
-    let refused = format!("Piano refused: {}", Error::ResourceBusy);
-    assert_eq!(next(&events), refused);
+    let not_opened = format!("Piano not opened: {}", Error::ResourceBusy);
+    assert_eq!(next(&events), not_opened);
     assert_eq!(next(&events), "Piano opened");
     assert_eq!(connection.open_ports(), std::slice::from_ref(&second));
     assert!(connection.refused_ports().is_empty());
@@ -145,8 +145,8 @@ fn of_two_equal_keyboards_the_one_that_works_is_opened() {
     system.set_busy(&second, true);
     system.list(&[first, second.clone()]);
     let (connection, events) = connect(&ports, config);
-    assert_eq!(next(&events), refused);
-    assert_eq!(next(&events), refused);
+    assert_eq!(next(&events), not_opened);
+    assert_eq!(next(&events), not_opened);
     system.set_busy(&second, false);
     assert_eq!(next(&events), "Piano opened");
     assert_eq!(connection.open_ports(), [second]);
@@ -202,13 +202,13 @@ fn a_refusal_is_forgotten_when_the_port_opens_or_goes() {
     system.set_busy(&piano, true);
     system.list(std::slice::from_ref(&piano));
     let (connection, events) = connect(&ports, InputConfig::default());
-    let refused = format!("Piano refused: {}", Error::ResourceBusy);
-    assert_eq!(next(&events), refused);
+    let not_opened = format!("Piano not opened: {}", Error::ResourceBusy);
+    assert_eq!(next(&events), not_opened);
     system.list(&[]);
     wait_until(|| ports.list().is_empty());
     std::thread::sleep(Duration::from_millis(50));
     system.list(std::slice::from_ref(&piano));
-    assert_eq!(next(&events), refused);
+    assert_eq!(next(&events), not_opened);
     system.set_busy(&piano, false);
     assert_eq!(next(&events), "Piano opened");
     drop(connection);
@@ -262,14 +262,14 @@ fn a_keyboard_in_use_is_reported_once_and_tried_again() {
     system.set_busy(&piano, true);
     let (connection, events) = connect(&ports, InputConfig::default());
     system.list(std::slice::from_ref(&piano));
-    let refused = format!("Piano refused: {}", Error::ResourceBusy);
-    assert_eq!(next(&events), refused);
+    let not_opened = format!("Piano not opened: {}", Error::ResourceBusy);
+    assert_eq!(next(&events), not_opened);
     let refused_ports = connection.refused_ports();
     assert!(matches!(&refused_ports[..], [(port, Error::ResourceBusy)] if *port == piano));
     // Something else changes. That is no reason to say it again.
     system.list(&[piano.clone(), keyboard(2, "Drums")]);
     assert_eq!(next(&events), "Drums opened");
-    wait_until(|| system.count_refused() >= 2);
+    wait_until(|| system.count_not_opened() >= 2);
     assert_silent(&events);
     system.set_busy(&piano, false);
     assert_eq!(next(&events), "Piano opened");
@@ -494,7 +494,7 @@ fn messages_that_come_too_fast_are_counted() {
     let (go_on, may_go_on) = mpsc::channel::<()>();
     let (reported, reports) = mpsc::channel();
     let connection = ports.connect_input(InputConfig::default(), move |event| {
-        if let InputEvent::Lost { losses, .. } = event {
+        if let InputEvent::PacketsLost { losses, .. } = event {
             reported.send(losses.total()).unwrap();
         }
         if matches!(event, InputEvent::Received { .. }) {

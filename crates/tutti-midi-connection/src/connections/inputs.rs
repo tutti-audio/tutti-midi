@@ -92,8 +92,8 @@ impl PortKind for InputPorts {
         InputEvent::Closed { port, error }
     }
 
-    fn refused(port: Port, error: Error) -> InputEvent {
-        InputEvent::Refused { port, error }
+    fn not_opened(port: Port, error: Error) -> InputEvent {
+        InputEvent::NotOpened { port, error }
     }
 
     fn ended(error: Error) -> InputEvent {
@@ -112,7 +112,7 @@ impl Connected<InputPorts> {
         open.known_losses = total;
         if losses != Losses::ZERO {
             self.state += losses;
-            self.send(InputEvent::Lost {
+            self.send(InputEvent::PacketsLost {
                 port: port.id,
                 losses,
             });

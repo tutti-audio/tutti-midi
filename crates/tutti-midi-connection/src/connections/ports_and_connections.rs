@@ -65,7 +65,7 @@ pub(crate) trait PortKind: Sized {
 
     fn opened(port: Port) -> Self::Event;
     fn closed(port: Port, error: Option<Error>) -> Self::Event;
-    fn refused(port: Port, error: Error) -> Self::Event;
+    fn not_opened(port: Port, error: Error) -> Self::Event;
     fn ended(error: Error) -> Self::Event;
 }
 
@@ -97,7 +97,7 @@ pub(crate) struct Connected<K: PortKind> {
     /// The open ports that it has been told of.
     pub(crate) open: Vec<ConnectedPort>,
     /// The ports that could not be opened, of which it has been told, and why.
-    pub(crate) refused: Vec<(Port, Error)>,
+    pub(crate) not_opened: Vec<(Port, Error)>,
     pub(crate) error: Option<Error>,
     pub(crate) state: K::ConnectionState,
 }
@@ -193,7 +193,7 @@ impl<K: PortKind> PortsAndConnections<K> {
                 connected.open.clear();
             }
             let is_listed = |port: &Port| ports.iter().any(|listed| is_same(listed, port));
-            connected.refused.retain(|(port, _)| is_listed(port));
+            connected.not_opened.retain(|(port, _)| is_listed(port));
         }
         let all_open = std::mem::take(&mut self.open);
         let has_taker = |port: &Port| {
@@ -313,7 +313,7 @@ impl<K: PortKind> PortsAndConnections<K> {
         self.failed.add(port, Some(error));
     }
 
-    /// Tells each connection of the ports that it wants, and does not know to be open or refused.
+    /// Tells each connection of the ports that it wants, and does not know to be open or not to open.
     pub(super) fn notify_connections(&mut self, ports: &[Port], clock: Clock) {
         for open_index in 0..self.open.len() {
             let is_new = std::mem::take(&mut self.open[open_index].is_new);
@@ -339,7 +339,7 @@ impl<K: PortKind> PortsAndConnections<K> {
                 // One that has found another device does not try this one any more.
                 let has_found = connected.chosen.is_some() && !connected.open.is_empty();
                 if connected.accepts(port) && !has_found {
-                    connected.refuse(port, error);
+                    connected.report_not_opened(port, error);
                 }
             }
         }
@@ -366,7 +366,7 @@ impl<K: PortKind> Connected<K> {
             chosen,
             on_event,
             open: Vec::new(),
-            refused: Vec::new(),
+            not_opened: Vec::new(),
             error: None,
             state,
         }
@@ -424,8 +424,8 @@ impl<K: PortKind> Connected<K> {
 
     fn open(&mut self, port: &Port, handle: &K::Handle, known_losses: Losses) {
         let is_only_one = self.chosen.is_some();
-        self.refused
-            .retain(|(refused, _)| !is_only_one && !is_same(refused, port));
+        self.not_opened
+            .retain(|(other, _)| !is_only_one && !is_same(other, port));
         self.open.push(ConnectedPort {
             port: port.clone(),
             known_losses,
@@ -434,14 +434,14 @@ impl<K: PortKind> Connected<K> {
         self.send(K::opened(port.clone()));
     }
 
-    fn refuse(&mut self, port: &Port, error: &Error) {
+    fn report_not_opened(&mut self, port: &Port, error: &Error) {
         if !self
-            .refused
+            .not_opened
             .iter()
-            .any(|(refused, _)| is_same(refused, port))
+            .any(|(other, _)| is_same(other, port))
         {
-            self.refused.push((port.clone(), error.clone()));
-            self.send(K::refused(port.clone(), error.clone()));
+            self.not_opened.push((port.clone(), error.clone()));
+            self.send(K::not_opened(port.clone(), error.clone()));
         }
     }
 
