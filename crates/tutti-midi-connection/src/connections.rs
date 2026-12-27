@@ -27,8 +27,8 @@ pub(crate) use ports_and_connections::{Connected, PortKind, PortsAndConnections}
 use progress::ThreadProgress;
 
 pub(crate) struct Connections {
-    /// The client, and when its clock was at zero. It is weak because the client holds the function
-    /// that uses this.
+    /// The client, and its clock. The client is weak because it holds the function that uses
+    /// this.
     client: OnceLock<(Weak<Client>, Clock)>,
     /// The functions of the app run while one of these is locked, so that none runs after its
     /// connection is dropped. No port is opened or closed meanwhile, because the system can take
@@ -54,7 +54,7 @@ impl Connections {
         let _ = self.client.set((client, clock));
     }
 
-    /// Returns when the clock of the client was at zero.
+    /// Returns the clock of the client.
     pub(crate) fn clock(&self) -> Clock {
         let (_, clock) = self
             .client
