@@ -1089,6 +1089,7 @@ dependencies = [
  "serde_json",
  "tutti-midi-os",
  "tutti-rt-lock",
+ "tutti-rt-notify",
  "tutti-rt-panic",
  "web-time",
 ]
@@ -1252,6 +1253,15 @@ source = "git+https://github.com/tutti-audio/tutti-rt?rev=22c99620604a85db60f404
 dependencies = [
  "atomic",
  "bytemuck",
+ "loom",
+ "tutti-rt-scope",
+]
+
+[[package]]
+name = "tutti-rt-notify"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-rt?rev=22c99620604a85db60f4042acb035b0eabaef97e#22c99620604a85db60f4042acb035b0eabaef97e"
+dependencies = [
  "loom",
  "tutti-rt-scope",
 ]

@@ -28,6 +28,8 @@ serde = ["dep:serde", "tutti-midi-os/serde"]
 tutti-midi-os = { workspace = true }
 # Locks that catch a wait on the audio thread.
 tutti-rt-lock = { workspace = true }
+# Tells the app that the list of ports has changed.
+tutti-rt-notify = { workspace = true }
 # Contains a panic of the app's function.
 tutti-rt-panic = { workspace = true }
 # The time of a message, in the clock that also runs in a browser.

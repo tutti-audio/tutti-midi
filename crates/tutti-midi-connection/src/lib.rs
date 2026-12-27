@@ -103,5 +103,7 @@ pub use ports::Ports;
 pub use ready::PortsReady;
 /// The ports of the system, whose types this crate takes and gives, re-exported.
 pub use tutti_midi_os;
+/// The notifier that [`Ports::add_change_notifier`] takes, re-exported.
+pub use tutti_rt_notify;
 /// The clock of [`InputEvent::Received`], re-exported.
 pub use web_time;

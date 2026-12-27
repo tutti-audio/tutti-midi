@@ -5,6 +5,7 @@
 #![cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 
 mod input;
+mod list;
 mod output;
 mod ready;
 mod system;
@@ -26,7 +27,7 @@ fn assert_silent<E: std::fmt::Debug>(events: &Receiver<E>) {
 }
 
 #[track_caller]
-fn wait_until(is_done: impl Fn() -> bool) {
+fn wait_until(mut is_done: impl FnMut() -> bool) {
     let start = Instant::now();
     while !is_done() {
         assert!(start.elapsed() < HANG_GUARD, "it takes too long");

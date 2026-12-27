@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use tutti_midi_os::tutti_units::Losses;
 use tutti_midi_os::{Builder, Client, Error, Port};
+use tutti_rt_notify::Notifier;
 
 use crate::connections::{ConnectionEntry, Connections, InputPorts, OutputPorts, SendRoute};
 use crate::input::{InputConfig, InputConnection, InputEvent};
@@ -125,6 +126,32 @@ impl Ports {
     #[must_use]
     pub fn list(&self) -> Vec<Port> {
         self.0.client().ports()
+    }
+
+    /// Notifies `notifier` each time what [`list`](Self::list) returns has changed, and when the
+    /// MIDI system fails.
+    ///
+    /// Any number of notifiers can be added. Each is forgotten after its
+    /// [`Listener`](tutti_rt_notify::Listener) is dropped. A change from before the call may or may
+    /// not be told, so call [`list`](Self::list) after adding one.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_midi_connection::Ports;
+    /// use tutti_midi_connection::tutti_rt_notify::Notifiers;
+    ///
+    /// # async fn follow_ports(ports: &Ports, notifiers: &Notifiers) {
+    /// let (notifier, mut listener) = notifiers.notifier();
+    /// ports.add_change_notifier(notifier);
+    /// loop {
+    ///     println!("{} ports", ports.list().len());
+    ///     listener.notified().await;
+    /// }
+    /// # }
+    /// ```
+    pub fn add_change_notifier(&self, notifier: Notifier) {
+        self.0.connections.add_change_notifier(notifier);
     }
 
     /// Returns why the MIDI system failed, or `None` while it works.

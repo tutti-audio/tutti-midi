@@ -16,6 +16,7 @@ use std::time::Duration;
 use tutti_midi_os::tutti_midi_time::Clock;
 use tutti_midi_os::{Client, Error, Event, Port};
 use tutti_rt_lock::Mutex;
+use tutti_rt_notify::Notifier;
 use tutti_rt_panic::catch;
 use web_time::Instant;
 
@@ -38,6 +39,8 @@ pub(crate) struct Connections {
     inputs: Mutex<PortsAndConnections<InputPorts>>,
     outputs: Mutex<PortsAndConnections<OutputPorts>>,
     open_output_ports: OpenOutputPorts,
+    /// Those to notify when the list of ports changes.
+    change_notifiers: Mutex<Vec<Notifier>>,
     progress: Arc<ThreadProgress>,
 }
 
@@ -48,6 +51,7 @@ impl Connections {
             inputs: Mutex::new(PortsAndConnections::default()),
             outputs: Mutex::new(PortsAndConnections::default()),
             open_output_ports: OpenOutputPorts::default(),
+            change_notifiers: Mutex::new(Vec::new()),
             progress: Arc::default(),
         }
     }
@@ -132,6 +136,18 @@ impl Connections {
         self.progress.wake();
     }
 
+    pub(crate) fn add_change_notifier(&self, notifier: Notifier) {
+        let mut change_notifiers = self.change_notifiers.lock();
+        change_notifiers.retain(|notifier| !notifier.is_closed());
+        change_notifiers.push(notifier);
+    }
+
+    fn notify_change(&self) {
+        let mut change_notifiers = self.change_notifiers.lock();
+        change_notifiers.retain(|notifier| !notifier.is_closed());
+        change_notifiers.iter().for_each(Notifier::notify);
+    }
+
     /// Stops the thread, and waits until it has closed the ports, for at most `timeout`.
     pub(crate) fn stop(&self, timeout: Duration) {
         self.progress.stop(timeout);
@@ -149,9 +165,15 @@ impl Connections {
     /// Opens and closes ports until it is stopped.
     pub(crate) fn run(&self, client: &Client) {
         let clock = self.clock();
+        let mut listed_before = Vec::new();
+        let mut has_failed = false;
         loop {
             self.take_events(client);
             let ports = client.ports();
+            if ports != listed_before {
+                listed_before.clone_from(&ports);
+                self.notify_change();
+            }
             if !ports.is_empty() {
                 // `Ready` is lost if the client's queue is too short for all events before it.
                 self.progress.set_ready(Ok(()));
@@ -161,6 +183,10 @@ impl Connections {
                 self.end_connections::<InputPorts>(&error, clock);
                 self.end_connections::<OutputPorts>(&error, clock);
                 self.progress.set_ready(Err(error));
+                if !has_failed {
+                    has_failed = true;
+                    self.notify_change();
+                }
                 None
             } else {
                 let next_input = self.update_ports::<InputPorts>(client, ports.clone(), clock);
