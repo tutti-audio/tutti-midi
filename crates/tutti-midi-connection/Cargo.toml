@@ -3,12 +3,12 @@ name = "tutti-midi-connection"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Keep MIDI keyboards connected while they are unplugged and plugged in again"
+description = "Keep MIDI keyboards and synthesizers connected while they are unplugged and plugged in again"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
 exclude = ["tests/"]
-keywords = ["midi", "midi2", "ump", "keyboard", "hotplug"]
+keywords = ["midi", "midi2", "ump", "synthesizer", "hotplug"]
 categories = ["multimedia::audio", "hardware-support"]
 
 [lints]

@@ -7,9 +7,7 @@ use tutti_midi_connection::tutti_midi_os::{Builder, Error, PortDirection};
 use tutti_midi_connection::{InputConfig, InputConnection, InputEvent, Ports};
 
 use crate::system::{TestSystem, keyboard, port};
-
-/// A bound that only guards a hang.
-const HANG_GUARD: Duration = Duration::from_secs(30);
+use crate::{HANG_GUARD, assert_silent, wait_until};
 
 /// A MIDI 1.0 note.
 const NOTE: Ump = Ump::masked([0x2090_3C64, 0, 0, 0]);
@@ -44,20 +42,6 @@ fn next(events: &Receiver<InputEvent>) -> String {
         InputEvent::Lost { port, losses, .. } => format!("{port} lost {}", losses.total()),
         InputEvent::Ended(error) => format!("ended: {error}"),
         event => panic!("{event:?} is unknown"),
-    }
-}
-
-#[track_caller]
-fn assert_silent(events: &Receiver<InputEvent>) {
-    let event = events.recv_timeout(Duration::from_millis(50));
-    assert!(event.is_err(), "{event:?}");
-}
-
-fn wait_until(is_done: impl Fn() -> bool) {
-    let start = Instant::now();
-    while !is_done() {
-        assert!(start.elapsed() < HANG_GUARD, "it takes too long");
-        std::thread::sleep(Duration::from_millis(1));
     }
 }
 

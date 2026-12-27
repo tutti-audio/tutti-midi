@@ -8,6 +8,7 @@ use tutti_midi_os::tutti_units::Losses;
 use tutti_midi_os::{Error, OsPortIdentity, Port, PortId};
 use web_time::Instant;
 
+use crate::connections::{Connected, InputPorts};
 use crate::ports::MidiSystem;
 
 /// Which ports [`Ports::connect_input`](crate::Ports::connect_input) connects.
@@ -116,24 +117,31 @@ impl InputConnection {
         Self { ports, id }
     }
 
+    fn read<R>(&self, read: impl FnOnce(&Connected<InputPorts>) -> R) -> R {
+        self.ports.connections.read_connection(self.id, read)
+    }
+
     /// Returns the ports that are open now.
     #[must_use]
     pub fn open_ports(&self) -> Vec<Port> {
-        self.ports.connections.open_ports(self.id)
+        self.read(|connected| {
+            let ports = connected.open.iter().map(|open| open.port.clone());
+            ports.collect()
+        })
     }
 
     /// Returns the ports that could not be opened, and why. They are tried again, except those of
     /// which an equal device is open instead.
     #[must_use]
     pub fn refused_ports(&self) -> Vec<(Port, Error)> {
-        self.ports.connections.refused_ports(self.id)
+        self.read(|connected| connected.refused.clone())
     }
 
     /// Returns how many packets were lost, of all ports since the connection was made: the sum of
     /// what [`InputEvent::Lost`] has told.
     #[must_use]
     pub fn losses(&self) -> Losses {
-        self.ports.connections.losses(self.id)
+        self.read(|connected| connected.kind_record)
     }
 
     /// Returns why the connection has ended, or `None` while it goes on.
@@ -142,13 +150,15 @@ impl InputConnection {
     /// refused does not end the connection.
     #[must_use]
     pub fn error(&self) -> Option<Error> {
-        self.ports.connections.input_error(self.id)
+        self.read(|connected| connected.error.clone())
     }
 }
 
 impl Drop for InputConnection {
     fn drop(&mut self) {
-        self.ports.connections.remove_input(self.id);
+        self.ports
+            .connections
+            .remove_connection::<InputPorts>(self.id);
     }
 }
 
