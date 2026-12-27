@@ -18,7 +18,7 @@ impl PortKind for InputPorts {
     type Handle = Input;
     type Event = InputEvent;
     /// The packets lost, of which the connection has been told.
-    type KindRecord = Losses;
+    type ConnectionState = Losses;
 
     fn table(connections: &Connections) -> &Mutex<PortsAndConnections<Self>> {
         &connections.inputs
@@ -119,7 +119,7 @@ impl Connected<InputPorts> {
         let losses = total.saturating_sub(open.known_losses);
         open.known_losses = total;
         if losses != Losses::ZERO {
-            self.kind_record += losses;
+            self.state += losses;
             self.send(InputEvent::Lost {
                 port: port.id,
                 losses,

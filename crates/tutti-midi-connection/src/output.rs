@@ -106,8 +106,9 @@ pub enum OutputEvent {
 /// [`Output::close`](tutti_midi_os::Output::close), which waits for the scheduled packets. The drop
 /// itself does not wait for that.
 ///
-/// The wait is at most [`Builder::close_timeout`](tutti_midi_os::Builder::close_timeout), 5 seconds
-/// unless set. Packets due later than that are lost.
+/// Packets due later than [`Builder::close_timeout`](tutti_midi_os::Builder::close_timeout) are
+/// lost, which is 5 seconds unless set. Ports are closed one after another on one thread, and
+/// meanwhile no other port is opened or closed.
 ///
 /// Dropping the last connection and `Ports` waits for at most a second. A program that ends right
 /// after that loses what is not sent by then.
@@ -222,7 +223,8 @@ impl OutputConnection {
     /// the port. Connections that share a port cannot be told apart: each counts what all of them
     /// lost on it.
     ///
-    /// Packets that still waited for a port when it was unplugged or failed may not be counted.
+    /// Packets that still waited for a port when it was unplugged, failed or was closed may not be
+    /// counted.
     #[must_use]
     pub fn losses(&self) -> Losses {
         self.route.losses()

@@ -142,8 +142,8 @@ impl Ports {
     /// `on_event` gets what they send, and is told when one opens or closes. It is called for one
     /// event at a time, on a thread of the system or of these `Ports`. All connections wait for it,
     /// so it must be quick. It may call [`OutputConnection::send_at`], such as to pass on what a
-    /// keyboard plays. It must not call anything else of `Ports` or of a connection, or drop them:
-    /// that would wait for itself.
+    /// keyboard plays. It must not call anything else of `Ports` or of a connection, or print or
+    /// drop them: that would wait for itself.
     ///
     /// If it panics, the connection ends with [`Error::Panicked`]. See [`InputConnection::error`].
     pub fn connect_input(
@@ -165,9 +165,10 @@ impl Ports {
     /// did not choose.
     ///
     /// `on_event` is told when the port opens or closes. It is called for one event at a time, on
-    /// the thread of these `Ports`. All output connections, and the opening and closing of ports,
-    /// wait for it, so it must be quick. It may call [`OutputConnection::send_at`], but nothing
-    /// else of `Ports` or of a connection, and it must not drop them: that would wait for itself.
+    /// the thread of these `Ports`. The opening and closing of ports, and most calls of output
+    /// connections, wait for it, so it must be quick. It may call [`OutputConnection::send_at`],
+    /// but nothing else of `Ports` or of a connection, and it must not print or drop them: that
+    /// would wait for itself.
     ///
     /// If it panics, the connection ends with [`Error::Panicked`]. See
     /// [`OutputConnection::error`].
@@ -199,9 +200,9 @@ impl Ports {
         on_event: impl FnMut(OutputEvent) + Send + 'static,
     ) -> OutputConnection {
         let route = Arc::new(SendRoute::default());
-        let kind_record = Arc::clone(&route);
+        let state = Arc::clone(&route);
         let chosen = Some(config.port);
-        let connected = Connected::<OutputPorts>::new(chosen, Box::new(on_event), kind_record);
+        let connected = Connected::<OutputPorts>::new(chosen, Box::new(on_event), state);
         let id = self.0.connections.add_connection(connected);
         OutputConnection::new(Arc::clone(&self.0), id, route)
     }

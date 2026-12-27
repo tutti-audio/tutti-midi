@@ -46,6 +46,7 @@ struct SystemState {
     busy_outputs: Vec<PortId>,
     full: Vec<PortId>,
     output_close_delay: Duration,
+    send_delay: Duration,
     send_failure: Option<SendFailure>,
 }
 
@@ -258,6 +259,11 @@ impl TestSystem {
         self.lock().output_close_delay = delay;
     }
 
+    /// Sets how long the system takes for each call that sends.
+    pub(crate) fn set_send_delay(&self, delay: Duration) {
+        self.lock().send_delay = delay;
+    }
+
     /// Sets whether another program has the port to itself for output, while input works.
     pub(crate) fn set_busy_for_output(&self, port: &Port, is_busy: bool) {
         let mut system = self.lock();
@@ -368,6 +374,8 @@ impl OutputInterface for TestOutput {
     }
 
     fn send_at(&self, at: tutti_ump::Instant, packets: &[Ump]) -> Result<(), TrySendError<()>> {
+        let delay = self.system.lock().send_delay;
+        std::thread::sleep(delay);
         let mut system = self.system.lock();
         let opened = &system.outputs[self.output];
         let (port, sink) = (opened.port, opened.sink.clone());

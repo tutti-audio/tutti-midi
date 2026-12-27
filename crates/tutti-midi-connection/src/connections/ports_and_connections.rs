@@ -18,7 +18,7 @@ pub(crate) trait PortKind: Sized {
     /// What the app's function is told.
     type Event;
     /// What a connection of this kind has besides what both have.
-    type KindRecord;
+    type ConnectionState;
 
     fn table(connections: &Connections) -> &Mutex<PortsAndConnections<Self>>;
 
@@ -46,11 +46,11 @@ pub(crate) trait PortKind: Sized {
     ) -> Losses;
 
     /// Lets the connection use the port, before it is told that the port is open.
-    fn attach(record: &mut Self::KindRecord, handle: &Self::Handle, known_losses: Losses);
+    fn attach(record: &mut Self::ConnectionState, handle: &Self::Handle, known_losses: Losses);
 
     /// Takes the port from the connection, before it is told that the port is closed, or as the
     /// connection ends.
-    fn detach(record: &mut Self::KindRecord);
+    fn detach(record: &mut Self::ConnectionState);
 
     /// Closes a port and returns what was lost by that. It can wait for the system, so no lock is
     /// taken.
@@ -60,7 +60,7 @@ pub(crate) trait PortKind: Sized {
     fn discard(handle: Self::Handle);
 
     /// Counts what was lost as a port of the connection was closed.
-    fn add_losses(record: &mut Self::KindRecord, losses: Losses);
+    fn add_losses(record: &mut Self::ConnectionState, losses: Losses);
 
     fn opened(port: Port) -> Self::Event;
     fn closed(port: Port, error: Option<Error>) -> Self::Event;
@@ -98,7 +98,7 @@ pub(crate) struct Connected<K: PortKind> {
     /// The ports that could not be opened, of which it has been told, and why.
     pub(crate) refused: Vec<(Port, Error)>,
     pub(crate) error: Option<Error>,
-    pub(crate) kind_record: K::KindRecord,
+    pub(crate) state: K::ConnectionState,
 }
 
 pub(crate) struct ConnectedPort {
@@ -162,7 +162,7 @@ impl<K: PortKind> PortsAndConnections<K> {
         }
         let connected = self.connected.iter_mut();
         for connected in connected.filter(|connected| connection_ids.contains(&connected.id)) {
-            K::add_losses(&mut connected.kind_record, losses);
+            K::add_losses(&mut connected.state, losses);
         }
     }
 
@@ -357,7 +357,7 @@ impl<K: PortKind> Connected<K> {
     pub(crate) fn new(
         chosen: Option<OsPortIdentity>,
         on_event: Box<dyn FnMut(K::Event) + Send>,
-        kind_record: K::KindRecord,
+        state: K::ConnectionState,
     ) -> Self {
         Self {
             // The table gives the number.
@@ -367,7 +367,7 @@ impl<K: PortKind> Connected<K> {
             open: Vec::new(),
             refused: Vec::new(),
             error: None,
-            kind_record,
+            state,
         }
     }
 
@@ -376,7 +376,7 @@ impl<K: PortKind> Connected<K> {
         if self.error.is_none() && catch(|| (self.on_event)(event)).is_err() {
             // The thread closes the ports that no other connection wants.
             self.error = Some(Error::Panicked);
-            K::detach(&mut self.kind_record);
+            K::detach(&mut self.state);
         }
     }
 
@@ -429,7 +429,7 @@ impl<K: PortKind> Connected<K> {
             port: port.clone(),
             known_losses,
         });
-        K::attach(&mut self.kind_record, handle, known_losses);
+        K::attach(&mut self.state, handle, known_losses);
         self.send(K::opened(port.clone()));
     }
 
@@ -452,7 +452,7 @@ impl<K: PortKind> Connected<K> {
             return false;
         };
         let known = self.open.remove(index);
-        K::detach(&mut self.kind_record);
+        K::detach(&mut self.state);
         self.send(K::closed(known.port, error.cloned()));
         true
     }

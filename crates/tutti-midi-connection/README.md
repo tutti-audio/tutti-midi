@@ -21,7 +21,7 @@ The crate is not on crates.io yet, so depend on it from git:
 tutti-midi-connection = { git = "https://github.com/tutti-audio/tutti-midi" }
 ```
 
-Play all keyboards through to the first other device that takes MIDI, for a minute:
+Play all keyboards on the synthesizer whose name is given, for a minute:
 
 ```rust,no_run
 use std::{thread, time::Duration};
@@ -30,11 +30,11 @@ use tutti_midi_connection::{InputConfig, InputEvent, OutputConfig, Ports};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let ports = Ports::open()?;
     ports.wait_until_ready(Duration::from_secs(2))?;
-    // An app lets its user choose. The system's own "Midi Through" port plays nothing.
-    let synth = ports.list().into_iter().find(|port| {
-        port.direction.is_output() && !port.name.contains("Through")
-    });
-    let synth = synth.ok_or("no MIDI output")?;
+    // Not one that sends to this program what it gets, or each note comes back and is sent again.
+    let name = std::env::args().nth(1).ok_or("the name of a synthesizer is missing")?;
+    let mut outputs = ports.list().into_iter().filter(|port| port.direction.is_output());
+    let synth = outputs.find(|port| port.name.contains(&name));
+    let synth = synth.ok_or("no such MIDI output")?;
     println!("playing {}", synth.name);
     let config = OutputConfig::port(synth.identity);
     let synth = ports.connect_output(config, |event| println!("{event:?}"));

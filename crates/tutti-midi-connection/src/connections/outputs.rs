@@ -12,7 +12,7 @@ use tutti_midi_os::tutti_ump::stream::Protocol;
 use tutti_midi_os::tutti_ump::{self, Ump};
 use tutti_midi_os::tutti_units::Losses;
 use tutti_midi_os::{Client, Error, Output, Port, PortDirection};
-use tutti_rt_lock::Mutex;
+use tutti_rt_lock::{Mutex, RwLock};
 use web_time::Instant;
 
 use super::Connections;
@@ -49,23 +49,24 @@ impl Drop for SendingMark {
 
 /// A port open for output, which senders and the thread of `Ports` share.
 pub(crate) struct OutputPort {
-    /// Empty once it is taken to be closed.
-    output: Mutex<Option<Output>>,
+    /// /// Empty once it is taken to be closed. Only that writes, so that senders do not wait for
+    /// each other.
+    output: RwLock<Option<Output>>,
     protocol: Option<Protocol>,
 }
 
 impl OutputPort {
     fn take(&self) -> Option<Output> {
-        self.output.lock().take()
+        self.output.write().take()
     }
 
     /// Whether it has ended and has not been taken to be closed.
     fn is_closed(&self) -> bool {
-        self.output.lock().as_ref().is_some_and(Output::is_closed)
+        self.output.read().as_ref().is_some_and(Output::is_closed)
     }
 
     fn unsent(&self) -> Losses {
-        let output = self.output.lock();
+        let output = self.output.read();
         output.as_ref().map_or(Losses::ZERO, Output::unsent)
     }
 }
@@ -82,17 +83,21 @@ impl OpenOutputPorts {
     }
 
     pub(super) fn has_closed_port(&self) -> bool {
-        let ports: Vec<_> = self.0.lock().iter().filter_map(Weak::upgrade).collect();
-        ports.iter().any(|port| port.is_closed())
+        let ports = self.0.lock();
+        ports.iter().filter_map(Weak::upgrade).any(|port| {
+            // The thread has the lock only to close the port, and looks at the others after that.
+            let output = port.output.try_read();
+            output.is_some_and(|output| output.as_ref().is_some_and(Output::is_closed))
+        })
     }
 }
 
 /// Where an output connection sends now.
 #[derive(Default)]
-pub(crate) struct SendRoute(Mutex<SendTarget>);
+pub(crate) struct SendRoute(Mutex<OpenRoute>);
 
 #[derive(Default)]
-struct SendTarget {
+struct OpenRoute {
     port: Option<Arc<OutputPort>>,
     /// What the port had not sent before the connection knew of it.
     known_unsent: Losses,
@@ -114,7 +119,7 @@ impl SendRoute {
         let at = tutti_ump::Instant::from_micros(micros);
         let sent = {
             let _mark = SendingMark::new();
-            let output = port.output.lock();
+            let output = port.output.read();
             let output = output.as_ref().ok_or_else(disconnected)?;
             output.send_at(at, packets)
         };
@@ -140,7 +145,7 @@ pub(crate) struct OutputPorts;
 impl PortKind for OutputPorts {
     type Handle = Arc<OutputPort>;
     type Event = OutputEvent;
-    type KindRecord = Arc<SendRoute>;
+    type ConnectionState = Arc<SendRoute>;
 
     fn table(connections: &Connections) -> &Mutex<PortsAndConnections<Self>> {
         &connections.outputs
@@ -158,7 +163,7 @@ impl PortKind for OutputPorts {
         let output = client.open_output(port)?;
         let protocol = output.protocol();
         let port = Arc::new(OutputPort {
-            output: Mutex::new(Some(output)),
+            output: RwLock::new(Some(output)),
             protocol,
         });
         connections.open_output_ports.add(&port);
@@ -170,7 +175,7 @@ impl PortKind for OutputPorts {
     }
 
     fn error(port: &Arc<OutputPort>) -> Option<Error> {
-        port.output.lock().as_ref().and_then(Output::error)
+        port.output.read().as_ref().and_then(Output::error)
     }
 
     fn protocol(port: &Arc<OutputPort>) -> Option<Protocol> {

@@ -188,6 +188,35 @@ fn an_input_and_an_output_of_one_port_do_not_disturb_each_other() {
 }
 
 #[test]
+fn what_arrives_does_not_wait_for_a_slow_send() {
+    let system = TestSystem::default();
+    let ports = system.open();
+    let (piano, keys) = (synth(1, "Piano"), keyboard(2, "Keys"));
+    system.list(&[piano.clone(), keys.clone()]);
+    let (sender, arrived) = mpsc::channel();
+    let _input = ports.connect_input(InputConfig::default(), move |event| {
+        // The test may be over.
+        let _ = sender.send(event);
+    });
+    let event = arrived.recv_timeout(HANG_GUARD).unwrap();
+    assert!(matches!(event, InputEvent::Opened(_)), "{event:?}");
+    let (connection, events) = connect(&ports, &piano);
+    assert_eq!(next(&events), "Piano opened");
+
+    system.set_send_delay(Duration::from_secs(3));
+    std::thread::scope(|scope| {
+        scope.spawn(|| send(&connection, NOTE));
+        // The note is being sent.
+        std::thread::sleep(Duration::from_millis(100));
+        let start = Instant::now();
+        system.play(&keys, OTHER_NOTE);
+        assert!(start.elapsed() < NO_WAIT);
+        let event = arrived.try_recv().unwrap();
+        assert!(matches!(event, InputEvent::Received { .. }), "{event:?}");
+    });
+}
+
+#[test]
 fn of_two_equal_synthesizers_the_one_that_works_is_opened_and_stays() {
     let system = TestSystem::default();
     let ports = system.open();
@@ -545,7 +574,7 @@ fn a_system_that_fails_ends_every_connection() {
 #[test]
 fn a_device_that_takes_a_number_while_it_is_opened_is_not_sent_to() {
     let system = TestSystem::default();
-    system.set_open_delay(Duration::from_millis(300));
+    system.set_open_delay(Duration::from_secs(1));
     let ports = system.open();
     let piano = synth(1, "Piano");
     system.list(std::slice::from_ref(&piano));

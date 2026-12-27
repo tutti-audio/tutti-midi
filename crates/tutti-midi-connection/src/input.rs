@@ -141,7 +141,7 @@ impl InputConnection {
     /// what [`InputEvent::Lost`] has told.
     #[must_use]
     pub fn losses(&self) -> Losses {
-        self.read(|connected| connected.kind_record)
+        self.read(|connected| connected.state)
     }
 
     /// Returns why the connection has ended, or `None` while it goes on.
