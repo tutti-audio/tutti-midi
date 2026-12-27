@@ -95,6 +95,16 @@ impl WebOutput {
         Ok(())
     }
 
+    /// Counts the packets of a System Exclusive message not whole yet, which are taken and never
+    /// sent. The writer starts afresh, so each is counted once.
+    fn give_up_unfinished(&self) {
+        let capacity = self.context.settings().sysex_capacity;
+        let unfinished = self.writer.replace(Writer::new(capacity)).open_packets();
+        if unfinished > 0 {
+            self.sink.lose(Losses::lost(unfinished as u64));
+        }
+    }
+
     /// The `DOMHighResTimeStamp` of the client's instant `at`, by a pairing of the two clocks read
     /// now.
     fn departure_timestamp(&self, at: Instant) -> Option<f64> {
@@ -131,6 +141,56 @@ impl OutputInterface for WebOutput {
     /// `close`), which this output's `close` is to let be delivered, and the API gives no way to
     /// wait for it. The first `send` opened the port; it stays open.
     fn close(&self) -> Result<(), Error> {
+        self.give_up_unfinished();
         Ok(())
+    }
+
+    /// An output dropped unclosed gives up an unfinished message too.
+    fn release(&self) {
+        self.give_up_unfinished();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tutti_ump::Ump;
+    use wasm_bindgen::JsCast;
+    use wasm_bindgen_test::wasm_bindgen_test;
+
+    use super::*;
+    use crate::Builder;
+    use crate::test_support::Fixture;
+
+    /// The first packet of a System Exclusive message of more than one (M2-104 section 7.7).
+    const START: [u32; 4] = [0x3016_7E01, 0x0203_0405, 0, 0];
+
+    /// An output on a port that is never called: an unfinished message sends nothing.
+    fn unfinished(
+        fixture: &Fixture,
+    ) -> (WebOutput, std::sync::Arc<crate::output_state::OutputState>) {
+        let (sink, state) = fixture.output();
+        let port = js_sys::Object::new().unchecked_into::<MidiOutput>();
+        let output = open_output(port, &fixture.context, sink);
+        output.send(&[Ump::masked(START)]).expect("a send");
+        (output, state)
+    }
+
+    #[wasm_bindgen_test]
+    fn close_counts_an_unfinished_message_once() {
+        let fixture = Fixture::new(&Builder::new());
+        let (output, state) = unfinished(&fixture);
+        assert_eq!(state.unsent(), Losses::ZERO);
+        output.close().expect("a close");
+        assert_eq!(state.unsent(), Losses::lost(1));
+        output.release();
+        assert_eq!(state.unsent(), Losses::lost(1));
+    }
+
+    #[wasm_bindgen_test]
+    fn release_counts_an_unfinished_message() {
+        let fixture = Fixture::new(&Builder::new());
+        let (output, state) = unfinished(&fixture);
+        output.release();
+        assert_eq!(state.unsent(), Losses::lost(1));
     }
 }

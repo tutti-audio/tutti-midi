@@ -99,7 +99,8 @@ jobs:
         run: |
           version=$(awk '/^name = "wasm-bindgen"$/ {getline; gsub(/[^0-9.]/, "", $0); print; exit}' Cargo.lock)
           cargo install wasm-bindgen-cli --version "$version" --locked
-      - run: cargo test -p tutti-midi-os --target wasm32-unknown-unknown --test web --locked
+      # The unit tests of the backend run there too: they reach what no public call shows.
+      - run: cargo test -p tutti-midi-os --target wasm32-unknown-unknown --lib --test web --locked
         env:
           CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
 
