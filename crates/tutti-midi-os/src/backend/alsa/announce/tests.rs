@@ -378,10 +378,10 @@ fn renamed_twice_then_replugged() {
         );
     }
     world.wake(announcements_from(&REPLUG), |_| {});
-    let mut want = pair("One", "Two");
-    want.extend(pair("Two", "Three"));
-    want.extend(pair("Three", "Three"));
-    assert_eq!(world.take_events(), want);
+    let mut expected = pair("One", "Two");
+    expected.extend(pair("Two", "Three"));
+    expected.extend(pair("Three", "Three"));
+    assert_eq!(world.take_events(), expected);
 }
 
 /// One to Two to Three between two looks: the look shows Three, and One is

@@ -119,12 +119,12 @@ impl Rig {
             .expect("the hook is called within the hang guard");
     }
 
-    /// Reads events until `want` takes one; events about other clients (the machine has its own)
+    /// Reads events until `select` takes one; events about other clients (the machine has its own)
     /// pass by.
-    pub(crate) fn wait_for_event<T>(&self, mut want: impl FnMut(Event) -> Option<T>) -> T {
+    pub(crate) fn wait_for_event<T>(&self, mut select: impl FnMut(Event) -> Option<T>) -> T {
         loop {
             while let Some(event) = self.client.next_event() {
-                if let Some(found) = want(event) {
+                if let Some(found) = select(event) {
                     return found;
                 }
             }
@@ -147,10 +147,10 @@ impl Rig {
         }
     }
 
-    /// The first port of the list `want` takes, waiting for it to be listed.
-    pub(crate) fn listed_where(&self, mut want: impl FnMut(&Port) -> bool) -> Port {
+    /// The first port of the list `is_match` takes, waiting for it to be listed.
+    pub(crate) fn listed_where(&self, mut is_match: impl FnMut(&Port) -> bool) -> Port {
         loop {
-            if let Some(port) = self.client.ports().into_iter().find(&mut want) {
+            if let Some(port) = self.client.ports().into_iter().find(&mut is_match) {
                 return port;
             }
             self.wait();

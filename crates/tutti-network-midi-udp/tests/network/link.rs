@@ -46,15 +46,15 @@ pub(super) fn wire(builder: Builder) -> (Builder, Receiver<()>) {
     (builder, woken)
 }
 
-/// The next event of `link` that `want` takes, skipping the others: it reads what is queued, then
+/// The next event of `link` that `select` takes, skipping the others: it reads what is queued, then
 /// waits for the hook.
 pub(super) fn next_event<E: Role, T>(
     link: &Wired<E>,
-    mut want: impl FnMut(&Event) -> Option<T>,
+    mut select: impl FnMut(&Event) -> Option<T>,
 ) -> T {
     loop {
         while let Some(arrival) = link.next_event() {
-            if let Some(found) = want(&arrival.event) {
+            if let Some(found) = select(&arrival.event) {
                 return found;
             }
         }

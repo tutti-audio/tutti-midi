@@ -12,7 +12,7 @@ use tutti_midi_os::tutti_ump::tutti_units::Losses;
 use tutti_midi_os::tutti_ump::{Instant, Ump};
 use tutti_midi_os::{Builder, Error, Output};
 
-use super::support::{Got, Received, payload, peer_input, sysex_packets, wait_listed};
+use super::support::{PeerMessage, Received, payload, peer_input, sysex_packets, wait_listed};
 use crate::support::{Pair, Rig, note, note_on, slot};
 
 /// A MIDI 2.0 Note On, which a MIDI 1.0 port has no form of.
@@ -44,8 +44,8 @@ fn wired(tag: &str, configure: impl FnOnce(Builder) -> Builder) -> Wired {
     }
 }
 
-fn note_got(key: u8) -> Got {
-    Got::ChannelVoice(
+fn note_message(key: u8) -> PeerMessage {
+    PeerMessage::ChannelVoice(
         MidiChannel::MIN,
         Message::note_on(NoteNumber::new(key).unwrap(), U7::new(100).unwrap()),
     )
@@ -67,13 +67,13 @@ fn send_reaches_the_peer() {
             Ump::masked([0x20C3_0A00, 0, 0, 0]),
         ])
         .expect("a send");
-    assert_eq!(wired.received.next(), note_got(60));
+    assert_eq!(wired.received.next(), note_message(60));
     assert_eq!(
         wired.received.next(),
-        Got::System(system::Message::RealTime(RealTime::TimingClock))
+        PeerMessage::System(system::Message::RealTime(RealTime::TimingClock))
     );
     assert!(
-        matches!(wired.received.next(), Got::ChannelVoice(channel, Message::ProgramChange(_)) if channel == MidiChannel::new(3).unwrap())
+        matches!(wired.received.next(), PeerMessage::ChannelVoice(channel, Message::ProgramChange(_)) if channel == MidiChannel::new(3).unwrap())
     );
 }
 
@@ -96,7 +96,7 @@ fn sysex_packets_are_sent_as_one_message_each() {
         message
     };
     assert_eq!(wired.received.sysex(), framed(&first));
-    assert_eq!(wired.received.next(), note_got(60));
+    assert_eq!(wired.received.next(), note_message(60));
     assert_eq!(wired.received.sysex(), framed(&second));
 }
 
@@ -127,7 +127,7 @@ fn a_packet_without_bytes_is_refused() {
     assert_eq!(wired.output.unsent().refused, 1);
     assert_eq!(
         wired.received.next(),
-        note_got(7),
+        note_message(7),
         "nothing of the refused call was sent first"
     );
 }
@@ -154,7 +154,7 @@ fn send_at_holds_the_packets_and_delivers_them_in_the_order_of_the_times() {
         .send_at(Instant::from_micros(0), &[note(0)])
         .expect("a time already past");
     for key in 0..4 {
-        assert_eq!(wired.received.next(), note_got(key));
+        assert_eq!(wired.received.next(), note_message(key));
     }
     wired.rig.wait_until(|| wired.output.scheduled() == 0);
 }
@@ -183,7 +183,7 @@ fn a_full_schedule_refuses_whole_and_send_takes_the_prefix() {
         wired.output.send(&[note(5), note(6), note(7)]),
         Err(Error::WouldBlock { taken: 1 })
     ));
-    assert_eq!(wired.received.next(), note_got(5));
+    assert_eq!(wired.received.next(), note_message(5));
 }
 
 /// `close` waits for what `send_at` scheduled to be written, and a close that reaches its bound
@@ -202,7 +202,7 @@ fn close_waits_for_the_scheduled_packets_and_names_a_wait_that_gives_up() {
     waiting.output.close().expect("a close that waited");
     assert_eq!(
         waiting.received.next(),
-        note_got(1),
+        note_message(1),
         "what was scheduled was not discarded"
     );
 
@@ -248,8 +248,8 @@ fn a_long_sysex_on_one_output_loses_and_reorders_nothing_on_either() {
     behind.push(note(1));
     out1.send(&behind).expect("the message and the note");
     out2.send(&[note(2)]).expect("a note on the other output");
-    assert_eq!(received2.next(), note_got(2));
+    assert_eq!(received2.next(), note_message(2));
     assert_eq!(received1.sysex().len(), 60_002);
-    assert_eq!(received1.next(), note_got(1));
+    assert_eq!(received1.next(), note_message(1));
     assert_eq!((out1.unsent().lost, out2.unsent().lost), (0, 0));
 }

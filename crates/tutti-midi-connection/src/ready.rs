@@ -1,4 +1,4 @@
-//! [`Ready`]: the answer to whether the ports are listed.
+//! [`PortsReady`]: the answer to whether the ports are listed.
 
 use std::fmt;
 use std::pin::Pin;
@@ -38,17 +38,17 @@ use crate::connections::ThreadProgress;
 /// }
 /// ```
 #[must_use = "it does nothing unless it is awaited or received"]
-pub struct Ready {
+pub struct PortsReady {
     progress: Arc<ThreadProgress>,
     /// Where its waker is kept, once it has been polled and has to wait.
-    key: Option<u64>,
+    waker_key: Option<u64>,
 }
 
-impl Ready {
+impl PortsReady {
     pub(crate) fn new(progress: Arc<ThreadProgress>) -> Self {
         Self {
             progress,
-            key: None,
+            waker_key: None,
         }
     }
 
@@ -93,25 +93,25 @@ impl Ready {
     }
 }
 
-impl Future for Ready {
+impl Future for PortsReady {
     type Output = Result<(), Error>;
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         let this = self.get_mut();
-        this.progress.poll_ready(&mut this.key, cx.waker())
+        this.progress.poll_ready(&mut this.waker_key, cx.waker())
     }
 }
 
-impl Drop for Ready {
+impl Drop for PortsReady {
     fn drop(&mut self) {
-        if let Some(key) = self.key {
-            self.progress.forget(key);
+        if let Some(key) = self.waker_key {
+            self.progress.remove_waker(key);
         }
     }
 }
 
-impl fmt::Debug for Ready {
+impl fmt::Debug for PortsReady {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Ready").finish_non_exhaustive()
+        f.debug_struct("PortsReady").finish_non_exhaustive()
     }
 }

@@ -7,7 +7,7 @@ use std::task::{Context, Poll, Wake, Waker};
 use std::time::Duration;
 
 use tutti_midi_connection::tutti_midi_os::Error;
-use tutti_midi_connection::{InputConfig, Ready};
+use tutti_midi_connection::{InputConfig, PortsReady};
 
 use crate::HANG_GUARD;
 use crate::system::{TestSystem, keyboard};
@@ -28,7 +28,7 @@ impl Woken {
     }
 }
 
-fn poll(ready: &mut Ready, woken: &Arc<Woken>) -> Poll<Result<(), Error>> {
+fn poll(ready: &mut PortsReady, woken: &Arc<Woken>) -> Poll<Result<(), Error>> {
     let waker = Waker::from(Arc::clone(woken));
     Pin::new(ready).poll(&mut Context::from_waker(&waker))
 }

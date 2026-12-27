@@ -71,13 +71,16 @@ fn a_number_never_lands_on_a_name_another_port_has() {
     for order in [[0, 1, 2], [2, 0, 1], [1, 2, 0]] {
         let all = [("A", "A"), ("A", "A"), ("A 2", "A 2")];
         let listed: Vec<_> = order.iter().map(|&i| all[i]).collect();
-        let got = names(&listed);
-        let mut sorted = got.clone();
+        let unique_names = names(&listed);
+        let mut sorted = unique_names.clone();
         sorted.sort();
         sorted.dedup();
-        assert_eq!(sorted.len(), 3, "{got:?}");
+        assert_eq!(sorted.len(), 3, "{unique_names:?}");
         let at = order.iter().position(|&i| i == 2).unwrap();
-        assert_eq!(got[at], "A 2", "the unique name is kept: {got:?}");
+        assert_eq!(
+            unique_names[at], "A 2",
+            "the unique name is kept: {unique_names:?}"
+        );
     }
 }
 
@@ -87,10 +90,10 @@ fn two_groups_never_take_the_same_driver_name() {
     for turn in 0..all.len() {
         let mut rotated = all;
         rotated.rotate_left(turn);
-        let got = names(&rotated);
-        let mut sorted = got.clone();
+        let unique_names = names(&rotated);
+        let mut sorted = unique_names.clone();
         sorted.sort();
         sorted.dedup();
-        assert_eq!(sorted.len(), all.len(), "{got:?}");
+        assert_eq!(sorted.len(), all.len(), "{unique_names:?}");
     }
 }

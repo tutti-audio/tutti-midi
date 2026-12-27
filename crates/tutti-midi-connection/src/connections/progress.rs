@@ -24,7 +24,7 @@ struct ProgressFlags {
     /// Whether the system has listed its ports, or why it never will.
     ready: Option<Result<(), Error>>,
     /// The wakers of the futures that wait for `ready`, each under its own key.
-    waiting: BTreeMap<u64, Waker>,
+    waiting_wakers: BTreeMap<u64, Waker>,
     last_key: u64,
 }
 
@@ -50,7 +50,7 @@ impl ThreadProgress {
         drop(waited);
     }
 
-    pub(super) fn set_ended(&self) {
+    pub(super) fn mark_thread_ended(&self) {
         self.flags.lock().has_ended = true;
         self.changed.notify_all();
     }
@@ -88,15 +88,15 @@ impl ThreadProgress {
             flags.last_key += 1;
             flags.last_key
         });
-        let replaced = flags.waiting.insert(key, waker);
+        let replaced = flags.waiting_wakers.insert(key, waker);
         drop(flags);
         drop(replaced);
         Poll::Pending
     }
 
     /// Drops the waker of a future that is dropped.
-    pub(crate) fn forget(&self, key: u64) {
-        let removed = self.flags.lock().waiting.remove(&key);
+    pub(crate) fn remove_waker(&self, key: u64) {
+        let removed = self.flags.lock().waiting_wakers.remove(&key);
         drop(removed);
     }
 
@@ -104,19 +104,19 @@ impl ThreadProgress {
     /// failure of the system replaces `Ok`.
     pub(super) fn set_ready(&self, ready: Result<(), Error>) {
         let mut flags = self.flags.lock();
-        let is_news = match &flags.ready {
+        let is_new_answer = match &flags.ready {
             None => true,
             Some(Ok(())) => !matches!(ready, Ok(()) | Err(Error::Closed)),
             Some(Err(_)) => false,
         };
-        if !is_news {
+        if !is_new_answer {
             return;
         }
         flags.ready = Some(ready);
-        let waiting = std::mem::take(&mut flags.waiting);
+        let waiting_wakers = std::mem::take(&mut flags.waiting_wakers);
         drop(flags);
         self.changed.notify_all();
-        for waker in waiting.into_values() {
+        for waker in waiting_wakers.into_values() {
             // One that panics must not keep the others from being woken.
             let _ = catch(|| waker.wake());
         }
