@@ -9,14 +9,14 @@ use tutti_midi_connection::tutti_midi_os::{Error, Port, PortDirection};
 use tutti_midi_connection::web_time::Instant;
 use tutti_midi_connection::{OutputConfig, OutputConnection, OutputEvent, Ports};
 
-use crate::system::{TestSystem, port};
+use crate::system::{FaultySystem, port};
 use crate::{
     HANG_GUARD, damper, midi2_note, note, note_end, other_note, other_note_end, wait_until,
 };
 
 /// The system with one synthesizer, and an open connection to it.
 struct Rig {
-    system: TestSystem,
+    system: FaultySystem,
     ports: Ports,
     piano: Port,
     connection: OutputConnection,
@@ -44,7 +44,7 @@ fn next(events: &Receiver<OutputEvent>) -> OutputEvent {
 
 impl Rig {
     fn new() -> Self {
-        let system = TestSystem::default();
+        let system = FaultySystem::default();
         let ports = system.open();
         let piano = piano();
         system.list(std::slice::from_ref(&piano));
@@ -281,7 +281,7 @@ fn a_note_that_the_port_does_not_take_gets_no_end() {
 
 #[test]
 fn a_function_that_panics_has_its_notes_ended() {
-    let system = TestSystem::default();
+    let system = FaultySystem::default();
     let ports = system.open();
     let piano = piano();
     let own: Arc<OnceLock<Weak<OutputConnection>>> = Arc::default();

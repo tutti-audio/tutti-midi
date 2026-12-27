@@ -170,6 +170,8 @@
 //! - `winmm`: the WinMM backend of Windows. Both may be on; see [`Backend`].
 //! - `serde`: `Serialize` and `Deserialize` on [`PortDirection`], [`OsPortIdentity`] and
 //!   [`WinMmPort`].
+//! - `test-system`: the module `testing`, a MIDI system for the tests of programs. In a web
+//!   browser there is none.
 //! - `sequencer-tests`, `services-tests` and `winmm-tests`: test suites that need the kernel's
 //!   `snd-seq` or a running Windows MIDI service. Off by default.
 //!
@@ -236,6 +238,12 @@ mod scheduled;
 mod status;
 #[cfg(test)]
 mod test_support;
+#[cfg(all(
+    feature = "test-system",
+    not(all(target_arch = "wasm32", target_os = "unknown"))
+))]
+#[cfg_attr(docsrs, doc(cfg(feature = "test-system")))]
+pub mod testing;
 pub mod virtual_endpoint;
 
 pub use backend::Backend;

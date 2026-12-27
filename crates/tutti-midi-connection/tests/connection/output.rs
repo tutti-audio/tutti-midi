@@ -11,7 +11,7 @@ use tutti_midi_connection::{
     InputConfig, InputEvent, OutputConfig, OutputConnection, OutputEvent, Ports,
 };
 
-use crate::system::{SendFailure, TestSystem, keyboard, port};
+use crate::system::{FaultySystem, SendFailure, keyboard, port};
 use crate::{HANG_GUARD, assert_silent, midi2_note, note, note_end, other_note, wait_until};
 
 /// A call that must not wait is much quicker than this, and what it must not wait for takes longer.
@@ -70,7 +70,7 @@ fn open_name(connection: &OutputConnection) -> Option<String> {
 
 #[test]
 fn a_synthesizer_is_found_again_and_no_other_port_takes_its_place() {
-    let system = TestSystem::default();
+    let system = FaultySystem::default();
     let ports = system.open();
     let (piano, drums) = (synth(1, "Piano"), synth(2, "Drums"));
     // It does not take anything: it only sends to the computer.
@@ -107,7 +107,7 @@ fn a_synthesizer_is_found_again_and_no_other_port_takes_its_place() {
 
 #[test]
 fn a_time_is_kept_and_one_that_has_passed_means_now() {
-    let system = TestSystem::default();
+    let system = FaultySystem::default();
     let ports = system.open();
     let piano = synth(1, "Piano");
     system.list(std::slice::from_ref(&piano));
@@ -131,7 +131,7 @@ fn a_time_is_kept_and_one_that_has_passed_means_now() {
 
 #[test]
 fn a_port_is_open_once_for_all_connections() {
-    let system = TestSystem::default();
+    let system = FaultySystem::default();
     let ports = system.open();
     let piano = synth(1, "Piano");
     system.list(std::slice::from_ref(&piano));
@@ -157,7 +157,7 @@ fn a_port_is_open_once_for_all_connections() {
 
 #[test]
 fn an_input_and_an_output_of_one_port_do_not_disturb_each_other() {
-    let system = TestSystem::default();
+    let system = FaultySystem::default();
     let ports = system.open();
     let piano = port(1, "Piano", PortDirection::Bidirectional);
     system.set_busy_for_output(&piano, true);
@@ -186,7 +186,7 @@ fn an_input_and_an_output_of_one_port_do_not_disturb_each_other() {
 
 #[test]
 fn what_arrives_does_not_wait_for_a_slow_send() {
-    let system = TestSystem::default();
+    let system = FaultySystem::default();
     let ports = system.open();
     let (piano, keys) = (synth(1, "Piano"), keyboard(2, "Keys"));
     system.list(&[piano.clone(), keys.clone()]);
@@ -215,7 +215,7 @@ fn what_arrives_does_not_wait_for_a_slow_send() {
 
 #[test]
 fn of_two_equal_synthesizers_the_one_that_works_is_opened_and_stays() {
-    let system = TestSystem::default();
+    let system = FaultySystem::default();
     let ports = system.open();
     let (first, second) = (synth(1, "Piano"), synth(2, "Piano"));
     system.set_busy(&first, true);
@@ -234,7 +234,7 @@ fn of_two_equal_synthesizers_the_one_that_works_is_opened_and_stays() {
 
 #[test]
 fn what_was_sent_before_a_drop_still_comes_out() {
-    let system = TestSystem::default();
+    let system = FaultySystem::default();
     let ports = system.open();
     let piano = synth(1, "Piano");
     system.list(std::slice::from_ref(&piano));
@@ -253,7 +253,7 @@ fn what_was_sent_before_a_drop_still_comes_out() {
 
 #[test]
 fn dropping_everything_waits_for_what_is_scheduled() {
-    let system = TestSystem::default();
+    let system = FaultySystem::default();
     let ports = system.open();
     let piano = synth(1, "Piano");
     system.list(std::slice::from_ref(&piano));
@@ -267,7 +267,7 @@ fn dropping_everything_waits_for_what_is_scheduled() {
 
 #[test]
 fn an_output_that_closes_slowly_does_not_hold_up_the_app() {
-    let system = TestSystem::default();
+    let system = FaultySystem::default();
     system.set_output_close_delay(Duration::from_secs(5));
     let ports = system.open();
     let piano = synth(1, "Piano");
@@ -281,7 +281,7 @@ fn an_output_that_closes_slowly_does_not_hold_up_the_app() {
 
 #[test]
 fn sending_does_not_wait_while_another_port_is_opened_or_closed() {
-    let system = TestSystem::default();
+    let system = FaultySystem::default();
     let ports = system.open();
     let (piano, drums) = (synth(1, "Piano"), synth(2, "Drums"));
     system.list(&[piano.clone(), drums.clone()]);
@@ -313,7 +313,7 @@ fn sending_does_not_wait_while_another_port_is_opened_or_closed() {
 
 #[test]
 fn sending_does_not_wait_for_a_function_of_the_app() {
-    let system = TestSystem::default();
+    let system = FaultySystem::default();
     let ports = system.open();
     let piano = synth(1, "Piano");
     system.list(std::slice::from_ref(&piano));
@@ -342,7 +342,7 @@ fn sending_does_not_wait_for_a_function_of_the_app() {
 #[test]
 fn a_function_of_an_input_can_send_also_as_the_output_fails() {
     for failure in [SendFailure::Reported, SendFailure::Unreported] {
-        let system = TestSystem::default();
+        let system = FaultySystem::default();
         let ports = system.open();
         let (keys, piano) = (keyboard(1, "Keys"), synth(2, "Piano"));
         system.list(&[keys.clone(), piano.clone()]);
@@ -377,7 +377,7 @@ fn a_function_of_an_input_can_send_also_as_the_output_fails() {
 #[test]
 fn a_function_of_an_output_can_send_also_as_the_output_fails() {
     for failure in [SendFailure::Reported, SendFailure::Unreported] {
-        let system = TestSystem::default();
+        let system = FaultySystem::default();
         let ports = system.open();
         let piano = synth(1, "Piano");
         let own: Arc<OnceLock<Weak<OutputConnection>>> = Arc::default();
@@ -406,7 +406,7 @@ fn a_function_of_an_output_can_send_also_as_the_output_fails() {
 
 #[test]
 fn a_port_that_fails_is_closed_and_opened_again() {
-    let system = TestSystem::default();
+    let system = FaultySystem::default();
     let ports = system.open();
     let piano = synth(1, "Piano");
     system.list(std::slice::from_ref(&piano));
@@ -425,7 +425,7 @@ fn a_port_that_fails_is_closed_and_opened_again() {
 
 #[test]
 fn a_port_that_ends_while_it_is_sent_to_is_opened_again() {
-    let system = TestSystem::default();
+    let system = FaultySystem::default();
     let ports = system.open();
     let piano = synth(1, "Piano");
     system.list(std::slice::from_ref(&piano));
@@ -444,7 +444,7 @@ fn a_port_that_ends_while_it_is_sent_to_is_opened_again() {
 
 #[test]
 fn a_full_port_gives_the_packets_back() {
-    let system = TestSystem::default();
+    let system = FaultySystem::default();
     let ports = system.open();
     let piano = synth(1, "Piano");
     system.list(std::slice::from_ref(&piano));
@@ -462,7 +462,7 @@ fn a_full_port_gives_the_packets_back() {
 
 #[test]
 fn a_port_that_changes_to_midi_2_is_opened_again_and_loses_nothing() {
-    let system = TestSystem::default();
+    let system = FaultySystem::default();
     let ports = system.open();
     let piano = synth(1, "Piano");
     system.list(std::slice::from_ref(&piano));
@@ -487,7 +487,7 @@ fn a_port_that_changes_to_midi_2_is_opened_again_and_loses_nothing() {
 
 #[test]
 fn what_a_close_gives_up_on_is_counted() {
-    let system = TestSystem::default();
+    let system = FaultySystem::default();
     let builder = Builder::new().close_timeout(Duration::from_millis(50));
     let ports = system.open_with(builder);
     let piano = synth(1, "Piano");
@@ -505,7 +505,7 @@ fn what_a_close_gives_up_on_is_counted() {
 
 #[test]
 fn losses_count_from_when_a_connection_knew_the_port() {
-    let system = TestSystem::default();
+    let system = FaultySystem::default();
     let ports = system.open();
     let piano = synth(1, "Piano");
     system.list(std::slice::from_ref(&piano));
@@ -530,7 +530,7 @@ fn losses_count_from_when_a_connection_knew_the_port() {
 
 #[test]
 fn a_function_that_panics_ends_only_its_own_connection() {
-    let system = TestSystem::default();
+    let system = FaultySystem::default();
     let ports = system.open();
     let piano = synth(1, "Piano");
     let config = OutputConfig::port(piano.identity.clone());
@@ -552,7 +552,7 @@ fn a_function_that_panics_ends_only_its_own_connection() {
 
 #[test]
 fn a_system_that_fails_ends_every_connection() {
-    let system = TestSystem::default();
+    let system = FaultySystem::default();
     let ports = system.open();
     let piano = synth(1, "Piano");
     system.list(std::slice::from_ref(&piano));
@@ -574,7 +574,7 @@ fn a_system_that_fails_ends_every_connection() {
 
 #[test]
 fn a_device_that_takes_a_number_while_it_is_opened_is_not_sent_to() {
-    let system = TestSystem::default();
+    let system = FaultySystem::default();
     system.set_open_delay(Duration::from_secs(1));
     let ports = system.open();
     let piano = synth(1, "Piano");

@@ -10,7 +10,7 @@ use tutti_midi_connection::tutti_midi_os::Error;
 use tutti_midi_connection::{InputConfig, PortsReady};
 
 use crate::HANG_GUARD;
-use crate::system::{TestSystem, keyboard};
+use crate::system::{FaultySystem, keyboard};
 
 /// A waker that counts how often it is woken.
 #[derive(Default)]
@@ -36,7 +36,7 @@ fn poll(ready: &mut PortsReady, woken: &Arc<Woken>) -> Poll<Result<(), Error>> {
 #[test]
 fn ports_listed_before_the_first_poll_are_ready_at_once() {
     fn takes_any_executor(_: &(impl Future + Send + 'static)) {}
-    let system = TestSystem::default();
+    let system = FaultySystem::default();
     let ports = system.open();
     system.list(&[keyboard(1, "Piano")]);
     ports.ready().recv_timeout(HANG_GUARD).unwrap();
@@ -49,7 +49,7 @@ fn ports_listed_before_the_first_poll_are_ready_at_once() {
 
 #[test]
 fn all_who_wait_are_woken() {
-    let system = TestSystem::default();
+    let system = FaultySystem::default();
     let ports = system.open();
     let (mut first, mut second) = (ports.ready(), ports.ready());
     let (first_woken, second_woken) = (Arc::default(), Arc::default());
@@ -71,7 +71,7 @@ fn all_who_wait_are_woken() {
 
 #[test]
 fn only_the_waker_given_last_is_woken() {
-    let system = TestSystem::default();
+    let system = FaultySystem::default();
     let ports = system.open();
     let mut ready = ports.ready();
     let (old, new): (Arc<Woken>, Arc<Woken>) = Default::default();
@@ -85,7 +85,7 @@ fn only_the_waker_given_last_is_woken() {
 
 #[test]
 fn a_future_that_is_dropped_leaves_no_waker() {
-    let system = TestSystem::default();
+    let system = FaultySystem::default();
     let ports = system.open();
     let (mut dropped, mut kept) = (ports.ready(), ports.ready());
     let (dropped_woken, kept_woken): (Arc<Woken>, Arc<Woken>) = Default::default();
@@ -100,7 +100,7 @@ fn a_future_that_is_dropped_leaves_no_waker() {
 
 #[test]
 fn a_failure_of_the_system_ends_the_wait() {
-    let system = TestSystem::default();
+    let system = FaultySystem::default();
     let ports = system.open();
     let mut ready = ports.ready();
     let woken = Arc::default();
@@ -115,7 +115,7 @@ fn a_failure_of_the_system_ends_the_wait() {
 
 #[test]
 fn closing_the_ports_ends_the_wait() {
-    let system = TestSystem::default();
+    let system = FaultySystem::default();
     let ports = system.open();
     let mut ready = ports.ready();
     let woken = Arc::default();
@@ -141,7 +141,7 @@ fn closing_the_ports_ends_the_wait() {
 /// same: no one is told that the ports are listed after `Ports::error` says they are not.
 #[test]
 fn a_failure_is_told_while_a_port_is_being_opened() {
-    let system = TestSystem::default();
+    let system = FaultySystem::default();
     let ports = system.open();
     system.list(&[keyboard(1, "Piano")]);
     ports.ready().recv_timeout(HANG_GUARD).unwrap();
@@ -164,7 +164,7 @@ fn a_waker_that_panics_does_not_keep_the_next_from_being_woken() {
         }
     }
 
-    let system = TestSystem::default();
+    let system = FaultySystem::default();
     let ports = system.open();
     let (mut first, mut second) = (ports.ready(), ports.ready());
     let panicking = Waker::from(Arc::new(Panicking));

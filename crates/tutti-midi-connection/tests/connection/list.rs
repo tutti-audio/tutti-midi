@@ -6,7 +6,7 @@ use tutti_midi_connection::tutti_midi_os::{Error, PortDirection};
 use tutti_midi_connection::tutti_rt_notify::{Listener, Notifiers};
 use tutti_midi_connection::{OutputConfig, OutputEvent};
 
-use crate::system::{TestSystem, port};
+use crate::system::{FaultySystem, port};
 use crate::{HANG_GUARD, wait_until};
 
 /// Whether a notification has come since the last call that returned `true`.
@@ -17,7 +17,7 @@ fn is_notified(listener: &mut Listener) -> bool {
 
 #[test]
 fn every_listener_is_told_of_a_port_that_comes_and_goes() {
-    let system = TestSystem::default();
+    let system = FaultySystem::default();
     let ports = system.open();
     let (notifiers, _tick) = Notifiers::new();
     let [mut first, mut second] = [(); 2].map(|()| {
@@ -40,7 +40,7 @@ fn every_listener_is_told_of_a_port_that_comes_and_goes() {
 
 #[test]
 fn a_port_that_is_opened_is_no_change_of_the_list_and_a_failure_is() {
-    let system = TestSystem::default();
+    let system = FaultySystem::default();
     let ports = system.open();
     let piano = port(1, "Piano", PortDirection::Output);
     let (notifiers, _tick) = Notifiers::new();

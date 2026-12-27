@@ -256,6 +256,15 @@ impl<T: InputInterface> From<T> for InputHandle {
 #[derive(Debug)]
 pub struct OutputHandle(pub(crate) Arc<dyn OutputInterface>);
 
+impl OutputHandle {
+    /// Returns the output, for a [backend that wraps another](crate::custom#wrapping-a-backend)
+    /// to call.
+    #[must_use]
+    pub fn as_interface(&self) -> &dyn OutputInterface {
+        &*self.0
+    }
+}
+
 impl<T: OutputInterface> From<T> for OutputHandle {
     fn from(output: T) -> Self {
         Self(Arc::new(output))

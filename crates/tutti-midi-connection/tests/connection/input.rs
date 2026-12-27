@@ -5,7 +5,7 @@ use tutti_midi_connection::tutti_midi_os::tutti_ump::stream::Protocol;
 use tutti_midi_connection::tutti_midi_os::{Builder, Error, PortDirection};
 use tutti_midi_connection::{InputConfig, InputConnection, InputEvent, Ports};
 
-use crate::system::{TestSystem, keyboard, port};
+use crate::system::{FaultySystem, keyboard, port};
 use crate::{HANG_GUARD, assert_silent, midi2_note, note, other_note, wait_until};
 
 fn connect(ports: &Ports, config: InputConfig) -> (InputConnection, Receiver<InputEvent>) {
@@ -47,7 +47,7 @@ fn open_names(connection: &InputConnection) -> Vec<String> {
 
 #[test]
 fn every_keyboard_is_heard_also_one_plugged_in_later() {
-    let system = TestSystem::default();
+    let system = FaultySystem::default();
     let ports = system.open();
     // Before the system has listed anything.
     let (connection, events) = connect(&ports, InputConfig::default());
@@ -73,7 +73,7 @@ fn every_keyboard_is_heard_also_one_plugged_in_later() {
 
 #[test]
 fn one_keyboard_is_found_again_and_no_other_takes_its_place() {
-    let system = TestSystem::default();
+    let system = FaultySystem::default();
     let ports = system.open();
     let (piano, drums) = (keyboard(1, "Piano"), keyboard(2, "Drums"));
     system.list(&[drums.clone(), piano.clone()]);
@@ -102,7 +102,7 @@ fn one_keyboard_is_found_again_and_no_other_takes_its_place() {
 
 #[test]
 fn of_two_equal_keyboards_the_open_one_stays() {
-    let system = TestSystem::default();
+    let system = FaultySystem::default();
     let ports = system.open();
     let (first, second) = (keyboard(1, "Piano"), keyboard(2, "Piano"));
     system.list(std::slice::from_ref(&second));
@@ -121,7 +121,7 @@ fn of_two_equal_keyboards_the_open_one_stays() {
 
 #[test]
 fn of_two_equal_keyboards_the_one_that_works_is_opened() {
-    let system = TestSystem::default();
+    let system = FaultySystem::default();
     let ports = system.open();
     let (first, second) = (keyboard(1, "Piano"), keyboard(2, "Piano"));
     system.set_busy(&first, true);
@@ -139,7 +139,7 @@ fn of_two_equal_keyboards_the_one_that_works_is_opened() {
     drop(connection);
 
     // Both fail, and the second works again.
-    let system = TestSystem::default();
+    let system = FaultySystem::default();
     let ports = system.open();
     system.set_busy(&first, true);
     system.set_busy(&second, true);
@@ -154,7 +154,7 @@ fn of_two_equal_keyboards_the_one_that_works_is_opened() {
 
 #[test]
 fn two_connections_to_one_of_two_equal_keyboards_share_it() {
-    let system = TestSystem::default();
+    let system = FaultySystem::default();
     let ports = system.open();
     let (first, second) = (keyboard(1, "Piano"), keyboard(2, "Piano"));
     let config = InputConfig::port(first.identity.clone());
@@ -171,7 +171,7 @@ fn two_connections_to_one_of_two_equal_keyboards_share_it() {
 
 #[test]
 fn a_device_that_takes_a_number_while_it_is_opened_has_its_own_name() {
-    let system = TestSystem::default();
+    let system = FaultySystem::default();
     system.set_open_delay(Duration::from_millis(300));
     let ports = system.open();
     let piano = keyboard(1, "Piano");
@@ -185,7 +185,7 @@ fn a_device_that_takes_a_number_while_it_is_opened_has_its_own_name() {
 
 #[test]
 fn what_a_port_sends_while_it_is_opened_is_heard() {
-    let system = TestSystem::default();
+    let system = FaultySystem::default();
     system.set_first_packet(note());
     let ports = system.open();
     system.list(&[keyboard(1, "Piano")]);
@@ -196,7 +196,7 @@ fn what_a_port_sends_while_it_is_opened_is_heard() {
 
 #[test]
 fn a_refusal_is_forgotten_when_the_port_opens_or_goes() {
-    let system = TestSystem::default();
+    let system = FaultySystem::default();
     let ports = system.open();
     let piano = keyboard(1, "Piano");
     system.set_busy(&piano, true);
@@ -218,7 +218,7 @@ fn a_refusal_is_forgotten_when_the_port_opens_or_goes() {
 
 #[test]
 fn another_device_with_the_same_number_is_opened_at_once() {
-    let system = TestSystem::default();
+    let system = FaultySystem::default();
     let ports = system.open();
     let (_connection, events) = connect(&ports, InputConfig::default());
     system.list(&[keyboard(1, "Piano")]);
@@ -234,7 +234,7 @@ fn another_device_with_the_same_number_is_opened_at_once() {
 
 #[test]
 fn a_keyboard_that_changes_to_midi_2_is_opened_again() {
-    let system = TestSystem::default();
+    let system = FaultySystem::default();
     let ports = system.open();
     let (connection, events) = connect(&ports, InputConfig::default());
     let piano = keyboard(1, "Piano");
@@ -256,7 +256,7 @@ fn a_keyboard_that_changes_to_midi_2_is_opened_again() {
 
 #[test]
 fn a_keyboard_in_use_is_reported_once_and_tried_again() {
-    let system = TestSystem::default();
+    let system = FaultySystem::default();
     let ports = system.open();
     let piano = keyboard(1, "Piano");
     system.set_busy(&piano, true);
@@ -284,7 +284,7 @@ fn a_keyboard_in_use_is_reported_once_and_tried_again() {
 
 #[test]
 fn a_dropped_connection_closes_its_ports_and_no_others() {
-    let system = TestSystem::default();
+    let system = FaultySystem::default();
     let ports = system.open();
     let piano = keyboard(1, "Piano");
     system.list(std::slice::from_ref(&piano));
@@ -310,10 +310,10 @@ fn a_dropped_connection_closes_its_ports_and_no_others() {
 
 #[test]
 fn a_connection_keeps_the_ports_open() {
-    let system = TestSystem::default();
+    let system = FaultySystem::default();
     let ports = system.open();
     assert_eq!(ports, ports.clone());
-    assert_ne!(ports, TestSystem::default().open());
+    assert_ne!(ports, FaultySystem::default().open());
     let piano = keyboard(1, "Piano");
     system.list(std::slice::from_ref(&piano));
     let (connection, events) = connect(&ports, InputConfig::default());
@@ -327,7 +327,7 @@ fn a_connection_keeps_the_ports_open() {
 
 #[test]
 fn messages_say_when_they_arrived() {
-    let system = TestSystem::default();
+    let system = FaultySystem::default();
     let ports = system.open();
     let piano = keyboard(1, "Piano");
     system.list(std::slice::from_ref(&piano));
@@ -347,7 +347,7 @@ fn messages_say_when_they_arrived() {
 
 #[test]
 fn a_function_that_panics_ends_only_its_own_connection() {
-    let system = TestSystem::default();
+    let system = FaultySystem::default();
     let ports = system.open();
     let piano = keyboard(1, "Piano");
     system.list(std::slice::from_ref(&piano));
@@ -367,7 +367,7 @@ fn a_function_that_panics_ends_only_its_own_connection() {
 
 #[test]
 fn a_port_is_closed_if_the_function_panics_when_it_opens() {
-    let system = TestSystem::default();
+    let system = FaultySystem::default();
     let ports = system.open();
     let piano = keyboard(1, "Piano");
     system.list(std::slice::from_ref(&piano));
@@ -378,7 +378,7 @@ fn a_port_is_closed_if_the_function_panics_when_it_opens() {
 
 #[test]
 fn a_port_that_ends_at_once_is_opened_less_and_less_often() {
-    let system = TestSystem::default();
+    let system = FaultySystem::default();
     system.set_flapping();
     let ports = system.open();
     system.list(&[keyboard(1, "Piano")]);
@@ -396,7 +396,7 @@ fn a_port_that_ends_at_once_is_opened_less_and_less_often() {
 
 #[test]
 fn a_system_that_hangs_does_not_hold_up_the_app() {
-    let system = TestSystem::default();
+    let system = FaultySystem::default();
     system.set_open_delay(Duration::from_secs(4));
     let ports = system.open();
     system.list(&[keyboard(1, "Piano"), keyboard(2, "Drums")]);
@@ -413,7 +413,7 @@ fn a_system_that_hangs_does_not_hold_up_the_app() {
 
 #[test]
 fn a_system_that_closes_slowly_does_not_hold_up_the_app() {
-    let system = TestSystem::default();
+    let system = FaultySystem::default();
     system.set_close_delay(Duration::from_secs(5));
     let ports = system.open_with(Builder::new().close_timeout(Duration::from_secs(10)));
     system.list(&[keyboard(1, "Piano")]);
@@ -426,7 +426,7 @@ fn a_system_that_closes_slowly_does_not_hold_up_the_app() {
 
 #[test]
 fn a_system_that_fails_ends_every_connection() {
-    let system = TestSystem::default();
+    let system = FaultySystem::default();
     let ports = system.open();
     system.list(&[keyboard(1, "Piano")]);
     let (connection, events) = connect(&ports, InputConfig::default());
@@ -452,7 +452,7 @@ fn a_system_that_fails_ends_every_connection() {
 
 #[test]
 fn an_app_waits_for_the_list_of_ports() {
-    let system = TestSystem::default();
+    let system = FaultySystem::default();
     let ports = system.open();
     let error = ports.ready().recv_timeout(Duration::from_millis(1));
     assert!(matches!(error, Err(Error::TimedOut { .. })));
@@ -472,12 +472,12 @@ fn an_app_waits_for_the_list_of_ports() {
     assert!(matches!(error, Err(Error::PermissionDenied)));
 
     // The queue is too short for the events of all ports.
-    let system = TestSystem::default();
+    let system = FaultySystem::default();
     let ports = system.open_with(Builder::new().event_capacity(2));
     system.list(&[keyboard(1, "Piano"), keyboard(2, "Drums")]);
     ports.ready().recv_timeout(HANG_GUARD).unwrap();
 
-    let system = TestSystem::default();
+    let system = FaultySystem::default();
     let ports = system.open();
     system.fail(Error::PermissionDenied);
     let error = ports.ready().recv_timeout(HANG_GUARD);
@@ -486,7 +486,7 @@ fn an_app_waits_for_the_list_of_ports() {
 
 #[test]
 fn messages_that_come_too_fast_are_counted() {
-    let system = TestSystem::default();
+    let system = FaultySystem::default();
     let ports = system.open_with(Builder::new().event_capacity(4));
     let piano = keyboard(1, "Piano");
     system.list(std::slice::from_ref(&piano));

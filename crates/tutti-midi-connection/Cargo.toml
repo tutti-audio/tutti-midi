@@ -37,6 +37,8 @@ web-time = { workspace = true }
 serde = { workspace = true, optional = true }
 
 [dev-dependencies]
+# The MIDI system that the tests play.
+tutti-midi-os = { workspace = true, features = ["test-system"] }
 serde_json = "1.0.100"
 
 [package.metadata.docs.rs]
