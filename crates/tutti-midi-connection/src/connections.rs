@@ -24,8 +24,8 @@ use crate::ready::Ready;
 pub(crate) use inputs::InputPorts;
 use outputs::{OpenOutputPorts, is_sending};
 pub(crate) use outputs::{OutputPorts, SendRoute};
-use ports_and_connections::{ClosedPort, is_same};
-pub(crate) use ports_and_connections::{Connected, PortKind, PortsAndConnections};
+pub(crate) use ports_and_connections::{ConnectionEntry, PortKind, PortsAndConnections};
+use ports_and_connections::{PortToClose, is_same};
 pub(crate) use progress::ThreadProgress;
 
 pub(crate) struct Connections {
@@ -65,8 +65,8 @@ impl Connections {
         *clock
     }
 
-    pub(crate) fn add_connection<K: PortKind>(&self, connected: Connected<K>) -> u64 {
-        let id = K::table(self).lock().add(connected);
+    pub(crate) fn add_connection<K: PortKind>(&self, entry: ConnectionEntry<K>) -> u64 {
+        let id = K::table(self).lock().add(entry);
         self.wake();
         id
     }
@@ -81,7 +81,7 @@ impl Connections {
     pub(crate) fn read_connection<K: PortKind, R>(
         &self,
         id: u64,
-        read: impl FnOnce(&Connected<K>) -> R,
+        read: impl FnOnce(&ConnectionEntry<K>) -> R,
     ) -> R {
         read(K::table(self).lock().find_connection(id))
     }
@@ -104,7 +104,7 @@ impl Connections {
         let has_events = client
             .upgrade()
             .is_some_and(|client| self.take_events(&client));
-        let must_close = self.inputs.lock().read_all(*clock);
+        let must_close = self.inputs.lock().read_all_ports(*clock);
         if has_events || must_close || self.open_output_ports.has_closed_port() {
             self.wake();
         }
@@ -138,8 +138,8 @@ impl Connections {
     }
 
     /// Says that the thread holds nothing any more.
-    pub(crate) fn set_ended(&self) {
-        self.progress.set_ended();
+    pub(crate) fn mark_thread_ended(&self) {
+        self.progress.mark_thread_ended();
     }
 
     pub(crate) fn ready(&self) -> Ready {
@@ -158,8 +158,8 @@ impl Connections {
             }
             // After the ports, so that a failure in between is seen.
             let next_update = if let Some(error) = client.error() {
-                self.end::<InputPorts>(&error, clock);
-                self.end::<OutputPorts>(&error, clock);
+                self.end_connections::<InputPorts>(&error, clock);
+                self.end_connections::<OutputPorts>(&error, clock);
                 self.progress.set_ready(Err(error));
                 None
             } else {
@@ -172,8 +172,8 @@ impl Connections {
                 next_input.into_iter().chain(next_output).min()
             };
             if self.progress.wait_for_change(next_update) {
-                self.close_all::<InputPorts>();
-                self.close_all::<OutputPorts>();
+                self.close_all_ports::<InputPorts>();
+                self.close_all_ports::<OutputPorts>();
                 return;
             }
         }
@@ -189,11 +189,11 @@ impl Connections {
     ) -> Option<Instant> {
         ports.retain(|port| K::has_direction(port.direction));
         let mut table = K::table(self).lock();
-        let closed = table.close_ports(&ports, clock);
-        let to_open = table.find_missing(&ports);
+        let ports_to_close = table.close_ports(&ports, clock);
+        let to_open = table.find_ports_to_open(&ports);
         drop(table);
         // The old ones first, and not under the lock.
-        self.close_ports::<K>(closed);
+        self.close_ports::<K>(ports_to_close);
         for port in to_open {
             if self.progress.is_stopped() {
                 return None;
@@ -214,25 +214,25 @@ impl Connections {
             }
             let mut table = K::table(self).lock();
             match opened {
-                Ok(handle) => table.add_open(port, handle),
+                Ok(handle) => table.add_open_port(port, handle),
                 Err(error) => table.add_failure(&port, error),
             }
             table.notify_connections(&ports, clock);
             // The next port can take long to open.
-            table.read_all(clock);
+            table.read_all_ports(clock);
         }
         let mut table = K::table(self).lock();
         table.notify_connections(&ports, clock);
         // The system may have delivered since before the port was in the list, without a call that
         // could read it. Or a function has panicked in the meantime.
-        if table.read_all(clock) {
+        if table.read_all_ports(clock) {
             return Some(Instant::now());
         }
-        table.next_retry(&ports)
+        table.next_retry_time(&ports)
     }
 
     /// Closes ports that have been taken out of their table, with no lock taken.
-    fn close_ports<K: PortKind>(&self, closed: Vec<ClosedPort<K>>) {
+    fn close_ports<K: PortKind>(&self, closed: Vec<PortToClose<K>>) {
         for closed in closed {
             let (connection_ids, handle) = closed.into_parts();
             let losses = K::close(handle);
@@ -241,17 +241,17 @@ impl Connections {
     }
 
     /// Ends all connections because the system has failed.
-    fn end<K: PortKind>(&self, error: &Error, clock: Clock) {
+    fn end_connections<K: PortKind>(&self, error: &Error, clock: Clock) {
         let mut table = K::table(self).lock();
         let closed = table.close_ports(&[], clock);
-        table.end(error);
+        table.end_connections(error);
         drop(table);
         self.close_ports::<K>(closed);
     }
 
     /// Closes all ports, as the thread stops. No connection is left then.
-    fn close_all<K: PortKind>(&self) {
-        let handles = K::table(self).lock().take_open();
+    fn close_all_ports<K: PortKind>(&self) {
+        let handles = K::table(self).lock().take_open_handles();
         for handle in handles {
             K::close(handle);
         }

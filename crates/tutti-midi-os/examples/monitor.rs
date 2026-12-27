@@ -10,29 +10,33 @@ use std::time::Duration;
 use tutti_midi_os::{Builder, Event};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let wanted = std::env::args().nth(1);
-    let (wake, woken) = mpsc::sync_channel(1);
+    let requested_name = std::env::args().nth(1);
+    let (event_sender, event_receiver) = mpsc::sync_channel(1);
     let client = Builder::new()
         .notify(move || {
-            let _ = wake.try_send(());
+            let _ = event_sender.try_send(());
         })
         .open()?;
 
     // The first listing is complete at `Ready`; the ports are listed by then.
-    'listed: loop {
+    'first_listing: loop {
         while let Some(event) = client.next_event() {
             if matches!(event, Event::Ready) {
-                break 'listed;
+                break 'first_listing;
             }
         }
-        woken.recv_timeout(Duration::from_secs(10))?;
+        event_receiver.recv_timeout(Duration::from_secs(10))?;
     }
 
     let port = client
         .ports()
         .into_iter()
         .filter(|port| port.direction.is_input())
-        .find(|port| wanted.as_ref().is_none_or(|name| &port.name == name))
+        .find(|port| {
+            requested_name
+                .as_ref()
+                .is_none_or(|name| &port.name == name)
+        })
         .ok_or("no such input port")?;
     println!("reading {} ({:?})", port.name, port.protocol);
     let input = client.open_input(&port)?;
@@ -48,6 +52,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if let Some(error) = input.error() {
             return Err(error.into());
         }
-        let _ = woken.recv_timeout(Duration::from_secs(1));
+        let _ = event_receiver.recv_timeout(Duration::from_secs(1));
     }
 }

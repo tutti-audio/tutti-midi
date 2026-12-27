@@ -7,7 +7,7 @@ use tutti_midi_os::{Client, Error, Input, Port, PortDirection};
 use tutti_rt_lock::Mutex;
 
 use super::Connections;
-use super::ports_and_connections::{Connected, PortKind, PortsAndConnections, is_same};
+use super::ports_and_connections::{ConnectionEntry, PortKind, PortsAndConnections, is_same};
 use crate::input::InputEvent;
 
 pub(crate) struct InputPorts;
@@ -42,16 +42,18 @@ impl PortKind for InputPorts {
         input.protocol()
     }
 
-    fn read(port: &Port, input: &Input, connected: &mut [Connected<Self>], clock: Clock) -> Losses {
+    fn read(
+        port: &Port,
+        input: &Input,
+        entries: &mut [ConnectionEntry<Self>],
+        clock: Clock,
+    ) -> Losses {
         // What was lost by now came after what is in the queue. What is lost from now on is told the
         // next time, because more can be in the queue before it.
         let losses = input.losses();
         while let Some(arrival) = input.next_event() {
-            for connected in connected
-                .iter_mut()
-                .filter(|connected| connected.is_using(port))
-            {
-                connected.send(InputEvent::Received {
+            for entry in entries.iter_mut().filter(|entry| entry.is_using(port)) {
+                entry.send(InputEvent::Received {
                     port: port.id,
                     packet: arrival.ump,
                     at: clock.to_reading(arrival.arrived_at),
@@ -59,9 +61,9 @@ impl PortKind for InputPorts {
             }
         }
 
-        for connected in connected {
-            if connected.is_using(port) {
-                connected.report_losses(port, losses);
+        for entry in entries {
+            if entry.is_using(port) {
+                entry.report_losses(port, losses);
             }
         }
         losses
@@ -84,27 +86,27 @@ impl PortKind for InputPorts {
     // A closed input loses nothing more: what came before was read.
     fn add_losses(_: &mut Losses, _: Losses) {}
 
-    fn opened(port: Port) -> InputEvent {
+    fn opened_event(port: Port) -> InputEvent {
         InputEvent::Opened(port)
     }
 
-    fn closed(port: Port, error: Option<Error>) -> InputEvent {
+    fn closed_event(port: Port, error: Option<Error>) -> InputEvent {
         InputEvent::Closed { port, error }
     }
 
-    fn not_opened(port: Port, error: Error) -> InputEvent {
+    fn not_opened_event(port: Port, error: Error) -> InputEvent {
         InputEvent::NotOpened { port, error }
     }
 
-    fn ended(error: Error) -> InputEvent {
+    fn ended_event(error: Error) -> InputEvent {
         InputEvent::Ended(error)
     }
 }
 
-impl Connected<InputPorts> {
+impl ConnectionEntry<InputPorts> {
     /// Tells how much the port has lost in total, if it is more than before.
     fn report_losses(&mut self, port: &Port, total: Losses) {
-        let mut open = self.open.iter_mut();
+        let mut open = self.open_ports.iter_mut();
         let Some(open) = open.find(|open| is_same(&open.port, port)) else {
             return;
         };

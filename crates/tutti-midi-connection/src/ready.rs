@@ -41,14 +41,14 @@ use crate::connections::ThreadProgress;
 pub struct Ready {
     progress: Arc<ThreadProgress>,
     /// Where its waker is kept, once it has been polled and has to wait.
-    key: Option<u64>,
+    waker_key: Option<u64>,
 }
 
 impl Ready {
     pub(crate) fn new(progress: Arc<ThreadProgress>) -> Self {
         Self {
             progress,
-            key: None,
+            waker_key: None,
         }
     }
 
@@ -98,14 +98,14 @@ impl Future for Ready {
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         let this = self.get_mut();
-        this.progress.poll_ready(&mut this.key, cx.waker())
+        this.progress.poll_ready(&mut this.waker_key, cx.waker())
     }
 }
 
 impl Drop for Ready {
     fn drop(&mut self) {
-        if let Some(key) = self.key {
-            self.progress.forget(key);
+        if let Some(key) = self.waker_key {
+            self.progress.remove_waker(key);
         }
     }
 }

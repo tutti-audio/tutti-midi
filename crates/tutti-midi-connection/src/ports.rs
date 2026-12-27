@@ -8,7 +8,7 @@ use std::time::Duration;
 use tutti_midi_os::tutti_units::Losses;
 use tutti_midi_os::{Builder, Client, Error, Port};
 
-use crate::connections::{Connected, Connections, InputPorts, OutputPorts, SendRoute};
+use crate::connections::{ConnectionEntry, Connections, InputPorts, OutputPorts, SendRoute};
 use crate::input::{InputConfig, InputConnection, InputEvent};
 use crate::output::{OutputConfig, OutputConnection, OutputEvent};
 use crate::ready::Ready;
@@ -85,8 +85,12 @@ impl Ports {
     /// ```
     pub fn open_with(builder: Builder) -> Result<Self, Error> {
         let connections = Arc::new(Connections::new());
-        let notified = Arc::clone(&connections);
-        let client = Arc::new(builder.notify(move || notified.read_client()).open()?);
+        let notified_connections = Arc::clone(&connections);
+        let client = Arc::new(
+            builder
+                .notify(move || notified_connections.read_client())
+                .open()?,
+        );
         connections.set_client(Arc::downgrade(&client), client.clock());
         let thread = thread::Builder::new().name("tutti-midi-connection".to_owned());
         let thread = thread.spawn({
@@ -94,7 +98,7 @@ impl Ports {
             move || {
                 connections.run(&client);
                 drop(client);
-                connections.set_ended();
+                connections.mark_thread_ended();
             }
         });
         thread.map_err(|error| Error::Thread(Arc::new(error)))?;
@@ -148,8 +152,9 @@ impl Ports {
         config: InputConfig,
         on_event: impl FnMut(InputEvent) + Send + 'static,
     ) -> InputConnection {
-        let connected = Connected::<InputPorts>::new(config.port, Box::new(on_event), Losses::ZERO);
-        let id = self.0.connections.add_connection(connected);
+        let entry =
+            ConnectionEntry::<InputPorts>::new(config.port, Box::new(on_event), Losses::ZERO);
+        let id = self.0.connections.add_connection(entry);
         InputConnection::new(Arc::clone(&self.0), id)
     }
 
@@ -198,9 +203,9 @@ impl Ports {
     ) -> OutputConnection {
         let route = Arc::new(SendRoute::default());
         let state = Arc::clone(&route);
-        let chosen = Some(config.port);
-        let connected = Connected::<OutputPorts>::new(chosen, Box::new(on_event), state);
-        let id = self.0.connections.add_connection(connected);
+        let chosen_port = Some(config.port);
+        let entry = ConnectionEntry::<OutputPorts>::new(chosen_port, Box::new(on_event), state);
+        let id = self.0.connections.add_connection(entry);
         OutputConnection::new(Arc::clone(&self.0), id, route)
     }
 }

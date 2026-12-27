@@ -17,7 +17,7 @@ use tutti_rt_lock::{Mutex, RwLock};
 use web_time::Instant;
 
 use super::Connections;
-use super::ports_and_connections::{Connected, PortKind, PortsAndConnections};
+use super::ports_and_connections::{ConnectionEntry, PortKind, PortsAndConnections};
 use crate::output::OutputEvent;
 
 thread_local! {
@@ -30,11 +30,11 @@ pub(super) fn is_sending() -> bool {
 }
 
 /// Marks this thread as sending until it is dropped.
-struct SendingMark {
+struct SendingGuard {
     was_sending: bool,
 }
 
-impl SendingMark {
+impl SendingGuard {
     fn new() -> Self {
         Self {
             was_sending: IS_SENDING.replace(true),
@@ -42,7 +42,7 @@ impl SendingMark {
     }
 }
 
-impl Drop for SendingMark {
+impl Drop for SendingGuard {
     fn drop(&mut self) {
         IS_SENDING.set(self.was_sending);
     }
@@ -66,7 +66,7 @@ impl OutputPort {
         self.output.read().as_ref().is_some_and(Output::is_closed)
     }
 
-    fn unsent(&self) -> Losses {
+    fn unsent_losses(&self) -> Losses {
         let output = self.output.read();
         output.as_ref().map_or(Losses::ZERO, Output::unsent)
     }
@@ -117,7 +117,7 @@ impl SendRoute {
         let port = self.0.lock().port.clone().ok_or_else(disconnected)?;
         let at = connections.clock().to_instant(at);
         let sent = {
-            let _mark = SendingMark::new();
+            let _mark = SendingGuard::new();
             let output = port.output.read();
             let output = output.as_ref().ok_or_else(disconnected)?;
             output.send_at(at, packets)
@@ -133,7 +133,7 @@ impl SendRoute {
         let target = self.0.lock();
         let mut losses = target.earlier_losses;
         if let Some(port) = &target.port {
-            losses += port.unsent().saturating_sub(target.known_unsent);
+            losses += port.unsent_losses().saturating_sub(target.known_unsent);
         }
         losses
     }
@@ -182,8 +182,8 @@ impl PortKind for OutputPorts {
     }
 
     // Nothing arrives at an output.
-    fn read(_: &Port, port: &Arc<OutputPort>, _: &mut [Connected<Self>], _: Clock) -> Losses {
-        port.unsent()
+    fn read(_: &Port, port: &Arc<OutputPort>, _: &mut [ConnectionEntry<Self>], _: Clock) -> Losses {
+        port.unsent_losses()
     }
 
     fn attach(route: &mut Arc<SendRoute>, port: &Arc<OutputPort>, known_losses: Losses) {
@@ -195,7 +195,7 @@ impl PortKind for OutputPorts {
     fn detach(route: &mut Arc<SendRoute>) {
         let mut target = route.0.lock();
         if let Some(port) = target.port.take() {
-            let losses = port.unsent().saturating_sub(target.known_unsent);
+            let losses = port.unsent_losses().saturating_sub(target.known_unsent);
             target.earlier_losses += losses;
         }
     }
@@ -224,19 +224,19 @@ impl PortKind for OutputPorts {
         route.0.lock().earlier_losses += losses;
     }
 
-    fn opened(port: Port) -> OutputEvent {
+    fn opened_event(port: Port) -> OutputEvent {
         OutputEvent::Opened(port)
     }
 
-    fn closed(port: Port, error: Option<Error>) -> OutputEvent {
+    fn closed_event(port: Port, error: Option<Error>) -> OutputEvent {
         OutputEvent::Closed { port, error }
     }
 
-    fn not_opened(port: Port, error: Error) -> OutputEvent {
+    fn not_opened_event(port: Port, error: Error) -> OutputEvent {
         OutputEvent::NotOpened { port, error }
     }
 
-    fn ended(error: Error) -> OutputEvent {
+    fn ended_event(error: Error) -> OutputEvent {
         OutputEvent::Ended(error)
     }
 }

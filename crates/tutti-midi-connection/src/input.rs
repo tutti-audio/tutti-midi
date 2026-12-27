@@ -8,7 +8,7 @@ use tutti_midi_os::tutti_units::Losses;
 use tutti_midi_os::{Error, OsPortIdentity, Port, PortId};
 use web_time::Instant;
 
-use crate::connections::{Connected, InputPorts};
+use crate::connections::{ConnectionEntry, InputPorts};
 use crate::ports::MidiSystem;
 
 /// Which ports [`Ports::connect_input`](crate::Ports::connect_input) connects.
@@ -117,15 +117,15 @@ impl InputConnection {
         Self { ports, id }
     }
 
-    fn read<R>(&self, read: impl FnOnce(&Connected<InputPorts>) -> R) -> R {
+    fn read<R>(&self, read: impl FnOnce(&ConnectionEntry<InputPorts>) -> R) -> R {
         self.ports.connections.read_connection(self.id, read)
     }
 
     /// Returns the ports that are open now.
     #[must_use]
     pub fn open_ports(&self) -> Vec<Port> {
-        self.read(|connected| {
-            let ports = connected.open.iter().map(|open| open.port.clone());
+        self.read(|entry| {
+            let ports = entry.open_ports.iter().map(|open| open.port.clone());
             ports.collect()
         })
     }
@@ -134,14 +134,14 @@ impl InputConnection {
     /// which an equal device is open instead.
     #[must_use]
     pub fn ports_not_opened(&self) -> Vec<(Port, Error)> {
-        self.read(|connected| connected.not_opened.clone())
+        self.read(|entry| entry.ports_not_opened.clone())
     }
 
     /// Returns how many packets were lost, of all ports since the connection was made: the sum of
     /// what [`InputEvent::PacketsLost`] has reported.
     #[must_use]
     pub fn losses(&self) -> Losses {
-        self.read(|connected| connected.state)
+        self.read(|entry| entry.state)
     }
 
     /// Returns why the connection has ended, or `None` while it goes on.
@@ -150,7 +150,7 @@ impl InputConnection {
     /// could not be opened does not end the connection.
     #[must_use]
     pub fn error(&self) -> Option<Error> {
-        self.read(|connected| connected.error.clone())
+        self.read(|entry| entry.error.clone())
     }
 }
 

@@ -9,7 +9,7 @@ use tutti_midi_os::tutti_units::Losses;
 use tutti_midi_os::{Error, OsPortIdentity, Port};
 use web_time::Instant;
 
-use crate::connections::{Connected, OutputPorts, SendRoute};
+use crate::connections::{ConnectionEntry, OutputPorts, SendRoute};
 use crate::ports::MidiSystem;
 
 /// Which port [`Ports::connect_output`](crate::Ports::connect_output) connects.
@@ -158,7 +158,7 @@ impl OutputConnection {
         Self { ports, id, route }
     }
 
-    fn read<R>(&self, read: impl FnOnce(&Connected<OutputPorts>) -> R) -> R {
+    fn read<R>(&self, read: impl FnOnce(&ConnectionEntry<OutputPorts>) -> R) -> R {
         self.ports.connections.read_connection(self.id, read)
     }
 
@@ -206,7 +206,7 @@ impl OutputConnection {
     /// Returns the port, if it is open now.
     #[must_use]
     pub fn open_port(&self) -> Option<Port> {
-        self.read(|connected| connected.open.first().map(|open| open.port.clone()))
+        self.read(|entry| entry.open_ports.first().map(|open| open.port.clone()))
     }
 
     /// Returns the ports that could not be opened, and why.
@@ -215,7 +215,7 @@ impl OutputConnection {
     /// open instead.
     #[must_use]
     pub fn ports_not_opened(&self) -> Vec<(Port, Error)> {
-        self.read(|connected| connected.not_opened.clone())
+        self.read(|entry| entry.ports_not_opened.clone())
     }
 
     /// Returns how many packets were accepted and then not sent, since the connection was made.
@@ -237,7 +237,7 @@ impl OutputConnection {
     /// could not be opened does not end the connection.
     #[must_use]
     pub fn error(&self) -> Option<Error> {
-        self.read(|connected| connected.error.clone())
+        self.read(|entry| entry.error.clone())
     }
 }
 
