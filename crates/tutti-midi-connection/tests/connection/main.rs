@@ -6,6 +6,7 @@
 
 mod input;
 mod output;
+mod ready;
 mod system;
 
 use std::sync::mpsc::Receiver;

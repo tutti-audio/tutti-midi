@@ -11,6 +11,7 @@ use tutti_midi_os::{Builder, Client, Error, Port};
 use crate::connections::{Connected, Connections, InputPorts, OutputPorts, SendRoute};
 use crate::input::{InputConfig, InputConnection, InputEvent};
 use crate::output::{OutputConfig, OutputConnection, OutputEvent};
+use crate::ready::Ready;
 
 /// How long a drop waits for the system to close the ports.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
@@ -32,7 +33,7 @@ const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 /// use tutti_midi_connection::{InputConfig, Ports};
 ///
 /// let ports = Ports::open()?;
-/// ports.wait_until_ready(Duration::from_secs(2))?;
+/// ports.ready().recv_timeout(Duration::from_secs(2))?;
 /// for port in ports.list() {
 ///     println!("{}", port.name);
 /// }
@@ -55,7 +56,7 @@ impl Ports {
     /// Connects to the MIDI system.
     ///
     /// It returns at once. The system may need a moment to list its ports: see
-    /// [`wait_until_ready`](Self::wait_until_ready). Connections can be made before.
+    /// [`ready`](Self::ready). Connections can be made before.
     ///
     /// # Errors
     ///
@@ -103,20 +104,17 @@ impl Ports {
         })))
     }
 
-    /// Waits until the system has listed its ports, for at most `timeout`.
+    /// Returns what waits until the system has listed its ports: a future, which also has a
+    /// blocking [`recv_timeout`](Ready::recv_timeout).
     ///
-    /// Without it, [`list`](Self::list) can be empty right after [`open`](Self::open).
-    ///
-    /// # Errors
-    ///
-    /// [`Error::TimedOut`] after `timeout`, and the error of the system if it failed.
+    /// Without waiting, [`list`](Self::list) can be empty right after [`open`](Self::open). Any
+    /// number of callers can wait at once.
     ///
     /// # Examples
     ///
-    /// See [`Ports`].
-    pub fn wait_until_ready(&self, timeout: Duration) -> Result<(), Error> {
-        self.0.connections.wait_until_ready(timeout)?;
-        self.error().map_or(Ok(()), Err)
+    /// See [`Ports`] and [`Ready`].
+    pub fn ready(&self) -> Ready {
+        self.0.connections.ready()
     }
 
     /// Returns the ports that are there now.

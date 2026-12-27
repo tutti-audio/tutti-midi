@@ -90,6 +90,7 @@ mod connections;
 mod input;
 mod output;
 mod ports;
+mod ready;
 
 /// Runs the example of the README as a documentation test.
 #[cfg(doctest)]
@@ -99,6 +100,7 @@ struct ReadmeDoctests;
 pub use input::{InputConfig, InputConnection, InputEvent};
 pub use output::{OutputConfig, OutputConnection, OutputEvent};
 pub use ports::Ports;
+pub use ready::Ready;
 /// The ports of the system, whose types this crate takes and gives, re-exported.
 pub use tutti_midi_os;
 /// The clock of [`InputEvent::Received`], re-exported.

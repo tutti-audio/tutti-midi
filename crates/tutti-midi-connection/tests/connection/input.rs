@@ -126,7 +126,7 @@ fn of_two_equal_keyboards_the_one_that_works_is_opened() {
     let (first, second) = (keyboard(1, "Piano"), keyboard(2, "Piano"));
     system.set_busy(&first, true);
     system.list(&[first.clone(), second.clone()]);
-    ports.wait_until_ready(HANG_GUARD).unwrap();
+    ports.ready().recv_timeout(HANG_GUARD).unwrap();
     // Nothing else wakes the thread while it tries them.
     std::thread::sleep(Duration::from_millis(50));
     let config = InputConfig::port(first.identity.clone());
@@ -454,12 +454,12 @@ fn a_system_that_fails_ends_every_connection() {
 fn an_app_waits_for_the_list_of_ports() {
     let system = TestSystem::default();
     let ports = system.open();
-    let error = ports.wait_until_ready(Duration::from_millis(1));
+    let error = ports.ready().recv_timeout(Duration::from_millis(1));
     assert!(matches!(error, Err(Error::TimedOut { .. })));
     let piano = keyboard(1, "Piano");
     std::thread::scope(|scope| {
         let waiting = scope.spawn(|| {
-            ports.wait_until_ready(HANG_GUARD).unwrap();
+            ports.ready().recv_timeout(HANG_GUARD).unwrap();
             ports.list()
         });
         system.list(std::slice::from_ref(&piano));
@@ -468,19 +468,19 @@ fn an_app_waits_for_the_list_of_ports() {
 
     // A failure after that is an error too.
     system.fail(Error::PermissionDenied);
-    let error = ports.wait_until_ready(HANG_GUARD);
+    let error = ports.ready().recv_timeout(HANG_GUARD);
     assert!(matches!(error, Err(Error::PermissionDenied)));
 
     // The queue is too short for the events of all ports.
     let system = TestSystem::default();
     let ports = system.open_with(Builder::new().event_capacity(2));
     system.list(&[keyboard(1, "Piano"), keyboard(2, "Drums")]);
-    ports.wait_until_ready(HANG_GUARD).unwrap();
+    ports.ready().recv_timeout(HANG_GUARD).unwrap();
 
     let system = TestSystem::default();
     let ports = system.open();
     system.fail(Error::PermissionDenied);
-    let error = ports.wait_until_ready(HANG_GUARD);
+    let error = ports.ready().recv_timeout(HANG_GUARD);
     assert!(matches!(error, Err(Error::PermissionDenied)));
 }
 

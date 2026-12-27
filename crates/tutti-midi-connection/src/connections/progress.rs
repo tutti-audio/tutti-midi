@@ -1,13 +1,16 @@
 //! [`ThreadProgress`]: how the app and the thread of `Ports` wait for each other.
 
+use std::collections::BTreeMap;
+use std::task::{Poll, Waker};
 use std::time::Duration;
 
 use tutti_midi_os::Error;
 use tutti_rt_lock::{Condvar, Mutex};
+use tutti_rt_panic::catch;
 use web_time::Instant;
 
 #[derive(Default)]
-pub(super) struct ThreadProgress {
+pub(crate) struct ThreadProgress {
     flags: Mutex<ProgressFlags>,
     changed: Condvar,
 }
@@ -20,6 +23,9 @@ struct ProgressFlags {
     has_ended: bool,
     /// Whether the system has listed its ports, or why it never will.
     ready: Option<Result<(), Error>>,
+    /// The wakers of the futures that wait for `ready`, each under its own key.
+    waiting: BTreeMap<u64, Waker>,
+    last_key: u64,
 }
 
 impl ThreadProgress {
@@ -35,6 +41,7 @@ impl ThreadProgress {
 
     /// Stops the thread, and waits until it has ended, for at most `timeout`.
     pub(super) fn stop(&self, timeout: Duration) {
+        self.set_ready(Err(Error::Closed));
         let mut flags = self.flags.lock();
         flags.is_stopped = true;
         self.changed.notify_all();
@@ -48,18 +55,71 @@ impl ThreadProgress {
         self.changed.notify_all();
     }
 
-    pub(super) fn wait_until_ready(&self, timeout: Duration) -> Result<(), Error> {
+    /// Waits for the answer of [`set_ready`](Self::set_ready), for at most `timeout` if one is
+    /// given.
+    pub(crate) fn receive(&self, timeout: Option<Duration>) -> Result<(), Error> {
         let flags = self.flags.lock();
-        let (flags, _) = self
-            .changed
-            .wait_timeout_while(flags, timeout, |flags| flags.ready.is_none());
+        let is_waiting = |flags: &mut ProgressFlags| flags.ready.is_none();
+        let flags = match timeout {
+            Some(timeout) => {
+                self.changed
+                    .wait_timeout_while(flags, timeout, is_waiting)
+                    .0
+            }
+            None => self.changed.wait_while(flags, is_waiting),
+        };
         let timed_out = || Err(Error::timed_out("the list of ports"));
         flags.ready.clone().unwrap_or_else(timed_out)
     }
 
+    /// As [`receive`](Self::receive), for a future. `key` is where its waker is kept.
+    pub(crate) fn poll_ready(
+        &self,
+        key: &mut Option<u64>,
+        waker: &Waker,
+    ) -> Poll<Result<(), Error>> {
+        // Cloning and dropping a waker runs code of the executor, so neither is done under the lock.
+        let waker = waker.clone();
+        let mut flags = self.flags.lock();
+        if let Some(ready) = &flags.ready {
+            return Poll::Ready(ready.clone());
+        }
+        let key = *key.get_or_insert_with(|| {
+            flags.last_key += 1;
+            flags.last_key
+        });
+        let replaced = flags.waiting.insert(key, waker);
+        drop(flags);
+        drop(replaced);
+        Poll::Pending
+    }
+
+    /// Drops the waker of a future that is dropped.
+    pub(crate) fn forget(&self, key: u64) {
+        let removed = self.flags.lock().waiting.remove(&key);
+        drop(removed);
+    }
+
+    /// Answers those who wait for the list of ports. The first answer stays, except that a
+    /// failure of the system replaces `Ok`.
     pub(super) fn set_ready(&self, ready: Result<(), Error>) {
-        self.flags.lock().ready.get_or_insert(ready);
+        let mut flags = self.flags.lock();
+        let is_news = match &flags.ready {
+            None => true,
+            Some(Ok(())) => !matches!(ready, Ok(()) | Err(Error::Closed)),
+            Some(Err(_)) => false,
+        };
+        if !is_news {
+            return;
+        }
+        flags.ready = Some(ready);
+        let waiting = std::mem::take(&mut flags.waiting);
+        drop(flags);
         self.changed.notify_all();
+        for waker in waiting.into_values() {
+            // One that panics must not keep the others from being woken.
+            let _ = catch(|| waker.wake());
+        }
     }
 
     /// Waits until there is something to do, and returns whether that is to stop.
