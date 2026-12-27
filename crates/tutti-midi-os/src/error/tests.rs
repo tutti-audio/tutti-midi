@@ -17,6 +17,7 @@ fn every_variant() -> Vec<Error> {
             needed: PortDirection::Output,
         },
         Error::ResourceBusy,
+        Error::NoDeviceIdentity,
         Error::NotReady,
         Error::WouldBlock { taken: 2 },
         Error::NotInProtocol {
@@ -170,6 +171,7 @@ fn an_error_converts_into_the_io_error_kind_of_its_cause() {
         Kind::InvalidInput
     );
     assert_eq!(kind(Error::ResourceBusy), Kind::ResourceBusy);
+    assert_eq!(kind(Error::NoDeviceIdentity), Kind::InvalidInput);
     assert_eq!(kind(Error::NotReady), Kind::NotConnected);
     assert_eq!(kind(Error::WouldBlock { taken: 0 }), Kind::WouldBlock);
     assert_eq!(
@@ -215,6 +217,7 @@ fn with_unsent_sets_only_the_unsent_of_a_timed_out_wait() {
 fn an_error_only_the_crate_gives_is_a_backends_mistake() {
     for crate_only in [
         Error::NotReady,
+        Error::NoDeviceIdentity,
         Error::NotInProtocol {
             index: 1,
             protocol: Protocol::Midi1,

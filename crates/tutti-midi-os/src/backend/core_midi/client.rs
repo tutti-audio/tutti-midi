@@ -31,9 +31,7 @@ impl ClientInterface for CoreMidi {
     fn open_input(&self, request: OpenInput<'_>) -> Result<InputHandle, Error> {
         let OpenInput { port, sink } = request;
         let client = process::client().ok_or(Error::NotReady)?;
-        let (input, receiving) = connect_input(client, &self.context, port, sink)?;
-        self.shared.add_input(&receiving);
-        Ok(input.into())
+        connect_input(client, &self.context, port, sink).map(Into::into)
     }
 
     fn open_output(&self, request: OpenOutput<'_>) -> Result<OutputHandle, Error> {

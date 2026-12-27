@@ -10,17 +10,16 @@ use tutti_units::Losses;
 
 use super::Notify;
 use crate::{Error, Role};
-use std::net::SocketAddr;
 use tutti_midi_time::{Clock, Schedule};
 use tutti_network_midi::Transmit;
 
 /// What the lock guards: the endpoint, which queues its events with their times, the packets
 /// `send_at` waits to send, the counts of what was lost, whether the link was closed and what ended
 /// its thread.
-pub(super) struct Locked<E> {
+pub(super) struct Locked<E: Role> {
     pub(super) endpoint: E,
     /// The UMP packets of `send_at` waiting for their time.
-    pub(super) scheduled: Schedule<Option<SocketAddr>>,
+    pub(super) scheduled: Schedule<E::Peer>,
     /// UDP packets dropped because the OS refused them for their destination.
     pub(super) refused: Losses,
     /// UMP packets of `send_at` the endpoint refused when their time came.
@@ -151,7 +150,7 @@ pub(super) fn has_moved_earlier(before: Option<Instant>, after: Option<Instant>)
 }
 
 /// What the link and its thread share.
-pub(super) struct Shared<E> {
+pub(super) struct Shared<E: Role> {
     pub(super) socket: UdpSocket,
     pub(super) clock: Clock,
     pub(super) waits: Waits,
@@ -194,7 +193,7 @@ impl<E: Role> Shared<E> {
     }
 }
 
-impl<E> Shared<E> {
+impl<E: Role> Shared<E> {
     /// The guard of the lock; `tutti_rt_lock` answers it whether or not a panicking holder
     /// poisoned it, and every holder leaves the endpoint consistent where it can panic (the
     /// endpoint's own calls).

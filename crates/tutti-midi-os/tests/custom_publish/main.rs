@@ -13,6 +13,8 @@ use tutti_midi_os::tutti_rt_main_thread::MainThreadMarker;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 use tutti_midi_os::tutti_ump::discovery::{Capabilities, Endpoint, Protocols};
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+use tutti_midi_os::tutti_ump::midi1::device_inquiry::IdentityReply;
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 use tutti_midi_os::tutti_ump::stream::{EndpointName, Protocol};
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 use tutti_midi_os::{Builder, Error, PortDirection, PortId};
@@ -31,6 +33,7 @@ use loopback::{Minimal, NOTE, Rig, port};
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 fn endpoint() -> Endpoint {
     Endpoint::builder(Capabilities::new(Protocols::Both), Protocol::Midi1)
+        .identity(IdentityReply::MIDI2_NON_COMMERCIAL)
         .name(EndpointName::new("Loop").unwrap())
         .build()
         .unwrap()
@@ -47,6 +50,24 @@ fn a_backend_that_publishes_nothing_refuses_by_name() {
     assert!(matches!(
         client.publish(main, &endpoint()),
         Err(Error::Unsupported(_))
+    ));
+}
+
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+/// An Endpoint that does not say who it is is refused by name, and the backend is not asked: the
+/// same backend that publishes nothing answers `Unsupported` when it is.
+fn an_endpoint_with_no_device_identity_is_not_published() {
+    let main = MainThreadMarker::new().expect("main runs on the main thread");
+    let client = Builder::new()
+        .custom(|_: Context| Ok(Minimal))
+        .open()
+        .unwrap();
+    let anonymous = Endpoint::builder(Capabilities::new(Protocols::Both), Protocol::Midi1)
+        .build()
+        .unwrap();
+    assert!(matches!(
+        client.publish(main, &anonymous),
+        Err(Error::NoDeviceIdentity)
     ));
 }
 
@@ -142,6 +163,10 @@ fn dropping_the_endpoint_releases_it_while_a_sender_lives() {
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 fn main() {
     let cases: &[(&str, fn())] = &[
+        (
+            "an_endpoint_with_no_device_identity_is_not_published",
+            an_endpoint_with_no_device_identity_is_not_published,
+        ),
         (
             "a_backend_that_publishes_nothing_refuses_by_name",
             a_backend_that_publishes_nothing_refuses_by_name,

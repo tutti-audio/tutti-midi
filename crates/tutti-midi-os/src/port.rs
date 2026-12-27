@@ -5,7 +5,9 @@ use core::fmt;
 use tutti_ump::discovery::Protocols;
 use tutti_ump::stream::Protocol;
 
-use crate::{EndpointInfo, OsPortIdentity};
+use tutti_ump::discovery::EndpointReport;
+
+use crate::OsPortIdentity;
 
 /// The number that names a MIDI port while it is connected.
 ///
@@ -183,14 +185,19 @@ pub struct Port {
     ///
     /// WinMM and web browsers always report `Midi1`.
     pub protocol: Option<Protocol>,
-    /// What the system reports about the MIDI 2.0 device behind the port.
+    /// What the system reports about the MIDI 2.0 device behind the port, its *UMP Endpoint*
+    /// (M2-104 section 7.1), with its Function Blocks.
+    ///
+    /// The values are copied as the system gave them, including ones the specification reserves.
+    /// This crate does not check them, so your application decides what to believe. A field the
+    /// system cannot report is `None` or empty: Core MIDI gives no UMP version.
     ///
     /// `None` for a port with no such record.
     ///
     /// # Platform-specific behavior
     ///
     /// Linux, macOS and Windows MIDI Services can report it. WinMM and web browsers never do.
-    pub endpoint: Option<EndpointInfo>,
+    pub endpoint: Option<EndpointReport>,
 }
 
 impl Port {
@@ -265,7 +272,7 @@ impl Port {
     ///
     /// See the example of [`new`](Self::new), which adds the protocols the same way.
     #[must_use]
-    pub fn with_endpoint(mut self, endpoint: EndpointInfo) -> Self {
+    pub fn with_endpoint(mut self, endpoint: EndpointReport) -> Self {
         self.endpoint = Some(endpoint);
         self
     }
@@ -273,3 +280,23 @@ impl Port {
 
 #[cfg(test)]
 mod tests;
+
+/// The protocol to ask the operating system to carry a port in, for a port whose protocol is
+/// `protocol`: that one, and MIDI 2.0 where none is agreed or the system says none.
+///
+/// M2-104 names no default (section 7.1.6: a Stream Configuration Request selects it), and of the
+/// two only asking for MIDI 2.0 loses nothing: translating MIDI 1.0 up keeps every value, and
+/// translating MIDI 2.0 down drops resolution and messages (M2-104 Appendix D). It is safe towards
+/// a receiver that speaks MIDI 1.0 because both systems translate to what the receiver takes:
+///
+/// - ALSA translates each event to the receiving client's `midi_version`: "When clients are
+///   connected between different MIDI versions, the events are translated automatically depending
+///   on the client's version" (the kernel's `Documentation/sound/designs/midi-2.0.rst`).
+/// - Core MIDI translates to the protocol of the connection that receives: an input port's
+///   (`MIDIInputPortCreateWithProtocol`) and a destination's
+///   (`MIDIDestinationCreateWithProtocol`), "the system will automatically convert to this
+///   protocol as needed" (`MIDIServices.h`).
+#[cfg(any(alsa_backend, target_os = "macos", test))]
+pub(crate) fn protocol_to_ask(protocol: Option<Protocol>) -> Protocol {
+    protocol.unwrap_or(Protocol::Midi2)
+}

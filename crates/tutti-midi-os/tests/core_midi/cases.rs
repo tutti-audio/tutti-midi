@@ -6,6 +6,7 @@ use tutti_midi_os::tutti_ump::Group;
 use tutti_midi_os::tutti_ump::Ump;
 use tutti_midi_os::tutti_ump::discovery::{Capabilities, Endpoint, Protocols};
 use tutti_midi_os::tutti_ump::function_block::{Block, Direction, GroupRange, GroupsSpanned};
+use tutti_midi_os::tutti_ump::midi1::device_inquiry::IdentityReply;
 use tutti_midi_os::tutti_ump::stream::{EndpointName, Protocol};
 use tutti_midi_os::{Backend, Builder, Error, Event, OsPortIdentity, PortDirection};
 
@@ -351,6 +352,7 @@ fn the_capabilities_follow_what_the_system_reports() {
 fn endpoint(name: &str) -> Endpoint {
     let groups = GroupRange::new(Group::MIN, GroupsSpanned::new(2).unwrap()).unwrap();
     Endpoint::builder(Capabilities::new(Protocols::Both), Protocol::Midi2)
+        .identity(IdentityReply::MIDI2_NON_COMMERCIAL)
         .name(EndpointName::new(name).unwrap())
         .block(Block::new(Direction::Bidirectional, groups))
         .static_function_blocks()

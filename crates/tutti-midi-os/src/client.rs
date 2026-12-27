@@ -392,6 +392,7 @@ impl Client {
     /// # Errors
     ///
     /// - [`Error::Closed`] if the client is closed.
+    /// - [`Error::NoDeviceIdentity`] if `endpoint` declares no Device Identity.
     /// - [`Error::Unsupported`] where the system has no virtual Endpoint (Windows, the web).
     /// - [`Error::NotReady`] on Core MIDI if the process's Core MIDI client is not made.
     /// - [`Error::TimedOut`] on Core MIDI if a step is still refused at the publish timeout.
@@ -402,12 +403,17 @@ impl Client {
     /// ```no_run
     /// use tutti_midi_os::tutti_rt_main_thread::MainThreadMarker;
     /// use tutti_midi_os::tutti_ump::discovery::{Capabilities, Endpoint, Protocols};
+    /// use tutti_midi_os::tutti_ump::midi1::device_inquiry::IdentityReply;
     /// use tutti_midi_os::tutti_ump::stream::{EndpointName, Protocol};
     ///
     /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
     /// let main = MainThreadMarker::new().expect("called on the main thread");
+    /// // Who makes it. This one is free software: a product that is sold needs its maker's own
+    /// // System Exclusive id (M2-101 Appendix D).
+    /// let identity = IdentityReply::MIDI2_NON_COMMERCIAL;
     /// // Other applications see "My Synth", which speaks MIDI 2.0.
     /// let endpoint = Endpoint::builder(Capabilities::new(Protocols::Both), Protocol::Midi2)
+    ///     .identity(identity)
     ///     .name(EndpointName::new("My Synth")?)
     ///     .build()?;
     /// let client = tutti_midi_os::Client::open()?;

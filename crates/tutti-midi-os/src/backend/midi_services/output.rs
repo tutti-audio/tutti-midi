@@ -10,7 +10,6 @@ use tutti_ump::{Instant, Ump};
 use super::client::Shared;
 use super::clock::{pair, ticks_at};
 use super::error::os_error;
-use crate::batch::whole_messages;
 use crate::custom::{Context, OutputInterface, OutputSink};
 use crate::scheduled::{Scheduled, wait_for_schedule};
 use crate::{Error, OsPortIdentity, Port};
@@ -75,8 +74,9 @@ impl Output {
         now: Instant,
         packets: &[Ump],
     ) -> Result<(), ScheduleError> {
+        // The call is one transmission, which `schedule` saw to.
         let sent = if at <= now {
-            connection.send_all(packets)
+            connection.send_some(packets)
         } else {
             // Read afresh for each call: the two clocks do not keep step.
             let Ok(started) = self.shared.started() else {
@@ -86,12 +86,12 @@ impl Output {
             let ticks = pair(|| self.context.now(), session, frequency)
                 .and_then(|pairing| ticks_at(frequency, pairing, at));
             match ticks {
-                Some(ticks) => connection.send_all_at(ticks, packets),
+                Some(ticks) => connection.send_some_at(ticks, packets),
                 None => return Err(ScheduleError::Full),
             }
         };
         match sent {
-            Ok(()) => Ok(()),
+            Ok(_) => Ok(()),
             Err(
                 Binding::BufferFull
                 | Binding::TimestampOutOfRange
@@ -125,22 +125,13 @@ impl OutputInterface for Output {
     fn send(&self, packets: &[Ump]) -> Result<(), Error> {
         let guard = self.connection.read();
         let connection = guard.as_ref().ok_or(Error::Closed)?;
-        let max_words = max_words(connection)?;
         let mut taken = 0;
         while taken < packets.len() {
-            let call = whole_messages(&packets[taken..], max_words, words);
-            if call == 0 {
-                // A message longer than one transmission can never be sent.
-                return Err(Error::from_os_call(
-                    Operation::SendMultipleMessagesWordArray.name(),
-                    None,
-                    Binding::TransmissionWordCountExceeded,
-                ));
-            }
-            match connection.send_all(&packets[taken..taken + call]) {
-                Ok(()) => taken += call,
+            match connection.send_some(&packets[taken..]) {
+                Ok(sent) => taken += sent,
                 Err(Binding::BufferFull) => return Err(Error::WouldBlock { taken }),
                 Err(Binding::Closed) => return Err(Error::Closed),
+                // A message longer than one transmission, which can never be sent, among them.
                 Err(error) => {
                     return Err(os_error(Operation::SendMultipleMessagesWordArray, error));
                 }

@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use tutti_midi_services::{Endpoint, Error as Binding, Notification, Operation};
 
-use super::endpoint_info::{from_binding, protocol_of, protocols_of};
+use super::endpoint_info::{protocol_of, protocols_of, report_of};
 use super::error::os_error;
 use crate::custom::Context;
 use crate::port_ids::PortIds;
@@ -103,7 +103,7 @@ impl Listing {
             direction: PortDirection::Bidirectional,
             protocols,
             protocol,
-            endpoint: endpoint.info.ok().map(|info| from_binding(&name, info)),
+            endpoint: endpoint.info.ok().map(|info| report_of(&name, info)),
             name,
         }
     }

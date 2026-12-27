@@ -8,6 +8,8 @@ use std::sync::Arc;
 use tutti_alsa::{Client, MidiVersion, Queue};
 use tutti_ump::stream::Protocol;
 
+use crate::port::protocol_to_ask;
+
 use super::own::OwnClient;
 use crate::one_shot::OneShot;
 
@@ -84,11 +86,10 @@ impl SeqClient {
     }
 }
 
-/// The version a client is opened in for a port in `protocol`: MIDI 2.0 where it is in use, so the
-/// kernel converts nothing the port speaks natively, and MIDI 1.0 otherwise (a legacy source
-/// arrives as MIDI 1.0 UMP).
+/// The version a client is opened in for a port in `protocol`, by the one rule of
+/// [`protocol_to_ask`].
 pub(super) fn version_for(protocol: Option<Protocol>) -> MidiVersion {
-    protocol.map_or(MidiVersion::Midi1, MidiVersion::from)
+    MidiVersion::from(protocol_to_ask(protocol))
 }
 
 #[cfg(test)]

@@ -2,8 +2,7 @@
 
 use tutti_core_midi::{EVENT_LIST_MAX_WORDS, event_list_words};
 use tutti_ump::Ump;
-
-use crate::batch::whole_messages;
+use tutti_ump::assembler::prefix_len;
 
 /// The words of an event list a call fills at most: the most one holds, less what an empty one
 /// takes.
@@ -17,7 +16,7 @@ pub(super) const fn list_words(ump: &Ump) -> usize {
 /// How many packets of `packets`, from the first, go into one event list: whole messages, at most
 /// [`MAX_LIST_WORDS`]. Zero only if the first message alone does not fit.
 pub(super) fn list_prefix_len(packets: &[Ump]) -> usize {
-    whole_messages(packets, MAX_LIST_WORDS, list_words)
+    prefix_len(packets, |ump| *ump, MAX_LIST_WORDS, list_words)
 }
 
 /// The position of the first message of `packets` that alone does not fit one event list, which no

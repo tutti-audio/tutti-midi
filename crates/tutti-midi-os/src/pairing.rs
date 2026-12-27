@@ -2,10 +2,12 @@
 //! it. Nothing here reads a clock.
 //!
 //! An operating system stamps an event on a clock of its own (an ALSA queue's real time since it
-//! started, Core MIDI's host time). A backend reads that clock and the client's clock together
-//! once, as a [`Pairing`]; an event's [`Instant`] is then as long before the client's reading as
-//! its stamp is before the operating system's, and a send time becomes the operating system's
-//! reading by the inverse.
+//! started, Core MIDI's host time, the time since a WinMM port started). A [`Pairing`] is that
+//! clock and the client's read at one moment, and every backend places an event by it: as far from
+//! the client's reading as its stamp is from the operating system's, never after the moment it was
+//! seen, and at that moment where it has no stamp. A send time becomes the operating system's
+//! reading by the inverse. [`Arrivals`] keeps a pairing of a clock that can be read;
+//! `PortStart` one of a clock that only says how long a port has run.
 
 use std::time::Duration;
 
@@ -69,13 +71,22 @@ impl Pairing {
         Ok(Self::midpoint(before, now(), os_time))
     }
 
-    /// The instant of an event stamped `stamp` on the operating system's clock: as long before
-    /// the client's reading as `stamp` is before the operating system's. A stamp after the
-    /// reading, or one that reaches before the client clock's origin, is the client's reading.
+    /// The client's instant at which the operating system's clock reads `stamp`, or `None` where
+    /// the client's clock cannot hold it: before its origin.
+    pub(crate) fn instant(self, stamp: Duration) -> Option<Instant> {
+        match stamp.checked_sub(self.os_time) {
+            Some(after) => self.program.checked_add(after),
+            None => self.program.checked_sub(self.os_time - stamp),
+        }
+    }
+
+    /// The instant of an event stamped `stamp` on the operating system's clock, which the pairing
+    /// was read after: as long before the client's reading as `stamp` is before the operating
+    /// system's. A stamp after the reading, or one that reaches before the client clock's origin,
+    /// is the client's reading.
     pub(crate) fn arrival(self, stamp: Duration) -> Instant {
-        self.program
-            .checked_sub(self.os_time.saturating_sub(stamp))
-            .unwrap_or(self.program)
+        self.instant(stamp)
+            .map_or(self.program, |at| at.min(self.program))
     }
 
     /// The operating system clock's reading at `at`, the inverse of [`arrival`](Self::arrival):
@@ -113,25 +124,69 @@ impl Arrivals {
     }
 
     /// The instant, at the reading `now`, of an event stamped `stamp` on the operating system's
-    /// clock. A fresh pairing comes from `pair` when the kept one is stale: one reading of the
-    /// operating system's clock, not one per event. With no pairing to be had the event is at
-    /// `now`.
+    /// clock; `now` for one with no stamp. A fresh pairing comes from `pair` when the kept one is
+    /// stale: one reading of the operating system's clock, not one per event. With no pairing to
+    /// be had the event is at `now`.
     ///
     /// The instant is never after `now`. It may be before the one given to the event ahead, when
     /// two pairings place events by readings of two clocks that were not taken at one instant: the
     /// input's sink brings it up to that one.
     pub(crate) fn arrival(
         &mut self,
-        stamp: Duration,
+        stamp: Option<Duration>,
         now: Instant,
         pair: impl FnOnce() -> Option<Pairing>,
     ) -> Instant {
+        let Some(stamp) = stamp else {
+            return now;
+        };
         if self.is_stale(stamp, now) {
             self.pairing = pair().map(|pairing| (pairing, now));
         }
         self.pairing
             .map_or(now, |(pairing, _)| pairing.arrival(stamp))
             .min(now)
+    }
+}
+
+/// How long after its stamp an event of a [`PortStart`] may be seen before the stamp is not
+/// trusted: a handler that late has been starved, or the stamp's clock has run apart from the
+/// client's by that much.
+#[cfg(any(winmm_backend, test))]
+const MAX_LATENESS: Duration = Duration::from_secs(1);
+
+/// The pairing of a clock that only says how long a port has run: the start is read just before
+/// the port starts, so no event is stamped before it.
+///
+/// An event seen before its stamp (the start was read late) or more than [`MAX_LATENESS`] after
+/// it (the clocks have run apart) is paired anew with the moment it was seen, and the events after
+/// it are placed against that.
+#[cfg(any(winmm_backend, test))]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PortStart {
+    pairing: Pairing,
+}
+
+#[cfg(any(winmm_backend, test))]
+impl PortStart {
+    /// A port that starts at `start`.
+    pub(crate) const fn new(start: Instant) -> Self {
+        Self {
+            pairing: Pairing::new(start, Duration::ZERO),
+        }
+    }
+
+    /// The instant an event stamped `stamped` after the start arrived, seen at `now`: never after
+    /// `now`.
+    pub(crate) fn arrival(&mut self, stamped: Duration, now: Instant) -> Instant {
+        if let Some(at) = self.pairing.instant(stamped)
+            && at <= now
+            && now.saturating_duration_since(at) <= MAX_LATENESS
+        {
+            return at;
+        }
+        self.pairing = Pairing::new(now, stamped);
+        now
     }
 }
 

@@ -3,14 +3,10 @@
 use crate::fixtures::{identity, note_on};
 use crate::settings::builder;
 use std::net::SocketAddr;
-use std::num::{NonZeroU16, NonZeroUsize};
 use std::ops::Deref;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 use tutti_network_midi::authentication::Credentials;
-use tutti_network_midi::config::{
-    EventCapacity, IdleIntervalLimit, PendingTimeout, PingInterval, PingTimeout, RepeatTimeout,
-};
 use tutti_network_midi::session::EndedBy;
 use tutti_network_midi::{Client, EndpointIdentity, Event, Host, SessionConfig, bye, session};
 use tutti_network_midi_udp::{Builder, NetworkLink, Role};
@@ -98,24 +94,6 @@ pub(super) fn client(identity: EndpointIdentity, host: SocketAddr) -> Wired<Clie
     let (builder, woken) = wire(builder());
     let link = builder.connect(host, identity).unwrap();
     Wired { link, woken }
-}
-
-/// The session settings of an endpoint a test drives by hand, without a link.
-///
-/// # Panics
-///
-/// Never: every setting is within its type's range.
-#[must_use]
-pub(super) fn session_config() -> SessionConfig {
-    SessionConfig::new(
-        PingInterval::new(Duration::from_millis(2_000)).expect("within 1 ms to 1 h"),
-        PingTimeout::new(Duration::from_millis(6_000)).expect("within 1 ms to 1 h"),
-        RepeatTimeout::new(Duration::from_millis(5_000)).expect("within 1 ms to 1 h"),
-        PendingTimeout::new(Duration::from_millis(60_000)).expect("within 1 ms to 1 h"),
-        IdleIntervalLimit::new(Duration::from_millis(2_000)).expect("within 1 ms to 1 h"),
-        NonZeroU16::new(256).unwrap(),
-        NonZeroUsize::new(8).unwrap(),
-    )
 }
 
 /// Yields until `done` is true, within the hang guard.

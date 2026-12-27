@@ -28,7 +28,6 @@ mod listing;
 mod names;
 mod outgoing;
 mod pause;
-mod port_start;
 mod sending;
 mod sysex;
 

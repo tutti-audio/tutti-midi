@@ -1,12 +1,13 @@
 //! The settings of admission: how a Host decides whether an Invitation becomes a Session, and what
 //! a Client gives to be admitted.
 
-use std::fmt;
 use std::time::Duration;
-use tutti_network_midi::authentication::{Admission, Credentials, Username};
+use tutti_network_midi::authentication::{Admission, Credentials, Secret, Username};
+use tutti_network_midi::config::{AuthFailureDelay, AuthFailureLifetime, AuthThrottle};
 use tutti_ump::unicode::BoundedTextError;
 
 use super::Builder;
+use super::session::{checked, non_zero};
 use crate::Error;
 
 /// `text` as the [`Username`] of `setting`, or an [`Error::InvalidInput`] that names the setting
@@ -17,22 +18,6 @@ pub(super) fn username(setting: &'static str, text: &str) -> Result<Username, Er
 }
 
 /// How a Host decides whether an Invitation becomes a Session, as the strings the application gave.
-/// A shared secret or a password. Its `Debug` does not print it, so neither does a
-/// [`Builder`]'s.
-pub(super) struct Secret(String);
-
-impl fmt::Debug for Secret {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("Secret(..)")
-    }
-}
-
-impl From<&str> for Secret {
-    fn from(text: &str) -> Self {
-        Self(text.to_owned())
-    }
-}
-
 #[derive(Debug)]
 pub(super) enum Admit {
     Invitation,
@@ -132,8 +117,8 @@ impl Builder {
     /// Sets how many Clients can have a Session with a Host at once.
     ///
     /// One more is answered with a Bye whose reason is 0x40, "Invitation Failed: too many opened
-    /// sessions" (M2-124 chapter 8). Only [`host`](Self::host) uses it. The default is 16: M2-124
-    /// does not specify a value.
+    /// sessions" (M2-124 chapter 8). Only [`host`](Self::host) uses it. The default is 16, that of
+    /// [`HostConfig::new`](tutti_network_midi::HostConfig::new).
     ///
     /// # Examples
     ///
@@ -150,14 +135,15 @@ impl Builder {
     /// ```
     #[must_use]
     pub fn max_sessions(mut self, max_sessions: usize) -> Self {
-        self.max_sessions = max_sessions;
+        self.max_sessions = Some(max_sessions);
         self
     }
 
-    /// Sets how many wrong answers a Host takes from a Client before refusing it.
+    /// Sets how many wrong answers a Host takes from an address before refusing it.
     ///
-    /// This is M2-124 section 6.7, and only [`host`](Self::host) uses it. Zero is refused when the
-    /// link is made. The default is 5: M2-124 does not specify a value.
+    /// This is M2-124 section 6.7, and only [`host`](Self::host) uses it. They are counted by
+    /// network address across Sessions; see [`AuthThrottle`] for when a count is cleared. Zero is
+    /// refused when the link is made. The default is 5, that of [`AuthThrottle::default`].
     ///
     /// # Examples
     ///
@@ -174,14 +160,18 @@ impl Builder {
     /// ```
     #[must_use]
     pub fn max_auth_failures(mut self, failures: u8) -> Self {
-        self.max_auth_failures = failures;
+        self.max_auth_failures = Some(failures);
         self
     }
 
     /// Sets how long a Host waits to answer a Client's first wrong answer.
     ///
-    /// Each later failure doubles the wait (M2-124 section 6.7). Only [`host`](Self::host) uses it.
-    /// The default is 100 ms, the value section 6.7 suggests. It must be between 1 ms and 1 h.
+    /// Each later failure doubles the wait (M2-124 section 6.7), up to
+    /// [`max_auth_failure_delay`](Self::max_auth_failure_delay). Until it ends, the Host checks no
+    /// login from that address, and counts the ones it ignores in
+    /// [`losses`](crate::NetworkLink::losses). Only [`host`](Self::host) uses it.
+    /// The default is 100 ms, the value section 6.7 suggests, as in [`AuthThrottle::default`]. It must
+    /// be between 1 ms and 1 h.
     ///
     /// # Examples
     ///
@@ -199,18 +189,120 @@ impl Builder {
     /// ```
     #[must_use]
     pub fn auth_failure_delay(mut self, delay: Duration) -> Self {
-        self.auth_failure_delay = delay;
+        self.auth_failure_delay = Some(delay);
         self
+    }
+
+    /// Sets the longest the wait after a wrong answer grows to.
+    ///
+    /// A long one slows guessing more, and leaves an address shut out longer after somebody forged
+    /// failures in its name. Only [`host`](Self::host) uses it. The default is 1 minute, that of
+    /// [`AuthThrottle`]. It must be between 1 ms and 1 h.
+    ///
+    /// # Examples
+    ///
+    /// A value out of range is refused when the Host is made, before anything is sent:
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// use tutti_network_midi_udp::{Builder, Error};
+    /// use tutti_network_midi_udp::tutti_network_midi::EndpointIdentity;
+    ///
+    /// let identity = EndpointIdentity::new("Studio", "HOST-1")?;
+    /// let refused = Builder::new().max_auth_failure_delay(Duration::ZERO).host("0.0.0.0:0", identity);
+    /// assert!(matches!(refused, Err(Error::InvalidInput { setting: "max_auth_failure_delay", .. })));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    #[must_use]
+    pub fn max_auth_failure_delay(mut self, delay: Duration) -> Self {
+        self.max_auth_failure_delay = Some(delay);
+        self
+    }
+
+    /// Sets how long after its last wait a Host forgets the wrong answers of an address.
+    ///
+    /// Only [`host`](Self::host) uses it. The default is 15 minutes, that of [`AuthThrottle`]. It
+    /// must be between 1 ms and 1 h.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use std::time::Duration;
+    /// use tutti_network_midi_udp::Builder;
+    /// use tutti_network_midi_udp::tutti_network_midi::EndpointIdentity;
+    ///
+    /// let host = Builder::new()
+    ///     .shared_secret("a long random secret")
+    ///     .auth_failure_lifetime(Duration::from_secs(3600))
+    ///     .host("0.0.0.0:5673", EndpointIdentity::new("Studio", "HOST-1")?)?;
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    #[must_use]
+    pub fn auth_failure_lifetime(mut self, lifetime: Duration) -> Self {
+        self.auth_failure_lifetime = Some(lifetime);
+        self
+    }
+
+    /// Sets how many addresses a Host counts wrong answers for on their own.
+    ///
+    /// While that many have a count, every other address shares one. The Host takes the room for
+    /// all of them when it is made. Only [`host`](Self::host) uses it. The default is 256, that of
+    /// [`AuthThrottle`]. Zero is refused when the link is made.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_network_midi_udp::Builder;
+    /// use tutti_network_midi_udp::tutti_network_midi::EndpointIdentity;
+    ///
+    /// let host = Builder::new()
+    ///     .shared_secret("a long random secret")
+    ///     .tracked_auth_peers(1024)
+    ///     .host("0.0.0.0:5673", EndpointIdentity::new("Studio", "HOST-1")?)?;
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    #[must_use]
+    pub fn tracked_auth_peers(mut self, peers: u16) -> Self {
+        self.tracked_auth_peers = Some(peers);
+        self
+    }
+
+    /// The Host's throttle of wrong answers, each setting checked.
+    pub(super) fn auth_throttle(&self) -> Result<AuthThrottle, Error> {
+        let mut throttle = AuthThrottle::default();
+        if let Some(failures) = self.max_auth_failures {
+            throttle = throttle.max_failures(non_zero("max_auth_failures", failures)?);
+        }
+        if let Some(delay) = self.auth_failure_delay {
+            throttle =
+                throttle.first_delay(checked::<AuthFailureDelay>("auth_failure_delay", delay)?);
+        }
+        if let Some(delay) = self.max_auth_failure_delay {
+            throttle = throttle.max_delay(checked::<AuthFailureDelay>(
+                "max_auth_failure_delay",
+                delay,
+            )?);
+        }
+        if let Some(lifetime) = self.auth_failure_lifetime {
+            throttle = throttle.forget_after(checked::<AuthFailureLifetime>(
+                "auth_failure_lifetime",
+                lifetime,
+            )?);
+        }
+        if let Some(peers) = self.tracked_auth_peers {
+            throttle = throttle.tracked_peers(non_zero("tracked_auth_peers", peers)?);
+        }
+        Ok(throttle)
     }
 
     /// The Client's secrets, the username checked.
     pub(super) fn credentials(&self) -> Result<Credentials, Error> {
         let mut credentials = Credentials::default();
         if let Some(secret) = &self.secret {
-            credentials = credentials.secret(secret.0.as_str());
+            credentials = credentials.secret(secret.clone());
         }
         if let Some((name, password)) = &self.user {
-            credentials = credentials.user(username("user", name)?, password.0.as_str());
+            credentials = credentials.user(username("user", name)?, password.clone());
         }
         Ok(credentials)
     }
@@ -220,11 +312,11 @@ impl Builder {
         Ok(match &self.admit {
             Admit::Invitation => Admission::Invitation,
             Admit::All => Admission::Open,
-            Admit::SharedSecret(secret) => Admission::SharedSecret(secret.0.as_str().into()),
+            Admit::SharedSecret(secret) => Admission::SharedSecret(secret.clone()),
             Admit::Users(users) => Admission::Users(
                 users
                     .iter()
-                    .map(|(name, password)| Ok((username("users", name)?, password.0.clone())))
+                    .map(|(name, password)| Ok((username("users", name)?, password.clone())))
                     .collect::<Result<Vec<_>, Error>>()?
                     .into(),
             ),

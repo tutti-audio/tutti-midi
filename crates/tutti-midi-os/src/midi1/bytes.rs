@@ -4,7 +4,7 @@
 //! "MIDI 1.0 Byte Stream Ports", says only that the Function Blocks of such a port span a single
 //! Group. Nothing here allocates.
 
-use tutti_ump::{Group, Message, Ump, byte_stream};
+use tutti_ump::{Group, Ump, byte_stream};
 
 /// The Group of a byte stream: it has none, so its UMPs are on the first.
 pub(crate) const GROUP: Group = Group::MIN;
@@ -13,17 +13,6 @@ pub(crate) const GROUP: Group = Group::MIN;
 #[derive(Clone, Debug)]
 pub(crate) struct Reader {
     reader: byte_stream::Reader,
-}
-
-/// Hands each message it is extended with to a function, as a UMP.
-struct Emit<F>(F);
-
-impl<F: FnMut(Ump)> Extend<Message> for Emit<F> {
-    fn extend<I: IntoIterator<Item = Message>>(&mut self, messages: I) {
-        for message in messages {
-            (self.0)(Ump::from(message));
-        }
-    }
 }
 
 impl Reader {
@@ -35,8 +24,9 @@ impl Reader {
 
     /// Reads `bytes` in order and calls `out` for each UMP they complete. A SysEx message
     /// that spans calls continues in the reader; its first packet carries the `0xF0`.
-    pub(crate) fn push(&mut self, bytes: &[u8], out: impl FnMut(Ump)) {
-        self.reader.push_all(bytes, &mut Emit(out));
+    pub(crate) fn push(&mut self, bytes: &[u8], mut out: impl FnMut(Ump)) {
+        self.reader
+            .push_all(bytes, |message| out(Ump::from(message)));
     }
 
     /// Reads one whole message that arrives by itself (a Web MIDI event holds one message): the

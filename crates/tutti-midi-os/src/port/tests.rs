@@ -49,3 +49,11 @@ fn an_id_and_a_direction_print_as_words() {
     assert_eq!(PortDirection::Output.to_string(), "output");
     assert_eq!(PortDirection::Bidirectional.to_string(), "input and output");
 }
+
+/// A port in a protocol is carried in it, and one with none agreed is never narrowed to MIDI 1.0.
+#[test]
+fn a_port_with_no_protocol_agreed_is_carried_in_midi2() {
+    assert_eq!(protocol_to_ask(Some(Protocol::Midi1)), Protocol::Midi1);
+    assert_eq!(protocol_to_ask(Some(Protocol::Midi2)), Protocol::Midi2);
+    assert_eq!(protocol_to_ask(None), Protocol::Midi2);
+}

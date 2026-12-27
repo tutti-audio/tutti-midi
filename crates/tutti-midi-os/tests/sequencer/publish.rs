@@ -5,6 +5,7 @@ use tutti_midi_os::tutti_rt_main_thread::MainThreadMarker;
 use tutti_midi_os::tutti_ump::Group;
 use tutti_midi_os::tutti_ump::discovery::{Capabilities, Endpoint, Protocols};
 use tutti_midi_os::tutti_ump::function_block::{Block, Direction, GroupRange, Number};
+use tutti_midi_os::tutti_ump::midi1::device_inquiry::IdentityReply;
 use tutti_midi_os::tutti_ump::reserved::MaybeReserved;
 use tutti_midi_os::tutti_ump::stream::{EndpointName, Protocol};
 
@@ -23,6 +24,7 @@ fn main_thread() -> MainThreadMarker {
 fn endpoint(name: &str, protocol: Protocol) -> Endpoint {
     let groups = GroupRange::new(Group::MIN, GroupsSpanned::new(2).unwrap()).unwrap();
     Endpoint::builder(Capabilities::new(Protocols::Both), protocol)
+        .identity(IdentityReply::MIDI2_NON_COMMERCIAL)
         .name(EndpointName::new(name).unwrap())
         .block(Block::new(Direction::Bidirectional, groups))
         .static_function_blocks()
@@ -134,6 +136,7 @@ fn the_endpoint_has_a_port_for_every_group_to_the_end_of_its_last_block() {
 
     let name = unique("gapped");
     let gapped = Endpoint::builder(Capabilities::new(Protocols::Both), Protocol::Midi2)
+        .identity(IdentityReply::MIDI2_NON_COMMERCIAL)
         .name(EndpointName::new(&name).unwrap())
         .block(Block::new(Direction::Bidirectional, groups(0, 2)))
         .block(Block::new(Direction::Input, groups(5, 1)))
@@ -150,6 +153,7 @@ fn the_endpoint_has_a_port_for_every_group_to_the_end_of_its_last_block() {
 
     // With no name of its own, the client is renamed to the application's.
     let bare = Endpoint::builder(Capabilities::new(Protocols::Midi1), Protocol::Midi1)
+        .identity(IdentityReply::MIDI2_NON_COMMERCIAL)
         .build()
         .unwrap();
     let app = Rig::open("bare");
@@ -159,7 +163,7 @@ fn the_endpoint_has_a_port_for_every_group_to_the_end_of_its_last_block() {
         .expect("an Endpoint");
     let (ports, record) = ports_and_record(&app.name);
     assert_eq!(ports, [0, 1]);
-    assert_eq!(record.protocol, MaybeReserved::Value(Protocol::Midi1));
+    assert_eq!(record.protocol, Some(MaybeReserved::Value(Protocol::Midi1)));
     assert_eq!(record.name, None);
 }
 

@@ -181,7 +181,7 @@ fn packing_bytes_allocates_nothing() {
             reader.push(&long, |_| read += 1);
             reader.reset();
             for ump in packets {
-                if !matches!(writer.push(ump), Wire::Nothing) {
+                if !matches!(writer.push(ump).wire, Wire::Nothing) {
                     written += 1;
                 }
             }

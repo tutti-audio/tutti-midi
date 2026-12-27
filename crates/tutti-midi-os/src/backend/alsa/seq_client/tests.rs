@@ -1,12 +1,12 @@
 use super::*;
 
-/// An input is opened in the protocol in use.
+/// A client is opened in the protocol in use.
 #[test]
 fn a_client_is_opened_in_the_protocol_of_its_port() {
     assert_eq!(version_for(Some(Protocol::Midi1)), MidiVersion::Midi1);
     assert_eq!(version_for(Some(Protocol::Midi2)), MidiVersion::Midi2);
-    // None agreed: nothing is claimed, and the client takes what the kernel converts to.
-    assert_eq!(version_for(None), MidiVersion::Midi1);
+    // None agreed: the kernel is asked to translate nothing down (`protocol_to_ask`).
+    assert_eq!(version_for(None), MidiVersion::Midi2);
 }
 
 /// A client is not released until it is closed: the signal is given when it drops.

@@ -4,7 +4,6 @@ use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 use thread_priority::{ThreadPriority, set_current_thread_priority};
-use tutti_network_midi::udp_payload::MAX_PACKET_SIZE;
 use tutti_rt_panic::catch;
 
 use super::NetworkLink;
@@ -51,7 +50,7 @@ impl<E: Role> NetworkLink<E> {
     }
 }
 
-impl<E> Shared<E> {
+impl<E: Role> Shared<E> {
     /// Ends a blocking read of the thread by sending a zero-length UDP packet from the socket to
     /// itself: where the socket is bound to an unspecified address it is sent to loopback, which
     /// the socket receives on. The thread recognises it by its length and source port and does
@@ -119,9 +118,8 @@ pub(super) fn serve<E: Role>(shared: &Shared<E>) -> io::Result<()> {
                 if let Some((len, from)) = received
                     && !(len == 0 && from.port() == local.port())
                 {
-                    // One past the largest is cut, and its trailing commands refused.
-                    let read = len.min(2 * MAX_PACKET_SIZE);
-                    locked.endpoint.on_udp_packet(from, &buffer[..read], now);
+                    // The endpoint refuses one that is too long, and counts it.
+                    locked.endpoint.on_udp_packet(from, &buffer[..len], now);
                     arrived = true;
                 }
                 (arrived, locked.handle_due(now))

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Unset settings are the defaults of `tutti_network_midi` (`SessionConfig`, `EventCapacity`, `AuthThrottle`, `HostConfig`), and `Role` is built on its `Endpoint`. A UDP packet longer than `MAX_RECEIVED_PACKET_SIZE` is refused whole and counted in `losses`.
+- `Error::Endpoint` of a peer that does not support UMP Data (`SendError::NotSupportedByPeer`) says so, and converts to `io::ErrorKind::Unsupported`.
+- `Builder::max_auth_failure_delay`, `Builder::auth_failure_lifetime` and `Builder::tracked_auth_peers`, the rest of a Host's `AuthThrottle`.
 - `NetworkLink` for a Client or a Host over a UDP socket the link binds, `Builder`, `Arrival`, `Role`, the `mdns` module (`Advertisement`, `Browser`, `FoundHost`, `HostEvent`), `OsNonceSource` and `Error`. The link starts one thread, joined by `close` and on drop.
 - The queue of events ranks `Ump` and `Nak` lowest, the events that report a change of a Session next, and `SessionReset` and `UmpDataLost` highest (`Event::may_leave_hanging_notes`): a full queue replaces the lowest-ranked oldest event, and never evicts one of the highest rank for a lower one.
 - A Client that gives up a pending Invitation sends a Bye whose reason is Invitation Canceled (0x80, M2-124 section 6.4), not Power Down.

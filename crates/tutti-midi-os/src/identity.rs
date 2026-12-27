@@ -9,7 +9,7 @@ use core::fmt;
 /// depends on the backend.
 ///
 /// How sure the match is depends on the variant. A device that reports a serial number gives a
-/// better one, [`EndpointInfo::product_instance_id`](crate::EndpointInfo::product_instance_id),
+/// better one, [`EndpointReport::product_instance_id`](tutti_ump::discovery::EndpointReport::product_instance_id),
 /// and you may build your own identity from it.
 ///
 /// With the `serde` feature the identity is written by variant name, so a saved file stops reading

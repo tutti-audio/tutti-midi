@@ -1,11 +1,11 @@
 use super::*;
 use std::error::Error as _;
-use std::num::{NonZeroU16, NonZeroUsize};
+use std::num::{NonZeroU8, NonZeroU16, NonZeroUsize};
 use tutti_network_midi::SessionConfig;
 use tutti_network_midi::authentication::{Admission, Credentials, Username};
 use tutti_network_midi::config::{
-    EventCapacity, IdleIntervalLimit, PendingTimeout, PingInterval, PingTimeout, RepeatDelay,
-    RepeatTimeout, RetransmitRequestDelay,
+    AuthFailureDelay, AuthFailureLifetime, AuthThrottle, EventCapacity, IdleIntervalLimit,
+    PendingTimeout, PingInterval, PingTimeout, RepeatDelay, RepeatTimeout, RetransmitRequestDelay,
 };
 use tutti_network_midi::ump_data::{Fec, IdleInterval, RetransmitBuffer, RetransmitRequestLimit};
 use tutti_units::OutOfRange;
@@ -40,9 +40,10 @@ fn a_new_builder_has_the_documented_defaults() {
     let builder = Builder::new();
     assert_eq!(builder.session().unwrap(), documented_session());
     assert_eq!(builder.events().unwrap(), EventCapacity::new(4096).unwrap());
-    assert_eq!(builder.max_sessions, 16);
-    assert_eq!(builder.max_auth_failures, 5);
-    assert_eq!(builder.auth_failure_delay, MS(100));
+    assert_eq!(builder.session().unwrap(), SessionConfig::default());
+    assert_eq!(builder.events().unwrap(), EventCapacity::default());
+    assert_eq!(builder.auth_throttle().unwrap(), AuthThrottle::default());
+    assert_eq!(builder.max_sessions, None);
     assert_eq!(builder.waits.max, MS(100));
     assert_eq!(builder.waits.min, MS(1));
     assert!(builder.socket.is_none());
@@ -123,17 +124,43 @@ fn each_other_method_sets_its_own_setting() {
         builder.admission().unwrap(),
         Admission::SharedSecret("5678".into())
     );
-    assert_eq!(builder.max_sessions, 3);
-    assert_eq!(builder.max_auth_failures, 2);
-    assert_eq!(builder.auth_failure_delay, MS(250));
+    assert_eq!(builder.max_sessions, Some(3));
+    assert_eq!(builder.max_auth_failures, Some(2));
+    assert_eq!(builder.auth_failure_delay, Some(MS(250)));
     assert_eq!((builder.waits.max, builder.waits.min), (MS(40), MS(5)));
+}
+
+/// The throttle a Host is made with has each setting given, and [`AuthThrottle`]'s own for the
+/// rest.
+#[test]
+fn each_throttle_setting_reaches_the_throttle() {
+    let five = NonZeroU8::new(5).unwrap();
+    let plain = AuthThrottle::new(five, AuthFailureDelay::EXAMPLE);
+    assert_eq!(Builder::new().auth_throttle().unwrap(), plain);
+
+    let delay = AuthFailureDelay::new(MS(2_000)).unwrap();
+    let lifetime = AuthFailureLifetime::new(MS(90_000)).unwrap();
+    let peers = NonZeroU16::new(7).unwrap();
+    let set = |builder: Builder| builder.auth_throttle().unwrap();
+    assert_eq!(
+        set(Builder::new().max_auth_failure_delay(MS(2_000))),
+        plain.max_delay(delay)
+    );
+    assert_eq!(
+        set(Builder::new().auth_failure_lifetime(MS(90_000))),
+        plain.forget_after(lifetime)
+    );
+    assert_eq!(
+        set(Builder::new().tracked_auth_peers(7)),
+        plain.tracked_peers(peers)
+    );
 }
 
 /// `admit_all`, `shared_secret` and `users` each replace the others: the last one called wins.
 #[test]
 fn the_last_admission_called_wins() {
     let user = "ada".parse::<Username>().unwrap();
-    let users = Admission::Users([(user, "pw".to_owned())].into());
+    let users = Admission::Users([(user, "pw".into())].into());
     let builder = Builder::new().shared_secret("1").users([("ada", "pw")]);
     assert_eq!(builder.admission().unwrap(), users);
     let builder = builder.admit_all();
@@ -320,6 +347,15 @@ fn a_hosts_setting_out_of_range_fails_where_the_host_is_made_naming_its_setting(
             "auth_failure_delay",
             Builder::new().auth_failure_delay(Duration::ZERO),
         ),
+        (
+            "max_auth_failure_delay",
+            Builder::new().max_auth_failure_delay(Duration::ZERO),
+        ),
+        (
+            "auth_failure_lifetime",
+            Builder::new().auth_failure_lifetime(Duration::ZERO),
+        ),
+        ("tracked_auth_peers", Builder::new().tracked_auth_peers(0)),
     ];
     for (setting, builder) in hosts {
         let error = builder

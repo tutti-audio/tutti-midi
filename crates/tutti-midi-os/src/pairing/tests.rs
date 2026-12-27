@@ -107,7 +107,7 @@ fn events_keep_the_spacing_they_were_stamped_with_when_read_late() {
     let instants: Vec<Instant> = [0, 50, 100]
         .into_iter()
         .map(|stamp| {
-            arrivals.arrival(millis(stamp), read_at, || {
+            arrivals.arrival(Some(millis(stamp)), read_at, || {
                 pairings += 1;
                 Some(Pairing::new(read_at, millis(500)))
             })
@@ -128,7 +128,7 @@ fn events_keep_the_spacing_they_were_stamped_with_when_read_late() {
 fn an_unreadable_clock_places_an_event_at_the_read() {
     let mut arrivals = Arrivals::default();
     assert_eq!(
-        arrivals.arrival(Duration::from_secs(1), instant(77), || None),
+        arrivals.arrival(Some(Duration::from_secs(1)), instant(77), || None),
         instant(77)
     );
 }
@@ -138,7 +138,7 @@ fn an_unreadable_clock_places_an_event_at_the_read() {
 fn an_instant_is_never_after_the_reading() {
     let mut arrivals = Arrivals::default();
     // The pairing was taken later than the read the event is placed at.
-    let placed = arrivals.arrival(millis(500), instant(10), || {
+    let placed = arrivals.arrival(Some(millis(500)), instant(10), || {
         Some(Pairing::new(instant(20), millis(500)))
     });
     assert_eq!(placed, instant(10));
@@ -165,4 +165,93 @@ fn a_measure_reads_the_clock_around_the_other() {
     let refused: Result<Pairing, &str> = Pairing::try_measure(now, || Err("no reading"));
     assert_eq!(refused, Err("no reading"));
     assert_eq!(readings.get(), 1);
+}
+
+/// An event the system did not stamp is when it was seen, and no clock is read for it.
+#[test]
+fn an_event_with_no_stamp_is_at_the_read() {
+    let mut arrivals = Arrivals::default();
+    let mut pairings = 0;
+    let placed = arrivals.arrival(None, instant(10_000), || {
+        pairings += 1;
+        None
+    });
+    assert_eq!((placed, pairings), (instant(10_000), 0));
+}
+
+#[test]
+fn a_stamp_is_that_long_after_the_start() {
+    let mut port_start = PortStart::new(instant(1000));
+    assert_eq!(
+        port_start.arrival(millis(250), instant(1260)),
+        instant(1250)
+    );
+}
+
+#[test]
+fn a_stamp_seen_before_it_is_due_arrives_when_it_was_seen_and_moves_the_start() {
+    let mut port_start = PortStart::new(instant(1000));
+    let now = instant(1100);
+    assert_eq!(port_start.arrival(millis(500), now), now);
+    // The next event, 100 ms after that one by the stamps, is placed from the moved start: seen
+    // 100 ms later, it arrived when it was seen.
+    assert_eq!(
+        port_start.arrival(millis(600), instant(1200)),
+        instant(1200)
+    );
+}
+
+#[test]
+fn a_stamp_more_than_a_second_old_moves_the_start_to_now() {
+    let mut port_start = PortStart::new(instant(1000));
+    let now = instant(6000);
+    assert_eq!(port_start.arrival(millis(100), now), now);
+    assert_eq!(
+        port_start.arrival(millis(140), instant(6040)),
+        instant(6040)
+    );
+}
+
+/// The bound is the second itself: an event exactly that late is still placed by its stamp.
+#[test]
+fn a_stamp_exactly_a_second_old_is_placed_by_its_stamp() {
+    let mut port_start = PortStart::new(instant(1000));
+    assert_eq!(
+        port_start.arrival(millis(100), instant(2100)),
+        instant(1100)
+    );
+    assert_eq!(
+        port_start.arrival(millis(100), instant(2101)),
+        instant(2101)
+    );
+}
+
+/// A stamp longer than the client's clock has run reaches before its origin: the event is at the
+/// reading.
+#[test]
+fn a_stamp_before_the_clocks_origin_is_the_reading() {
+    let mut port_start = PortStart::new(instant(0));
+    assert_eq!(port_start.arrival(millis(5000), instant(10)), instant(10));
+}
+
+/// Arrivals of one input never run backward: stamps that keep their order, with a new start
+/// between them, place no event before the one ahead.
+#[test]
+fn arrivals_of_one_input_never_run_backward() {
+    let mut port_start = PortStart::new(instant(1000));
+    let seen = [
+        (50, 1060),
+        (60, 1070),
+        (900, 1080),
+        (910, 1090),
+        (920, 4000),
+        (930, 4010),
+    ];
+    let mut last = instant(0);
+    for (stamp, now) in seen {
+        let placed = port_start.arrival(millis(stamp), instant(now));
+        assert!(placed >= last, "{placed:?} after {last:?}");
+        assert!(placed <= instant(now), "never after the read");
+        last = placed;
+    }
 }

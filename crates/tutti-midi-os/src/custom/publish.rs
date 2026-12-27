@@ -18,7 +18,7 @@ pub struct Publish<'a> {
     ///
     /// macOS needs this; other targets take it so the signature is the same.
     pub main: MainThreadMarker,
-    /// The Endpoint to publish.
+    /// The Endpoint to publish. It declares a Device Identity.
     ///
     /// In its [`protocol`](Endpoint::protocol) it takes the message types that protocol uses
     /// (M2-104 sections 3.2 and 3.3.1).

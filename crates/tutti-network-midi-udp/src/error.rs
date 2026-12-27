@@ -46,9 +46,11 @@ pub enum Error {
         /// The error of the range-checked type underneath, if there is one.
         source: Option<Arc<dyn StdError + Send + Sync>>,
     },
-    /// There is no Established Session, so the packets were not sent.
+    /// The Session refused the packets, so they were not sent.
     ///
-    /// The cause is a [`SendError`].
+    /// The [`SendError`] says why: there is no Established Session
+    /// ([`SendError::SessionNotEstablished`]), or the peer has answered that it does not support
+    /// UMP Data ([`SendError::NotSupportedByPeer`]), which holds until the Session ends.
     Endpoint(SendError),
     /// The UDP socket failed: binding, reading, sending, or asking its address.
     ///
@@ -83,6 +85,9 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidInput { setting, rule, .. } => write!(f, "{setting}: {rule}"),
+            Self::Endpoint(SendError::NotSupportedByPeer) => {
+                f.write_str("the peer does not support sending MIDI")
+            }
             Self::Endpoint(_) => f.write_str("no session is established"),
             Self::Socket(_) => f.write_str("the socket failed"),
             Self::Closed => f.write_str("the link is closed"),
@@ -179,7 +184,8 @@ impl From<discovery::Error> for Error {
 impl From<Error> for io::Error {
     /// Keeps the error as the [`io::Error`]'s source. The kind is the socket's or the thread's own
     /// for [`Error::Socket`] and [`Error::Thread`], `InvalidInput` for a refused setting, host name
-    /// or instance name, `NotConnected` for [`Error::Endpoint`], `BrokenPipe` for
+    /// or instance name, for [`Error::Endpoint`] `Unsupported` when the peer does not support UMP
+    /// Data and `NotConnected` otherwise, `BrokenPipe` for
     /// [`Error::Closed`], `InvalidData` for a record that is no Host, and `Other` for
     /// [`Error::Panicked`] and [`Error::Mdns`].
     fn from(error: Error) -> Self {
@@ -188,6 +194,7 @@ impl From<Error> for io::Error {
                 io::ErrorKind::InvalidInput
             }
             Error::Socket(e) | Error::Thread(e) => e.kind(),
+            Error::Endpoint(SendError::NotSupportedByPeer) => io::ErrorKind::Unsupported,
             Error::Endpoint(_) => io::ErrorKind::NotConnected,
             Error::Closed => io::ErrorKind::BrokenPipe,
             Error::Discovery(_) | Error::NoAddress => io::ErrorKind::InvalidData,

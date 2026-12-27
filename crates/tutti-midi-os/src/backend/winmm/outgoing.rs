@@ -6,11 +6,11 @@ use std::time::Duration;
 
 use tutti_rt_lock::Mutex;
 use tutti_rt_metrics::{SharedCounterWriter, shared_counter};
+use tutti_ump::assembler::prefix_len;
 use tutti_ump::tutti_units::Losses;
 use tutti_ump::{Instant, Ump};
 
 use crate::Error;
-use crate::batch::whole_messages;
 use crate::one_shot::OneShot;
 use tutti_midi_time::{Entry, Schedule};
 
@@ -86,7 +86,12 @@ impl Outgoing {
         if !locked.accepting {
             return Err(Refusal::Ended);
         }
-        let taken = whole_messages(packets, locked.schedule.remaining_capacity(), |_| 1);
+        let taken = prefix_len(
+            packets,
+            |ump| *ump,
+            locked.schedule.remaining_capacity(),
+            |_| 1,
+        );
         // The room was measured for exactly these packets, so the push is not refused.
         locked
             .schedule

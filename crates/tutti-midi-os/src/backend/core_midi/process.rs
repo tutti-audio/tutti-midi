@@ -197,7 +197,7 @@ fn run() {
 /// That is a source, a destination or a UMP Endpoint added, removed or changed, as the payload says
 /// (`Notification::is_endpoint_change`): the four notifications of the UMP Endpoint manager (macOS
 /// 15 and later) arrive here with the client's own, and the listing they cause reads the Endpoint's
-/// `EndpointInfo` again, so a changed Endpoint or Function Block is reported as a changed port.
+/// report again, so a changed Endpoint or Function Block is reported as a changed port.
 fn notify(notification: Notification) {
     if !notification.is_endpoint_change() {
         return;

@@ -21,7 +21,7 @@ fn the_types_documented_send_and_sync_are() {
     assert_send_and_sync::<PortDirection>();
     assert_send_and_sync::<Event>();
     assert_send_and_sync::<crate::Arrival>();
-    assert_send_and_sync::<crate::EndpointInfo>();
+    assert_send_and_sync::<tutti_ump::discovery::EndpointReport>();
     assert_send_and_sync::<crate::OsPortIdentity>();
     assert_send_and_sync::<crate::WinMmPort>();
     assert_send_and_sync::<Error>();

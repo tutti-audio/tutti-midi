@@ -41,6 +41,15 @@ fn a_refused_setting_names_the_setting_and_the_rule_and_keeps_its_source() {
     assert!(without.source().is_none());
 }
 
+/// A peer that refuses UMP Data is not reported as a missing Session: the text and the
+/// `io::ErrorKind` differ.
+#[test]
+fn a_peer_that_does_not_support_ump_data_is_not_reported_as_no_session() {
+    let error = Error::Endpoint(SendError::NotSupportedByPeer);
+    assert_eq!(error.to_string(), "the peer does not support sending MIDI");
+    assert_eq!(io::Error::from(error).kind(), io::ErrorKind::Unsupported);
+}
+
 #[test]
 fn each_variant_displays_its_own_text() {
     let texts: Vec<String> = every_variant().iter().map(ToString::to_string).collect();

@@ -1,6 +1,6 @@
 //! An output: a `MIDIOutput` the bytes of each message are sent to.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::fmt;
 use std::sync::mpsc::TrySendError;
 
@@ -13,9 +13,10 @@ use web_sys::MidiOutput;
 
 use super::access::{exception, performance_now};
 use super::failure::{SendFailure, send_failure};
-use super::time::{reading, timestamp};
+use super::time::{time, timestamp};
 use crate::Error;
 use crate::custom::{Context, OutputInterface, OutputSink};
+use crate::midi1::not_sent;
 use crate::pairing::Pairing;
 
 /// The backend half of an output.
@@ -31,8 +32,6 @@ pub(crate) struct WebOutput {
     writer: RefCell<Writer>,
     /// The bytes of the message being sent, kept to be reused.
     scratch: RefCell<Vec<u8>>,
-    /// The messages the writer dropped that were counted lost.
-    reported: Cell<Losses>,
     context: Context,
     sink: OutputSink,
 }
@@ -50,7 +49,6 @@ pub(super) fn open_output(port: MidiOutput, context: &Context, sink: OutputSink)
         port,
         writer: RefCell::new(writer),
         scratch: RefCell::new(Vec::new()),
-        reported: Cell::new(Losses::ZERO),
         context: context.clone(),
         sink,
     }
@@ -64,14 +62,12 @@ impl WebOutput {
         let mut writer = self.writer.borrow_mut();
         let mut bytes = self.scratch.borrow_mut();
         for (at, &ump) in packets.iter().enumerate() {
+            let pushed = writer.push(ump);
             bytes.clear();
-            bytes.extend(writer.push(ump).bytes());
-            let losses = writer.losses();
-            let fresh = losses.saturating_sub(self.reported.get());
-            if fresh != Losses::ZERO {
-                // A message past `sysex_capacity` was taken and is not sent.
-                self.sink.lose(fresh);
-                self.reported.set(losses);
+            bytes.extend(pushed.wire.bytes());
+            let given_up = not_sent(&pushed, false);
+            if given_up != Losses::ZERO {
+                self.sink.lose(given_up);
             }
             if bytes.is_empty() {
                 continue;
@@ -85,11 +81,14 @@ impl WebOutput {
                 let (name, _) = exception(&thrown);
                 match send_failure(&name) {
                     SendFailure::Closed => {
-                        // This packet and the rest of the call are not sent.
-                        self.sink.lose(Losses::lost((packets.len() - at) as u64));
+                        // This message and the rest of the call are not sent.
+                        let lost = pushed.packets - 1 + packets.len() - at;
+                        self.sink.lose(Losses::lost(lost as u64));
                         return Err(SendFailure::Closed);
                     }
-                    SendFailure::Refused => self.sink.lose(Losses::lost(1)),
+                    SendFailure::Refused => {
+                        self.sink.lose(Losses::lost(pushed.packets as u64));
+                    }
                 }
             }
         }
@@ -101,7 +100,7 @@ impl WebOutput {
     fn departure_timestamp(&self, at: Instant) -> Option<f64> {
         let pairing = Pairing::try_measure(
             || self.context.now(),
-            || performance_now().map(reading).ok_or(()),
+            || performance_now().and_then(time).ok_or(()),
         )
         .ok()?;
         Some(timestamp(pairing.departure(at)))

@@ -40,4 +40,7 @@
 - On ALSA `Client::open_input` and `Client::open_output` of a port that went away since the listing are `Error::NotFound`, where the kernel's refusal came out as `Error::Os`.
 - On WinMM the packets counted in `Output::unsent` for a System Exclusive message the driver refused, or one cut off at close, are those of that message; messages on two Groups at once were counted together.
 - On Windows MIDI Services an Endpoint with an empty Product Instance Id has none, as on the other systems.
-- On Core MIDI the notify function is called when the thread has counted lost packets, which it does when the list of ports changes.
+- On Core MIDI a packet that ends inside a message is counted lost, and the notify function called, as it arrives, not when the list of ports next changes; a published Endpoint counts it too. A panic of a receive callback ends its input with `Error::Panicked` as it happens.
+- `EndpointInfo` is `tutti_ump::discovery::EndpointReport`, which the bindings give: `has_static_function_blocks`, `can_receive_jr_timestamps` and `can_transmit_jr_timestamps` are `static_function_blocks`, `rx_jr` and `tx_jr`, and a custom backend can make one.
+- `unsent` counts each packet of a System Exclusive message given up, not one for the message. A port with no protocol agreed is opened in MIDI 2.0 on Linux, as on macOS.
+- `Client::publish` refuses an Endpoint with no Device Identity (`Error::NoDeviceIdentity`): macOS no longer records the MIDI 2.0 non-commercial identity for it.

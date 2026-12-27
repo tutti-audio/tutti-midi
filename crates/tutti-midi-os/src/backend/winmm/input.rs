@@ -11,9 +11,9 @@ use tutti_winmm::Event;
 
 use super::client::Shared;
 use super::error::{self, close_input_error};
-use super::port_start::PortStart;
 use crate::custom::{Context, InputInterface, InputSink};
 use crate::midi1::{GROUP, Reader};
+use crate::pairing::PortStart;
 use crate::{Arrival, Error, Port};
 
 /// The backend half of an input: the open port. Dropping it closes the port without waiting for the

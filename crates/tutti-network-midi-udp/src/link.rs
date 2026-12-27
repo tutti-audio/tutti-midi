@@ -140,7 +140,10 @@ impl NetworkLink<Client> {
     /// # Errors
     ///
     /// - [`Error::Closed`] if the link is closed.
-    /// - [`Error::Endpoint`] if no Session is Established yet, or it has ended.
+    /// - [`Error::Endpoint`] if no Session is Established yet or it has ended, or if the Host has
+    ///   answered that it does not support UMP Data. The
+    ///   [`SendError`](tutti_network_midi::session::SendError) says which. An
+    ///   [`Event::Nak`] reports the Host's refusal when it arrives (M2-124 sections 5.5 and 6.15).
     /// - [`Error::Socket`] if the socket fails. It wins if the Session is missing too.
     ///
     /// # Examples
@@ -169,8 +172,9 @@ impl NetworkLink<Client> {
     /// time that has passed means now. Earlier times go first, and packets for the same time go in
     /// the order given. At most [`scheduled_capacity`](Builder::scheduled_capacity) wait at once.
     ///
-    /// Whether a Session exists is checked only when the time comes. Packets refused then are
-    /// counted in [`unsent`](Self::unsent).
+    /// Whether the Session takes them is checked only when the time comes. Packets it refuses
+    /// then, for either reason [`send`](Self::send) gives, are counted in
+    /// [`unsent`](Self::unsent).
     ///
     /// # Errors
     ///
@@ -193,7 +197,7 @@ impl NetworkLink<Client> {
     /// # }
     /// ```
     pub fn send_at(&self, at: Instant, packets: &[Ump]) -> Result<(), TrySendError<Vec<Ump>>> {
-        self.schedule_send(at, None, packets)
+        self.schedule_send(at, (), packets)
     }
 
     /// Returns the state of the Session with the Host (M2-124 section 6.1).
@@ -258,7 +262,12 @@ impl NetworkLink<Client> {
     /// Asks the Host to start the numbering of data packets again at both ends.
     ///
     /// Packets already queued are kept. This is M2-124 section 6.11, and wraps
-    /// [`Client::session_reset`].
+    /// [`Client::session_reset`]. It does nothing without an Established Session.
+    ///
+    /// `Ok` says only that the call was made. The Host's agreement arrives as an
+    /// [`Event::SessionReset`]. A Host that does not support Session Reset answers with a NAK,
+    /// which arrives as an [`Event::Nak`]: the Session goes on as it is, and later calls send
+    /// nothing until a new Session.
     ///
     /// # Errors
     ///
@@ -316,7 +325,10 @@ impl NetworkLink<Host> {
     ///
     /// # Errors
     ///
-    /// - [`Error::Endpoint`] if no Session is Established with `peer`.
+    /// - [`Error::Endpoint`] if no Session is Established with `peer`, or if it has answered that
+    ///   it does not support UMP Data. The [`SendError`](tutti_network_midi::session::SendError)
+    ///   says which. An [`Event::Nak`] reports the refusal when it arrives (M2-124 sections 5.5
+    ///   and 6.15).
     /// - [`Error::Closed`] if the link is closed.
     /// - [`Error::Socket`] if the socket fails. It wins if the Session is missing too.
     ///
@@ -354,7 +366,7 @@ impl NetworkLink<Host> {
         peer: SocketAddr,
         packets: &[Ump],
     ) -> Result<(), TrySendError<Vec<Ump>>> {
-        self.schedule_send(at, Some(peer), packets)
+        self.schedule_send(at, peer, packets)
     }
 
     /// Accepts the Invitation of the Client at `peer`.
@@ -471,17 +483,17 @@ impl NetworkLink<Host> {
 
     /// Asks the Client at `peer` to start the numbering of data packets again at both ends.
     ///
-    /// This is M2-124 section 6.11; see [`Host::session_reset`]. If there is no such Session,
-    /// nothing happens.
+    /// This is M2-124 section 6.11; see [`Host::session_reset`]. It does nothing without an
+    /// Established Session with `peer`.
+    ///
+    /// `Ok` says only that the call was made. The Client's agreement arrives as an
+    /// [`Event::SessionReset`]. A Client that does not support Session Reset answers with a NAK,
+    /// which arrives as an [`Event::Nak`]: the Session goes on as it is, and later calls send
+    /// nothing until a new Session.
     ///
     /// # Errors
     ///
     /// [`Error::Closed`] if the link is closed, and [`Error::Socket`] if sending fails.
-    ///
-    /// # Examples
-    ///
-    /// See the Client's [`session_reset`](NetworkLink::session_reset), and pass the Client's
-    /// address.
     ///
     /// # Examples
     ///
@@ -522,7 +534,7 @@ impl<E: Role> NetworkLink<E> {
     fn schedule_send(
         &self,
         at: Instant,
-        peer: Option<SocketAddr>,
+        peer: E::Peer,
         packets: &[Ump],
     ) -> Result<(), TrySendError<Vec<Ump>>> {
         let mut locked = self.shared.lock();
@@ -630,11 +642,21 @@ impl<E: Role> NetworkLink<E> {
         self.shared.lock().scheduled.len()
     }
 
-    /// Returns how many events were dropped because the event queue was full.
+    /// Returns what was lost, as [`Client::losses`] and [`Host::losses`] count it.
     ///
-    /// [`Losses::lost`] counts new events that were refused, and [`Losses::evicted`] queued events
-    /// discarded to make room; [`event_capacity`](Builder::event_capacity) says which happens. The
-    /// count only grows.
+    /// - [`Losses::lost`] counts new events refused because the event queue was full, UMP Data
+    ///   Commands given up as lost on the network (an [`Event::UmpDataLost`] reports each gap),
+    ///   and a Bye or NAK whose text was partly unreadable (the command still acts).
+    /// - [`Losses::evicted`] counts queued events discarded to make room;
+    ///   [`event_capacity`](Builder::event_capacity) says which happens.
+    /// - [`Losses::refused`] counts, on a Host, logins not checked because their address was
+    ///   made to wait after wrong ones ([`auth_failure_delay`](Builder::auth_failure_delay)): a
+    ///   count that keeps rising is a sign that someone is guessing. It also counts, on either
+    ///   role, a UDP packet longer than
+    ///   [`MAX_RECEIVED_PACKET_SIZE`](tutti_network_midi::udp_payload::MAX_RECEIVED_PACKET_SIZE),
+    ///   which is not read.
+    ///
+    /// The counts only grow.
     #[must_use]
     pub fn losses(&self) -> Losses {
         self.shared.lock().losses()
@@ -657,7 +679,8 @@ impl<E: Role> NetworkLink<E> {
 
     /// Returns how many packets given to [`send_at`](NetworkLink::send_at) were discarded.
     ///
-    /// No Session existed when their time came, or the link ended first.
+    /// When their time came there was no Session, or the peer had answered that it does not
+    /// support UMP Data; or the link ended first.
     #[must_use]
     pub fn unsent(&self) -> Losses {
         self.shared.lock().unsent

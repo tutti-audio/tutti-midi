@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use tutti_alsa::{Client, PortCaps, PortId, PortType};
 use tutti_rt_lock::Mutex;
-use tutti_ump::assembler::message_len;
+use tutti_ump::assembler::messages;
 use tutti_ump::tutti_units::Losses;
 use tutti_ump::{Instant, Ump};
 
@@ -120,9 +120,9 @@ impl OutputInterface for Output {
     fn send(&self, packets: &[Ump]) -> Result<(), Error> {
         let seq = self.seq.lock();
         let mut taken = 0;
-        while taken < packets.len() {
-            let len = message_len(&packets[taken..], |ump| *ump).max(1);
-            for (sent, packet) in packets[taken..taken + len].iter().enumerate() {
+        for message in messages(packets, |ump| *ump) {
+            let len = message.len();
+            for (sent, packet) in message.iter().enumerate() {
                 let Err(error) = seq.client.send_to_subscribers(self.port, packet) else {
                     continue;
                 };

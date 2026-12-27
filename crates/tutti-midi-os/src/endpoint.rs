@@ -75,6 +75,9 @@ use crate::{Arrival, Error, Output, PortId};
 /// # Platform-specific behavior
 ///
 /// Linux and macOS can publish one; Windows and web browsers cannot.
+///
+/// An Endpoint says who it is: [`Client::publish`](crate::Client::publish) refuses one with no
+/// Device Identity, on every system.
 #[derive(Debug)]
 pub struct VirtualEndpoint {
     receiver: Receiver,
@@ -113,6 +116,9 @@ impl VirtualEndpoint {
         endpoint: &Endpoint,
     ) -> Result<Self, Error> {
         let core = &owner.core;
+        if endpoint.identity().is_none() {
+            return Err(Error::NoDeviceIdentity);
+        }
         let protocol = endpoint.protocol();
         let status = Arc::new(Status::default());
         let input = Arc::new(InputState::new(

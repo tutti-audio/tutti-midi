@@ -13,7 +13,8 @@
 use std::io::{BufRead, Write};
 
 use tutti_core_midi::{
-    Client, HostTime, Input, Output, VirtualDestination, VirtualSource, destinations, sources,
+    Client, Event, HostTime, Input, Output, VirtualDestination, VirtualSource, destinations,
+    sources,
 };
 use tutti_ump::Ump;
 use tutti_ump::stream::Protocol;
@@ -32,6 +33,21 @@ fn protocol(text: &str) -> Protocol {
         "1" => Protocol::Midi1,
         _ => Protocol::Midi2,
     }
+}
+
+/// Prints `got <hex words>` for a message. The cases send whole messages, so a loss is not one.
+fn print_received(event: Event) {
+    let Event::Message(message) = event else {
+        return;
+    };
+    let words: Vec<String> = message
+        .ump
+        .words()
+        .iter()
+        .map(|word| format!("{word:08x}"))
+        .collect();
+    println!("got {}", words.join(" "));
+    let _ = std::io::stdout().flush();
 }
 
 /// Runs the peer for `args`: the kind of endpoint, its name and its protocol.
@@ -54,17 +70,8 @@ pub(crate) fn run(args: &[String]) {
             None
         }
         _ => Some(
-            VirtualDestination::new(client, name, protocol, |message| {
-                let words: Vec<String> = message
-                    .ump
-                    .words()
-                    .iter()
-                    .map(|word| format!("{word:08x}"))
-                    .collect();
-                println!("got {}", words.join(" "));
-                let _ = std::io::stdout().flush();
-            })
-            .expect("a virtual destination"),
+            VirtualDestination::new(client, name, protocol, print_received)
+                .expect("a virtual destination"),
         ),
     };
     println!("ready");
@@ -105,16 +112,7 @@ fn run_other_client(kind: &str, name: &str) {
             Protocol::Midi2,
             &source,
             || (),
-            |(), message| {
-                let words: Vec<String> = message
-                    .ump
-                    .words()
-                    .iter()
-                    .map(|word| format!("{word:08x}"))
-                    .collect();
-                println!("got {}", words.join(" "));
-                let _ = std::io::stdout().flush();
-            },
+            |(), event| print_received(event),
         )
         .expect("an input");
         println!("ready {}", source.id().get());

@@ -125,9 +125,9 @@ fn close_wakes_the_thread_once() {
 /// refusal: here the Host's address is IPv6 and the socket IPv4, so the socket cannot send to it.
 #[test]
 fn a_send_the_socket_cannot_make_is_a_socket_error() {
-    use std::num::{NonZeroU8, NonZeroUsize};
+    use std::num::NonZeroUsize;
     use tutti_network_midi::authentication::{Admission, Credentials};
-    use tutti_network_midi::config::{AuthFailureDelay, AuthThrottle, EventCapacity};
+    use tutti_network_midi::config::EventCapacity;
     use tutti_network_midi::{EndpointIdentity, Host, HostConfig};
 
     let identity = EndpointIdentity::new("Laptop", "CLIENT-1").unwrap();
@@ -158,17 +158,10 @@ fn a_send_the_socket_cannot_make_is_a_socket_error() {
 
     // A Host answers an Invitation made by a twin Client, and the link's Client hears the answer.
     let mut host = Host::new(
-        HostConfig::new(
-            identity,
-            Admission::Open,
-            NonZeroUsize::new(1).unwrap(),
-            events,
-            Builder::new().session().unwrap(),
-            AuthThrottle::new(
-                NonZeroU8::new(1).unwrap(),
-                AuthFailureDelay::new(Duration::from_millis(100)).unwrap(),
-            ),
-        ),
+        HostConfig::new(identity, Admission::Open)
+            .max_sessions(NonZeroUsize::MIN)
+            .event_capacity(events)
+            .session(Builder::new().session().unwrap()),
         crate::OsNonceSource,
     );
     let mut twin = new_client(Instant::from_micros(0));

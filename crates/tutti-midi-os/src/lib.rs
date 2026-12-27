@@ -196,15 +196,12 @@ compile_error!(
 struct ReadmeDoctests;
 
 mod backend;
-#[cfg(any(services_backend, winmm_backend, target_os = "macos", test))]
-mod batch;
 mod builder;
 mod capabilities;
 mod client;
 mod core;
 pub mod custom;
 mod endpoint;
-mod endpoint_info;
 mod error;
 mod event;
 mod identity;
@@ -220,6 +217,7 @@ mod output_state;
     services_backend,
     target_os = "macos",
     web_backend,
+    winmm_backend,
     test
 ))]
 mod pairing;
@@ -244,7 +242,6 @@ pub use builder::Builder;
 pub use capabilities::Capabilities;
 pub use client::Client;
 pub use endpoint::VirtualEndpoint;
-pub use endpoint_info::EndpointInfo;
 pub use error::{Error, Unavailable};
 pub use event::{Arrival, Event};
 pub use identity::{OsPortIdentity, WinMmPort};

@@ -16,24 +16,21 @@ use std::sync::mpsc::TrySendError;
 use std::time::Duration;
 
 use tutti_core_midi::{
-    FunctionBlock, HostTime, Message, Timebase, UmpSender, VirtualEndpoint as Endpoint, endpoints,
+    Event, FunctionBlock, HostTime, Timebase, UmpSender, VirtualEndpoint as Endpoint, endpoints,
 };
 use tutti_rt_lock::Mutex;
-use tutti_ump::midi1::device_inquiry::{IdentityReply, SoftwareRevisionLevel};
-use tutti_ump::midi1::sysex::ManufacturerId;
-use tutti_ump::midi1::{U7, U14};
 use tutti_ump::tutti_units::Losses;
 use tutti_ump::{Instant, Ump};
 use web_time::Instant as Clock;
 
+use super::callback::fail_on_panic;
 use super::client::os_error;
-use super::input::{arrive, pairing};
+use super::input::{pairing, receive};
 use super::listing::port_id;
 use super::output::to_host_time;
 use crate::Error;
 use crate::custom::{
-    Context, InputSink, OutputInterface, OutputSink, Publish, VirtualEndpointHandle,
-    VirtualEndpointInterface,
+    Context, OutputInterface, OutputSink, Publish, VirtualEndpointHandle, VirtualEndpointInterface,
 };
 use crate::pairing::Arrivals;
 use crate::scheduled::{Scheduled, wait_for_schedule};
@@ -67,7 +64,7 @@ pub(super) fn publish(
     let identity = endpoint
         .identity()
         .copied()
-        .unwrap_or_else(unidentified_identity);
+        .ok_or(Error::NoDeviceIdentity)?;
     let blocks: Vec<_> = endpoint.function_block_infos().collect();
 
     // No listing while the Endpoint is made: its ports are the client's own.
@@ -79,9 +76,11 @@ pub(super) fn publish(
             builder = builder.product_instance_id(instance);
         }
         let (sink, mut arrivals) = (input.clone(), Arrivals::default());
-        builder.build(move |message: Message| {
-            let pairing = pairing(&sink, timebase);
-            arrive(&sink, &mut arrivals, timebase, &pairing, message);
+        builder.build(move |event: Event| {
+            fail_on_panic(&sink, || {
+                let pairing = pairing(&sink, timebase);
+                receive(&sink, &mut arrivals, timebase, &pairing, event);
+            });
         })
     })?;
     let handles = if blocks.is_empty() {
@@ -114,9 +113,7 @@ pub(super) fn publish(
         endpoint: RefCell::new(Some(created)),
         _blocks: handles,
         context: context.clone(),
-        sender: sender.clone(),
         ids,
-        input,
     };
     let output_half = EndpointOutput {
         sender,
@@ -126,19 +123,6 @@ pub(super) fn publish(
         sink: output,
     };
     Ok(VirtualEndpointHandle::new(port, handle, output_half))
-}
-
-/// What the Endpoint is identified as when the application gave no Device Identity: the MIDI 2.0
-/// non-commercial manufacturer id, which M2-101 Appendix D gives for UMP Endpoint Discovery, with
-/// no family, member or revision.
-fn unidentified_identity() -> IdentityReply {
-    let zero = U7::MIN;
-    IdentityReply {
-        manufacturer: ManufacturerId::MIDI2_NON_COMMERCIAL,
-        family_code: U14::MIN,
-        family_member_code: U14::MIN,
-        software_revision_level: SoftwareRevisionLevel::from([zero; 4]),
-    }
 }
 
 /// Calls `call` again while Core MIDI refuses it with `kMIDINotPermitted`, for at most `bound`.
@@ -169,23 +153,13 @@ struct CoreMidiEndpoint {
     /// The Function Blocks' handles, which belong to the main thread too.
     _blocks: Vec<FunctionBlock>,
     context: Context,
-    sender: UmpSender,
     /// The ids of its source and destination, which the client does not list.
     ids: Vec<i32>,
-    input: InputSink,
 }
 
 impl CoreMidiEndpoint {
-    /// Reports the losses of what other applications wrote, and removes the Endpoint from the
-    /// system. Returns whether it was there.
+    /// Removes the Endpoint from the system. Returns whether it was there.
     fn end(&self) -> bool {
-        let lost = self.sender.losses().lost;
-        if lost > 0 {
-            self.input.lose(Losses::lost(lost));
-        }
-        if self.sender.has_panicked() {
-            self.input.fail(Error::Panicked);
-        }
         self.endpoint.borrow_mut().take().is_some()
     }
 }

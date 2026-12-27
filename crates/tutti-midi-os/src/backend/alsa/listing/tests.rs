@@ -5,15 +5,15 @@ use super::*;
 use tutti_alsa::MidiVersion as Version;
 use tutti_ump::discovery::Protocols;
 
-fn endpoint(protocol: Option<MaybeReserved<Protocol>>) -> EndpointInfo {
-    EndpointInfo {
+fn endpoint(protocol: Option<MaybeReserved<Protocol>>) -> EndpointReport {
+    EndpointReport {
         name: None,
         version: Some(UmpVersion { major: 1, minor: 1 }),
-        has_static_function_blocks: false,
+        static_function_blocks: false,
         number_of_function_blocks: MaybeReserved::Value(Count::new(0).unwrap()),
         protocols: None,
-        can_receive_jr_timestamps: false,
-        can_transmit_jr_timestamps: false,
+        rx_jr: false,
+        tx_jr: false,
         protocol,
         identity: None,
         product_instance_id: None,

@@ -13,7 +13,7 @@ use web_sys::{Event, MidiInput, MidiMessageEvent};
 
 use super::access::{exception, performance_now};
 use super::open_ports::OpenPorts;
-use super::time::{reading, stamp};
+use super::time::time;
 use crate::custom::{InputInterface, InputSink};
 use crate::midi1::Reader;
 use crate::pairing::{Arrivals, Pairing};
@@ -96,7 +96,7 @@ impl Drop for WebInput {
 
 /// The pairing of `performance.now()` with the client's clock, read now.
 fn pairing_now(sink: &InputSink) -> Option<Pairing> {
-    Pairing::try_measure(|| sink.now(), || performance_now().map(reading).ok_or(())).ok()
+    Pairing::try_measure(|| sink.now(), || performance_now().and_then(time).ok_or(())).ok()
 }
 
 /// Starts listening on `port`, delivering to `sink`: the port is opened, and the listener added
@@ -124,10 +124,8 @@ pub(super) fn open_input(
         let now = delivery.now();
         // A `timeStamp` that is no positive finite number carries no time: the event is placed by when it
         // was seen.
-        let at = match stamp(message.time_stamp()) {
-            Some(stamp) => arrivals.arrival(stamp, now, || pairing_now(&delivery)),
-            None => now,
-        };
+        let stamp = time(message.time_stamp());
+        let at = arrivals.arrival(stamp, now, || pairing_now(&delivery));
         let mut queued = false;
         reader.push(&bytes, |ump| {
             delivery.push(Arrival::new(ump, at));

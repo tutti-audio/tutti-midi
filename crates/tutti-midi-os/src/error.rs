@@ -81,6 +81,10 @@ pub enum Error {
     /// On macOS it also means the process already has a client. Most WinMM drivers give it for a
     /// port another application has open.
     ResourceBusy,
+    /// The Endpoint given to [`Client::publish`](crate::Client::publish) declares no Device
+    /// Identity: say who it is with
+    /// [`Builder::identity`](tutti_ump::discovery::Builder::identity). Nothing was published.
+    NoDeviceIdentity,
     /// The ports are not listed yet: wait for [`Event::Ready`](crate::Event::Ready).
     NotReady,
     /// The destination is full and took only some of the packets.
@@ -155,6 +159,7 @@ impl fmt::Display for Error {
                 write!(f, "port {id} does not allow {needed}")
             }
             Self::ResourceBusy => f.write_str("the port or client is in use by another user"),
+            Self::NoDeviceIdentity => f.write_str("the Endpoint declares no Device Identity"),
             Self::NotReady => f.write_str("the first listing of ports is not complete"),
             Self::WouldBlock { taken } => {
                 write!(f, "the destination is full after {taken} packets")
@@ -289,6 +294,7 @@ impl Error {
     /// The error a backend returned, as the crate reports it: an error only this crate gives
     /// ([`NotReady`](Self::NotReady), [`WrongDirection`](Self::WrongDirection),
     /// [`NotInProtocol`](Self::NotInProtocol), [`NoByteStreamForm`](Self::NoByteStreamForm),
+    /// [`NoDeviceIdentity`](Self::NoDeviceIdentity),
     /// [`InvalidInput`](Self::InvalidInput)) is a backend's
     /// mistake and is named as one, a call of the system that failed.
     pub(crate) fn into_backend_error(self) -> Self {
@@ -297,6 +303,7 @@ impl Error {
             | Self::WrongDirection { .. }
             | Self::NotInProtocol { .. }
             | Self::NoByteStreamForm { .. }
+            | Self::NoDeviceIdentity
             | Self::InvalidInput { .. } => Self::backend_mistake(format!(
                 "the backend returned `{self}`, which only the crate gives"
             )),
@@ -362,7 +369,7 @@ impl Error {
 ///
 /// | `Error` | `io::ErrorKind` |
 /// |---|---|
-/// | `InvalidInput`, `WrongDirection`, `NotInProtocol`, `NoByteStreamForm`, `TooLong` | `InvalidInput` |
+/// | `InvalidInput`, `WrongDirection`, `NotInProtocol`, `NoByteStreamForm`, `NoDeviceIdentity`, `TooLong` | `InvalidInput` |
 /// | `Unsupported` | `Unsupported` |
 /// | `NotFound` | `NotFound` |
 /// | `ResourceBusy` | `ResourceBusy` |
@@ -380,6 +387,7 @@ impl From<Error> for io::Error {
             | Error::WrongDirection { .. }
             | Error::NotInProtocol { .. }
             | Error::NoByteStreamForm { .. }
+            | Error::NoDeviceIdentity
             | Error::TooLong { .. } => io::ErrorKind::InvalidInput,
             Error::Unsupported(_) => io::ErrorKind::Unsupported,
             Error::NotFound(_) => io::ErrorKind::NotFound,

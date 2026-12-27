@@ -11,6 +11,7 @@ use tutti_units::Losses;
 use super::state::{Locked, Settings, Waits};
 use crate::Role;
 use tutti_midi_time::Clock;
+use tutti_network_midi::Endpoint;
 
 mod arrival;
 mod notify;
@@ -100,21 +101,8 @@ impl Probe {
 impl Role for Probe {}
 
 impl crate::role::Sealed for Probe {
-    fn on_udp_packet(&mut self, from: SocketAddr, _: &[u8], now: Instant) {
-        if self.echoes {
-            self.events
-                .push_back(Arrival::new(Event::SessionReset { peer: from }, now));
-        }
-    }
-    fn on_timeout(&mut self, now: Instant) {
-        if self.due.is_some_and(|due| due <= now) {
-            assert!(!self.panics, "the probe panics when it is due");
-            self.due = None;
-            if self.rings {
-                self.raise(1, now);
-            }
-        }
-    }
+    type Peer = Option<SocketAddr>;
+
     fn send_packets(
         &mut self,
         now: Instant,
@@ -130,6 +118,24 @@ impl crate::role::Sealed for Probe {
         // One UDP packet goes out for the call, as the endpoint's would.
         self.queue(1);
         Ok(())
+    }
+}
+
+impl Endpoint for Probe {
+    fn on_udp_packet(&mut self, from: SocketAddr, _: &[u8], now: Instant) {
+        if self.echoes {
+            self.events
+                .push_back(Arrival::new(Event::SessionReset { peer: from }, now));
+        }
+    }
+    fn on_timeout(&mut self, now: Instant) {
+        if self.due.is_some_and(|due| due <= now) {
+            assert!(!self.panics, "the probe panics when it is due");
+            self.due = None;
+            if self.rings {
+                self.raise(1, now);
+            }
+        }
     }
     fn next_transmit(&mut self) -> Option<Transmit> {
         self.queued.pop_front()

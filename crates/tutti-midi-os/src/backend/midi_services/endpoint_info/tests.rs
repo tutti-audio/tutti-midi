@@ -2,7 +2,6 @@ use tutti_midi_services::Error;
 use tutti_ump::Group;
 use tutti_ump::function_block::FunctionBlockInfo as BlockInfo;
 use tutti_ump::function_block::{Block, Direction, GroupRange, GroupsSpanned, Info, Number};
-use tutti_ump::stream::EndpointInfo as Stream;
 
 use super::*;
 
@@ -12,22 +11,23 @@ fn binding_info(protocol: Option<Protocol>) -> binding::EndpointInfo {
         GroupRange::new(Group::MIN, GroupsSpanned::MIN).unwrap(),
     );
     binding::EndpointInfo {
-        info: Stream {
-            version: tutti_ump::discovery::Endpoint::VERSION,
+        report: EndpointReport {
+            name: None,
+            version: Some(tutti_ump::discovery::Endpoint::VERSION),
             static_function_blocks: false,
             number_of_function_blocks: MaybeReserved::Value(1.try_into().unwrap()),
             protocols: None,
             rx_jr: false,
             tx_jr: false,
+            protocol: protocol.map(MaybeReserved::Value),
+            identity: None,
+            product_instance_id: None,
+            blocks: vec![BlockInfo {
+                info: Info::from((Number::new(0).unwrap(), &block)),
+                name: Some("Block".to_owned()),
+            }],
         },
-        blocks: vec![BlockInfo {
-            info: Info::from((Number::new(0).unwrap(), &block)),
-            name: Some("Block".to_owned()),
-        }],
-        identity: None,
-        product_instance_id: None,
         group_terminal_blocks: Vec::new(),
-        protocol,
         discovery_complete: true,
     }
 }
@@ -62,7 +62,7 @@ fn a_ports_protocol_is_the_one_the_service_agreed_and_none_before() {
 #[test]
 fn a_ports_protocols_are_the_ones_its_endpoint_supports() {
     let mut info = binding_info(None);
-    info.info.protocols = Some(Protocols::Both);
+    info.report.protocols = Some(Protocols::Both);
     assert_eq!(protocols_of(&endpoint(Ok(info))), Some(Protocols::Both));
     assert_eq!(protocols_of(&endpoint(Err(Error::Closed))), None);
 }
@@ -71,11 +71,11 @@ fn a_ports_protocols_are_the_ones_its_endpoint_supports() {
 /// their names; an empty name is none.
 #[test]
 fn what_the_service_reports_is_carried_unchecked() {
-    let info = from_binding("Name", binding_info(Some(Protocol::Midi2)));
+    let info = report_of("Name", binding_info(Some(Protocol::Midi2)));
     assert_eq!(info.name.as_deref(), Some("Name"));
     assert_eq!(info.protocol, Some(MaybeReserved::Value(Protocol::Midi2)));
     assert_eq!(info.blocks.len(), 1);
     assert_eq!(info.blocks[0].name.as_deref(), Some("Block"));
-    assert_eq!(from_binding("", binding_info(None)).name, None);
-    assert_eq!(from_binding("x", binding_info(None)).protocol, None);
+    assert_eq!(report_of("", binding_info(None)).name, None);
+    assert_eq!(report_of("x", binding_info(None)).protocol, None);
 }

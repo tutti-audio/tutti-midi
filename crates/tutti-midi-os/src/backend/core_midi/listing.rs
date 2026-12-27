@@ -1,9 +1,10 @@
 //! The ports: Core MIDI's sources and destinations, as this crate's list.
 
 use tutti_core_midi::{Endpoint, EndpointKind, UniqueId};
+use tutti_ump::reserved::MaybeReserved;
 
 use crate::custom::Listing;
-use crate::{EndpointInfo, OsPortIdentity, Port, PortDirection, PortId};
+use crate::{OsPortIdentity, Port, PortDirection, PortId};
 
 /// The id a port is listed under: its `MIDIUniqueID` as the unsigned number it is on the wire.
 pub(super) fn port_id(unique: UniqueId) -> PortId {
@@ -71,7 +72,9 @@ fn port<K: EndpointKind>(
         .unwrap_or_else(|| format!("MIDI Endpoint {}", id.get()));
     let protocol = match endpoint.protocol() {
         Some(protocol) => protocol.value(),
-        None => info.and_then(|info| info.protocol.value()),
+        None => info
+            .and_then(|info| info.report.protocol)
+            .and_then(MaybeReserved::value),
     };
     let mut port = Port::new(
         port_id(id),
@@ -79,29 +82,8 @@ fn port<K: EndpointKind>(
         name,
         direction,
     );
-    port.protocols = info.and_then(|info| info.protocols);
+    port.protocols = info.and_then(|info| info.report.protocols);
     port.protocol = protocol;
-    port.endpoint = info.map(from_binding);
+    port.endpoint = info.map(|info| info.report.clone());
     port
 }
-
-/// The UMP Endpoint Core MIDI reports, as this crate's `EndpointInfo`. Core MIDI does not report
-/// the UMP version of an Endpoint, so it has none here.
-fn from_binding(info: &tutti_core_midi::EndpointInfo) -> EndpointInfo {
-    EndpointInfo {
-        name: info.name.clone(),
-        version: None,
-        has_static_function_blocks: info.static_function_blocks,
-        number_of_function_blocks: info.number_of_function_blocks,
-        protocols: info.protocols,
-        can_receive_jr_timestamps: info.rx_jr,
-        can_transmit_jr_timestamps: info.tx_jr,
-        protocol: Some(info.protocol),
-        identity: info.identity,
-        product_instance_id: info.product_instance_id,
-        blocks: info.blocks.clone(),
-    }
-}
-
-#[cfg(test)]
-mod tests;

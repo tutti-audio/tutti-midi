@@ -24,6 +24,7 @@ use tutti_midi_os::tutti_ump::discovery::{Capabilities, Endpoint, Protocols};
 use tutti_midi_os::tutti_ump::function_block::{
     Builder as BlockBuilder, Direction, GroupRange, GroupsSpanned, UserInterfaceHint,
 };
+use tutti_midi_os::tutti_ump::midi1::device_inquiry::IdentityReply;
 use tutti_midi_os::tutti_ump::stream::{EndpointName, FunctionBlockName, Protocol};
 use tutti_midi_os::tutti_ump::{Group, Ump};
 use tutti_midi_os::{Builder, Client, Event, Port};
@@ -311,6 +312,7 @@ pub(crate) const fn midi2_note_on() -> Ump {
 pub(crate) fn endpoint_named(name: &str, protocol: Protocol) -> Endpoint {
     let groups = GroupRange::new(Group::MIN, GroupsSpanned::new(2).unwrap()).unwrap();
     Endpoint::builder(Capabilities::new(Protocols::Both), protocol)
+        .identity(IdentityReply::MIDI2_NON_COMMERCIAL)
         .name(EndpointName::new(name).unwrap())
         .static_function_blocks()
         .block(

@@ -1,12 +1,11 @@
 //! Walking the sequencer's clients and ports into the list of [`Port`]s.
 
 use tutti_alsa::{Address, Client, ClientId, MidiVersion, PortCaps};
-use tutti_ump::discovery::Protocols;
+use tutti_ump::discovery::{EndpointReport, Protocols};
 use tutti_ump::reserved::MaybeReserved;
 use tutti_ump::stream::Protocol;
 
-use super::endpoint_info::from_record;
-use crate::{EndpointInfo, OsPortIdentity, Port, PortDirection, PortId};
+use crate::{OsPortIdentity, Port, PortDirection, PortId};
 
 /// The id a port is listed under: its sequencer address.
 pub(super) fn port_id(address: Address) -> PortId {
@@ -45,7 +44,7 @@ pub(super) fn display_name(client: &str, port: &str) -> String {
 /// which is what the kernel delivers to it and takes from it. A legacy client declares none and is
 /// in MIDI 1.0, through the kernel's converter.
 pub(super) fn protocol_of(
-    endpoint: Option<&EndpointInfo>,
+    endpoint: Option<&EndpointReport>,
     client_version: Option<MidiVersion>,
 ) -> Option<Protocol> {
     match endpoint {
@@ -56,7 +55,7 @@ pub(super) fn protocol_of(
 
 /// The protocols a client supports: its UMP Endpoint record's, else only the one it is in.
 pub(super) fn protocols_of(
-    endpoint: Option<&EndpointInfo>,
+    endpoint: Option<&EndpointReport>,
     client_version: Option<MidiVersion>,
 ) -> Option<Protocols> {
     match endpoint {
@@ -105,7 +104,7 @@ pub(super) fn list_ports(seq: &Client, is_own: impl Fn(ClientId) -> bool) -> Opt
         if listed.is_empty() || is_own(client.id) {
             continue;
         }
-        let endpoint = seq.endpoint_info(client.id).ok()?.map(from_record);
+        let endpoint = seq.endpoint_info(client.id).ok()?;
         let (protocols, protocol) = (
             protocols_of(endpoint.as_ref(), client.midi_version),
             protocol_of(endpoint.as_ref(), client.midi_version),

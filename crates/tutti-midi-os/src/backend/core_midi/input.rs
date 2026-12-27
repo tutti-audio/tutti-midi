@@ -1,79 +1,41 @@
 //! An input: a Core MIDI input port connected to one source, whose callback fills the input's
 //! queue.
 
-use std::sync::Arc;
-
-use tutti_core_midi::{HostTime, Input, Message, Timebase, find_source};
+use tutti_core_midi::{Event, HostTime, Input, Message, Timebase, find_source};
 use tutti_rt_lock::Mutex;
-use tutti_ump::stream::Protocol;
-use tutti_ump::tutti_units::Losses;
 
+use super::callback::{fail_on_panic, lose};
 use super::client::os_error;
 use super::listing::unique_id;
 use crate::custom::{Context, InputInterface, InputSink};
 use crate::pairing::{Arrivals, Pairing};
+use crate::port::protocol_to_ask;
 use crate::{Arrival, Error, OsPortIdentity, Port};
 
-/// What the input and the thread that reports its losses share: the port, which a close or a
-/// release takes, and what was reported of its losses.
+/// The backend half of an input: the port, which a close or a release takes.
 #[derive(Debug)]
-pub(super) struct ConnectedInput {
-    port: Mutex<Option<Input>>,
-    sink: InputSink,
-    /// The losses of the port reported to the sink so far.
-    reported: Mutex<Losses>,
-}
+pub(super) struct CoreMidiInput(Mutex<Option<Input>>);
 
-impl ConnectedInput {
-    /// Reports to the sink what the port lost since the last report (a packet that ended inside a
-    /// message), and the panic of its callback, if there was one.
-    pub(super) fn report(&self) {
-        let (lost, panicked) = match self.port.lock().as_ref() {
-            Some(port) => (port.losses(), port.has_panicked()),
-            None => return,
-        };
-        let before = std::mem::replace(&mut *self.reported.lock(), lost);
-        let fresh = lost.saturating_sub(before);
-        if fresh != Losses::ZERO {
-            self.sink.lose(fresh);
-            // A lost packet can have been the end of a note.
-            self.sink.notify();
-        }
-        if panicked {
-            self.sink.fail(Error::Panicked);
-        }
-    }
-
-    /// Disconnects the port, which waits for a call of its callback in progress, and reports what
-    /// it lost. Does nothing the second time.
+impl CoreMidiInput {
+    /// Disconnects the port, which waits for a call of its callback in progress. Does nothing the
+    /// second time.
     fn disconnect(&self) {
-        self.report();
-        let port = self.port.lock().take();
+        let port = self.0.lock().take();
         drop(port);
     }
 }
-
-/// The backend half of an input.
-#[derive(Debug)]
-pub(super) struct CoreMidiInput(Arc<ConnectedInput>);
 
 impl InputInterface for CoreMidiInput {
     /// Disconnects the port, and waits for a call of its callback in progress. What arrived before
     /// is still to be read.
     fn close(&self) -> Result<(), Error> {
-        self.0.disconnect();
+        self.disconnect();
         Ok(())
     }
 
     fn release(&self) {
-        self.0.disconnect();
+        self.disconnect();
     }
-}
-
-/// The protocol a port is received in: the one it is in, and MIDI 2.0, which converts nothing,
-/// where none is agreed.
-pub(super) fn protocol_of(port: &Port) -> Protocol {
-    port.protocol.unwrap_or(Protocol::Midi2)
 }
 
 /// The pairing of the host clock with the client's, read once for a delivered list.
@@ -92,7 +54,7 @@ pub(super) fn open_input(
     context: &Context,
     port: &Port,
     sink: InputSink,
-) -> Result<(CoreMidiInput, Arc<ConnectedInput>), Error> {
+) -> Result<CoreMidiInput, Error> {
     let OsPortIdentity::CoreMidi(raw) = port.identity else {
         return Err(Error::NotFound(port.id));
     };
@@ -106,23 +68,17 @@ pub(super) fn open_input(
     let input = Input::connect(
         client,
         &name,
-        protocol_of(port),
+        protocol_to_ask(port.protocol),
         &source,
-        {
-            let sink = sink.clone();
-            move || pairing(&sink, timebase)
-        },
-        move |pairing: &mut Pairing, message: Message| {
-            arrive(&delivery, &mut arrivals, timebase, pairing, message);
+        move || fail_on_panic(&sink, || pairing(&sink, timebase)),
+        move |pairing: &mut Pairing, event: Event| {
+            fail_on_panic(&delivery, || {
+                receive(&delivery, &mut arrivals, timebase, pairing, event);
+            });
         },
     )
     .map_err(|error| not_found_or_os(error, port))?;
-    let receiving = Arc::new(ConnectedInput {
-        port: Mutex::new(Some(input)),
-        sink,
-        reported: Mutex::new(Losses::ZERO),
-    });
-    Ok((CoreMidiInput(Arc::clone(&receiving)), receiving))
+    Ok(CoreMidiInput(Mutex::new(Some(input))))
 }
 
 /// The error of an open: a source that is not there (any more) is `NotFound`.
@@ -135,10 +91,27 @@ pub(super) fn not_found_or_os(error: tutti_core_midi::Error, port: &Port) -> Err
     }
 }
 
+/// Delivers `event` of the binding to `sink`: a message as an arrival, and a loss counted where
+/// the binding found it.
+pub(super) fn receive(
+    sink: &InputSink,
+    arrivals: &mut Arrivals,
+    timebase: Timebase,
+    pairing: &Pairing,
+    event: Event,
+) {
+    match event {
+        Event::Message(message) => arrive(sink, arrivals, timebase, pairing, message),
+        Event::Lost(losses) => lose(sink, losses),
+        // A kind the binding names after this was written is not music.
+        _ => {}
+    }
+}
+
 /// Delivers `message` to `sink`: stamped by `pairing` of the host clock with the client's, or now
 /// if the system did not stamp it (a list sent with no time is stamped 0, which `MIDISendEventList`
 /// reads as now), in the order it arrived.
-pub(super) fn arrive(
+fn arrive(
     sink: &InputSink,
     arrivals: &mut Arrivals,
     timebase: Timebase,
@@ -149,13 +122,9 @@ pub(super) fn arrive(
         return;
     }
     let now = sink.now();
-    let at = if message.timestamp.get() == 0 {
-        now
-    } else {
-        arrivals.arrival(timebase.to_duration(message.timestamp), now, || {
-            Some(*pairing)
-        })
-    };
+    // A list sent with no time is stamped 0.
+    let stamp = (message.timestamp.get() != 0).then(|| timebase.to_duration(message.timestamp));
+    let at = arrivals.arrival(stamp, now, || Some(*pairing));
     sink.push(Arrival::new(message.ump, at));
     sink.notify();
 }

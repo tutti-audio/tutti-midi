@@ -1,4 +1,8 @@
+use tutti_ump::Ump;
+
 use super::*;
+use tutti_ump::byte_stream::Writer;
+use tutti_ump::tutti_units::Losses;
 
 /// M2-104 section 7.3: `0x90 0x3C 0x64` is the word `0x2090_3C64`; a Program Change has one data
 /// byte and the rest of the word is zero (`0x20C3_0A00`); System Real Time (7.6) is the status
@@ -102,4 +106,32 @@ fn an_rpn_is_four_control_changes() {
         words.push(ump.words()[0])
     });
     assert_eq!(words, [0x20B0_6500, 0x20B0_6400, 0x20B0_060C, 0x20B0_2600]);
+}
+
+/// A SysEx7 packet of form `status` (1 start, 3 end) holding `count` data bytes.
+fn sysex7(status: u32, count: u32) -> Ump {
+    Ump::masked([
+        0x3000_0000 | status << 20 | count << 16 | 0x0102,
+        0x0304_0506,
+        0,
+        0,
+    ])
+}
+
+/// What is not sent is counted in packets: every packet of a message the writer gives up, and
+/// every packet of a message the port refuses (M2-104 section 7.7: a System Exclusive message
+/// of several packets).
+#[test]
+fn what_is_not_sent_is_counted_in_packets() {
+    // Room for eight data bytes: the second packet does not fit, and both are given up.
+    let mut writer = Writer::new(8);
+    assert_eq!(not_sent(&writer.push(sysex7(1, 6)), false), Losses::ZERO);
+    assert_eq!(not_sent(&writer.push(sysex7(3, 6)), false), Losses::lost(2));
+
+    // A message of two packets the port takes, and the same one it refuses.
+    let mut writer = Writer::new(16);
+    assert_eq!(not_sent(&writer.push(sysex7(1, 6)), false), Losses::ZERO);
+    assert_eq!(not_sent(&writer.push(sysex7(3, 6)), false), Losses::ZERO);
+    assert_eq!(not_sent(&writer.push(sysex7(1, 6)), false), Losses::ZERO);
+    assert_eq!(not_sent(&writer.push(sysex7(3, 6)), true), Losses::lost(2));
 }

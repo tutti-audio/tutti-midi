@@ -26,7 +26,6 @@
 mod announce;
 mod client;
 mod clock;
-mod endpoint_info;
 mod error;
 mod input;
 mod listing;

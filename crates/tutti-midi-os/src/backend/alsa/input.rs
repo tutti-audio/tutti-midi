@@ -88,16 +88,12 @@ impl ThreadInput {
                 Ok(Some(Event::Ump { ump, timestamp, .. })) => {
                     self.failures.record_success();
                     let now = self.sink.now();
-                    let at = match timestamp {
-                        Some(stamp) => {
-                            let SeqClient { client, queue, .. } = &mut *seq;
-                            let sink = &self.sink;
-                            self.arrivals
-                                .arrival(stamp, now, || pair(|| sink.now(), queue, client).ok())
-                        }
-                        // A port that is not timestamping: the read is the best there is.
-                        None => now,
-                    };
+                    let SeqClient { client, queue, .. } = &mut *seq;
+                    let sink = &self.sink;
+                    // A port that is not timestamping gives no stamp.
+                    let at = self
+                        .arrivals
+                        .arrival(timestamp, now, || pair(|| sink.now(), queue, client).ok());
                     drop(seq);
                     self.sink.push(Arrival::new(ump, at));
                     delivered = true;

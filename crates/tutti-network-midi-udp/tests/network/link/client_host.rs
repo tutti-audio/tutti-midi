@@ -150,9 +150,9 @@ fn a_host_sends_from_the_port_it_listens_on() {
     let mut laptop = Client::new(
         identity("Laptop", "CLIENT-1"),
         Credentials::default(),
-        session_config(),
+        SessionConfig::default(),
         host.local_addr().unwrap(),
-        EventCapacity::new(4096).unwrap(),
+        Default::default(),
         now,
     );
     laptop.connect(now);

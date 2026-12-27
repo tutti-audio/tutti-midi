@@ -54,7 +54,7 @@
 //! system.
 //! The cache's four notifications (an Endpoint added, removed or updated, and a Function Block
 //! updated) are reported as the port changes they are: the list is read again, which reads each
-//! Endpoint's `EndpointInfo` again, and a port whose Endpoint changed is reported as
+//! Endpoint's report again, and a port whose Endpoint changed is reported as
 //! [`Event::Present`](crate::Event::Present) again. The list is read again only for a source, a
 //! destination or a UMP Endpoint that was added, removed or changed, as the notification's payload
 //! says; a device's or an entity's own change does not. The notifications arrive on the thread that
@@ -82,10 +82,11 @@
 //! stays on the main thread; its [`Sender`](crate::virtual_endpoint::Sender) sends through the
 //! binding's `UmpSender`, and what other applications write reaches its
 //! [`Receiver`](crate::virtual_endpoint::Receiver) from Core MIDI's thread. The endpoint's own
-//! source and destination are never in the list of ports. Losses of what was written to it are
-//! reported when it closes or drops.
+//! source and destination are never in the list of ports. What is lost of what is written to it is
+//! counted as it arrives.
 
 mod backoff;
+mod callback;
 #[cfg(target_os = "macos")]
 mod client;
 #[cfg(target_os = "macos")]

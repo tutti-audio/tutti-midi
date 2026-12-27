@@ -9,7 +9,6 @@ use std::sync::mpsc::TrySendError;
 use std::time::Duration;
 
 use tutti_ump::byte_stream::{Wire, Writer};
-use tutti_ump::midi1::U7;
 use tutti_ump::midi1::data_format::system_exclusive;
 use tutti_ump::tutti_units::Losses;
 use tutti_ump::{Instant, Ump};
@@ -20,6 +19,7 @@ use super::outgoing::{Closing, Outgoing, Refusal};
 use super::sending::Sending;
 use super::sysex::sysex_timeout;
 use crate::custom::{Context, OutputInterface, OutputSink};
+use crate::midi1::not_sent;
 use crate::{Error, Port};
 
 /// How often the thread looks at a System Exclusive message the driver has not returned.
@@ -36,12 +36,7 @@ pub(super) struct ThreadOutput {
     outgoing: Arc<Outgoing>,
     sink: OutputSink,
     writer: Writer,
-    /// The data bytes of the System Exclusive message the joiner completed, as the binding takes
-    /// them: sized for `sysex_capacity` at the open, so a send does not grow it.
-    sysex: Vec<U7>,
     sending: Sending,
-    /// What the joiner has dropped, counted lost so far.
-    losses_counted: Losses,
     failure: Option<Error>,
 }
 
@@ -106,29 +101,21 @@ impl ThreadOutput {
     /// counted lost, and the output goes on.
     fn send(&mut self, ump: Ump) -> Option<Duration> {
         let port = self.port.as_mut()?;
-        let open_before = self.writer.open_packets();
         let mut bound = None;
-        let written = match self.writer.push(ump) {
+        let pushed = self.writer.push(ump);
+        let written = match pushed.wire {
             Wire::ChannelVoice(channel, message) => port.send_channel_voice(channel, &message),
             Wire::System(message) => port.send_system(&message),
             Wire::SysEx(payload) => {
                 bound = Some(sysex_timeout(system_exclusive(payload.bytes()).len()));
-                self.sysex.clear();
-                self.sysex.extend(payload.data());
-                port.send_sysex(&self.sysex)
+                port.send_sysex(payload)
             }
             Wire::Nothing => Ok(()),
         };
-        // A message past `sysex_capacity`, or broken off, was taken and is not sent.
-        let losses = self.writer.losses();
-        let mut lost = losses.saturating_sub(self.losses_counted);
-        self.losses_counted = losses;
         if written.is_err() {
-            // This packet, and the ones before it that the writer buffered for the same message.
-            let buffered = open_before.saturating_sub(self.writer.open_packets());
-            lost = Losses::lost(buffered as u64 + 1);
             bound = None;
         }
+        let lost = not_sent(&pushed, written.is_err());
         if lost != Losses::ZERO {
             self.lose(lost);
         }
@@ -286,16 +273,13 @@ pub(super) fn open_output(
     }
     .map_err(|error| error::open_error(error, handle))?;
     let outgoing = Arc::new(Outgoing::new(context.settings().scheduled_capacity));
-    let sysex_capacity = context.settings().sysex_capacity;
-    let writer = Writer::new(sysex_capacity);
+    let writer = Writer::new(context.settings().sysex_capacity);
     let output = ThreadOutput {
         port: Some(opened),
         sending: Sending::new(Arc::clone(&outgoing)),
         outgoing: Arc::clone(&outgoing),
         sink,
         writer,
-        sysex: Vec::with_capacity(sysex_capacity),
-        losses_counted: Losses::ZERO,
         failure: None,
     };
     // A thread that has ended gives the output back, which is let go here: nothing would send for it.

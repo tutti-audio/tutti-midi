@@ -3,10 +3,6 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::sync::Arc;
 use std::time::Duration;
-use tutti_network_midi::config::{
-    AuthFailureDelay, AuthThrottle, RepeatDelay, RetransmitRequestDelay,
-};
-use tutti_network_midi::ump_data::IdleInterval;
 use tutti_network_midi::{Client, EndpointIdentity, Host, HostConfig};
 
 #[cfg(doc)]
@@ -18,9 +14,10 @@ mod session;
 use super::state::{Settings, Waits};
 use super::{NetworkLink, Notify};
 use crate::{Error, OsNonceSource};
-use authentication::{Admit, Secret};
-use session::{checked, non_zero};
+use authentication::Admit;
+use session::non_zero;
 use tutti_midi_time::Clock;
+use tutti_network_midi::authentication::Secret;
 
 const fn millis(count: u64) -> Duration {
     Duration::from_millis(count)
@@ -89,31 +86,40 @@ const fn millis(count: u64) -> Duration {
 /// - For [`host`](Self::host) only: [`admit_all`](Self::admit_all),
 ///   [`shared_secret`](Self::shared_secret), [`users`](Self::users),
 ///   [`max_sessions`](Self::max_sessions), [`max_auth_failures`](Self::max_auth_failures),
-///   [`auth_failure_delay`](Self::auth_failure_delay).
+///   [`auth_failure_delay`](Self::auth_failure_delay),
+///   [`max_auth_failure_delay`](Self::max_auth_failure_delay),
+///   [`auth_failure_lifetime`](Self::auth_failure_lifetime),
+///   [`tracked_auth_peers`](Self::tracked_auth_peers).
 ///
 /// `Builder` is `Send` and `Sync`.
 #[derive(Debug)]
 pub struct Builder {
-    ping_interval: Duration,
-    ping_timeout: Duration,
-    repeat_delay: Duration,
-    repeat_timeout: Duration,
-    pending_timeout: Duration,
-    idle_interval: Duration,
-    idle_interval_limit: Duration,
-    retransmit_request_delay: Duration,
-    out_of_order_window: u16,
-    outstanding_pings: usize,
-    fec: Option<u8>,
-    retransmit_buffer: Option<usize>,
-    retransmit_request_limit: Option<u8>,
-    event_capacity: usize,
+    /// Each setting that is `None` keeps the protocol crate's default.
+    ping_interval: Option<Duration>,
+    ping_timeout: Option<Duration>,
+    repeat_delay: Option<Duration>,
+    repeat_timeout: Option<Duration>,
+    pending_timeout: Option<Duration>,
+    idle_interval: Option<Duration>,
+    idle_interval_limit: Option<Duration>,
+    retransmit_request_delay: Option<Duration>,
+    out_of_order_window: Option<u16>,
+    outstanding_pings: Option<usize>,
+    /// The outer `None` is unset; an inner `None` turns the mechanism off.
+    fec: Option<Option<u8>>,
+    retransmit_buffer: Option<Option<usize>>,
+    retransmit_request_limit: Option<Option<u8>>,
+    event_capacity: Option<usize>,
     secret: Option<Secret>,
     user: Option<(String, Secret)>,
     admit: Admit,
-    max_sessions: usize,
-    max_auth_failures: u8,
-    auth_failure_delay: Duration,
+    max_sessions: Option<usize>,
+    max_auth_failures: Option<u8>,
+    auth_failure_delay: Option<Duration>,
+    /// `None` leaves `AuthThrottle`'s own.
+    max_auth_failure_delay: Option<Duration>,
+    auth_failure_lifetime: Option<Duration>,
+    tracked_auth_peers: Option<u16>,
     waits: Waits,
     scheduled_capacity: usize,
     notify: Option<Notify>,
@@ -131,26 +137,29 @@ impl Builder {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            ping_interval: millis(2_000),
-            ping_timeout: millis(6_000),
-            repeat_delay: RepeatDelay::MIN_RECOMMENDED.get(),
-            repeat_timeout: millis(5_000),
-            pending_timeout: millis(60_000),
-            idle_interval: IdleInterval::MAX.get(),
-            idle_interval_limit: millis(2_000),
-            retransmit_request_delay: RetransmitRequestDelay::EXAMPLE.get(),
-            out_of_order_window: 256,
-            outstanding_pings: 8,
+            ping_interval: None,
+            ping_timeout: None,
+            repeat_delay: None,
+            repeat_timeout: None,
+            pending_timeout: None,
+            idle_interval: None,
+            idle_interval_limit: None,
+            retransmit_request_delay: None,
+            out_of_order_window: None,
+            outstanding_pings: None,
             fec: None,
             retransmit_buffer: None,
             retransmit_request_limit: None,
-            event_capacity: 4096,
+            event_capacity: None,
             secret: None,
             user: None,
             admit: Admit::Invitation,
-            max_sessions: 16,
-            max_auth_failures: 5,
-            auth_failure_delay: AuthFailureDelay::EXAMPLE.get(),
+            max_sessions: None,
+            max_auth_failures: None,
+            auth_failure_delay: None,
+            max_auth_failure_delay: None,
+            auth_failure_lifetime: None,
+            tracked_auth_peers: None,
             waits: Waits {
                 max: millis(100),
                 min: millis(1),
@@ -386,11 +395,11 @@ impl Builder {
     ) -> Result<NetworkLink<Host>, Error> {
         let session = self.session()?;
         let events = self.events()?;
-        let max_sessions = non_zero("max_sessions", self.max_sessions)?;
-        let auth_throttle = AuthThrottle::new(
-            non_zero("max_auth_failures", self.max_auth_failures)?,
-            checked::<AuthFailureDelay>("auth_failure_delay", self.auth_failure_delay)?,
-        );
+        let max_sessions = self
+            .max_sessions
+            .map(|max| non_zero("max_sessions", max))
+            .transpose()?;
+        let auth_throttle = self.auth_throttle()?;
         let admission = self.admission()?;
         self.check()?;
         let settings = self.settings();
@@ -407,14 +416,13 @@ impl Builder {
                 UdpSocket::bind(&addrs[..]).map_err(Error::socket)?
             }
         };
-        let config = HostConfig::new(
-            identity,
-            admission,
-            max_sessions,
-            events,
-            session,
-            auth_throttle,
-        );
+        let mut config = HostConfig::new(identity, admission)
+            .event_capacity(events)
+            .session(session)
+            .auth_throttle(auth_throttle);
+        if let Some(max) = max_sessions {
+            config = config.max_sessions(max);
+        }
         let host = Host::new(config, OsNonceSource);
         NetworkLink::with_socket(socket, Clock::new(), host, settings).start()
     }

@@ -63,7 +63,7 @@ impl<P: FnMut() -> Option<Pairing>> Delivery<P> {
             Ok(message) => {
                 let now = self.sink.now();
                 let stamp = self.frequency.to_duration(message.timestamp);
-                let at = self.arrivals.arrival(stamp, now, &mut self.pair);
+                let at = self.arrivals.arrival(Some(stamp), now, &mut self.pair);
                 self.sink.push(Arrival::new(message.ump, at));
             }
             // A message that was delivered and could not be read is a message lost.
