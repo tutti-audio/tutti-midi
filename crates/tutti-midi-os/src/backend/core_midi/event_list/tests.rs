@@ -1,32 +1,34 @@
-use tutti_ump::{Form, Ump};
+use tutti_ump::midi1::channel_voice::{self, NoteNumber};
+use tutti_ump::midi1::{MidiChannel, U7};
+use tutti_ump::{Form, Group, Message, Ump, midi2, sysex7};
 
 use super::*;
 
 /// `MIDIEventPacket`'s timestamp (two words) and word count (one).
 const PACKET_HEADER_WORDS: usize = 3;
 
+/// The note number of `key`.
+fn number(key: u32) -> NoteNumber {
+    NoteNumber::new(u8::try_from(key).expect("a key")).expect("a note number")
+}
+
 /// A Note On of MIDI 2.0: two words.
 fn note(key: u32) -> Ump {
-    Ump::masked([0x4090_0000 | (key << 8), 0x8000_0000, 0, 0])
+    let voice = midi2::ChannelVoice::note_on(number(key), midi2::Velocity::new(0x8000));
+    Ump::from(Message::midi2(MidiChannel::MIN, voice))
 }
 
 /// A Note On of MIDI 1.0 in UMP: one word.
 fn midi1_note(key: u32) -> Ump {
-    Ump::masked([0x2090_0000 | (key << 8) | 0x40, 0, 0, 0])
+    let velocity = U7::new(64).expect("seven bits");
+    let voice = channel_voice::Message::note_on(number(key), velocity);
+    Ump::from(Message::midi1(MidiChannel::MIN, voice))
 }
 
-/// A System Exclusive 7 packet of `form` carrying `data` (four words).
+/// A System Exclusive 7 packet of `form` carrying `data`.
 fn sysex(form: Form, data: &[u8]) -> Ump {
-    let mut words = [
-        0x3000_0000 | ((form as u32) << 20) | data.len() as u32,
-        0,
-        0,
-        0,
-    ];
-    for (at, byte) in data.iter().enumerate() {
-        words[1 + at / 4] |= u32::from(*byte) << (24 - 8 * (at % 4));
-    }
-    Ump::masked([words[0], words[1], 0, 0])
+    let packet = sysex7::Packet::new(form, data).expect("at most six seven-bit bytes");
+    Ump::from(Message::SysEx7(Group::MIN, packet))
 }
 
 /// What one packet takes: its words and the header of its place in the list.

@@ -12,13 +12,7 @@ use tutti_midi_connection::{
 };
 
 use crate::system::{SendFailure, TestSystem, keyboard, port};
-use crate::{HANG_GUARD, assert_silent, wait_until};
-
-/// Two MIDI 1.0 notes.
-const NOTE: Ump = Ump::masked([0x2090_3C64, 0, 0, 0]);
-const OTHER_NOTE: Ump = Ump::masked([0x2090_3E64, 0, 0, 0]);
-/// A note of MIDI 2.0, which a port of MIDI 1.0 does not take.
-const NEW_NOTE: Ump = Ump::masked([0x4090_3C00, 0xC000_0000, 0, 0]);
+use crate::{HANG_GUARD, assert_silent, midi2_note, note, other_note, wait_until};
 
 /// A call that must not wait is much quicker than this, and what it must not wait for takes longer.
 const NO_WAIT: Duration = Duration::from_secs(1);
@@ -62,7 +56,7 @@ fn send(connection: &OutputConnection, packet: Ump) {
 
 #[track_caller]
 fn assert_disconnected(connection: &OutputConnection) {
-    let packets = [NOTE, OTHER_NOTE];
+    let packets = [note(), other_note()];
     let error = connection.send_at(Instant::now(), &packets);
     let Err(TrySendError::Disconnected(returned)) = error else {
         panic!("{error:?}");
@@ -91,8 +85,8 @@ fn a_synthesizer_is_found_again_and_no_other_port_takes_its_place() {
     system.list(&[source.clone(), drums.clone(), piano.clone()]);
     assert_eq!(next(&events), "Piano opened");
     assert_eq!(open_name(&connection).as_deref(), Some("Piano"));
-    send(&connection, NOTE);
-    assert_eq!(system.delivered(&piano), [NOTE]);
+    send(&connection, note());
+    assert_eq!(system.delivered(&piano), [note()]);
     assert_eq!(system.count_opened_outputs(), 1);
 
     system.list(std::slice::from_ref(&drums));
@@ -104,8 +98,8 @@ fn a_synthesizer_is_found_again_and_no_other_port_takes_its_place() {
     let piano = synth(7, "Piano");
     system.list(&[drums.clone(), piano.clone()]);
     assert_eq!(next(&events), "Piano opened");
-    send(&connection, OTHER_NOTE);
-    assert_eq!(system.delivered(&piano), [OTHER_NOTE]);
+    send(&connection, other_note());
+    assert_eq!(system.delivered(&piano), [other_note()]);
     assert!(system.delivered(&drums).is_empty());
     assert!(connection.error().is_none());
 }
@@ -122,10 +116,12 @@ fn a_time_is_kept_and_one_that_has_passed_means_now() {
     assert_eq!(next(&events), "Piano opened");
 
     let ahead = Duration::from_secs(2);
-    connection.send_at(Instant::now() + ahead, &[NOTE]).unwrap();
+    connection
+        .send_at(Instant::now() + ahead, &[note()])
+        .unwrap();
     let past = Instant::now() - Duration::from_secs(60);
-    connection.send_at(past, &[OTHER_NOTE]).unwrap();
-    assert_eq!(system.delivered(&piano), [OTHER_NOTE]);
+    connection.send_at(past, &[other_note()]).unwrap();
+    assert_eq!(system.delivered(&piano), [other_note()]);
     let times = system.times_ahead(&piano);
     let tolerance = Duration::from_millis(500);
     assert!(times[0] > ahead - tolerance && times[0] < ahead + Duration::from_millis(5));
@@ -147,8 +143,8 @@ fn a_port_is_open_once_for_all_connections() {
     drop(connection);
     std::thread::sleep(Duration::from_millis(50));
     assert_eq!(system.count_open_outputs(&piano), 1);
-    send(&other_connection, NOTE);
-    assert_eq!(system.delivered(&piano), [NOTE]);
+    send(&other_connection, note());
+    assert_eq!(system.delivered(&piano), [note()]);
     drop(other_connection);
     wait_until(|| system.count_open_outputs(&piano) == 0);
     // The function of the dropped one is gone, and its sender with it.
@@ -205,11 +201,11 @@ fn what_arrives_does_not_wait_for_a_slow_send() {
 
     system.set_send_delay(Duration::from_secs(3));
     std::thread::scope(|scope| {
-        scope.spawn(|| send(&connection, NOTE));
+        scope.spawn(|| send(&connection, note()));
         // The note is being sent.
         std::thread::sleep(Duration::from_millis(100));
         let start = Instant::now();
-        system.play(&keys, OTHER_NOTE);
+        system.play(&keys, other_note());
         assert!(start.elapsed() < NO_WAIT);
         let event = arrived.try_recv().unwrap();
         assert!(matches!(event, InputEvent::Received { .. }), "{event:?}");
@@ -244,14 +240,14 @@ fn what_was_sent_before_a_drop_still_comes_out() {
     let (connection, events) = connect(&ports, &piano);
     assert_eq!(next(&events), "Piano opened");
     let at = Instant::now() + Duration::from_millis(1_500);
-    connection.send_at(at, &[NOTE]).unwrap();
+    connection.send_at(at, &[note()]).unwrap();
     let start = Instant::now();
     drop(connection);
     // The thread waits for the packet, not the app.
     assert!(start.elapsed() < NO_WAIT);
     assert!(system.delivered(&piano).is_empty());
     wait_until(|| system.count_open_outputs(&piano) == 0);
-    assert_eq!(system.delivered(&piano), [NOTE]);
+    assert_eq!(system.delivered(&piano), [note()]);
 }
 
 #[test]
@@ -263,9 +259,9 @@ fn dropping_everything_waits_for_what_is_scheduled() {
     let (connection, events) = connect(&ports, &piano);
     assert_eq!(next(&events), "Piano opened");
     let at = Instant::now() + Duration::from_millis(300);
-    connection.send_at(at, &[NOTE]).unwrap();
+    connection.send_at(at, &[note()]).unwrap();
     drop((ports, connection));
-    assert_eq!(system.delivered(&piano), [NOTE]);
+    assert_eq!(system.delivered(&piano), [note()]);
 }
 
 #[test]
@@ -296,7 +292,7 @@ fn sending_does_not_wait_while_another_port_is_opened_or_closed() {
     // The drums are being opened.
     std::thread::sleep(Duration::from_millis(100));
     let start = Instant::now();
-    send(&connection, NOTE);
+    send(&connection, note());
     assert_disconnected(&other_connection);
     assert!(start.elapsed() < NO_WAIT);
     assert_eq!(next(&other_events), "Drums opened");
@@ -306,12 +302,12 @@ fn sending_does_not_wait_while_another_port_is_opened_or_closed() {
     // The drums are being closed.
     std::thread::sleep(Duration::from_millis(100));
     let start = Instant::now();
-    send(&connection, OTHER_NOTE);
+    send(&connection, other_note());
     // A port is closed with no lock taken, so a look at a connection does not wait either.
     assert_eq!(open_name(&connection).as_deref(), Some("Piano"));
     assert!(start.elapsed() < NO_WAIT);
     assert_eq!(system.count_open_outputs(&drums), 1);
-    assert_eq!(system.delivered(&piano), [NOTE, OTHER_NOTE]);
+    assert_eq!(system.delivered(&piano), [note(), other_note()]);
 }
 
 #[test]
@@ -332,11 +328,11 @@ fn sending_does_not_wait_for_a_function_of_the_app() {
     let (sent, has_sent) = mpsc::channel();
     let sender = Arc::clone(&connection);
     let thread = std::thread::spawn(move || {
-        send(&sender, NOTE);
+        send(&sender, note());
         sent.send(()).unwrap();
     });
     has_sent.recv_timeout(HANG_GUARD).expect("it does not wait");
-    assert_eq!(system.delivered(&piano), [NOTE]);
+    assert_eq!(system.delivered(&piano), [note()]);
     drop(go_on);
     thread.join().unwrap();
 }
@@ -361,14 +357,14 @@ fn a_function_of_an_input_can_send_also_as_the_output_fails() {
         // If the call hangs, a drop of the input would wait for it, and the test would not fail.
         let input = ManuallyDrop::new(input);
         wait_until(|| input.open_ports().len() == 1);
-        system.play(&keys, NOTE);
+        system.play(&keys, note());
         assert!(results.recv_timeout(HANG_GUARD).unwrap());
-        assert_eq!(system.delivered(&piano), [NOTE]);
+        assert_eq!(system.delivered(&piano), [note()]);
 
         system.fail_next_send(failure);
         // On a thread, so that a call that hangs fails the test.
         let played = (system.clone(), keys.clone());
-        std::thread::spawn(move || played.0.play(&played.1, OTHER_NOTE));
+        std::thread::spawn(move || played.0.play(&played.1, other_note()));
         assert!(!results.recv_timeout(HANG_GUARD).expect("it returns"));
         let closed = next(&events);
         assert!(closed.starts_with("Piano closed: "), "{closed}");
@@ -391,7 +387,7 @@ fn a_function_of_an_output_can_send_also_as_the_output_fails() {
             move |event| {
                 if matches!(event, OutputEvent::Opened(_)) {
                     let connection = own.get().and_then(Weak::upgrade).unwrap();
-                    let result = connection.send_at(Instant::now(), &[NOTE]);
+                    let result = connection.send_at(Instant::now(), &[note()]);
                     let _ = sent.send(result.is_ok());
                 }
             }
@@ -402,7 +398,7 @@ fn a_function_of_an_output_can_send_also_as_the_output_fails() {
         assert!(!results.recv_timeout(HANG_GUARD).expect("it returns"));
         // It is opened again, and then the send works.
         assert!(results.recv_timeout(HANG_GUARD).unwrap());
-        assert_eq!(system.delivered(&piano), [NOTE]);
+        assert_eq!(system.delivered(&piano), [note()]);
         assert!(connection.error().is_none());
     }
 }
@@ -422,8 +418,8 @@ fn a_port_that_fails_is_closed_and_opened_again() {
     let closed = format!("Piano closed: {}", Error::PermissionDenied);
     assert_eq!(next(&events), closed);
     assert_eq!(next(&events), "Piano opened");
-    send(&connection, NOTE);
-    assert_eq!(system.delivered(&piano), [NOTE]);
+    send(&connection, note());
+    assert_eq!(system.delivered(&piano), [note()]);
 }
 
 #[test]
@@ -441,8 +437,8 @@ fn a_port_that_ends_while_it_is_sent_to_is_opened_again() {
     let closed = format!("Piano closed: {}", Error::Closed);
     assert_eq!(next(&events), closed);
     assert_eq!(next(&events), "Piano opened");
-    send(&connection, NOTE);
-    assert_eq!(system.delivered(&piano), [NOTE]);
+    send(&connection, note());
+    assert_eq!(system.delivered(&piano), [note()]);
 }
 
 #[test]
@@ -454,10 +450,12 @@ fn a_full_port_gives_the_packets_back() {
     let (connection, events) = connect(&ports, &piano);
     assert_eq!(next(&events), "Piano opened");
     system.set_full(&piano, true);
-    let error = connection.send_at(Instant::now(), &[NOTE, OTHER_NOTE]);
-    assert!(matches!(&error, Err(TrySendError::Full(packets)) if *packets == [NOTE, OTHER_NOTE]));
+    let error = connection.send_at(Instant::now(), &[note(), other_note()]);
+    assert!(
+        matches!(&error, Err(TrySendError::Full(packets)) if *packets == [note(), other_note()])
+    );
     system.set_full(&piano, false);
-    send(&connection, NOTE);
+    send(&connection, note());
     assert_silent(&events);
 }
 
@@ -470,17 +468,17 @@ fn a_port_that_changes_to_midi_2_is_opened_again_and_loses_nothing() {
     let (connection, events) = connect(&ports, &piano);
     assert_eq!(next(&events), "Piano opened");
     let at = Instant::now() + Duration::from_millis(200);
-    connection.send_at(at, &[NOTE]).unwrap();
-    send(&connection, NEW_NOTE);
+    connection.send_at(at, &[note()]).unwrap();
+    send(&connection, midi2_note());
     assert_eq!(connection.losses().total(), 1);
 
     let piano = piano.with_protocol(Protocol::Midi2);
     system.list(std::slice::from_ref(&piano));
     assert_eq!(next(&events), "Piano closed");
     assert_eq!(next(&events), "Piano opened");
-    assert_eq!(system.delivered(&piano), [NOTE]);
-    send(&connection, NEW_NOTE);
-    assert_eq!(system.delivered(&piano), [NOTE, NEW_NOTE]);
+    assert_eq!(system.delivered(&piano), [note()]);
+    send(&connection, midi2_note());
+    assert_eq!(system.delivered(&piano), [note(), midi2_note()]);
     // That of the closed port still counts.
     assert_eq!(connection.losses().total(), 1);
 }
@@ -495,7 +493,7 @@ fn what_a_close_gives_up_on_is_counted() {
     let (connection, events) = connect(&ports, &piano);
     assert_eq!(next(&events), "Piano opened");
     let at = Instant::now() + Duration::from_secs(60);
-    connection.send_at(at, &[NOTE, OTHER_NOTE]).unwrap();
+    connection.send_at(at, &[note(), other_note()]).unwrap();
     system.list(&[piano.with_protocol(Protocol::Midi2)]);
     assert_eq!(next(&events), "Piano closed");
     assert_eq!(next(&events), "Piano opened");
@@ -510,12 +508,12 @@ fn losses_count_from_when_a_connection_knew_the_port() {
     system.list(std::slice::from_ref(&piano));
     let (connection, events) = connect(&ports, &piano);
     assert_eq!(next(&events), "Piano opened");
-    send(&connection, NEW_NOTE);
+    send(&connection, midi2_note());
     let (later, later_events) = connect(&ports, &piano);
     assert_eq!(next(&later_events), "Piano opened");
     assert_eq!(later.losses().total(), 0);
     // On a shared port, each counts what all of them lose.
-    send(&later, NEW_NOTE);
+    send(&later, midi2_note());
     assert_eq!(connection.losses().total(), 2);
     assert_eq!(later.losses().total(), 1);
 
@@ -523,7 +521,7 @@ fn losses_count_from_when_a_connection_knew_the_port() {
     assert_eq!(next(&events), "Piano closed");
     system.list(std::slice::from_ref(&piano));
     assert_eq!(next(&events), "Piano opened");
-    send(&connection, NEW_NOTE);
+    send(&connection, midi2_note());
     assert_eq!(connection.losses().total(), 3);
 }
 
@@ -540,8 +538,8 @@ fn a_function_that_panics_ends_only_its_own_connection() {
     wait_until(|| connection.error().is_some());
     assert!(matches!(connection.error(), Some(Error::Panicked)));
     assert_disconnected(&connection);
-    send(&other_connection, NOTE);
-    assert_eq!(system.delivered(&piano), [NOTE]);
+    send(&other_connection, note());
+    assert_eq!(system.delivered(&piano), [note()]);
     assert_eq!(system.count_open_outputs(&piano), 1);
     drop(other_connection);
     // The one that has ended does not keep it open.

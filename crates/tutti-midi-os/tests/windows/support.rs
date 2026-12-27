@@ -14,7 +14,9 @@ use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
 use tutti_midi_os::Backend;
-use tutti_midi_os::tutti_ump::Ump;
+use tutti_midi_os::tutti_ump::midi1::channel_voice::{self, NoteNumber};
+use tutti_midi_os::tutti_ump::midi1::{MidiChannel, U7};
+use tutti_midi_os::tutti_ump::{Message, Ump};
 use tutti_midi_os::{Builder, Client, Event, Port};
 
 /// A bound that only guards a hang: an event the test waits for comes at once.
@@ -279,11 +281,14 @@ impl Rig {
 }
 
 /// A MIDI 1.0 Note On, channel 1, key 60, velocity 100 (M2-104 7.3).
-pub(crate) const fn note_on() -> Ump {
-    Ump::masked([0x2090_3C64, 0, 0, 0])
+pub(crate) fn note_on() -> Ump {
+    note(60)
 }
 
 /// A MIDI 1.0 Note On with key `key`.
-pub(crate) const fn note(key: u32) -> Ump {
-    Ump::masked([0x2090_0064 | (key << 8), 0, 0, 0])
+pub(crate) fn note(key: u32) -> Ump {
+    let note = NoteNumber::new(u8::try_from(key).expect("a key")).expect("a note number");
+    let velocity = U7::new(100).expect("seven bits");
+    let voice = channel_voice::Message::note_on(note, velocity);
+    Ump::from(Message::midi1(MidiChannel::MIN, voice))
 }

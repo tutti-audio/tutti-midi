@@ -5,7 +5,9 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use js_sys::{Function, Promise};
-use tutti_midi_os::tutti_ump::{Form, Ump};
+use tutti_midi_os::tutti_ump::midi1::channel_voice::{self, NoteNumber};
+use tutti_midi_os::tutti_ump::midi1::{MidiChannel, U7};
+use tutti_midi_os::tutti_ump::{Form, Group, Message, Ump, sysex7};
 use tutti_midi_os::{Arrival, Backend, Builder, Client, Input, Output, Port, PortDirection};
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
@@ -274,23 +276,14 @@ pub(crate) fn through(client: &Client) -> (Port, Port) {
 
 /// A MIDI 1.0 Note On on Group 1 and Channel 1, as one UMP.
 pub(crate) fn note_on(key: u32) -> Ump {
-    Ump::masked([0x2090_0000 | (key << 8) | 0x40, 0, 0, 0])
+    let note = NoteNumber::new(u8::try_from(key).expect("a key")).expect("a note number");
+    let velocity = U7::new(64).expect("seven bits");
+    let voice = channel_voice::Message::note_on(note, velocity);
+    Ump::from(Message::midi1(MidiChannel::MIN, voice))
 }
 
 /// A complete System Exclusive message of one packet, carrying `data` (up to six bytes).
 pub(crate) fn sysex(data: &[u8]) -> Ump {
-    let mut words = [
-        0x3000_0000 | ((Form::Complete as u32) << 20) | ((data.len() as u32) << 16),
-        0,
-        0,
-        0,
-    ];
-    for (at, byte) in data.iter().enumerate() {
-        if at < 2 {
-            words[0] |= u32::from(*byte) << (8 - 8 * at);
-        } else {
-            words[1] |= u32::from(*byte) << (24 - 8 * (at - 2));
-        }
-    }
-    Ump::masked(words)
+    let packet = sysex7::Packet::new(Form::Complete, data).expect("at most six seven-bit bytes");
+    Ump::from(Message::SysEx7(Group::MIN, packet))
 }

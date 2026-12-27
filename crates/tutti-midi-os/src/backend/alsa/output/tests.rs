@@ -4,10 +4,12 @@
 use std::time::Duration;
 
 use tutti_alsa::{Client, MidiVersion, PortCaps, PortType};
-use tutti_ump::Ump;
 use tutti_ump::discovery::Protocols;
+use tutti_ump::midi1::channel_voice::{self, NoteNumber};
+use tutti_ump::midi1::{MidiChannel, U7};
 use tutti_ump::stream::Protocol;
 use tutti_ump::tutti_units::Losses;
+use tutti_ump::{Message, Ump};
 
 use super::*;
 use crate::custom::OutputInterface;
@@ -50,7 +52,13 @@ fn output_to_a_peer(
     (fixture, device, state, output)
 }
 
-const NOTE: Ump = Ump::masked([0x2090_3C64, 0, 0, 0]);
+/// A MIDI 1.0 Note On of key 60, velocity 100.
+fn note() -> Ump {
+    let note = NoteNumber::new(60).expect("a note number");
+    let velocity = U7::new(100).expect("seven bits");
+    let voice = channel_voice::Message::note_on(note, velocity);
+    Ump::from(Message::midi1(MidiChannel::MIN, voice))
+}
 
 /// Dropping an output does not wait, and counts the packets its queue still had as lost: the
 /// queue goes with the client.
@@ -59,7 +67,7 @@ fn a_dropped_output_counts_what_it_still_holds() {
     let (fixture, _device, state, output) = output_to_a_peer("drop", Duration::from_secs(5));
     let an_hour = fixture.core.clock.now() + Duration::from_secs(3600);
     output
-        .send_at(an_hour, &[NOTE, NOTE, NOTE])
+        .send_at(an_hour, &[note(), note(), note()])
         .expect("scheduled");
     assert_eq!(state.unsent(), Losses::ZERO);
     drop(output);
@@ -71,7 +79,9 @@ fn a_dropped_output_counts_what_it_still_holds() {
 fn a_close_that_gives_up_counts_what_it_still_holds() {
     let (fixture, _device, state, output) = output_to_a_peer("giveup", Duration::from_millis(30));
     let an_hour = fixture.core.clock.now() + Duration::from_secs(3600);
-    output.send_at(an_hour, &[NOTE, NOTE]).expect("scheduled");
+    output
+        .send_at(an_hour, &[note(), note()])
+        .expect("scheduled");
     assert!(matches!(
         output.close(),
         Err(Error::TimedOut { unsent, .. }) if unsent == Losses::lost(2)

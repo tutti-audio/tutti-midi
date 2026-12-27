@@ -1,17 +1,12 @@
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
-use tutti_midi_connection::tutti_midi_os::tutti_ump::Ump;
 use tutti_midi_connection::tutti_midi_os::tutti_ump::stream::Protocol;
 use tutti_midi_connection::tutti_midi_os::{Builder, Error, PortDirection};
 use tutti_midi_connection::{InputConfig, InputConnection, InputEvent, Ports};
 
 use crate::system::{TestSystem, keyboard, port};
-use crate::{HANG_GUARD, assert_silent, wait_until};
-
-/// A MIDI 1.0 note.
-const NOTE: Ump = Ump::masked([0x2090_3C64, 0, 0, 0]);
-const OTHER_NOTE: Ump = Ump::masked([0x2090_3E64, 0, 0, 0]);
+use crate::{HANG_GUARD, assert_silent, midi2_note, note, other_note, wait_until};
 
 fn connect(ports: &Ports, config: InputConfig) -> (InputConnection, Receiver<InputEvent>) {
     let (sender, events) = mpsc::channel();
@@ -62,14 +57,14 @@ fn every_keyboard_is_heard_also_one_plugged_in_later() {
     );
     system.list(&[piano.clone(), synth.clone()]);
     assert_eq!(next(&events), "Piano opened");
-    system.play(&piano, NOTE);
+    system.play(&piano, note());
     assert_eq!(next(&events), "1 sent 60");
 
     let drums = port(3, "Drums", PortDirection::Bidirectional);
     system.list(&[piano.clone(), synth, drums.clone()]);
     assert_eq!(next(&events), "Drums opened");
-    system.play(&drums, OTHER_NOTE);
-    system.play(&piano, NOTE);
+    system.play(&drums, other_note());
+    system.play(&piano, note());
     assert_eq!(next(&events), "3 sent 62");
     assert_eq!(next(&events), "1 sent 60");
     assert_eq!(open_names(&connection), ["Piano", "Drums"]);
@@ -85,12 +80,12 @@ fn one_keyboard_is_found_again_and_no_other_takes_its_place() {
     let config = InputConfig::port(piano.identity.clone());
     let (connection, events) = connect(&ports, config);
     assert_eq!(next(&events), "Piano opened");
-    system.play(&drums, NOTE);
-    system.play(&piano, OTHER_NOTE);
+    system.play(&drums, note());
+    system.play(&piano, other_note());
     assert_eq!(next(&events), "1 sent 62");
 
     // What it sent just before it was unplugged is not lost.
-    system.push(&piano, NOTE, 1);
+    system.push(&piano, note(), 1);
     system.list(std::slice::from_ref(&drums));
     assert_eq!(next(&events), "1 sent 60");
     assert_eq!(next(&events), "Piano closed");
@@ -100,7 +95,7 @@ fn one_keyboard_is_found_again_and_no_other_takes_its_place() {
     let piano = keyboard(7, "Piano");
     system.list(&[drums, piano.clone()]);
     assert_eq!(next(&events), "Piano opened");
-    system.play(&piano, NOTE);
+    system.play(&piano, note());
     assert_eq!(next(&events), "7 sent 60");
     assert_eq!(connection.error().map(|error| error.to_string()), None);
 }
@@ -191,7 +186,7 @@ fn a_device_that_takes_a_number_while_it_is_opened_has_its_own_name() {
 #[test]
 fn what_a_port_sends_while_it_is_opened_is_heard() {
     let system = TestSystem::default();
-    system.set_first_packet(NOTE);
+    system.set_first_packet(note());
     let ports = system.open();
     system.list(&[keyboard(1, "Piano")]);
     let (_connection, events) = connect(&ports, InputConfig::default());
@@ -246,15 +241,14 @@ fn a_keyboard_that_changes_to_midi_2_is_opened_again() {
     system.list(std::slice::from_ref(&piano));
     assert_eq!(next(&events), "Piano opened");
     // A note of MIDI 2.0 from a port that speaks MIDI 1.0 does not count as sent.
-    let new_note = Ump::masked([0x4090_3C00, 0xC000_0000, 0, 0]);
-    system.play(&piano, new_note);
+    system.play(&piano, midi2_note());
     assert_eq!(next(&events), "1 lost 1");
 
     let piano = piano.with_protocol(Protocol::Midi2);
     system.list(std::slice::from_ref(&piano));
     assert_eq!(next(&events), "Piano closed");
     assert_eq!(next(&events), "Piano opened");
-    system.play(&piano, new_note);
+    system.play(&piano, midi2_note());
     assert_eq!(next(&events), "1 sent 60");
     // That of the closed port still counts.
     assert_eq!(connection.losses().total(), 1);
@@ -303,7 +297,7 @@ fn a_dropped_connection_closes_its_ports_and_no_others() {
     drop(connection);
     std::thread::sleep(Duration::from_millis(50));
     assert_eq!(system.count_open(&piano), 1);
-    system.play(&piano, NOTE);
+    system.play(&piano, note());
     assert_eq!(next(&other_events), "1 sent 60");
     drop(other_connection);
     wait_until(|| system.count_open(&piano) == 0);
@@ -325,7 +319,7 @@ fn a_connection_keeps_the_ports_open() {
     let (connection, events) = connect(&ports, InputConfig::default());
     assert_eq!(next(&events), "Piano opened");
     drop(ports);
-    system.play(&piano, NOTE);
+    system.play(&piano, note());
     assert_eq!(next(&events), "1 sent 60");
     drop(connection);
     assert_eq!(system.count_open(&piano), 0);
@@ -341,7 +335,7 @@ fn messages_say_when_they_arrived() {
     assert_eq!(next(&events), "Piano opened");
     std::thread::sleep(Duration::from_millis(20));
     let before = Instant::now();
-    system.play(&piano, NOTE);
+    system.play(&piano, note());
     let after = Instant::now();
     let Ok(InputEvent::Received { at, .. }) = events.recv_timeout(HANG_GUARD) else {
         panic!("a note comes");
@@ -363,11 +357,11 @@ fn a_function_that_panics_ends_only_its_own_connection() {
     let (_other_connection, events) = connect(&ports, InputConfig::default());
     assert_eq!(next(&events), "Piano opened");
     wait_until(|| connection.open_ports().len() == 1);
-    system.play(&piano, NOTE);
+    system.play(&piano, note());
     assert_eq!(next(&events), "1 sent 60");
     assert!(matches!(connection.error(), Some(Error::Panicked)));
     wait_until(|| connection.open_ports().is_empty());
-    system.play(&piano, NOTE);
+    system.play(&piano, note());
     assert_eq!(next(&events), "1 sent 60");
 }
 
@@ -510,10 +504,10 @@ fn messages_that_come_too_fast_are_counted() {
     });
     wait_until(|| connection.open_ports().len() == 1);
     std::thread::scope(|scope| {
-        scope.spawn(|| system.play(&piano, NOTE));
+        scope.spawn(|| system.play(&piano, note()));
         has_started.recv_timeout(HANG_GUARD).unwrap();
         // The function has the first. Four can wait, and two cannot.
-        let sinks = scope.spawn(|| system.push(&piano, NOTE, 6));
+        let sinks = scope.spawn(|| system.push(&piano, note(), 6));
         sinks.join().unwrap();
         for _ in 0..5 {
             go_on.send(()).unwrap();
