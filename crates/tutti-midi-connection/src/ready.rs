@@ -18,7 +18,8 @@ use crate::connections::ThreadProgress;
 ///
 /// It ends with `Ok` once the ports are listed, with the error of the system if it has failed, and
 /// with [`Error::Closed`] if the last [`Ports`](crate::Ports) and connection are dropped first: it
-/// does not keep the ports open.
+/// does not keep the ports open. Once it has ended with `Ok`, asking it again gives `Ok` until the
+/// system fails.
 ///
 /// # Examples
 ///
@@ -77,7 +78,8 @@ impl Ready {
 
     /// Blocks the thread until the ports are listed, for at most `timeout`.
     ///
-    /// After a timeout it can be asked again.
+    /// After a timeout it can be asked again. As with [`recv`](Self::recv), do not call it on the
+    /// audio thread, or in a function that was given to a connection.
     ///
     /// # Errors
     ///

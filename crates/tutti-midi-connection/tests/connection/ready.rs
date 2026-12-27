@@ -153,3 +153,26 @@ fn a_failure_is_told_while_a_port_is_being_opened() {
     let polled = poll(&mut ports.ready(), &Arc::default());
     assert!(matches!(polled, Poll::Ready(Err(Error::PermissionDenied))));
 }
+
+#[test]
+fn a_waker_that_panics_does_not_keep_the_next_from_being_woken() {
+    struct Panicking;
+
+    impl Wake for Panicking {
+        fn wake(self: Arc<Self>) {
+            panic!("a waker of the test");
+        }
+    }
+
+    let system = TestSystem::default();
+    let ports = system.open();
+    let (mut first, mut second) = (ports.ready(), ports.ready());
+    let panicking = Waker::from(Arc::new(Panicking));
+    let polled = Pin::new(&mut first).poll(&mut Context::from_waker(&panicking));
+    assert!(polled.is_pending());
+    let woken = Arc::default();
+    assert!(poll(&mut second, &woken).is_pending());
+    system.list(&[keyboard(1, "Piano")]);
+    crate::wait_until(|| woken.count() == 1);
+    assert!(ports.error().is_none());
+}

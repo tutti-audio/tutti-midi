@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use tutti_midi_os::Error;
 use tutti_rt_lock::{Condvar, Mutex};
+use tutti_rt_panic::catch;
 use web_time::Instant;
 
 #[derive(Default)]
@@ -115,7 +116,10 @@ impl ThreadProgress {
         let waiting = std::mem::take(&mut flags.waiting);
         drop(flags);
         self.changed.notify_all();
-        waiting.into_values().for_each(Waker::wake);
+        for waker in waiting.into_values() {
+            // One that panics must not keep the others from being woken.
+            let _ = catch(|| waker.wake());
+        }
     }
 
     /// Waits until there is something to do, and returns whether that is to stop.
