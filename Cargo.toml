@@ -33,20 +33,20 @@ missing_panics_doc = "warn"
 debug_assert_with_mut_call = "warn"
 
 [workspace.dependencies]
-tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "c0a9542c92841c351a762ac4931d39a9cc3d3a05", version = "0.1.0", default-features = false }
+tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "1abac986f9b3b7e860d2b5729c21b6efb1ebfd86", version = "0.1.0", default-features = false }
 # The MIDI specification crates, pinned by revision of their repository until they are on crates.io.
-tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "f971c440e8c5b229c47446e01cf4187564dc42ff", version = "0.1.0", default-features = false }
+tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "79d32d92f4a1558fd4805afd50e2a24b5f6fb6ac", version = "0.1.0", default-features = false }
 # The bindings to the operating systems' MIDI services, pinned by revision of their repository.
-tutti-alsa = { git = "https://github.com/tutti-audio/tutti-midi-platform", rev = "eb3d90c3c4b875ff4eff08ff02f9d4b4f9ac6e2c", version = "0.1.0" }
-tutti-core-midi = { git = "https://github.com/tutti-audio/tutti-midi-platform", rev = "eb3d90c3c4b875ff4eff08ff02f9d4b4f9ac6e2c", version = "0.1.0" }
-tutti-winmm = { git = "https://github.com/tutti-audio/tutti-midi-platform", rev = "eb3d90c3c4b875ff4eff08ff02f9d4b4f9ac6e2c", version = "0.1.0" }
-tutti-midi-services = { git = "https://github.com/tutti-audio/tutti-midi-platform", rev = "eb3d90c3c4b875ff4eff08ff02f9d4b4f9ac6e2c", version = "0.1.0" }
-tutti-network-midi = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "f971c440e8c5b229c47446e01cf4187564dc42ff", version = "0.1.0" }
+tutti-alsa = { git = "https://github.com/tutti-audio/tutti-midi-platform", rev = "5678aa85670614942d3eb135ff2c574411f05b89", version = "0.1.0" }
+tutti-core-midi = { git = "https://github.com/tutti-audio/tutti-midi-platform", rev = "5678aa85670614942d3eb135ff2c574411f05b89", version = "0.1.0" }
+tutti-winmm = { git = "https://github.com/tutti-audio/tutti-midi-platform", rev = "5678aa85670614942d3eb135ff2c574411f05b89", version = "0.1.0" }
+tutti-midi-services = { git = "https://github.com/tutti-audio/tutti-midi-platform", rev = "5678aa85670614942d3eb135ff2c574411f05b89", version = "0.1.0" }
+tutti-network-midi = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "79d32d92f4a1558fd4805afd50e2a24b5f6fb6ac", version = "0.1.0" }
 # Pinned to the revision of the tutti-rt repository the other tutti crates resolve to; not on crates.io yet. Every git dependency on one repository takes one revision, so no crate is built twice and a `SharedCounter<Losses>` is one type in every crate.
-tutti-rt-main-thread = { git = "https://github.com/tutti-audio/tutti-rt", rev = "5b010a9393c2a2ab08aeb6a7004058f0e3c5358f", version = "0.1.0" }
-tutti-rt-metrics = { git = "https://github.com/tutti-audio/tutti-rt", rev = "5b010a9393c2a2ab08aeb6a7004058f0e3c5358f", version = "0.1.0" }
-tutti-rt-panic = { git = "https://github.com/tutti-audio/tutti-rt", rev = "5b010a9393c2a2ab08aeb6a7004058f0e3c5358f", version = "0.1.0" }
-tutti-rt-lock = { git = "https://github.com/tutti-audio/tutti-rt", rev = "5b010a9393c2a2ab08aeb6a7004058f0e3c5358f", version = "0.1.0" }
+tutti-rt-main-thread = { git = "https://github.com/tutti-audio/tutti-rt", rev = "381ce3aa80b1306392c83a32bef2dd321cf5fa4c", version = "0.1.0" }
+tutti-rt-metrics = { git = "https://github.com/tutti-audio/tutti-rt", rev = "381ce3aa80b1306392c83a32bef2dd321cf5fa4c", version = "0.1.0" }
+tutti-rt-panic = { git = "https://github.com/tutti-audio/tutti-rt", rev = "381ce3aa80b1306392c83a32bef2dd321cf5fa4c", version = "0.1.0" }
+tutti-rt-lock = { git = "https://github.com/tutti-audio/tutti-rt", rev = "381ce3aa80b1306392c83a32bef2dd321cf5fa4c", version = "0.1.0" }
 tutti-midi-os = { path = "crates/tutti-midi-os", version = "0.1.0", default-features = false }
 tutti-midi-time = { path = "crates/tutti-midi-time", version = "0.1.0" }
 web-time = "1.1"
@@ -59,4 +59,4 @@ getrandom = "0.4.3"
 mdns-sd = "0.22.1"
 if-addrs = "0.15"
 # Test helpers of the specification crates' repository; not published.
-tutti-midi-testing = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "f971c440e8c5b229c47446e01cf4187564dc42ff" }
+tutti-midi-testing = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "79d32d92f4a1558fd4805afd50e2a24b5f6fb6ac" }
