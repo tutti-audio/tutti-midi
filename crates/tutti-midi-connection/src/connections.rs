@@ -210,12 +210,12 @@ impl Connections {
                 Ok(handle) => table.add_open(port, handle),
                 Err(error) => table.add_failure(&port, error),
             }
-            table.tell_connections(&ports, clock);
+            table.notify_connections(&ports, clock);
             // The next port can take long to open.
             table.read_all(clock);
         }
         let mut table = K::table(self).lock();
-        table.tell_connections(&ports, clock);
+        table.notify_connections(&ports, clock);
         // The system may have delivered since before the port was in the list, without a call that
         // could read it. Or a function has panicked in the meantime.
         if table.read_all(clock) {

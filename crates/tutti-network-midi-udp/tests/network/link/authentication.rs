@@ -79,7 +79,7 @@ fn a_default_host_admits_a_client_only_when_the_application_accepts() {
 /// `reject` refuses the Invitation: the Client is told "user did not accept session".
 /// Spec: m2-124/6.16#1
 #[test]
-fn a_host_that_declines_an_invitation_tells_the_client_the_user_did_not_accept() {
+fn a_host_that_declines_an_invitation_answers_that_the_user_did_not_accept() {
     let host = host_with(Builder::new(), identity("Studio", "HOST-1"));
     let (builder, woken) = wire(Builder::new());
     let client = Wired {

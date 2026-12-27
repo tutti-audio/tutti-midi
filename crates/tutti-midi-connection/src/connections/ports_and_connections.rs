@@ -314,7 +314,7 @@ impl<K: PortKind> PortsAndConnections<K> {
     }
 
     /// Tells each connection of the ports that it wants, and does not know to be open or refused.
-    pub(super) fn tell_connections(&mut self, ports: &[Port], clock: Clock) {
+    pub(super) fn notify_connections(&mut self, ports: &[Port], clock: Clock) {
         for open_index in 0..self.open.len() {
             let is_new = std::mem::take(&mut self.open[open_index].is_new);
             for index in 0..self.connected.len() {

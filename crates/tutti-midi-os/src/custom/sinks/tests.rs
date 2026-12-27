@@ -19,7 +19,7 @@ fn counted() -> (Notify, Arc<AtomicUsize>) {
 
 /// What an output sink is told it lost is the output's `unsent`, and adds up.
 #[test]
-fn an_output_sink_counts_what_it_is_told_in_the_outputs_unsent() {
+fn an_output_sink_counts_what_it_is_given_in_the_outputs_unsent() {
     let fixture = Fixture::new(&Builder::new());
     let (sink, state) = fixture.output();
     sink.lose(Losses::lost(2));

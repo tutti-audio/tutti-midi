@@ -153,7 +153,7 @@ fn a_full_queue_counts_each_packet_it_refused() {
 
 /// The port closing under the input ends it with the driver's close named, and tells the hook once.
 #[test]
-fn the_driver_closing_the_port_ends_the_input_and_tells_the_hook() {
+fn the_driver_closing_the_port_ends_the_input_and_notifies_the_hook() {
     let (hook, calls) = counting();
     let (mut delivery, state, _fixture) = delivery(16, Some(hook));
     delivery.deliver(Event::Closed);

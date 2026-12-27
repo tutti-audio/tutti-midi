@@ -36,7 +36,7 @@ fn removing_the_first_of_three_ports_keeps_the_other_two_handles() {
 /// Ports that cannot be told apart are numbered in list order, so each keeps its handle when the
 /// one before goes.
 #[test]
-fn ports_that_cannot_be_told_apart_are_numbered_in_list_order() {
+fn ports_that_cannot_be_distinguished_are_numbered_in_list_order() {
     let mut ids = WinMmIds::new();
     let twins = handles_of(&mut ids, PortDirection::Output, &["Twin", "Twin", "Other"]);
     assert_eq!(twins.len(), 3);

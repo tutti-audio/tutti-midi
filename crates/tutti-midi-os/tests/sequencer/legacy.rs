@@ -16,7 +16,7 @@ use crate::support::{Device, Rig, endpoint_named, midi2_note_on, sink, unique, w
 
 /// A legacy event without its route and time.
 #[derive(Debug, PartialEq, Eq)]
-enum Said {
+enum Received {
     Voice(Voice),
     /// ALSA's one event for a controller's MSB and, 32 numbers up, its LSB
     /// (`SND_SEQ_EVENT_CONTROL14`): on a byte stream, those two Control Changes in that order.
@@ -27,20 +27,20 @@ enum Said {
 
 /// The next message `peer` reads, on the first channel where it has one. The notices of its own
 /// subscriptions pass by.
-fn next_said(peer: &Peer) -> Said {
+fn next_received(peer: &Peer) -> Received {
     loop {
-        let (channel, said) = match peer.read_legacy_event().expect("a read") {
+        let (channel, received) = match peer.read_legacy_event().expect("a read") {
             Some(LegacyEvent::ChannelVoice {
                 channel, message, ..
-            }) => (Some(channel), Said::Voice(message)),
+            }) => (Some(channel), Received::Voice(message)),
             Some(LegacyEvent::Control14 {
                 channel,
                 controller,
                 value,
                 ..
-            }) => (Some(channel), Said::Control14(controller, value)),
-            Some(LegacyEvent::System { message, .. }) => (None, Said::System(message)),
-            Some(LegacyEvent::SysEx { bytes, .. }) => (None, Said::SysEx(bytes)),
+            }) => (Some(channel), Received::Control14(controller, value)),
+            Some(LegacyEvent::System { message, .. }) => (None, Received::System(message)),
+            Some(LegacyEvent::SysEx { bytes, .. }) => (None, Received::SysEx(bytes)),
             Some(LegacyEvent::Notification { .. }) => continue,
             Some(other) => panic!("unexpected {other:?}"),
             None => {
@@ -49,7 +49,7 @@ fn next_said(peer: &Peer) -> Said {
             }
         };
         assert!(channel.is_none_or(|channel| channel == MidiChannel::MIN));
-        return said;
+        return received;
     }
 }
 
@@ -58,8 +58,8 @@ fn next_said(peer: &Peer) -> Said {
 fn next_sysex(peer: &Peer) -> Vec<u8> {
     let mut bytes = Vec::new();
     while bytes.last() != Some(&0xF7) {
-        match next_said(peer) {
-            Said::SysEx(part) => bytes.extend(part),
+        match next_received(peer) {
+            Received::SysEx(part) => bytes.extend(part),
             other => panic!("{other:?} inside a System Exclusive message"),
         }
     }
@@ -74,26 +74,26 @@ fn u14(value: u16) -> U14 {
     U14::new(value).unwrap()
 }
 
-fn note_on(velocity: u8) -> Said {
-    Said::Voice(Voice::NoteOn {
+fn note_on(velocity: u8) -> Received {
+    Received::Voice(Voice::NoteOn {
         note: NoteNumber::new(60).unwrap(),
         velocity: u7(velocity),
     })
 }
 
-fn control(controller: u8, value: u8) -> Said {
-    Said::Voice(Voice::ControlChange {
+fn control(controller: u8, value: u8) -> Received {
+    Received::Voice(Voice::ControlChange {
         controller: ControllerNumber::new(controller).unwrap(),
         value: u7(value),
     })
 }
 
-fn program(number: u8) -> Said {
-    Said::Voice(Voice::ProgramChange(u7(number)))
+fn program(number: u8) -> Received {
+    Received::Voice(Voice::ProgramChange(u7(number)))
 }
 
-fn bend(value: u16) -> Said {
-    Said::Voice(Voice::PitchBend(u14(value)))
+fn bend(value: u16) -> Received {
+    Received::Voice(Voice::PitchBend(u14(value)))
 }
 
 /// Song Position Pointer at beat `0x10 << 7 | 0x64` (LSB first on the wire) and Start, as UMP
@@ -105,12 +105,12 @@ fn system_packets() -> [Ump; 2] {
     ]
 }
 
-fn system_messages() -> [Said; 2] {
+fn system_messages() -> [Received; 2] {
     [
-        Said::System(system::Message::Common(Common::SongPositionPointer(u14(
+        Received::System(system::Message::Common(Common::SongPositionPointer(u14(
             (0x10 << 7) | 0x64,
         )))),
-        Said::System(system::Message::RealTime(RealTime::Start)),
+        Received::System(system::Message::RealTime(RealTime::Start)),
     ]
 }
 
@@ -171,7 +171,7 @@ fn what_an_output_sends_a_legacy_receiver_reads() {
     output.send(&sysex_packets()).expect("a send");
 
     let peer = &device.client;
-    for said in [
+    for received in [
         note_on(100),
         control(74, 0x57),
         bend(0x2BAE),
@@ -179,10 +179,10 @@ fn what_an_output_sends_a_legacy_receiver_reads() {
         control(32, 9),
         program(42),
     ] {
-        assert_eq!(next_said(peer), said);
+        assert_eq!(next_received(peer), received);
     }
-    for said in system_messages() {
-        assert_eq!(next_said(peer), said);
+    for received in system_messages() {
+        assert_eq!(next_received(peer), received);
     }
     assert_eq!(next_sysex(peer), sysex_bytes());
 }
@@ -233,18 +233,18 @@ fn what_a_midi2_endpoint_sends_a_legacy_receiver_is_translated() {
         .expect("a send");
 
     let peer = &device.client;
-    for said in [
+    for received in [
         note_on(0x60),
         note_on(1),
         control(74, 0x57),
         bend(0x2BAE),
         bend(0x3FFF),
         // Controllers 0 and 32 as ALSA's one 14 bit event: 5 the MSB, 9 the LSB.
-        Said::Control14(ControllerNumber::new(0).unwrap(), u14((5 << 7) | 9)),
+        Received::Control14(ControllerNumber::new(0).unwrap(), u14((5 << 7) | 9)),
         program(42),
         program(7),
     ] {
-        assert_eq!(next_said(peer), said);
+        assert_eq!(next_received(peer), received);
     }
 }
 
@@ -259,8 +259,8 @@ fn a_midi2_endpoints_system_and_sysex_reach_a_legacy_receiver() {
     published.send(&sysex_packets()).expect("a send");
 
     let peer = &device.client;
-    for said in system_messages() {
-        assert_eq!(next_said(peer), said);
+    for received in system_messages() {
+        assert_eq!(next_received(peer), received);
     }
     assert_eq!(next_sysex(peer), sysex_bytes());
 }

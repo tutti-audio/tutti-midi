@@ -37,7 +37,7 @@ fn a_port_opened_again_counts_afresh_and_an_unknown_one_closes_nothing() {
 /// every handle opened in between is told what to wait for, not only the first. (An earlier form
 /// forgot the close at the first open, and the second handle opened its port ahead of the close.)
 #[test]
-fn a_closing_port_tells_every_opener_what_to_wait_for_until_the_close_ends() {
+fn a_closing_port_gives_every_opener_what_to_wait_for_until_the_close_ends() {
     let mut ports = OpenPorts::<u8>::default();
     ports.add_handle("a");
     assert!(ports.remove_handle("a"));
