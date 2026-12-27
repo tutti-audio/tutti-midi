@@ -135,7 +135,7 @@ fn of_two_equal_keyboards_the_one_that_works_is_opened() {
     assert_eq!(next(&events), not_opened);
     assert_eq!(next(&events), "Piano opened");
     assert_eq!(connection.open_ports(), std::slice::from_ref(&second));
-    assert!(connection.refused_ports().is_empty());
+    assert!(connection.ports_not_opened().is_empty());
     drop(connection);
 
     // Both fail, and the second works again.
@@ -264,8 +264,8 @@ fn a_keyboard_in_use_is_reported_once_and_tried_again() {
     system.list(std::slice::from_ref(&piano));
     let not_opened = format!("Piano not opened: {}", Error::ResourceBusy);
     assert_eq!(next(&events), not_opened);
-    let refused_ports = connection.refused_ports();
-    assert!(matches!(&refused_ports[..], [(port, Error::ResourceBusy)] if *port == piano));
+    let ports_not_opened = connection.ports_not_opened();
+    assert!(matches!(&ports_not_opened[..], [(port, Error::ResourceBusy)] if *port == piano));
     // Something else changes. That is no reason to say it again.
     system.list(&[piano.clone(), keyboard(2, "Drums")]);
     assert_eq!(next(&events), "Drums opened");

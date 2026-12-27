@@ -169,17 +169,17 @@ fn an_input_and_an_output_of_one_port_do_not_disturb_each_other() {
     let (connection, events) = connect(&ports, &piano);
     let not_opened = format!("Piano not opened: {}", Error::ResourceBusy);
     assert_eq!(next(&events), not_opened);
-    assert!(input.refused_ports().is_empty());
+    assert!(input.ports_not_opened().is_empty());
 
     // It is said once, and the port is tried again.
     wait_until(|| system.count_not_opened() >= 2);
     assert_silent(&events);
     assert!(
-        matches!(&connection.refused_ports()[..], [(port, Error::ResourceBusy)] if *port == piano)
+        matches!(&connection.ports_not_opened()[..], [(port, Error::ResourceBusy)] if *port == piano)
     );
     system.set_busy_for_output(&piano, false);
     assert_eq!(next(&events), "Piano opened");
-    assert!(connection.refused_ports().is_empty());
+    assert!(connection.ports_not_opened().is_empty());
     assert_eq!(input.open_ports(), std::slice::from_ref(&piano));
 }
 
@@ -224,7 +224,7 @@ fn of_two_equal_synthesizers_the_one_that_works_is_opened_and_stays() {
     assert_eq!(next(&events), not_opened);
     assert_eq!(next(&events), "Piano opened");
     assert_eq!(connection.open_port(), Some(second.clone()));
-    assert!(connection.refused_ports().is_empty());
+    assert!(connection.ports_not_opened().is_empty());
 
     system.set_busy(&first, false);
     assert_silent(&events);

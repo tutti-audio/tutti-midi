@@ -133,7 +133,7 @@ impl InputConnection {
     /// Returns the ports that could not be opened, and why. They are tried again, except those of
     /// which an equal device is open instead.
     #[must_use]
-    pub fn refused_ports(&self) -> Vec<(Port, Error)> {
+    pub fn ports_not_opened(&self) -> Vec<(Port, Error)> {
         self.read(|connected| connected.not_opened.clone())
     }
 

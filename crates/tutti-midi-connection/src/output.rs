@@ -214,7 +214,7 @@ impl OutputConnection {
     /// There is more than one only for equal devices. They are tried again, unless one of them is
     /// open instead.
     #[must_use]
-    pub fn refused_ports(&self) -> Vec<(Port, Error)> {
+    pub fn ports_not_opened(&self) -> Vec<(Port, Error)> {
         self.read(|connected| connected.not_opened.clone())
     }
 
