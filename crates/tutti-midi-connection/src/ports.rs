@@ -7,7 +7,6 @@ use std::time::Duration;
 
 use tutti_midi_os::tutti_units::Losses;
 use tutti_midi_os::{Builder, Client, Error, Port};
-use web_time::Instant;
 
 use crate::connections::{Connected, Connections, InputPorts, OutputPorts, SendRoute};
 use crate::input::{InputConfig, InputConnection, InputEvent};
@@ -87,7 +86,7 @@ impl Ports {
         let connections = Arc::new(Connections::new());
         let notified = Arc::clone(&connections);
         let client = Arc::new(builder.notify(move || notified.read_client()).open()?);
-        connections.set_client(Arc::downgrade(&client), find_start(&client));
+        connections.set_client(Arc::downgrade(&client), client.clock());
         let thread = thread::Builder::new().name("tutti-midi-connection".to_owned());
         let thread = thread.spawn({
             let (client, connections) = (Arc::clone(&client), Arc::clone(&connections));
@@ -228,18 +227,6 @@ impl Drop for MidiSystem {
         drop(self.client.take());
         self.connections.stop(CLOSE_TIMEOUT);
     }
-}
-
-/// Returns when the clock of the client was at zero.
-fn find_start(client: &Client) -> Instant {
-    // The two clocks are read one after the other. The quickest of some readings is the best.
-    let readings = (0..8).map(|_| {
-        let before = Instant::now();
-        let age = Duration::from_micros(client.now().as_micros());
-        (before.elapsed(), before.checked_sub(age).unwrap_or(before))
-    });
-    let quickest = readings.min_by_key(|(took, _)| *took);
-    quickest.expect("there are some").1
 }
 
 impl fmt::Debug for Ports {

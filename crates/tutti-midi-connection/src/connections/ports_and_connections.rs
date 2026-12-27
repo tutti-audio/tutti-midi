@@ -1,6 +1,7 @@
 //! [`PortsAndConnections`]: which ports are to be open for which connections, for inputs and
 //! outputs alike.
 
+use tutti_midi_os::tutti_midi_time::Clock;
 use tutti_midi_os::tutti_ump::stream::Protocol;
 use tutti_midi_os::tutti_units::Losses;
 use tutti_midi_os::{Client, Error, OsPortIdentity, Port, PortDirection};
@@ -37,12 +38,12 @@ pub(crate) trait PortKind: Sized {
     fn protocol(handle: &Self::Handle) -> Option<Protocol>;
 
     /// Gives the app what has arrived, and returns the losses of the port that the connections
-    /// know of now. `start` is when the clock of the client was at zero.
+    /// know of now. `clock` is the clock of the client.
     fn read(
         port: &Port,
         handle: &Self::Handle,
         connected: &mut [Connected<Self>],
-        start: Instant,
+        clock: Clock,
     ) -> Losses;
 
     /// Lets the connection use the port, before it is told that the port is open.
@@ -166,11 +167,11 @@ impl<K: PortKind> PortsAndConnections<K> {
         }
     }
 
-    /// Gives the app what has arrived. Returns whether the thread has something to close. `start`
-    /// is when the clock of the client was at zero.
-    pub(super) fn read_all(&mut self, start: Instant) -> bool {
+    /// Gives the app what has arrived. Returns whether the thread has something to close. `clock`
+    /// is the clock of the client.
+    pub(super) fn read_all(&mut self, clock: Clock) -> bool {
         for open in &self.open {
-            K::read(&open.port, &open.handle, &mut self.connected, start);
+            K::read(&open.port, &open.handle, &mut self.connected, clock);
         }
         let is_unwanted = |open: &OpenPort<K>| {
             !self
@@ -186,7 +187,7 @@ impl<K: PortKind> PortsAndConnections<K> {
     }
 
     /// Takes out the ports that no connection wants, or that do not work.
-    pub(super) fn close_ports(&mut self, ports: &[Port], start: Instant) -> Vec<ClosedPort<K>> {
+    pub(super) fn close_ports(&mut self, ports: &[Port], clock: Clock) -> Vec<ClosedPort<K>> {
         for connected in &mut self.connected {
             if connected.error.is_some() {
                 connected.open.clear();
@@ -227,14 +228,14 @@ impl<K: PortKind> PortsAndConnections<K> {
         });
         let closed = closed.into_iter();
         closed
-            .map(|open| self.close_port(open, ports, start))
+            .map(|open| self.close_port(open, ports, clock))
             .collect()
     }
 
     /// Records why one port is closed, and tells the connections that use it.
-    fn close_port(&mut self, open: OpenPort<K>, ports: &[Port], start: Instant) -> ClosedPort<K> {
+    fn close_port(&mut self, open: OpenPort<K>, ports: &[Port], clock: Clock) -> ClosedPort<K> {
         // What came before the end belongs to the port.
-        K::read(&open.port, &open.handle, &mut self.connected, start);
+        K::read(&open.port, &open.handle, &mut self.connected, clock);
         let is_listed = ports.iter().any(|port| is_same(port, &open.port));
         let failure = K::error(&open.handle);
         if let Some(failure) = failure.as_ref().filter(|_| is_listed) {
@@ -313,7 +314,7 @@ impl<K: PortKind> PortsAndConnections<K> {
     }
 
     /// Tells each connection of the ports that it wants, and does not know to be open or refused.
-    pub(super) fn tell_connections(&mut self, ports: &[Port], start: Instant) {
+    pub(super) fn tell_connections(&mut self, ports: &[Port], clock: Clock) {
         for open_index in 0..self.open.len() {
             let is_new = std::mem::take(&mut self.open[open_index].is_new);
             for index in 0..self.connected.len() {
@@ -328,7 +329,7 @@ impl<K: PortKind> PortsAndConnections<K> {
                     Losses::ZERO
                 } else {
                     // What came before is not for this connection.
-                    K::read(&open.port, &open.handle, &mut self.connected, start)
+                    K::read(&open.port, &open.handle, &mut self.connected, clock)
                 };
                 self.connected[index].open(&open.port, &open.handle, known_losses);
             }

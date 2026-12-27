@@ -1,12 +1,10 @@
 //! What is particular to inputs: what arrives, and what is lost of it.
 
-use std::time::Duration;
-
+use tutti_midi_os::tutti_midi_time::Clock;
 use tutti_midi_os::tutti_ump::stream::Protocol;
 use tutti_midi_os::tutti_units::Losses;
 use tutti_midi_os::{Client, Error, Input, Port, PortDirection};
 use tutti_rt_lock::Mutex;
-use web_time::Instant;
 
 use super::Connections;
 use super::ports_and_connections::{Connected, PortKind, PortsAndConnections, is_same};
@@ -44,17 +42,11 @@ impl PortKind for InputPorts {
         input.protocol()
     }
 
-    fn read(
-        port: &Port,
-        input: &Input,
-        connected: &mut [Connected<Self>],
-        start: Instant,
-    ) -> Losses {
+    fn read(port: &Port, input: &Input, connected: &mut [Connected<Self>], clock: Clock) -> Losses {
         // What was lost by now came after what is in the queue. What is lost from now on is told the
         // next time, because more can be in the queue before it.
         let losses = input.losses();
         while let Some(arrival) = input.next_event() {
-            let age = Duration::from_micros(arrival.arrived_at.as_micros());
             for connected in connected
                 .iter_mut()
                 .filter(|connected| connected.is_using(port))
@@ -62,7 +54,7 @@ impl PortKind for InputPorts {
                 connected.send(InputEvent::Received {
                     port: port.id,
                     packet: arrival.ump,
-                    at: start + age,
+                    at: clock.to_reading(arrival.arrived_at),
                 });
             }
         }

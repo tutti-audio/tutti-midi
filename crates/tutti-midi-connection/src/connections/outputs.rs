@@ -8,8 +8,9 @@ use std::cell::Cell;
 use std::sync::mpsc::TrySendError;
 use std::sync::{Arc, Weak};
 
+use tutti_midi_os::tutti_midi_time::Clock;
+use tutti_midi_os::tutti_ump::Ump;
 use tutti_midi_os::tutti_ump::stream::Protocol;
-use tutti_midi_os::tutti_ump::{self, Ump};
 use tutti_midi_os::tutti_units::Losses;
 use tutti_midi_os::{Client, Error, Output, Port, PortDirection};
 use tutti_rt_lock::{Mutex, RwLock};
@@ -114,9 +115,7 @@ impl SendRoute {
     ) -> Result<(), TrySendError<Vec<Ump>>> {
         let disconnected = || TrySendError::Disconnected(packets.to_vec());
         let port = self.0.lock().port.clone().ok_or_else(disconnected)?;
-        let since_start = at.saturating_duration_since(connections.clock_start());
-        let micros = u64::try_from(since_start.as_micros()).unwrap_or(u64::MAX);
-        let at = tutti_ump::Instant::from_micros(micros);
+        let at = connections.clock().to_instant(at);
         let sent = {
             let _mark = SendingMark::new();
             let output = port.output.read();
@@ -183,7 +182,7 @@ impl PortKind for OutputPorts {
     }
 
     // Nothing arrives at an output.
-    fn read(_: &Port, port: &Arc<OutputPort>, _: &mut [Connected<Self>], _: Instant) -> Losses {
+    fn read(_: &Port, port: &Arc<OutputPort>, _: &mut [Connected<Self>], _: Clock) -> Losses {
         port.unsent()
     }
 
