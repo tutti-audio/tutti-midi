@@ -3,12 +3,12 @@
 use tutti_midi_os::tutti_midi_time::Clock;
 use tutti_midi_os::tutti_ump::stream::Protocol;
 use tutti_midi_os::tutti_units::Losses;
-use tutti_midi_os::{Client, Error, Input, Port, PortDirection};
+use tutti_midi_os::{Client, Error, Input, OsPortIdentity, Port, PortDirection};
 use tutti_rt_lock::Mutex;
 
 use super::Connections;
 use super::ports_and_connections::{ConnectionEntry, PortKind, PortsAndConnections, is_same};
-use crate::input::InputEvent;
+use crate::input::{InputConfig, InputEvent};
 
 pub(crate) struct InputPorts;
 
@@ -17,6 +17,11 @@ impl PortKind for InputPorts {
     type Event = InputEvent;
     /// The packets lost, of which the connection has been told.
     type ConnectionState = Losses;
+    type Config = InputConfig;
+
+    fn chosen_port(config: &InputConfig) -> Option<&OsPortIdentity> {
+        config.port.as_ref()
+    }
 
     fn table(connections: &Connections) -> &Mutex<PortsAndConnections<Self>> {
         &connections.inputs

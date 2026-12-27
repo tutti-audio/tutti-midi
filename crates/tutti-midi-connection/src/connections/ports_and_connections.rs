@@ -1,6 +1,8 @@
 //! [`PortsAndConnections`]: which ports are to be open for which connections, for inputs and
 //! outputs alike.
 
+use std::sync::Arc;
+
 use tutti_midi_os::tutti_midi_time::Clock;
 use tutti_midi_os::tutti_ump::stream::Protocol;
 use tutti_midi_os::tutti_units::Losses;
@@ -10,6 +12,7 @@ use tutti_rt_panic::catch;
 use web_time::Instant;
 
 use super::Connections;
+use super::SharedConfig;
 use super::failed_ports::{FailedPorts, MAX_RETRY_DELAY, RETRY_DELAY};
 
 /// Whether connections are inputs or outputs, and what differs between them.
@@ -20,6 +23,21 @@ pub(crate) trait PortKind: Sized {
     type Event;
     /// What a connection of this kind has besides what both have.
     type ConnectionState;
+    /// What the app asks a connection of this kind for.
+    type Config: Clone + PartialEq;
+
+    /// Returns the one port that `config` asks for, or `None` for all of them.
+    fn chosen_port(config: &Self::Config) -> Option<&OsPortIdentity>;
+
+    /// Ends what the connection sent to its port, because it asks for another one now. Returns
+    /// what has to stay to offer that port the ends it refused.
+    fn leave_port(_: &mut Self::ConnectionState) -> Option<Self::ConnectionState> {
+        None
+    }
+
+    /// Counts what is given up as what stayed for a dropped connection, or for a port that was
+    /// left, is removed.
+    fn give_up_after_drop(_: &mut Self::ConnectionState) {}
 
     fn table(connections: &Connections) -> &Mutex<PortsAndConnections<Self>>;
 
@@ -117,6 +135,8 @@ pub(crate) struct ConnectionEntry<K: PortKind> {
     id: u64,
     /// The one port it asks for, or `None` for all of them.
     pub(super) chosen_port: Option<OsPortIdentity>,
+    /// The config that the app sets; `chosen_port` is that of the applied one.
+    config: Arc<SharedConfig<K::Config>>,
     on_event: EventFunction<K>,
     /// Whether the app has dropped it, and it stays only to end what it sent.
     is_dropped_by_app: bool,
@@ -128,6 +148,7 @@ pub(crate) struct ConnectionEntry<K: PortKind> {
     pub(crate) state: K::ConnectionState,
 }
 
+#[derive(Clone)]
 pub(crate) struct ReportedOpenPort {
     pub(crate) port: Port,
     /// What the port had lost when the connection was last told, or before it knew of the port.
@@ -191,9 +212,75 @@ impl<K: PortKind> PortsAndConnections<K> {
             K::retry_note_ends(&mut entry.state, now);
         }
         // The app's function of a dropped one is gone already.
-        self.entries.retain(|entry| {
-            !(entry.is_dropped_by_app && K::is_finished_after_drop(&entry.state, now))
+        self.entries.retain_mut(|entry| {
+            let is_finished =
+                entry.is_dropped_by_app && K::is_finished_after_drop(&entry.state, now);
+            if is_finished {
+                K::give_up_after_drop(&mut entry.state);
+            }
+            !is_finished
         });
+    }
+
+    /// Lets the connections follow the configs that were set since the last time.
+    pub(super) fn apply_configs(&mut self, clock: Clock) {
+        let pending: Vec<_> = self
+            .entries
+            .iter()
+            .filter_map(|entry| Some((entry.id, entry.config.pending()?)))
+            .collect();
+        if pending.is_empty() {
+            return;
+        }
+        // What arrived before belongs to the ports as they were asked for.
+        self.read_all_ports(clock);
+        for (id, config) in pending {
+            self.apply_config(id, config);
+        }
+    }
+
+    /// Takes a connection off the ports that `config` does not ask for. Those that it does, and
+    /// does not have, are opened and told of as at the start.
+    fn apply_config(&mut self, id: u64, config: K::Config) {
+        let mut entries = self.entries.iter_mut();
+        let Some(entry) = entries.find(|entry| entry.id == id) else {
+            return;
+        };
+        let chosen_port = K::chosen_port(&config).cloned();
+        let old_config = entry.config.applied();
+        // What stays for the old port is a connection of its own, as a dropped one is.
+        let left_behind = K::leave_port(&mut entry.state).map(|state| {
+            let old_config = Arc::new(SharedConfig::new(old_config));
+            let mut old = ConnectionEntry::new(old_config, Box::new(|_| {}), state);
+            old.is_dropped_by_app = true;
+            old.open_ports = entry.open_ports.clone();
+            old
+        });
+        entry.chosen_port = chosen_port;
+        let ports_not_opened = std::mem::take(&mut entry.ports_not_opened);
+        entry.ports_not_opened = ports_not_opened
+            .into_iter()
+            .filter(|(port, _)| entry.accepts(port))
+            .collect();
+        // Of equal devices, one that asks for one of them keeps one.
+        let mut has_kept_one = false;
+        let mut left_ports = Vec::new();
+        for open in &entry.open_ports {
+            let is_kept =
+                entry.accepts(&open.port) && !(entry.chosen_port.is_some() && has_kept_one);
+            has_kept_one |= is_kept;
+            if !is_kept {
+                left_ports.push(open.port.clone());
+            }
+        }
+        // Before the app is told, so that its function finds the config applied.
+        entry.config.mark_applied(config);
+        for port in left_ports {
+            entry.close(&port, None);
+        }
+        if let Some(old) = left_behind {
+            self.add(old);
+        }
     }
 
     pub(super) fn next_note_end_retry(&self) -> Option<Instant> {
@@ -411,14 +498,16 @@ impl<K: PortKind> PortsAndConnections<K> {
 
 impl<K: PortKind> ConnectionEntry<K> {
     pub(crate) fn new(
-        chosen_port: Option<OsPortIdentity>,
+        config: Arc<SharedConfig<K::Config>>,
         on_event: Box<dyn FnMut(K::Event) + Send>,
         state: K::ConnectionState,
     ) -> Self {
+        let chosen_port = K::chosen_port(&config.applied()).cloned();
         Self {
             // The table gives the number.
             id: 0,
             chosen_port,
+            config,
             on_event,
             is_dropped_by_app: false,
             open_ports: Vec::new(),

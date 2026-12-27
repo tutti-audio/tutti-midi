@@ -8,7 +8,7 @@ use tutti_midi_os::tutti_units::Losses;
 use tutti_midi_os::{Error, OsPortIdentity, Port, PortId};
 use web_time::Instant;
 
-use crate::connections::{ConnectionEntry, InputPorts};
+use crate::connections::{ConnectionEntry, InputPorts, SharedConfig};
 use crate::ports::MidiSystem;
 
 /// Which ports [`Ports::connect_input`](crate::Ports::connect_input) connects.
@@ -74,7 +74,8 @@ pub enum InputEvent {
         losses: Losses,
     },
     /// A port was closed. Its device was unplugged, or it changed its version of MIDI and is
-    /// opened again at once.
+    /// opened again at once, or the connection
+    /// [no longer asks for it](InputConnection::set_config).
     ///
     /// Notes that were down on it get no end: end them here.
     #[non_exhaustive]
@@ -110,15 +111,50 @@ pub enum InputEvent {
 pub struct InputConnection {
     ports: Arc<MidiSystem>,
     id: u64,
+    config: Arc<SharedConfig<InputConfig>>,
 }
 
 impl InputConnection {
-    pub(crate) const fn new(ports: Arc<MidiSystem>, id: u64) -> Self {
-        Self { ports, id }
+    pub(crate) const fn new(
+        ports: Arc<MidiSystem>,
+        id: u64,
+        config: Arc<SharedConfig<InputConfig>>,
+    ) -> Self {
+        Self { ports, id, config }
     }
 
     fn read<R>(&self, read: impl FnOnce(&ConnectionEntry<InputPorts>) -> R) -> R {
         self.ports.connections.read_connection(self.id, read)
+    }
+
+    /// Asks for the ports of `config` instead, and returns at once.
+    ///
+    /// A port that both ask for stays as it is: it says nothing, and what it sends goes on coming.
+    /// A port that only the old one asks for says [`Closed`](InputEvent::Closed), and one that only
+    /// the new one asks for is opened as at the start.
+    ///
+    /// It can be called from the functions of connections, this one's too.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_midi_connection::{InputConfig, InputConnection};
+    ///
+    /// # fn listen_to_all(keyboards: &InputConnection) {
+    /// keyboards.set_config(InputConfig::default());
+    /// # }
+    /// ```
+    pub fn set_config(&self, config: InputConfig) {
+        self.config.set(config);
+        self.ports.connections.wake();
+    }
+
+    /// Returns the config that was set last, which may not be applied yet.
+    ///
+    /// It can be called from the functions of connections, this one's too.
+    #[must_use]
+    pub fn config(&self) -> InputConfig {
+        self.config.get()
     }
 
     /// Returns the ports that are open now.

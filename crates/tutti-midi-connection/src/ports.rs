@@ -9,7 +9,9 @@ use tutti_midi_os::tutti_units::Losses;
 use tutti_midi_os::{Builder, Client, Error, Port};
 use tutti_rt_notify::Notifier;
 
-use crate::connections::{ConnectionEntry, Connections, InputPorts, OutputPorts, SendRoute};
+use crate::connections::{
+    ConnectionEntry, Connections, InputPorts, OutputPorts, SendRoute, SharedConfig,
+};
 use crate::input::{InputConfig, InputConnection, InputEvent};
 use crate::output::{OutputConfig, OutputConnection, OutputEvent};
 use crate::ready::PortsReady;
@@ -170,8 +172,9 @@ impl Ports {
     /// `on_event` gets what they send, and is told when one opens or closes. It is called for one
     /// event at a time, on a thread of the system or of these `Ports`. All connections wait for it,
     /// so it must be quick. It may call [`OutputConnection::send_at`], such as to pass on what a
-    /// keyboard plays. It must not call anything else of `Ports` or of a connection, or print or
-    /// drop them: that would wait for itself.
+    /// keyboard plays, and `set_config` and `config` of a connection, its own too. It must not call
+    /// anything else of `Ports` or of a connection, or print or drop them: that would wait for
+    /// itself.
     ///
     /// If it panics, the connection ends with [`Error::Panicked`]. See [`InputConnection::error`].
     pub fn connect_input(
@@ -179,10 +182,12 @@ impl Ports {
         config: InputConfig,
         on_event: impl FnMut(InputEvent) + Send + 'static,
     ) -> InputConnection {
+        let config = Arc::new(SharedConfig::new(config));
+        let shared_config = Arc::clone(&config);
         let entry =
-            ConnectionEntry::<InputPorts>::new(config.port, Box::new(on_event), Losses::ZERO);
+            ConnectionEntry::<InputPorts>::new(shared_config, Box::new(on_event), Losses::ZERO);
         let id = self.0.connections.add_connection(entry);
-        InputConnection::new(Arc::clone(&self.0), id)
+        InputConnection::new(Arc::clone(&self.0), id, config)
     }
 
     /// Connects the port that `config` names, to send to it, now and whenever it is plugged in,
@@ -195,9 +200,9 @@ impl Ports {
     ///
     /// `on_event` is told when the port opens or closes. It is called for one event at a time, on
     /// the thread of these `Ports`. The opening and closing of ports, and most calls of output
-    /// connections, wait for it, so it must be quick. It may call [`OutputConnection::send_at`],
-    /// but nothing else of `Ports` or of a connection, and it must not print or drop them: that
-    /// would wait for itself.
+    /// connections, wait for it, so it must be quick. It may call [`OutputConnection::send_at`], and
+    /// `set_config` and `config` of a connection, its own too, but nothing else of `Ports` or of a
+    /// connection, and it must not print or drop them: that would wait for itself.
     ///
     /// If it panics, the connection ends with [`Error::Panicked`]. See
     /// [`OutputConnection::error`].
@@ -228,10 +233,10 @@ impl Ports {
         config: OutputConfig,
         on_event: impl FnMut(OutputEvent) + Send + 'static,
     ) -> OutputConnection {
-        let route = Arc::new(SendRoute::default());
+        let route = Arc::new(SendRoute::new(config));
+        let config = Arc::clone(&route.config);
         let state = Arc::clone(&route);
-        let chosen_port = Some(config.port);
-        let entry = ConnectionEntry::<OutputPorts>::new(chosen_port, Box::new(on_event), state);
+        let entry = ConnectionEntry::<OutputPorts>::new(config, Box::new(on_event), state);
         let id = self.0.connections.add_connection(entry);
         OutputConnection::new(Arc::clone(&self.0), id, route)
     }

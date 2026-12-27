@@ -10,6 +10,7 @@ mod note_end_retry;
 mod outputs;
 mod ports_and_connections;
 mod progress;
+mod shared_config;
 
 use std::sync::{Arc, OnceLock, Weak};
 use std::thread;
@@ -30,6 +31,7 @@ pub(crate) use outputs::{OutputPorts, SendRoute};
 pub(crate) use ports_and_connections::{ConnectionEntry, PortKind, PortsAndConnections};
 use ports_and_connections::{PortToClose, is_same};
 pub(crate) use progress::ThreadProgress;
+pub(crate) use shared_config::SharedConfig;
 
 pub(crate) struct Connections {
     /// The client, and its clock. The client is weak because it holds the function that uses
@@ -238,6 +240,8 @@ impl Connections {
     ) -> Option<Instant> {
         ports.retain(|port| K::has_direction(port.direction));
         let mut table = K::table(self).lock();
+        // Before the ports are looked at, so that they follow what the app has set.
+        table.apply_configs(clock);
         let ports_to_close = table.close_ports(&ports, clock);
         let to_open = table.find_ports_to_open(&ports);
         drop(table);

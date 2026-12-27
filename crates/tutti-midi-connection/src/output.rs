@@ -70,7 +70,7 @@ pub enum OutputEvent {
     /// see [the connection](OutputConnection#notes-and-pedals).
     Opened(Port),
     /// The port was closed. Its device was unplugged, or it changed its version of MIDI and is
-    /// opened again at once.
+    /// opened again at once, or the connection [asks for another](OutputConnection::set_config).
     #[non_exhaustive]
     Closed {
         /// The port.
@@ -180,6 +180,40 @@ impl OutputConnection {
         self.ports.connections.read_connection(self.id, read)
     }
 
+    /// Asks for the port of `config` instead, and returns at once.
+    ///
+    /// For the same config, nothing happens: the port stays open, and its notes go on. For
+    /// another port, the connection [ends](Self#notes-and-pedals) what it sent to the one it has,
+    /// says [`Closed`](OutputEvent::Closed), and connects the new one as at the start. Ends that the
+    /// old port refuses are offered to that port only, for one more second, and are then counted in
+    /// [`losses`](Self::losses). Until the new port is open, [`send_at`](Self::send_at) is
+    /// [`Disconnected`](TrySendError::Disconnected): nothing more goes to the old one.
+    ///
+    /// It can be called from the functions of connections, this one's too.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_midi_connection::tutti_midi_os::OsPortIdentity;
+    /// use tutti_midi_connection::{OutputConfig, OutputConnection};
+    ///
+    /// # fn choose(synth: &OutputConnection, identity: OsPortIdentity) {
+    /// synth.set_config(OutputConfig::port(identity));
+    /// # }
+    /// ```
+    pub fn set_config(&self, config: OutputConfig) {
+        self.route.config.set(config);
+        self.ports.connections.wake();
+    }
+
+    /// Returns the config that was set last, which may not be applied yet.
+    ///
+    /// It can be called from the functions of connections, this one's too.
+    #[must_use]
+    pub fn config(&self) -> OutputConfig {
+        self.route.config.get()
+    }
+
     /// Schedules `packets` to be sent to the port at `at`.
     ///
     /// A time that has passed means now. It does not wait for the destination, for a port that is
@@ -195,8 +229,8 @@ impl OutputConnection {
     ///
     /// Either error gives back every packet of the call, and none is scheduled:
     ///
-    /// - [`TrySendError::Disconnected`] while the port is missing, and after the connection has
-    ///   ended.
+    /// - [`TrySendError::Disconnected`] while the port is missing, after the connection has ended,
+    ///   and after [`set_config`](Self::set_config) until the new port is open.
     /// - [`TrySendError::Full`] if the call cannot be taken whole, as in
     ///   [`Output::send_at`](tutti_midi_os::Output::send_at); if ends of notes wait that the port
     ///   still refuses; or if the call starts more notes than there is

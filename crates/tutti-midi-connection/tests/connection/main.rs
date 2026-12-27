@@ -8,6 +8,7 @@ mod input;
 mod list;
 mod output;
 mod output_notes;
+mod set_config;
 mod ready;
 mod system;
 

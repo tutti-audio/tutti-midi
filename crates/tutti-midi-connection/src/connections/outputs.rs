@@ -17,14 +17,15 @@ use tutti_midi_os::tutti_ump::Ump;
 use tutti_midi_os::tutti_ump::sender::Record;
 use tutti_midi_os::tutti_ump::stream::Protocol;
 use tutti_midi_os::tutti_units::Losses;
-use tutti_midi_os::{Client, Error, Output, Port, PortDirection};
+use tutti_midi_os::{Client, Error, OsPortIdentity, Output, Port, PortDirection};
 use tutti_rt_lock::{Mutex, RwLock};
 use web_time::Instant;
 
 use super::Connections;
+use super::SharedConfig;
 use super::note_end_retry::NoteEndRetry;
 use super::ports_and_connections::{ConnectionEntry, PortKind, PortsAndConnections};
-use crate::output::OutputEvent;
+use crate::output::{OutputConfig, OutputEvent};
 
 /// The most notes that a connection keeps, to end them: more than 128 keys on 8 channels at once.
 /// Its record takes about 26 KiB.
@@ -106,8 +107,10 @@ impl OpenOutputPorts {
 }
 
 /// Where an output connection sends now.
-#[derive(Default)]
-pub(crate) struct SendRoute(Mutex<OpenRoute>);
+pub(crate) struct SendRoute {
+    pub(crate) config: Arc<SharedConfig<OutputConfig>>,
+    open: Mutex<OpenRoute>,
+}
 
 struct OpenRoute {
     port: Option<Arc<OutputPort>>,
@@ -123,6 +126,9 @@ struct OpenRoute {
     /// stop a new one.
     note_ends_time: Option<tutti_ump::Instant>,
     note_end_retry: NoteEndRetry,
+    /// For a route that stays for a port that was left: the route of the connection, which counts
+    /// what this one gives up.
+    live_route: Option<Arc<SendRoute>>,
 }
 
 impl Default for OpenRoute {
@@ -135,6 +141,7 @@ impl Default for OpenRoute {
             latest_send_time: None,
             note_ends_time: None,
             note_end_retry: NoteEndRetry::default(),
+            live_route: None,
         }
     }
 }
@@ -186,6 +193,21 @@ impl OpenRoute {
         Err(TrySendError::Disconnected(()))
     }
 
+    /// Forgets the ends that wait, and counts them as lost.
+    fn count_given_up(&mut self) {
+        let pending = self.sounding_notes.pending();
+        if pending == 0 {
+            return;
+        }
+        let losses = Losses::lost(pending as u64);
+        match &self.live_route {
+            Some(live_route) => live_route.open.lock().earlier_losses += losses,
+            None => self.earlier_losses += losses,
+        }
+        self.sounding_notes = Record::new(MAX_SOUNDING_NOTES);
+        self.note_end_retry.pause_offers();
+    }
+
     fn are_note_ends_waiting(&self) -> bool {
         self.sounding_notes.pending() != 0
     }
@@ -205,6 +227,17 @@ fn starts_note(packet: Ump) -> bool {
 }
 
 impl SendRoute {
+    pub(crate) fn new(config: OutputConfig) -> Self {
+        Self::with_open_route(Arc::new(SharedConfig::new(config)), OpenRoute::default())
+    }
+
+    fn with_open_route(config: Arc<SharedConfig<OutputConfig>>, open: OpenRoute) -> Self {
+        Self {
+            config,
+            open: Mutex::new(open),
+        }
+    }
+
     pub(crate) fn send_at(
         &self,
         connections: &Connections,
@@ -213,8 +246,12 @@ impl SendRoute {
     ) -> Result<(), TrySendError<Vec<Ump>>> {
         let disconnected = || TrySendError::Disconnected(packets.to_vec());
         let full = || TrySendError::Full(packets.to_vec());
-        let mut route = self.0.lock();
+        let mut route = self.open.lock();
         let port = route.port.clone().ok_or_else(disconnected)?;
+        // It asks for another port by now, so nothing more goes to this one.
+        if self.config.is_pending() {
+            return Err(disconnected());
+        }
         // Ends that wait go first, or an end of an old note could stop a new one.
         if route.are_note_ends_waiting() {
             let result = route.send_note_ends();
@@ -265,14 +302,14 @@ impl SendRoute {
 
     /// Ends what was sent. What the port refuses is offered again by the thread of `Ports`.
     pub(crate) fn release(&self, connections: &Connections) {
-        let result = self.0.lock().send_note_ends();
+        let result = self.open.lock().send_note_ends();
         if result.is_err() {
             connections.wake();
         }
     }
 
     pub(crate) fn losses(&self) -> Losses {
-        let target = self.0.lock();
+        let target = self.open.lock();
         let mut losses = target.earlier_losses;
         if let Some(port) = &target.port {
             losses += port.unsent_losses().saturating_sub(target.known_unsent);
@@ -287,6 +324,7 @@ impl PortKind for OutputPorts {
     type Handle = Arc<OutputPort>;
     type Event = OutputEvent;
     type ConnectionState = Arc<SendRoute>;
+    type Config = OutputConfig;
 
     fn table(connections: &Connections) -> &Mutex<PortsAndConnections<Self>> {
         &connections.outputs
@@ -330,7 +368,7 @@ impl PortKind for OutputPorts {
     }
 
     fn attach(route: &mut Arc<SendRoute>, port: &Arc<OutputPort>, known_losses: Losses) {
-        let mut target = route.0.lock();
+        let mut target = route.open.lock();
         target.port = Some(Arc::clone(port));
         target.known_unsent = known_losses;
         // Before the app is told, so that they come before what it sends then.
@@ -341,7 +379,7 @@ impl PortKind for OutputPorts {
     }
 
     fn detach(route: &mut Arc<SendRoute>) {
-        let mut target = route.0.lock();
+        let mut target = route.open.lock();
         if let Some(port) = target.port.take() {
             let losses = port.unsent_losses().saturating_sub(target.known_unsent);
             target.earlier_losses += losses;
@@ -353,19 +391,60 @@ impl PortKind for OutputPorts {
     }
 
     fn give_up_note_ends(route: &mut Arc<SendRoute>) {
-        let mut target = route.0.lock();
+        let mut target = route.open.lock();
         // What is refused is counted below.
         let _ = target.send_note_ends();
-        let pending = target.sounding_notes.pending();
-        if pending != 0 {
-            target.earlier_losses += Losses::lost(pending as u64);
-            target.sounding_notes = Record::new(MAX_SOUNDING_NOTES);
-            target.note_end_retry.pause_offers();
+        target.count_given_up();
+    }
+
+    fn give_up_after_drop(route: &mut Arc<SendRoute>) {
+        route.open.lock().count_given_up();
+    }
+
+    fn chosen_port(config: &OutputConfig) -> Option<&OsPortIdentity> {
+        Some(&config.port)
+    }
+
+    fn leave_port(route: &mut Arc<SendRoute>) -> Option<Arc<SendRoute>> {
+        let live_route = Arc::clone(route);
+        let mut target = route.open.lock();
+        // What is refused is offered again by the route that stays.
+        let _ = target.send_note_ends();
+        let port = target.port.take();
+        if let Some(port) = &port {
+            let losses = port.unsent_losses().saturating_sub(target.known_unsent);
+            target.earlier_losses += losses;
         }
+        let sounding_notes = std::mem::replace(
+            &mut target.sounding_notes,
+            Record::new(MAX_SOUNDING_NOTES),
+        );
+        let mut old = OpenRoute {
+            known_unsent: port.as_ref().map_or(Losses::ZERO, |port| port.unsent_losses()),
+            port,
+            sounding_notes,
+            latest_send_time: target.latest_send_time.take(),
+            note_ends_time: target.note_ends_time.take(),
+            note_end_retry: std::mem::take(&mut target.note_end_retry),
+            live_route: Some(live_route),
+            earlier_losses: Losses::ZERO,
+        };
+        drop(target);
+        if !old.are_note_ends_waiting() {
+            return None;
+        }
+        // Without a port there is nobody to offer them to.
+        if old.port.is_none() {
+            old.count_given_up();
+            return None;
+        }
+        old.note_end_retry.start_give_up_timer(Instant::now());
+        let config = Arc::new(SharedConfig::new(route.config.applied()));
+        Some(Arc::new(SendRoute::with_open_route(config, old)))
     }
 
     fn end_notes_at_drop(route: &mut Arc<SendRoute>) -> bool {
-        let mut target = route.0.lock();
+        let mut target = route.open.lock();
         // What is refused is offered again, if the connection is kept for that.
         let _ = target.send_note_ends();
         let is_kept = target.port.is_some() && target.are_note_ends_waiting();
@@ -376,7 +455,7 @@ impl PortKind for OutputPorts {
     }
 
     fn retry_note_ends(route: &mut Arc<SendRoute>, now: Instant) {
-        let mut target = route.0.lock();
+        let mut target = route.open.lock();
         if target.note_end_retry.is_offer_due(now) {
             // What is refused is offered again.
             let _ = target.send_note_ends();
@@ -384,11 +463,11 @@ impl PortKind for OutputPorts {
     }
 
     fn next_note_end_retry(route: &Arc<SendRoute>) -> Option<Instant> {
-        route.0.lock().note_end_retry.next_due_at()
+        route.open.lock().note_end_retry.next_due_at()
     }
 
     fn is_finished_after_drop(route: &Arc<SendRoute>, now: Instant) -> bool {
-        let target = route.0.lock();
+        let target = route.open.lock();
         let are_waiting = target.are_note_ends_waiting();
         target.note_end_retry.is_finished(now, are_waiting)
     }
@@ -414,7 +493,7 @@ impl PortKind for OutputPorts {
     }
 
     fn add_losses(route: &mut Arc<SendRoute>, losses: Losses) {
-        route.0.lock().earlier_losses += losses;
+        route.open.lock().earlier_losses += losses;
     }
 
     fn opened_event(port: Port) -> OutputEvent {
