@@ -29,7 +29,7 @@ use tutti_midi_connection::{InputConfig, InputEvent, OutputConfig, Ports};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let ports = Ports::open()?;
-    ports.wait_until_ready(Duration::from_secs(2))?;
+    ports.ready().recv_timeout(Duration::from_secs(2))?;
     // Do not name a port that also sends to this program, such as a loopback: each note would
     // come back and be sent again.
     let name = std::env::args().nth(1).ok_or("the name of a synthesizer is missing")?;

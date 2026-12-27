@@ -10,7 +10,7 @@ mod outputs;
 mod ports_and_connections;
 mod progress;
 
-use std::sync::{OnceLock, Weak};
+use std::sync::{Arc, OnceLock, Weak};
 use std::time::Duration;
 
 use tutti_midi_os::tutti_midi_time::Clock;
@@ -19,12 +19,14 @@ use tutti_rt_lock::Mutex;
 use tutti_rt_panic::catch;
 use web_time::Instant;
 
+use crate::ready::Ready;
+
 pub(crate) use inputs::InputPorts;
 use outputs::{OpenOutputPorts, is_sending};
 pub(crate) use outputs::{OutputPorts, SendRoute};
 use ports_and_connections::{ClosedPort, is_same};
 pub(crate) use ports_and_connections::{Connected, PortKind, PortsAndConnections};
-use progress::ThreadProgress;
+pub(crate) use progress::ThreadProgress;
 
 pub(crate) struct Connections {
     /// The client, and its clock. The client is weak because it holds the function that uses
@@ -36,7 +38,7 @@ pub(crate) struct Connections {
     inputs: Mutex<PortsAndConnections<InputPorts>>,
     outputs: Mutex<PortsAndConnections<OutputPorts>>,
     open_output_ports: OpenOutputPorts,
-    progress: ThreadProgress,
+    progress: Arc<ThreadProgress>,
 }
 
 impl Connections {
@@ -46,7 +48,7 @@ impl Connections {
             inputs: Mutex::new(PortsAndConnections::default()),
             outputs: Mutex::new(PortsAndConnections::default()),
             open_output_ports: OpenOutputPorts::default(),
-            progress: ThreadProgress::default(),
+            progress: Arc::default(),
         }
     }
 
@@ -117,7 +119,12 @@ impl Connections {
                 self.progress.set_ready(Ok(()));
             }
         }
-        has_events || client.error().is_some()
+        if let Some(error) = client.error() {
+            // At once, so that no one who asks now is told that the ports are listed.
+            self.progress.set_ready(Err(error));
+            return true;
+        }
+        has_events
     }
 
     /// Lets the thread look at the ports.
@@ -135,8 +142,8 @@ impl Connections {
         self.progress.set_ended();
     }
 
-    pub(crate) fn wait_until_ready(&self, timeout: Duration) -> Result<(), Error> {
-        self.progress.wait_until_ready(timeout)
+    pub(crate) fn ready(&self) -> Ready {
+        Ready::new(Arc::clone(&self.progress))
     }
 
     /// Opens and closes ports until it is stopped.
