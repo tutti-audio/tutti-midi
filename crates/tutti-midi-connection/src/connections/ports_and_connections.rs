@@ -501,7 +501,12 @@ impl<K: PortKind> PortsAndConnections<K> {
     }
 
     /// Takes out the ports that no connection asks for, or that do not work.
-    pub(super) fn close_ports(&mut self, ports: &[Port], clock: Clock) -> Vec<PortToClose<K>> {
+    pub(super) fn close_ports(
+        &mut self,
+        ports: &[Port],
+        clock: Clock,
+        now: Instant,
+    ) -> Vec<PortToClose<K>> {
         for entry in &mut self.entries {
             if entry.error.is_some() {
                 entry.open_ports.clear();
@@ -547,26 +552,32 @@ impl<K: PortKind> PortsAndConnections<K> {
         });
         let closed = closed.into_iter();
         closed
-            .map(|open| self.close_port(open, ports, clock))
+            .map(|open| self.close_port(open, ports, clock, now))
             .collect()
     }
 
     /// Records why one port is closed, and tells the connections that use it.
-    fn close_port(&mut self, open: OpenPort<K>, ports: &[Port], clock: Clock) -> PortToClose<K> {
+    fn close_port(
+        &mut self,
+        open: OpenPort<K>,
+        ports: &[Port],
+        clock: Clock,
+        now: Instant,
+    ) -> PortToClose<K> {
         // What came before the end belongs to the port.
         K::read(&open.port, &open.handle, &mut self.entries, clock);
         let is_listed = ports.iter().any(|port| is_same(port, &open.port));
         let failure = K::error(&open.handle);
         if let Some(failure) = failure.as_ref().filter(|_| is_listed) {
-            if open.opened_at.elapsed() > MAX_RETRY_DELAY {
+            if now.saturating_duration_since(open.opened_at) > MAX_RETRY_DELAY {
                 // It has worked for long enough to begin with short waits again.
                 self.failed.reset_retry_delay(&open.port);
             }
             // One that is gone for a moment is tried at once.
             let is_gone = matches!(failure, Error::NotFound(_));
-            let failed = self.failed.add(&open.port, None);
+            let failed = self.failed.add(&open.port, None, now);
             if is_gone && failed.retry_delay == RETRY_DELAY {
-                failed.retry_at = Instant::now();
+                failed.retry_at = now;
             }
         }
         let failure = failure.filter(|error| !matches!(error, Error::NotFound(_)));
@@ -589,8 +600,7 @@ impl<K: PortKind> PortsAndConnections<K> {
     }
 
     /// Returns the ports to open now.
-    pub(super) fn find_ports_to_open(&self, ports: &[Port]) -> Vec<Port> {
-        let now = Instant::now();
+    pub(super) fn find_ports_to_open(&self, ports: &[Port], now: Instant) -> Vec<Port> {
         let has_to_wait = |port: &Port| self.failed.find_retry_time(port) > Some(now);
         let mut missing: Vec<Port> = Vec::new();
         for entry in &self.entries {
@@ -605,7 +615,7 @@ impl<K: PortKind> PortsAndConnections<K> {
     }
 
     /// Returns when a port has to be tried again.
-    pub(super) fn next_retry_time(&self, ports: &[Port]) -> Option<Instant> {
+    pub(super) fn next_retry_time(&self, ports: &[Port], now: Instant) -> Option<Instant> {
         let is_open = |port: &Port| self.open_ports.iter().any(|open| is_same(&open.port, port));
         let entries = self.entries.iter();
         let ports_to_open = entries
@@ -613,28 +623,24 @@ impl<K: PortKind> PortsAndConnections<K> {
         let missing = ports_to_open.filter(|port| !is_open(port));
         // One that has not failed is to be opened because another one failed, and is tried at once.
         missing
-            .map(|port| {
-                self.failed
-                    .find_retry_time(port)
-                    .unwrap_or_else(Instant::now)
-            })
+            .map(|port| self.failed.find_retry_time(port).unwrap_or(now))
             .min()
     }
 
-    pub(super) fn add_open_port(&mut self, port: Port, handle: K::Handle) {
+    pub(super) fn add_open_port(&mut self, port: Port, handle: K::Handle, now: Instant) {
         self.failed.clear_open_error(&port);
         self.open_ports.push(OpenPort {
             port,
             handle,
-            opened_at: Instant::now(),
+            opened_at: now,
             is_new: true,
             is_to_reopen: false,
         });
     }
 
     /// Remembers that the port could not be opened.
-    pub(super) fn add_failure(&mut self, port: &Port, error: Error) {
-        self.failed.add(port, Some(error));
+    pub(super) fn add_failure(&mut self, port: &Port, error: Error, now: Instant) {
+        self.failed.add(port, Some(error), now);
     }
 
     /// Tells each connection of the ports that it asks for, and does not know to be open or not to

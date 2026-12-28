@@ -14,7 +14,6 @@ mod progress;
 
 use std::cell::Cell;
 use std::sync::{Arc, OnceLock, Weak};
-use std::thread;
 use std::time::Duration;
 
 use tutti_midi_os::tutti_midi_time::Clock;
@@ -34,6 +33,19 @@ pub(crate) use outputs::{OutputPorts, SendRoute};
 pub(crate) use ports_and_connections::{ConnectionEntry, PortKind, PortsAndConnections};
 use ports_and_connections::{PortToClose, is_same};
 pub(crate) use progress::ThreadProgress;
+
+/// How long [`Connections::step`] lets pass before it is called again if nothing is due. A change
+/// wakes the one who calls it before.
+const IDLE_STEP_INTERVAL: Duration = Duration::from_secs(60);
+
+/// What [`Connections::step`] keeps from one call to the next.
+#[derive(Default)]
+struct StepState {
+    last_listed_ports: Vec<Port>,
+    has_notified_failure: bool,
+    /// Whether it has seen that it is stopped.
+    is_closing: bool,
+}
 
 /// Returns `time` moved by `offset`, later if it is above zero. A move to a time that the clock
 /// cannot say leaves it.
@@ -214,76 +226,85 @@ impl Connections {
 
     /// Opens and closes ports until it is stopped.
     pub(crate) fn run(&self, client: &Client) {
-        let clock = self.clock();
-        let mut last_listed_ports = Vec::new();
-        let mut has_notified_failure = false;
-        loop {
-            self.take_events(client);
-            // Before the list is read, so that one that is ready by now is in it.
-            let was_ready = self.progress.is_ready();
-            let ports = client.ports();
-            if ports != last_listed_ports {
-                last_listed_ports.clone_from(&ports);
-                self.notify_port_list_change();
-            }
-            if !ports.is_empty() {
-                // `Ready` is lost if the client's queue is too short for all events before it.
-                self.progress.set_ready(Ok(()));
-            }
-            // Until then, no port is missing.
-            let is_listed = was_ready || !ports.is_empty();
-            // Before the ports are looked at, so that one that is no longer used is closed now.
-            self.remove_dropped::<InputPorts>();
-            self.remove_dropped::<OutputPorts>();
-            self.outputs.lock().retry_note_ends(Instant::now());
-            // After the ports, so that a failure in between is seen.
-            let next_update = if let Some(error) = client.error() {
-                // First, so that a function that is told of the end does not wait for it.
-                self.progress.set_ready(Err(error.clone()));
-                self.end_connections::<InputPorts>(&error, clock);
-                self.end_connections::<OutputPorts>(&error, clock);
-                if !has_notified_failure {
-                    has_notified_failure = true;
-                    self.notify_port_list_change();
-                }
-                None
-            } else {
-                let next_input =
-                    self.update_ports::<InputPorts>(client, ports.clone(), is_listed, clock);
-                let next_output = if client.error().is_some() {
-                    Some(Instant::now())
-                } else {
-                    self.update_ports::<OutputPorts>(client, ports, is_listed, clock)
-                };
-                let next_note_end = self.outputs.lock().next_note_end_retry();
-                let next_times = next_input.into_iter().chain(next_output);
-                next_times.chain(next_note_end).min()
-            };
-            if self.progress.wait_for_change(next_update) {
-                self.remove_dropped::<InputPorts>();
-                self.remove_dropped::<OutputPorts>();
-                self.send_note_ends_before_close();
-                self.close_all_ports::<InputPorts>();
-                self.close_all_ports::<OutputPorts>();
-                return;
-            }
+        let mut state = StepState::default();
+        while let Some(next_step) = self.step(client, &mut state, Instant::now) {
+            self.progress.wait_for_change(next_step, state.is_closing);
         }
     }
 
-    /// Goes on offering the ends that dropped connections still have to send, before the ports
-    /// are closed. No connection is left but those, and each gives up in a bounded time.
-    fn send_note_ends_before_close(&self) {
-        loop {
-            let now = Instant::now();
-            let mut outputs = self.outputs.lock();
-            outputs.retry_note_ends(now);
-            let next_note_end = outputs.next_note_end_retry();
-            drop(outputs);
-            let Some(next_note_end) = next_note_end else {
-                return;
-            };
-            thread::sleep(next_note_end.saturating_duration_since(now));
+    /// Does what there is to do, and returns when to be called again if nothing changes before,
+    /// or `None` once all ports are closed. It does not wait for anything but the system.
+    /// `now` is asked again after each call of the system that can take long.
+    fn step(
+        &self,
+        client: &Client,
+        state: &mut StepState,
+        now: impl Fn() -> Instant,
+    ) -> Option<Instant> {
+        state.is_closing |= self.progress.is_stopped();
+        if state.is_closing {
+            return self.step_to_close(now());
         }
+        let clock = self.clock();
+        self.take_events(client);
+        // Before the list is read, so that one that is ready by now is in it.
+        let was_ready = self.progress.is_ready();
+        let ports = client.ports();
+        if ports != state.last_listed_ports {
+            state.last_listed_ports.clone_from(&ports);
+            self.notify_port_list_change();
+        }
+        if !ports.is_empty() {
+            // `Ready` is lost if the client's queue is too short for all events before it.
+            self.progress.set_ready(Ok(()));
+        }
+        // Until then, no port is missing.
+        let is_listed = was_ready || !ports.is_empty();
+        // Before the ports are looked at, so that one that is no longer used is closed now.
+        self.remove_dropped::<InputPorts>();
+        self.remove_dropped::<OutputPorts>();
+        self.outputs.lock().retry_note_ends(now());
+        // After the ports, so that a failure in between is seen.
+        let next_step = if let Some(error) = client.error() {
+            // First, so that a function that is told of the end does not wait for it.
+            self.progress.set_ready(Err(error.clone()));
+            self.end_connections::<InputPorts>(&error, clock, now());
+            self.end_connections::<OutputPorts>(&error, clock, now());
+            if !state.has_notified_failure {
+                state.has_notified_failure = true;
+                self.notify_port_list_change();
+            }
+            None
+        } else {
+            let next_input =
+                self.update_ports::<InputPorts>(client, ports.clone(), is_listed, clock, &now);
+            let next_output = if client.error().is_some() {
+                Some(now())
+            } else {
+                self.update_ports::<OutputPorts>(client, ports, is_listed, clock, &now)
+            };
+            let next_note_end = self.outputs.lock().next_note_end_retry();
+            let next_times = next_input.into_iter().chain(next_output);
+            next_times.chain(next_note_end).min()
+        };
+        Some(next_step.unwrap_or_else(|| now() + IDLE_STEP_INTERVAL))
+    }
+
+    /// [`step`](Self::step) once it is stopped. No connection is left then but the dropped ones
+    /// that still have ends to send, and each of those gives up in a bounded time: they go on
+    /// being offered before the ports are closed.
+    fn step_to_close(&self, now: Instant) -> Option<Instant> {
+        self.remove_dropped::<InputPorts>();
+        self.remove_dropped::<OutputPorts>();
+        let mut outputs = self.outputs.lock();
+        outputs.retry_note_ends(now);
+        let next_note_end = outputs.next_note_end_retry();
+        drop(outputs);
+        if next_note_end.is_none() {
+            self.close_all_ports::<InputPorts>();
+            self.close_all_ports::<OutputPorts>();
+        }
+        next_note_end
     }
 
     /// Closes the ports that are gone and opens those that are missing. Returns when to look
@@ -294,6 +315,7 @@ impl Connections {
         mut ports: Vec<Port>,
         is_listed: bool,
         clock: Clock,
+        now: &impl Fn() -> Instant,
     ) -> Option<Instant> {
         ports.retain(|port| K::has_direction(port.direction));
         let mut table = K::table(self).lock();
@@ -302,14 +324,14 @@ impl Connections {
         table.apply_configs(clock);
         // Those for which the saved port is back.
         table.leave_replaced_ports(clock);
-        let ports_to_close = table.close_ports(&ports, clock);
+        let ports_to_close = table.close_ports(&ports, clock, now());
         // After the `Closed` of one that is gone, and before the slow opening of others.
         if is_listed {
             table.report_missing(&ports);
         }
         // Not only with an event, and before the slow opening of others.
         table.publish_all();
-        let to_open = table.find_ports_to_open(&ports);
+        let to_open = table.find_ports_to_open(&ports, now());
         drop(table);
         // The old ones first, and not under the lock.
         self.close_ports::<K>(ports_to_close);
@@ -321,7 +343,7 @@ impl Connections {
                 catch(|| K::open_port(self, client, &port)).unwrap_or(Err(Error::Panicked));
             if client.error().is_some() {
                 // The next look at the client ends all connections, and says why.
-                return Some(Instant::now());
+                return Some(now());
             }
             if opened.is_ok() && !client.ports().iter().any(|listed| is_same(listed, &port)) {
                 // Its number belongs to another device by now, and that one was opened. The change
@@ -333,8 +355,8 @@ impl Connections {
             }
             let mut table = K::table(self).lock();
             match opened {
-                Ok(handle) => table.add_open_port(port, handle),
-                Err(error) => table.add_failure(&port, error),
+                Ok(handle) => table.add_open_port(port, handle, now()),
+                Err(error) => table.add_failure(&port, error, now()),
             }
             table.notify_connections(&ports, clock);
             // The next port can take long to open.
@@ -345,9 +367,9 @@ impl Connections {
         // The system may have delivered since before the port was in the list, without a call that
         // could read it. Or a function has panicked in the meantime.
         if table.read_all_ports(clock) {
-            return Some(Instant::now());
+            return Some(now());
         }
-        table.next_retry_time(&ports)
+        table.next_retry_time(&ports, now())
     }
 
     /// Closes ports that have been taken out of their table, with no lock taken.
@@ -360,17 +382,17 @@ impl Connections {
     }
 
     /// Ends all connections because the system has failed.
-    fn end_connections<K: PortKind>(&self, error: &Error, clock: Clock) {
+    fn end_connections<K: PortKind>(&self, error: &Error, clock: Clock, now: Instant) {
         let mut table = K::table(self).lock();
         // First, so that what closes now reads as ended.
         table.set_system_failure(error);
-        let closed = table.close_ports(&[], clock);
+        let closed = table.close_ports(&[], clock, now);
         table.end_connections(error);
         drop(table);
         self.close_ports::<K>(closed);
     }
 
-    /// Closes all ports, as the thread stops. No connection is left then.
+    /// Closes all ports, as it stops. No connection is left then.
     fn close_all_ports<K: PortKind>(&self) {
         let handles = K::table(self).lock().take_open_handles();
         for handle in handles {

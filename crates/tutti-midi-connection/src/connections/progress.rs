@@ -127,18 +127,14 @@ impl ThreadProgress {
         }
     }
 
-    /// Waits until there is something to do, and returns whether that is to stop.
-    pub(super) fn wait_for_change(&self, next_update: Option<Instant>) -> bool {
+    /// Waits until there is something to do, at the latest until `next_step`. A stop is
+    /// something to do until the thread knows of it, which `is_closing` says.
+    pub(super) fn wait_for_change(&self, next_step: Instant, is_closing: bool) {
         let flags = self.flags.lock();
-        let is_idle = |flags: &mut ProgressFlags| !flags.is_woken && !flags.is_stopped;
-        let mut flags = match next_update {
-            Some(at) => {
-                let timeout = at.saturating_duration_since(Instant::now());
-                self.changed.wait_timeout_while(flags, timeout, is_idle).0
-            }
-            None => self.changed.wait_while(flags, is_idle),
-        };
+        let is_idle =
+            |flags: &mut ProgressFlags| !flags.is_woken && (is_closing || !flags.is_stopped);
+        let timeout = next_step.saturating_duration_since(Instant::now());
+        let mut flags = self.changed.wait_timeout_while(flags, timeout, is_idle).0;
         flags.is_woken = false;
-        flags.is_stopped
     }
 }

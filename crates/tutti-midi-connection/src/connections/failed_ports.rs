@@ -32,8 +32,13 @@ impl FailedPorts {
         failed_port.map(|failed_port| failed_port.retry_at)
     }
 
-    /// Remembers that the port failed, and when to try it again.
-    pub(super) fn add(&mut self, port: &Port, open_error: Option<Error>) -> &mut FailedPort {
+    /// Remembers that the port failed at `now`, and when to try it again.
+    pub(super) fn add(
+        &mut self,
+        port: &Port,
+        open_error: Option<Error>,
+        now: Instant,
+    ) -> &mut FailedPort {
         let index = self
             .0
             .iter()
@@ -44,7 +49,7 @@ impl FailedPorts {
         self.0.push(FailedPort {
             port: port.clone(),
             retry_delay,
-            retry_at: Instant::now() + retry_delay,
+            retry_at: now + retry_delay,
             // One that is not found has just been unplugged.
             open_error: open_error.filter(|error| !matches!(error, Error::NotFound(_))),
         });

@@ -167,13 +167,13 @@ impl Default for OpenRoute {
 impl OpenRoute {
     /// Sends what ends every note and lifts the pedals, not before anything that was sent. What
     /// the port does not take stays in the record, as pending.
-    fn send_note_ends(&mut self, ends: Ends) -> Result<(), TrySendError<()>> {
+    fn send_note_ends(&mut self, ends: Ends, at: Instant) -> Result<(), TrySendError<()>> {
         let count = match ends {
             Ends::All => self.sounding_notes.release_count(),
             Ends::Waiting => self.sounding_notes.pending(),
         };
         if count == 0 {
-            self.note_end_retry.record_offer(Instant::now(), false);
+            self.note_end_retry.record_offer(at, false);
             return Ok(());
         }
         let Some(port) = self.port.clone() else {
@@ -207,8 +207,7 @@ impl OpenRoute {
             self.note_ends_time = Some(end_time);
         }
         let are_waiting = self.are_note_ends_waiting();
-        self.note_end_retry
-            .record_offer(Instant::now(), are_waiting);
+        self.note_end_retry.record_offer(at, are_waiting);
         result
     }
 
@@ -314,7 +313,7 @@ impl SendRoute {
         }
         // Ends that wait go first, or an end of an old note could stop a new one.
         if route.are_note_ends_waiting() {
-            let result = route.send_note_ends(Ends::Waiting);
+            let result = route.send_note_ends(Ends::Waiting, Instant::now());
             if result.is_err() {
                 connections.wake();
             }
@@ -382,14 +381,16 @@ impl SendRoute {
             }
         }
         route.earlier_losses += Losses::lost(lost);
-        if route.are_note_ends_waiting() && route.send_note_ends(Ends::Waiting).is_err() {
+        if route.are_note_ends_waiting()
+            && route.send_note_ends(Ends::Waiting, Instant::now()).is_err()
+        {
             connections.wake();
         }
     }
 
     /// Ends what was sent. What the port refuses is offered again by the thread of `Ports`.
     pub(crate) fn release(&self, connections: &Connections) {
-        let result = self.open.lock().send_note_ends(Ends::All);
+        let result = self.open.lock().send_note_ends(Ends::All, Instant::now());
         if result.is_err() {
             connections.wake();
         }
@@ -461,13 +462,13 @@ impl PortKind for OutputPorts {
         // Before the app is told, so that they come before what it sends then.
         if target.are_note_ends_waiting() {
             // What is refused is offered again.
-            let _ = target.send_note_ends(Ends::Waiting);
+            let _ = target.send_note_ends(Ends::Waiting, Instant::now());
         }
     }
 
     fn end_notes_before_reopen(route: &mut Arc<SendRoute>) {
         // What is refused waits, and is offered to the port that is attached next.
-        let _ = route.open.lock().send_note_ends(Ends::All);
+        let _ = route.open.lock().send_note_ends(Ends::All, Instant::now());
     }
 
     fn detach(route: &mut Arc<SendRoute>, is_port_left_open: bool) {
@@ -477,7 +478,7 @@ impl PortKind for OutputPorts {
             target.earlier_losses += losses;
         }
         // The port is gone or starts anew, so it gets the ends when it is back.
-        let _ = target.send_note_ends(Ends::All);
+        let _ = target.send_note_ends(Ends::All, Instant::now());
         // On a port that stays open, what is scheduled there still comes first.
         if !is_port_left_open {
             target.latest_send_time = None;
@@ -489,7 +490,7 @@ impl PortKind for OutputPorts {
     fn give_up_note_ends(route: &mut Arc<SendRoute>) {
         let mut target = route.open.lock();
         // What is refused is counted below.
-        let _ = target.send_note_ends(Ends::All);
+        let _ = target.send_note_ends(Ends::All, Instant::now());
         target.count_given_up();
     }
 
@@ -511,7 +512,7 @@ impl PortKind for OutputPorts {
         let live_route = Arc::clone(route);
         let mut target = route.open.lock();
         // What is refused is offered again by the route that stays.
-        let _ = target.send_note_ends(Ends::All);
+        let _ = target.send_note_ends(Ends::All, Instant::now());
         let port = target.port.take();
         if let Some(port) = &port {
             let losses = port.unsent_losses().saturating_sub(target.known_unsent);
@@ -550,7 +551,7 @@ impl PortKind for OutputPorts {
     fn end_notes_at_drop(route: &mut Arc<SendRoute>) -> bool {
         let mut target = route.open.lock();
         // What is refused is offered again, if the connection is kept for that.
-        let _ = target.send_note_ends(Ends::All);
+        let _ = target.send_note_ends(Ends::All, Instant::now());
         let is_kept = target.port.is_some() && target.are_note_ends_waiting();
         if is_kept {
             target.note_end_retry.start_give_up_timer(Instant::now());
@@ -562,7 +563,7 @@ impl PortKind for OutputPorts {
         let mut target = route.open.lock();
         if target.note_end_retry.is_offer_due(now) {
             // What is refused is offered again.
-            let _ = target.send_note_ends(Ends::Waiting);
+            let _ = target.send_note_ends(Ends::Waiting, now);
         }
     }
 
