@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `custom::WasmNotSend`: `Send` on every target but `wasm32-unknown-unknown`, where it asks for nothing.
 - `SavedPort`, a port's identity and name as a program saves them, and `SavedPort::find` with `PortMatch`: the port of that identity, else the one of that name, else those of that name to choose from.
 - The `test-system` feature: `testing::TestSystem`, a backend whose ports a test plugs in, unplugs, plays and fails, and which says what they were sent. `OutputHandle::as_interface` lets a backend that wraps another pass calls on to its outputs.
 - A Web MIDI output that is closed or dropped with a System Exclusive message not whole counts its packets as unsent, as a WinMM output does.

@@ -215,6 +215,7 @@ mod publish;
 mod settings;
 mod sinks;
 mod thread;
+mod wasm_not_send;
 mod wasm_not_send_sync;
 
 pub use context::Context;
@@ -228,4 +229,5 @@ pub use publish::{Publish, VirtualEndpointHandle};
 pub use settings::Settings;
 pub use sinks::{InputSink, OutputSink};
 pub use thread::{SpawnedThread, Stop};
+pub use wasm_not_send::WasmNotSend;
 pub use wasm_not_send_sync::WasmNotSendSync;
