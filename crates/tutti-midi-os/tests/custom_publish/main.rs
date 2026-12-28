@@ -160,6 +160,41 @@ fn dropping_the_endpoint_releases_it_while_a_sender_lives() {
     assert_eq!(rig.shared.sent.lock().unwrap().len(), 0);
 }
 
+/// What a `TestSystem` does with a published Endpoint: it is one more port, which the test plays
+/// and reads, and which goes with the Endpoint.
+#[cfg(all(
+    feature = "test-system",
+    not(all(target_arch = "wasm32", target_os = "unknown"))
+))]
+fn a_test_system_plays_and_reads_what_is_published() {
+    let main = MainThreadMarker::new().expect("main runs on the main thread");
+    let system = tutti_midi_os::testing::TestSystem::new();
+    let client = system.builder().open().unwrap();
+    assert_eq!(system.published(), []);
+    let published = client.publish(main, &endpoint()).unwrap();
+
+    let port = system.published().remove(0);
+    assert_eq!(port.id, published.port());
+    assert_eq!(port.name, "Loop");
+    assert_eq!(port.direction, PortDirection::Bidirectional);
+    assert_eq!(port.protocol, Some(Protocol::Midi1));
+    assert!(client.ports().is_empty());
+
+    assert!(system.receive(&port, &[NOTE]));
+    assert_eq!(published.next_event().unwrap().ump, NOTE);
+    let sent = system.sent(&port);
+    let sender = published.sender();
+    // A Protocol of MIDI 1.0 takes no message of MIDI 2.0.
+    assert!(sender.takes(NOTE));
+    assert!(!sender.takes(loopback::NOTE_2));
+    sender.send(&[NOTE]).unwrap();
+    assert_eq!(sent.try_recv().map(|(_, packet)| packet), Ok(NOTE));
+
+    drop(published);
+    assert_eq!(system.published(), []);
+    assert!(!system.receive(&port, &[NOTE]));
+}
+
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 fn main() {
     let cases: &[(&str, fn())] = &[
@@ -190,6 +225,11 @@ fn main() {
         (
             "a_virtual_endpoint_close_that_panics_is_contained",
             a_virtual_endpoint_close_that_panics_is_contained,
+        ),
+        #[cfg(feature = "test-system")]
+        (
+            "a_test_system_plays_and_reads_what_is_published",
+            a_test_system_plays_and_reads_what_is_published,
         ),
     ];
     let args: Vec<String> = std::env::args().skip(1).collect();

@@ -88,6 +88,13 @@ impl Sender {
         self.output.send_at(at, packets)
     }
 
+    /// Returns `true` if the device's protocol takes `packet`. See
+    /// [`Output::takes`](crate::Output::takes).
+    #[must_use]
+    pub fn takes(&self, packet: Ump) -> bool {
+        self.output.takes(packet)
+    }
+
     /// Returns how many packets the crate itself is keeping for [`send_at`](Self::send_at).
     ///
     /// It is 0 where the system keeps them.

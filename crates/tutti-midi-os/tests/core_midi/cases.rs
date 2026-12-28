@@ -78,6 +78,10 @@ pub(crate) const ALL: &[(&str, fn())] = &[
         "closing_the_endpoint_removes_it_and_a_sender_that_outlives_it_is_refused",
         closing_the_endpoint_removes_it_and_a_sender_that_outlives_it_is_refused,
     ),
+    (
+        "closing_with_packets_still_scheduled_delivers_those_scheduled_behind_them",
+        closing_with_packets_still_scheduled_delivers_those_scheduled_behind_them,
+    ),
 ];
 
 /// The packet of a MIDI 2.0 Note On, channel 1, key `key`.
@@ -509,4 +513,29 @@ fn closing_the_endpoint_removes_it_and_a_sender_that_outlives_it_is_refused() {
         .expect("a close that waited for the removal");
     assert!(!listed());
     assert!(matches!(sender.send(&[note(60)]), Err(Error::Closed)));
+}
+
+/// What is scheduled behind a packet that is still scheduled, as the end of a note is behind its
+/// start, is delivered by the close that follows at once.
+fn closing_with_packets_still_scheduled_delivers_those_scheduled_behind_them() {
+    let rig = Rig::open("close-scheduled");
+    rig.ready();
+    let main = MainThreadMarker::new().expect("main runs on the main thread");
+    let name = unique("close-scheduled");
+    let published = rig
+        .client
+        .publish(main, &endpoint(&name))
+        .expect("an Endpoint");
+    let (reader, _) = Peer::reader(&name);
+    let note_off = Ump::masked([0x4080_3C00, 0x8000_0000, 0, 0]);
+    let at = rig.client.now() + Duration::from_millis(500);
+    published
+        .send_at(at, &[note(60)])
+        .expect("the start is taken");
+    published
+        .send_at(at, &[note_off])
+        .expect("the end is taken");
+    published.close().expect("a close that waited for both");
+    assert_eq!(reader.next_line(), format!("got {}", words(&note(60))));
+    assert_eq!(reader.next_line(), format!("got {}", words(&note_off)));
 }

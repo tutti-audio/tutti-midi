@@ -20,7 +20,8 @@ use tutti_units::Losses;
 
 use crate::custom::{
     ClientInterface, Context, InputHandle, InputInterface, InputSink, Listing, OpenInput,
-    OpenOutput, OutputHandle, OutputInterface, OutputSink,
+    OpenOutput, OutputHandle, OutputInterface, OutputSink, Publish, VirtualEndpointHandle,
+    VirtualEndpointInterface,
 };
 use crate::{Arrival, Builder, Error, OsPortIdentity, Port, PortDirection, PortId};
 
@@ -34,7 +35,10 @@ use crate::{Arrival, Builder, Error, OsPortIdentity, Port, PortDirection, PortId
 /// last of those times, for at most [`Builder::close_timeout`], and counts what is due later as
 /// lost, as a system does.
 ///
-/// It publishes no virtual Endpoint. It serves one [`Client`](crate::Client) at a time.
+/// A virtual Endpoint that the program publishes is one more port, of both directions, which
+/// [`published`](Self::published) gives: the test plays it with [`receive`](Self::receive) and
+/// reads it with [`sent`](Self::sent), as any other. It serves one [`Client`](crate::Client) at a
+/// time.
 ///
 /// # Examples
 ///
@@ -75,6 +79,8 @@ struct SystemState {
     /// The client that is open.
     context: Option<Context>,
     ports: Vec<Port>,
+    /// The virtual Endpoints of the program, which are not in the list it is given.
+    published: Vec<Port>,
     /// Every number that [`TestSystem::plug_in`] may not give again.
     used_port_numbers: BTreeSet<PortId>,
     /// Whether the client is given no list until the test changes the ports.
@@ -148,15 +154,11 @@ impl TestSystem {
     /// Never: there are more numbers than ports.
     pub fn plug_in(&self, name: &str, direction: PortDirection) -> Port {
         let mut state = self.lock();
-        let number = (1..)
-            .map(PortId::from)
-            .find(|number| !state.used_port_numbers.contains(number))
-            .expect("there are more numbers than ports");
+        let number = state.take_port_number();
         let identity = OsPortIdentity::Other(name.to_owned());
         let port = Port::new(number, identity, name, direction)
             .with_protocols(Protocols::Midi1)
             .with_protocol(Protocol::Midi1);
-        state.used_port_numbers.insert(number);
         state.ports.push(port.clone());
         drop(state);
         self.give_client_list(Vec::new());
@@ -210,6 +212,26 @@ impl TestSystem {
             sink.notify();
         }
         !sinks.is_empty()
+    }
+
+    /// Returns the virtual Endpoints that the program has published and not removed, the oldest
+    /// first. Each is named as it was published.
+    ///
+    /// # Examples
+    ///
+    /// Testing what a program says to those who read its port:
+    ///
+    /// ```no_run
+    /// use tutti_midi_os::testing::TestSystem;
+    ///
+    /// # fn demo(system: &TestSystem) {
+    /// let port = system.published().remove(0);
+    /// let sent = system.sent(&port);
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn published(&self) -> Vec<Port> {
+        self.lock().published.clone()
     }
 
     /// Returns what the port is sent: all of it so far, and then what follows. Each packet comes
@@ -317,6 +339,27 @@ impl fmt::Debug for TestSystem {
 pub struct TestBackend(TestSystem);
 
 impl SystemState {
+    /// Returns a number that no port has had.
+    fn take_port_number(&mut self) -> PortId {
+        let number = (1..)
+            .map(PortId::from)
+            .find(|number| !self.used_port_numbers.contains(number))
+            .expect("there are more numbers than ports");
+        self.used_port_numbers.insert(number);
+        number
+    }
+
+    /// Takes on an output of `port`, and returns its index.
+    fn add_output(&mut self, port: PortId, sink: OutputSink) -> usize {
+        self.outputs.push(OpenedOutput {
+            port,
+            sink,
+            is_open: true,
+            send_times: Vec::new(),
+        });
+        self.outputs.len() - 1
+    }
+
     /// Returns why the port cannot be opened, and counts it if it can.
     fn check_and_count_open(&mut self, port: PortId) -> Result<(), Error> {
         if let Some(error) = self.open_refusals.get(&port) {
@@ -339,18 +382,35 @@ impl ClientInterface for TestBackend {
     fn open_output(&self, request: OpenOutput<'_>) -> Result<OutputHandle, Error> {
         let mut state = self.0.lock();
         state.check_and_count_open(request.port.id)?;
-        let index = state.outputs.len();
-        state.outputs.push(OpenedOutput {
-            port: request.port.id,
-            sink: request.sink,
-            is_open: true,
-            send_times: Vec::new(),
-        });
+        let index = state.add_output(request.port.id, request.sink);
         Ok(TestOutput {
             system: self.0.clone(),
             index,
         }
         .into())
+    }
+
+    fn publish(&self, request: Publish<'_>) -> Result<VirtualEndpointHandle, Error> {
+        let mut state = self.0.lock();
+        let number = state.take_port_number();
+        let name = request.endpoint.name().map_or("", |name| name.as_str());
+        let protocol = request.endpoint.protocol();
+        let identity = OsPortIdentity::Other(name.to_owned());
+        let port =
+            Port::new(number, identity, name, PortDirection::Bidirectional).with_protocol(protocol);
+        state.published.push(port);
+        state.inputs.retain(|(_, sink)| !sink.is_closed());
+        state.inputs.push((number, request.input));
+        let index = state.add_output(number, request.output);
+        let output = TestOutput {
+            system: self.0.clone(),
+            index,
+        };
+        let endpoint = TestVirtualEndpoint {
+            system: self.0.clone(),
+            port: number,
+        };
+        Ok(VirtualEndpointHandle::new(number, endpoint, output))
     }
 
     fn close(&self) -> Result<(), Error> {
@@ -370,6 +430,29 @@ struct TestInput;
 impl InputInterface for TestInput {
     fn close(&self) -> Result<(), Error> {
         Ok(())
+    }
+}
+
+struct TestVirtualEndpoint {
+    system: TestSystem,
+    port: PortId,
+}
+
+impl fmt::Debug for TestVirtualEndpoint {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("TestVirtualEndpoint")
+    }
+}
+
+impl VirtualEndpointInterface for TestVirtualEndpoint {
+    fn close(&self) -> Result<(), Error> {
+        self.release();
+        Ok(())
+    }
+
+    fn release(&self) {
+        let mut state = self.system.lock();
+        state.published.retain(|port| port.id != self.port);
     }
 }
 
