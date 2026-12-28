@@ -65,6 +65,10 @@ pub(crate) const ALL: &[(&str, fn())] = &[
         a_port_that_fails_says_so_once,
     ),
     (
+        "a_failure_of_the_system_ends_the_port",
+        a_failure_of_the_system_ends_the_port,
+    ),
+    (
         "a_function_that_panics_ends_the_port_and_its_notes",
         a_function_that_panics_ends_the_port_and_its_notes,
     ),
@@ -352,6 +356,26 @@ fn a_port_that_fails_says_so_once() {
     drop(port);
     // Its end of the note could not be sent.
     assert_eq!(sender.losses().lost, 1);
+    assert_eq!(events.iter().count(), 0);
+}
+
+fn a_failure_of_the_system_ends_the_port() {
+    let rig = Rig::new();
+    let (port, _listed, events) = rig.publish();
+    let sender = port.sender();
+    rig.system.fail(Error::Unsupported("the system broke"));
+    let event = events.recv_timeout(HANG_GUARD).expect("it says so");
+    assert!(
+        matches!(
+            event,
+            VirtualPortEvent::Ended(Error::Unsupported("the system broke"))
+        ),
+        "{event:?}"
+    );
+    assert!(matches!(port.state(), ConnectionState::Ended(_)));
+    let refused = sender.send_at(Instant::now(), &[note_on(60)]);
+    assert!(matches!(refused, Err(TrySendError::Disconnected(_))));
+    drop(port);
     assert_eq!(events.iter().count(), 0);
 }
 
