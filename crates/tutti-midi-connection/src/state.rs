@@ -19,8 +19,8 @@ use tutti_midi_os::Error;
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub enum ConnectionState {
-    /// The list of ports is not there yet, a port is being opened, or the config that was set
-    /// last asks for another port and is not applied yet. A change of the `latency_offset` alone
+    /// The list of ports is not there yet, a port is being opened, the config that was set last
+    /// asks for another port and is not applied yet, or the app has called `reopen`. A change of the `latency_offset` alone
     /// does not make a connection `Opening`.
     Opening,
     /// The ports that the config asks for are open. An input that asks for all of them is also

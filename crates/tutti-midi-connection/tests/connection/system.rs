@@ -278,6 +278,16 @@ impl FaultySystem {
         }
     }
 
+    /// Refuses to open the port with `error`.
+    pub(crate) fn refuse_to_open(&self, port: &Port, error: Error) {
+        self.system.refuse_to_open(port, error);
+    }
+
+    /// Returns how often the port was opened.
+    pub(crate) fn open_count(&self, port: &Port) -> usize {
+        self.system.open_count(port)
+    }
+
     /// Sets whether another program has the port to itself.
     pub(crate) fn set_busy(&self, port: &Port, is_busy: bool) {
         self.system

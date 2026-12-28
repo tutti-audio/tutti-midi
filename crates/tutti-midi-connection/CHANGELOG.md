@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `reopen` on both connections, for an app's "try again": the ports are left and opened again, and what did not open is tried now.
 - `OutputConnection::give_up`: for refused packets that the app does not send again, the connection ends what they would have ended, and nothing else.
 - A note that All Notes Off or All Sound Off silenced gives its place to a new one, and a pedal that is down takes none of the 1024.
 - The ends that an output sends are in the protocol that the port speaks then, also when it has come back with the other version of MIDI.

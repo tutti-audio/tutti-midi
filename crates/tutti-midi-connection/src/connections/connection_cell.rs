@@ -25,6 +25,10 @@ struct CellContents<C> {
     /// The config that `reading` is of. Until it is what was set, that is pending.
     applied: C,
     reading: Reading,
+    /// How often the app has asked to open the ports again, and how often of those `reading` is of.
+    /// Until both are equal, that is pending.
+    reopen_calls: u64,
+    applied_reopen_calls: u64,
     /// Whether the app has dropped the connection in a function of a connection, and the thread
     /// of `Ports` has yet to remove it.
     is_dropped: bool,
@@ -53,6 +57,8 @@ impl<C: PortChoice> ConnectionCell<C> {
                 losses: Losses::ZERO,
             },
             is_dropped: false,
+            reopen_calls: 0,
+            applied_reopen_calls: 0,
         }))
     }
 
@@ -68,6 +74,23 @@ impl<C: PortChoice> ConnectionCell<C> {
 
     pub(crate) fn set_config(&self, config: C) {
         self.0.lock().set = config;
+    }
+
+    /// Records that the app has asked for the ports to be opened again.
+    pub(crate) fn ask_to_reopen(&self) {
+        self.0.lock().reopen_calls += 1;
+    }
+
+    /// Returns how often the app has asked for that, if it is more often than `applied_calls`.
+    pub(super) fn pending_reopen(&self, applied_calls: u64) -> Option<u64> {
+        let calls = self.0.lock().reopen_calls;
+        (calls != applied_calls).then_some(calls)
+    }
+
+    /// Whether the app has asked for the ports to be opened again, and the reads do not show it yet.
+    pub(super) fn is_asking_to_reopen(&self) -> bool {
+        let contents = self.0.lock();
+        contents.reopen_calls != contents.applied_reopen_calls
     }
 
     /// Records that the app has dropped the connection, so that its function is called no more.
@@ -91,9 +114,10 @@ impl<C: PortChoice> ConnectionCell<C> {
         contents.set.asks_for_another_port(&contents.applied)
     }
 
-    pub(super) fn write(&self, applied: C, reading: Reading) {
+    pub(super) fn write(&self, applied: C, applied_reopen_calls: u64, reading: Reading) {
         let mut contents = self.0.lock();
         contents.applied = applied;
+        contents.applied_reopen_calls = applied_reopen_calls;
         // What was there is dropped after the lock.
         let old = std::mem::replace(&mut contents.reading, reading);
         drop(contents);
@@ -104,7 +128,15 @@ impl<C: PortChoice> ConnectionCell<C> {
         let contents = self.0.lock();
         let state = &contents.reading.state;
         let is_pending = contents.set.asks_for_another_port(&contents.applied);
-        if is_pending && !matches!(state, ConnectionState::Ended(_)) {
+        // Where nothing is open and no port did not work, there is nothing to open again.
+        let has_port_to_reopen = match state {
+            ConnectionState::Running => !contents.reading.open_ports.is_empty(),
+            ConnectionState::Lost(error) => error.is_some(),
+            ConnectionState::Opening | ConnectionState::Ended(_) => false,
+        };
+        let is_reopening =
+            contents.reopen_calls != contents.applied_reopen_calls && has_port_to_reopen;
+        if is_reopening || is_pending && !matches!(state, ConnectionState::Ended(_)) {
             return ConnectionState::Opening;
         }
         state.clone()

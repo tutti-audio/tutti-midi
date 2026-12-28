@@ -199,6 +199,39 @@ impl InputConnection {
         self.ports.connections.wake();
     }
 
+    /// Opens the ports of the config again, also those that are open and those that did not open,
+    /// and returns at once.
+    ///
+    /// Call it when the user asks for it, such as with a "try again" button. A port that could not
+    /// be opened is tried again by itself anyway, after a second and then at intervals that grow
+    /// to eight, so for such a port this only saves the wait.
+    ///
+    /// The thread of [`Ports`](crate::Ports) does it. Each open port is left, with
+    /// [`Closed`](InputEvent::Closed) and no error, and opened as at the start, with
+    /// [`Opened`](InputEvent::Opened). A port that another connection uses too stays open for that
+    /// one: the system's port is closed only if nobody else uses it. One that did not open is
+    /// tried now, the waits begin anew, and [`NotOpened`](InputEvent::NotOpened) comes again if it
+    /// fails again.
+    ///
+    /// [`state`](Self::state) reads [`Opening`](ConnectionState::Opening) from this call on.
+    /// Several calls before the thread gets to them are one. It does nothing once the connection
+    /// has ended, nor while no port is there, so [`Missing`](InputEvent::Missing) does not come a
+    /// second time.
+    ///
+    /// It can be called from the functions of connections, this one's too.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # fn try_again(keyboards: &tutti_midi_connection::InputConnection) {
+    /// keyboards.reopen();
+    /// # }
+    /// ```
+    pub fn reopen(&self) {
+        self.cell.ask_to_reopen();
+        self.ports.connections.wake();
+    }
+
     /// Returns the config that was set last, which may not be applied yet.
     ///
     /// It can be called from the functions of connections, this one's too.

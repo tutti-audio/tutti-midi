@@ -91,7 +91,7 @@ impl PortKind for InputPorts {
     // Which ports it uses is in its list of them, and that is all an input needs.
     fn attach(_: &mut Losses, _: &Input, _: Losses) {}
 
-    fn detach(_: &mut Losses) {}
+    fn detach(_: &mut Losses, _: bool) {}
 
     fn close(input: Input) -> Losses {
         drop(input);

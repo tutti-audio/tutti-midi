@@ -261,6 +261,40 @@ impl OutputConnection {
         self.ports.connections.wake();
     }
 
+    /// Opens the port of the config again, also if it is the one that is open or one that did not
+    /// open, and returns at once.
+    ///
+    /// Call it when the user asks for it, such as with a "try again" button. A port that could not
+    /// be opened is tried again by itself anyway, after a second and then at intervals that grow
+    /// to eight, so for such a port this only saves the wait.
+    ///
+    /// The thread of [`Ports`](crate::Ports) does it. An open port is left: notes and pedals are
+    /// ended as after [`set_config`](Self::set_config), it says [`Closed`](OutputEvent::Closed)
+    /// with no error, and it is opened as at the start, with [`Opened`](OutputEvent::Opened). A
+    /// port that another connection uses too stays open for that one: the system's port is closed
+    /// only if nobody else uses it. One that did not open is tried now, the waits begin anew, and
+    /// [`NotOpened`](OutputEvent::NotOpened) comes again if it fails again.
+    ///
+    /// [`state`](Self::state) reads [`Opening`](ConnectionState::Opening) from this call on, and
+    /// [`send_at`](Self::send_at) is [`Disconnected`](TrySendError::Disconnected) until the port
+    /// is open. Several calls before the thread gets to them are one. It does nothing once the
+    /// connection has ended, nor while no port is there, so [`Missing`](OutputEvent::Missing) does
+    /// not come a second time.
+    ///
+    /// It can be called from the functions of connections, this one's too.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # fn try_again(synth: &tutti_midi_connection::OutputConnection) {
+    /// synth.reopen();
+    /// # }
+    /// ```
+    pub fn reopen(&self) {
+        self.route.cell.ask_to_reopen();
+        self.ports.connections.wake();
+    }
+
     /// Returns the config that was set last, which may not be applied yet.
     ///
     /// It can be called from the functions of connections, this one's too.

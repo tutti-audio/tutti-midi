@@ -307,8 +307,9 @@ impl SendRoute {
         let full = || TrySendError::Full(packets.to_vec());
         let mut route = self.open.lock();
         let port = route.port.clone().ok_or_else(disconnected)?;
-        // It asks for another port by now, so nothing more goes to this one.
-        if self.cell.is_asking_for_another_port() {
+        // It asks for another port by now, or for this one to be opened again, so nothing more
+        // goes to it as it is.
+        if self.cell.is_asking_for_another_port() || self.cell.is_asking_to_reopen() {
             return Err(disconnected());
         }
         // Ends that wait go first, or an end of an old note could stop a new one.
@@ -464,7 +465,12 @@ impl PortKind for OutputPorts {
         }
     }
 
-    fn detach(route: &mut Arc<SendRoute>) {
+    fn end_notes_before_reopen(route: &mut Arc<SendRoute>) {
+        // What is refused waits, and is offered to the port that is attached next.
+        let _ = route.open.lock().send_note_ends(Ends::All);
+    }
+
+    fn detach(route: &mut Arc<SendRoute>, is_port_left_open: bool) {
         let mut target = route.open.lock();
         if let Some(port) = target.port.take() {
             let losses = port.unsent_losses().saturating_sub(target.known_unsent);
@@ -472,9 +478,12 @@ impl PortKind for OutputPorts {
         }
         // The port is gone or starts anew, so it gets the ends when it is back.
         let _ = target.send_note_ends(Ends::All);
-        target.latest_send_time = None;
-        target.note_ends_time = None;
-        target.offset_change_time = None;
+        // On a port that stays open, what is scheduled there still comes first.
+        if !is_port_left_open {
+            target.latest_send_time = None;
+            target.note_ends_time = None;
+            target.offset_change_time = None;
+        }
     }
 
     fn give_up_note_ends(route: &mut Arc<SendRoute>) {

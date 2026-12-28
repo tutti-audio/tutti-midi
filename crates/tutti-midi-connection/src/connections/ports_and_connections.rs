@@ -81,8 +81,12 @@ pub(crate) trait PortKind: Sized {
     fn attach(record: &mut Self::ConnectionState, handle: &Self::Handle, known_losses: Losses);
 
     /// Takes the port from the connection, before it is told that the port is closed, or as the
-    /// connection ends.
-    fn detach(record: &mut Self::ConnectionState);
+    /// connection ends. `is_port_left_open` says that the port stays open for others, and is to be
+    /// attached again.
+    fn detach(record: &mut Self::ConnectionState, is_port_left_open: bool);
+
+    /// Ends what the connection sent to its port, before it leaves it to open it again.
+    fn end_notes_before_reopen(_: &mut Self::ConnectionState) {}
 
     /// Ends what the connection sent, as far as the port takes it, because the connection has
     /// ended. The rest is counted as lost.
@@ -168,6 +172,8 @@ pub(crate) struct ConnectionEntry<K: PortKind> {
     pub(crate) ports_not_opened: Vec<(Port, Error)>,
     /// Why each port that stopped working did, until it is open again.
     ports_failed: Vec<(Port, Error)>,
+    /// How often of the app's calls to open the ports again it has followed.
+    applied_reopen_calls: u64,
     /// Whether it has been told that its port is missing, in the wait that goes on.
     has_said_missing: bool,
     pub(crate) error: Option<Error>,
@@ -190,6 +196,8 @@ struct OpenPort<K: PortKind> {
     opened_at: Instant,
     /// Whether no connection has been told of it yet.
     is_new: bool,
+    /// Whether it is to be closed because all who use it asked to open it again.
+    is_to_reopen: bool,
 }
 
 /// A port that has been taken out, to be closed.
@@ -289,13 +297,58 @@ impl<K: PortKind> PortsAndConnections<K> {
             .iter()
             .filter_map(|entry| Some((entry.id, entry.cell.pending(&entry.config)?)))
             .collect();
-        if pending.is_empty() {
+        let reopens: Vec<_> = self
+            .entries
+            .iter()
+            .filter_map(|entry| {
+                let calls = entry.cell.pending_reopen(entry.applied_reopen_calls)?;
+                Some((entry.id, calls))
+            })
+            .collect();
+        if pending.is_empty() && reopens.is_empty() {
             return;
         }
         // What arrived before belongs to the ports as they were asked for.
         self.read_all_ports(clock);
         for (id, config) in pending {
             self.apply_config(id, config);
+        }
+        self.leave_to_reopen(&reopens);
+    }
+
+    /// Takes each connection that asked for it off its open ports, and lets what did not open be
+    /// tried now, with short waits again. `reopens` has the number of each, and of its calls.
+    fn leave_to_reopen(&mut self, reopens: &[(u64, u64)]) {
+        let mut reopening = Vec::new();
+        for &(id, calls) in reopens {
+            let mut entries = self.entries.iter_mut();
+            let Some(entry) = entries.find(|entry| entry.id == id) else {
+                continue;
+            };
+            entry.applied_reopen_calls = calls;
+            if entry.error.is_none() && entry.system_failure.is_none() {
+                reopening.push(id);
+            }
+        }
+        // A port that no other connection uses is closed with the others that are.
+        for open in &mut self.open_ports {
+            let mut users = self.entries.iter().filter(|e| e.is_using(&open.port));
+            open.is_to_reopen = users.all(|user| reopening.contains(&user.id));
+        }
+        for entry in &mut self.entries {
+            if !reopening.contains(&entry.id) {
+                continue;
+            }
+            self.failed.retain(|port| !entry.accepts(port));
+            entry.ports_not_opened.clear();
+            entry.ports_failed.clear();
+            if !entry.open_ports.is_empty() {
+                K::end_notes_before_reopen(&mut entry.state);
+            }
+            let left_open = self.open_ports.iter().filter(|open| !open.is_to_reopen);
+            for open in left_open {
+                entry.close(&open.port, None, true);
+            }
         }
     }
 
@@ -390,7 +443,7 @@ impl<K: PortKind> PortsAndConnections<K> {
             old
         });
         for port in left_ports {
-            entry.close(&port, None);
+            entry.close(&port, None, false);
         }
         if let Some(old) = left_behind {
             self.add(old);
@@ -469,7 +522,9 @@ impl<K: PortKind> PortsAndConnections<K> {
             let listed = ports.iter().find(|port| is_same(port, &open.port));
             // A port in another version of MIDI has to be opened again.
             listed.is_some_and(|port| {
-                port.protocol == K::protocol(&open.handle) && has_connection_for(port)
+                !open.is_to_reopen
+                    && port.protocol == K::protocol(&open.handle)
+                    && has_connection_for(port)
             })
         };
         let kept = all_open_ports.iter();
@@ -517,7 +572,7 @@ impl<K: PortKind> PortsAndConnections<K> {
         let failure = failure.filter(|error| !matches!(error, Error::NotFound(_)));
         let mut connection_ids = Vec::new();
         for entry in &mut self.entries {
-            if entry.close(&open.port, failure.as_ref()) {
+            if entry.close(&open.port, failure.as_ref(), false) {
                 connection_ids.push(entry.id);
             }
         }
@@ -573,6 +628,7 @@ impl<K: PortKind> PortsAndConnections<K> {
             handle,
             opened_at: Instant::now(),
             is_new: true,
+            is_to_reopen: false,
         });
     }
 
@@ -647,6 +703,7 @@ impl<K: PortKind> ConnectionEntry<K> {
             open_ports: Vec::new(),
             ports_not_opened: Vec::new(),
             ports_failed: Vec::new(),
+            applied_reopen_calls: 0,
             has_said_missing: false,
             error: None,
             state,
@@ -678,7 +735,8 @@ impl<K: PortKind> ConnectionEntry<K> {
             error: self.error.clone().or_else(|| self.system_failure.clone()),
             losses: K::losses(&self.state),
         };
-        self.cell.write(self.config.clone(), reading);
+        self.cell
+            .write(self.config.clone(), self.applied_reopen_calls, reading);
     }
 
     /// Returns where the connection is, with the config applied.
@@ -732,7 +790,7 @@ impl<K: PortKind> ConnectionEntry<K> {
             // The thread closes the ports that no other connection asks for.
             self.error = Some(Error::Panicked);
             K::give_up_note_ends(&mut self.state);
-            K::detach(&mut self.state);
+            K::detach(&mut self.state, false);
             self.publish();
         }
     }
@@ -827,8 +885,8 @@ impl<K: PortKind> ConnectionEntry<K> {
     }
 
     /// Says that the port is closed, if it was open for this connection, and returns whether it
-    /// was.
-    fn close(&mut self, port: &Port, error: Option<&Error>) -> bool {
+    /// was. `is_port_left_open` is as for [`PortKind::detach`].
+    fn close(&mut self, port: &Port, error: Option<&Error>, is_port_left_open: bool) -> bool {
         let mut open = self.open_ports.iter();
         let Some(index) = open.position(|open| is_same(&open.port, port)) else {
             return false;
@@ -837,7 +895,7 @@ impl<K: PortKind> ConnectionEntry<K> {
         if let Some(error) = error {
             self.ports_failed.push((known.port.clone(), error.clone()));
         }
-        K::detach(&mut self.state);
+        K::detach(&mut self.state, is_port_left_open);
         self.send(K::closed_event(known.port, error.cloned()));
         true
     }

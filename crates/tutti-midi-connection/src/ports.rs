@@ -39,6 +39,7 @@ const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 /// - [`send_at`](crate::OutputConnection::send_at),
 ///   [`give_up`](crate::OutputConnection::give_up) and
 ///   [`release`](crate::OutputConnection::release) of an output.
+/// - `reopen` of any connection.
 ///
 /// And of `Ports`: [`list`](Self::list), [`error`](Self::error), [`ready`](Self::ready) and
 /// [`add_change_notifier`](Self::add_change_notifier). By the time a connection has an event, the
