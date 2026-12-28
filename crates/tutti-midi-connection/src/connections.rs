@@ -26,7 +26,7 @@ use tutti_midi_os::tutti_midi_time::Clock;
 use tutti_midi_os::tutti_units::Seconds;
 use tutti_midi_os::{Client, Error, Event, Port};
 use tutti_rt_lock::Mutex;
-use tutti_rt_notify::Notifier;
+use tutti_rt_notify::{Notifier, NotifierList};
 use tutti_rt_panic::catch;
 use web_time::Instant;
 
@@ -114,7 +114,7 @@ pub(crate) struct Connections {
     /// the app is called under its lock.
     virtual_routes: Mutex<Vec<Arc<VirtualRoute>>>,
     /// Those to notify when the list of ports changes.
-    port_list_notifiers: Mutex<Vec<Notifier>>,
+    port_list_notifiers: NotifierList,
     /// The list of ports as the last step saw it.
     listed_ports: Mutex<Vec<Port>>,
     progress: Arc<ThreadProgress>,
@@ -131,7 +131,7 @@ impl Connections {
             open_output_ports: OpenOutputPorts::default(),
             virtual_ports: Mutex::new(Vec::new()),
             virtual_routes: Mutex::new(Vec::new()),
-            port_list_notifiers: Mutex::new(Vec::new()),
+            port_list_notifiers: NotifierList::new(),
             listed_ports: Mutex::new(Vec::new()),
             progress: Arc::default(),
             #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
@@ -253,15 +253,11 @@ impl Connections {
     }
 
     pub(crate) fn add_change_notifier(&self, notifier: Notifier) {
-        let mut port_list_notifiers = self.port_list_notifiers.lock();
-        port_list_notifiers.retain(|notifier| !notifier.is_closed());
-        port_list_notifiers.push(notifier);
+        self.port_list_notifiers.add(notifier);
     }
 
     fn notify_port_list_change(&self) {
-        let mut port_list_notifiers = self.port_list_notifiers.lock();
-        port_list_notifiers.retain(|notifier| !notifier.is_closed());
-        port_list_notifiers.iter().for_each(Notifier::notify);
+        self.port_list_notifiers.notify();
     }
 
     /// Stops the thread, and waits until it has closed the ports, for at most `timeout`.
