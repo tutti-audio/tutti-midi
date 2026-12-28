@@ -205,6 +205,11 @@ impl FaultySystem {
         self.lock().is_flapping = true;
     }
 
+    /// Returns the time that each packet that the port was sent is for.
+    pub(crate) fn sent_times(&self, port: &Port) -> Vec<(tutti_ump::Instant, Ump)> {
+        self.system.sent(port).try_iter().collect()
+    }
+
     /// Returns what has reached the port by now.
     pub(crate) fn delivered(&self, port: &Port) -> Vec<Ump> {
         let now = self.lock().context.as_ref().map(Context::now);

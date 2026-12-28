@@ -220,6 +220,7 @@ impl Ports {
             "connect_input was called from the function of a connection, which would wait for \
              itself: send what is needed to another thread, and connect there"
         );
+        let config = config.normalized();
         let cell = Arc::new(ConnectionCell::new(config.clone()));
         let entry = ConnectionEntry::<InputPorts>::new(
             config,
@@ -286,6 +287,7 @@ impl Ports {
             "connect_output was called from the function of a connection, which would wait for \
              itself: send what is needed to another thread, and connect there"
         );
+        let config = config.normalized();
         let route = Arc::new(SendRoute::new(config.clone()));
         let cell = Arc::clone(&route.cell);
         let state = Arc::clone(&route);

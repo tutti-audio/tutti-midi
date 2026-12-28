@@ -12,7 +12,9 @@ use tutti_midi_connection::{
 };
 
 use crate::system::FaultySystem;
-use crate::{HANG_GUARD, assert_silent, note, note_end, other_note, wait_until};
+use crate::{
+    HANG_GUARD, assert_silent, note, note_end, other_note, wait_for_outputs_to_apply, wait_until,
+};
 
 /// A port named "Keys", with an identity of its own.
 fn keys(number: u64, direction: PortDirection) -> Port {
@@ -259,7 +261,7 @@ fn the_saved_port_keeps_its_notes_when_the_name_is_allowed() {
     output.set_config(output_config(&saved, true));
     // It goes on to the port that stays, also before the config is applied.
     output.send_at(Instant::now(), &[other_note()]).unwrap();
-    wait_until(|| matches!(output.state(), ConnectionState::Running));
+    wait_for_outputs_to_apply(&ports);
     assert_silent(&events);
     assert_eq!(system.delivered(&saved), [note(), other_note()]);
 }

@@ -7,6 +7,7 @@
 mod input;
 mod list;
 mod missing;
+mod offset;
 mod output;
 mod output_notes;
 mod reads;
@@ -16,13 +17,15 @@ mod set_config;
 mod state;
 mod system;
 
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
 use tutti_midi_connection::tutti_midi_os::tutti_ump::midi1::channel_voice::{self, NoteNumber};
 use tutti_midi_connection::tutti_midi_os::tutti_ump::midi1::control_change::ControllerNumber;
 use tutti_midi_connection::tutti_midi_os::tutti_ump::midi1::{MidiChannel, U7};
 use tutti_midi_connection::tutti_midi_os::tutti_ump::{Message, Ump, midi2};
+use tutti_midi_connection::tutti_midi_os::{OsPortIdentity, SavedPort};
+use tutti_midi_connection::{OutputConfig, Ports};
 
 /// A bound that only guards a hang.
 const HANG_GUARD: Duration = Duration::from_secs(30);
@@ -91,4 +94,18 @@ pub(crate) fn midi2_note() -> Ump {
     let note = NoteNumber::new(60).expect("a note number");
     let voice = midi2::ChannelVoice::note_on(note, midi2::Velocity::new(0xC000));
     Ump::from(Message::midi2(MidiChannel::MIN, voice))
+}
+
+/// Returns once the thread of `Ports` has applied what was set for outputs before this call: it
+/// says that a port is missing after it has applied, in one look at its connections.
+#[track_caller]
+pub(crate) fn wait_for_outputs_to_apply(ports: &Ports) {
+    let identity = OsPortIdentity::Other("not there".to_owned());
+    let config = OutputConfig::port(SavedPort::new(identity, "not there"));
+    let (sender, events) = mpsc::channel();
+    let _absent = ports.connect_output(config, move |_| {
+        // The test may be over.
+        let _ = sender.send(());
+    });
+    events.recv_timeout(HANG_GUARD).expect("it is missing");
 }

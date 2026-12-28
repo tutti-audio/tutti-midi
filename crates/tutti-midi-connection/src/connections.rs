@@ -18,6 +18,7 @@ use std::thread;
 use std::time::Duration;
 
 use tutti_midi_os::tutti_midi_time::Clock;
+use tutti_midi_os::tutti_units::Seconds;
 use tutti_midi_os::{Client, Error, Event, Port};
 use tutti_rt_lock::Mutex;
 use tutti_rt_notify::Notifier;
@@ -26,13 +27,27 @@ use web_time::Instant;
 
 use crate::ready::PortsReady;
 
-pub(crate) use connection_cell::ConnectionCell;
+pub(crate) use connection_cell::{ConnectionCell, PortChoice};
 pub(crate) use inputs::InputPorts;
 use outputs::{OpenOutputPorts, is_sending};
 pub(crate) use outputs::{OutputPorts, SendRoute};
 pub(crate) use ports_and_connections::{ConnectionEntry, PortKind, PortsAndConnections};
 use ports_and_connections::{PortToClose, is_same};
 pub(crate) use progress::ThreadProgress;
+
+/// Returns `time` moved by `offset`, later if it is above zero. A move to a time that the clock
+/// cannot say leaves it.
+fn offset_time(time: Instant, offset: Seconds) -> Instant {
+    let Ok(by) = Duration::try_from_secs_f64(offset.get().abs()) else {
+        return time;
+    };
+    let moved = if offset < Seconds::ZERO {
+        time.checked_sub(by)
+    } else {
+        time.checked_add(by)
+    };
+    moved.unwrap_or(time)
+}
 
 thread_local! {
     static IS_IN_FUNCTION: Cell<bool> = const { Cell::new(false) };

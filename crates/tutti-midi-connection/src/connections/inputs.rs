@@ -1,5 +1,6 @@
 //! What is particular to inputs: what arrives, and what is lost of it.
 
+use super::offset_time;
 use tutti_midi_os::tutti_midi_time::Clock;
 use tutti_midi_os::tutti_ump::stream::Protocol;
 use tutti_midi_os::tutti_units::Losses;
@@ -71,7 +72,10 @@ impl PortKind for InputPorts {
                 entry.deliver(InputEvent::Received {
                     port: port.id,
                     packet: arrival.ump,
-                    at: clock.to_reading(arrival.arrived_at),
+                    at: offset_time(
+                        clock.to_reading(arrival.arrived_at),
+                        -entry.cell.read_config(|config| config.latency_offset),
+                    ),
                 });
             }
         }

@@ -6,6 +6,13 @@ use tutti_rt_lock::Mutex;
 
 use crate::ConnectionState;
 
+/// A config that a connection is set to.
+pub(crate) trait PortChoice: Clone + PartialEq {
+    /// Whether it may take a connection off a port that `applied` has it on: it asks for another
+    /// port, or no longer for one of the same name.
+    fn asks_for_another_port(&self, applied: &Self) -> bool;
+}
+
 /// The one thing that a connection reads, so that every read works in a function of a connection:
 /// nothing else is locked or called under its lock.
 ///
@@ -33,7 +40,7 @@ pub(crate) struct Reading {
     pub(crate) losses: Losses,
 }
 
-impl<C: Clone + PartialEq> ConnectionCell<C> {
+impl<C: PortChoice> ConnectionCell<C> {
     pub(crate) fn new(config: C) -> Self {
         Self(Mutex::new(CellContents {
             set: config.clone(),
@@ -52,6 +59,11 @@ impl<C: Clone + PartialEq> ConnectionCell<C> {
     /// Returns the config that was set last.
     pub(crate) fn config(&self) -> C {
         self.0.lock().set.clone()
+    }
+
+    /// Returns what `read` takes from the config that was set last.
+    pub(super) fn read_config<R>(&self, read: impl FnOnce(&C) -> R) -> R {
+        read(&self.0.lock().set)
     }
 
     pub(crate) fn set_config(&self, config: C) {
@@ -73,10 +85,10 @@ impl<C: Clone + PartialEq> ConnectionCell<C> {
         (contents.set != *applied).then(|| contents.set.clone())
     }
 
-    /// Whether `changes` says so of the config that was set and the one that the reads are of.
-    pub(super) fn is_pending_where(&self, changes: impl FnOnce(&C, &C) -> bool) -> bool {
+    /// Whether the config that was set asks for another port than the one that the reads are of.
+    pub(super) fn is_asking_for_another_port(&self) -> bool {
         let contents = self.0.lock();
-        changes(&contents.set, &contents.applied)
+        contents.set.asks_for_another_port(&contents.applied)
     }
 
     pub(super) fn write(&self, applied: C, reading: Reading) {
@@ -91,7 +103,8 @@ impl<C: Clone + PartialEq> ConnectionCell<C> {
     pub(crate) fn state(&self) -> ConnectionState {
         let contents = self.0.lock();
         let state = &contents.reading.state;
-        if contents.set != contents.applied && !matches!(state, ConnectionState::Ended(_)) {
+        let is_pending = contents.set.asks_for_another_port(&contents.applied);
+        if is_pending && !matches!(state, ConnectionState::Ended(_)) {
             return ConnectionState::Opening;
         }
         state.clone()

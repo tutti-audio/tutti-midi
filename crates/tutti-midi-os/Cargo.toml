@@ -23,7 +23,7 @@ midi-services = ["dep:tutti-midi-services"]
 # the application chooses at run time (`Builder::backend`). No effect off Windows.
 winmm = ["dep:tutti-winmm", "dep:thread-priority"]
 # `Serialize` and `Deserialize` on `PortDirection`, `OsPortIdentity` and `WinMmPort`.
-serde = ["dep:serde", "tutti-ump/serde"]
+serde = ["dep:serde", "tutti-ump/serde", "tutti-units/serde"]
 # The module `testing`, a MIDI system for the tests of programs.
 test-system = []
 # The Linux suite that needs the kernel's `snd-seq` loaded and `/dev/snd/seq` open to the user.

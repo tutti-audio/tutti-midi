@@ -5,12 +5,12 @@ use std::sync::Arc;
 use std::sync::mpsc::TrySendError;
 
 use tutti_midi_os::tutti_ump::Ump;
-use tutti_midi_os::tutti_units::Losses;
+use tutti_midi_os::tutti_units::{Losses, Seconds};
 use tutti_midi_os::{Error, Port, SavedPort};
 use web_time::Instant;
 
 use crate::ConnectionState;
-use crate::connections::{OutputPorts, SendRoute};
+use crate::connections::{OutputPorts, PortChoice, SendRoute};
 use crate::ports::MidiSystem;
 
 /// Which port [`Ports::connect_output`](crate::Ports::connect_output) connects.
@@ -33,7 +33,7 @@ use crate::ports::MidiSystem;
 /// # Some(config)
 /// # }
 /// ```
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct OutputConfig {
@@ -62,9 +62,26 @@ pub struct OutputConfig {
     /// stays open when another of its name comes.
     #[cfg_attr(feature = "serde", serde(default))]
     pub accepts_same_name: bool,
+    /// How much later than the time given to [`send_at`](OutputConnection::send_at) a packet
+    /// goes to the port. It can be below zero, to send ahead of a device that is slow to sound; a
+    /// time that is then in the past means now. It is zero unless it is set, and one that is not
+    /// finite counts as zero.
+    ///
+    /// A change of it alone keeps the port open and its notes on. Packets still go in the order
+    /// that they were sent in: after a change, none goes before the time of the latest one that
+    /// was accepted before it, so for that long those sent with a lower offset go together.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub latency_offset: Seconds,
 }
 
 impl OutputConfig {
+    /// Returns the config with an offset that is not finite replaced by zero.
+    pub(crate) fn normalized(mut self) -> Self {
+        let offset = Seconds::finite(self.latency_offset.get());
+        self.latency_offset = offset.unwrap_or(Seconds::ZERO);
+        self
+    }
+
     /// Creates the configuration for one port: a [`Port`] of the list, or a [`SavedPort`] that
     /// was saved.
     ///
@@ -74,7 +91,14 @@ impl OutputConfig {
         Self {
             port: port.into(),
             accepts_same_name: false,
+            latency_offset: Seconds::ZERO,
         }
+    }
+}
+
+impl PortChoice for OutputConfig {
+    fn asks_for_another_port(&self, applied: &Self) -> bool {
+        self.port != applied.port || (applied.accepts_same_name && !self.accepts_same_name)
     }
 }
 
@@ -232,7 +256,7 @@ impl OutputConnection {
     /// # }
     /// ```
     pub fn set_config(&self, config: OutputConfig) {
-        self.route.cell.set_config(config);
+        self.route.cell.set_config(config.normalized());
         self.ports.connections.wake();
     }
 
@@ -246,7 +270,8 @@ impl OutputConnection {
 
     /// Schedules `packets` to be sent to the port at `at`.
     ///
-    /// A time that has passed means now. It does not wait for the destination, for a port that is
+    /// The [`latency_offset`](OutputConfig::latency_offset) is added to `at`. A time that has
+    /// passed means now. It does not wait for the destination, for a port that is
     /// being opened or closed, or for a function of the app. So it can be called from the functions
     /// of connections, such as to pass on what a keyboard plays.
     ///

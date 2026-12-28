@@ -11,11 +11,11 @@ use tutti_rt_lock::Mutex;
 use tutti_rt_panic::catch;
 use web_time::Instant;
 
-use super::ConnectionCell;
 use super::Connections;
 use super::connection_cell::Reading;
 use super::failed_ports::{FailedPorts, MAX_RETRY_DELAY, RETRY_DELAY};
 use super::in_function;
+use super::{ConnectionCell, PortChoice};
 use crate::ConnectionState;
 
 /// Whether connections are inputs or outputs, and what differs between them.
@@ -27,7 +27,7 @@ pub(crate) trait PortKind: Sized {
     /// What a connection of this kind has besides what both have.
     type ConnectionState;
     /// What the app asks a connection of this kind for.
-    type Config: Clone + PartialEq;
+    type Config: PortChoice;
 
     /// Returns what the connection has lost, if this is where that is counted.
     fn losses(_: &Self::ConnectionState) -> Losses {
@@ -155,7 +155,7 @@ pub(crate) struct ConnectionEntry<K: PortKind> {
     /// The config that is applied; `chosen_port` is its port.
     config: K::Config,
     /// What the app reads. The fields here are the source of it, and it is written from them.
-    cell: Arc<ConnectionCell<K::Config>>,
+    pub(super) cell: Arc<ConnectionCell<K::Config>>,
     /// The ports of the connection's direction that the system lists, once it has listed them.
     listed_ports: Option<Arc<[Port]>>,
     system_failure: Option<Error>,

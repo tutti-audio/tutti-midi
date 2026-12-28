@@ -4,18 +4,18 @@ use std::fmt;
 use std::sync::Arc;
 
 use tutti_midi_os::tutti_ump::Ump;
-use tutti_midi_os::tutti_units::Losses;
+use tutti_midi_os::tutti_units::{Losses, Seconds};
 use tutti_midi_os::{Error, Port, PortId, SavedPort};
 use web_time::Instant;
 
 use crate::ConnectionState;
-use crate::connections::{ConnectionCell, InputPorts};
+use crate::connections::{ConnectionCell, InputPorts, PortChoice};
 use crate::ports::MidiSystem;
 
 /// Which ports [`Ports::connect_input`](crate::Ports::connect_input) connects.
 ///
 /// The default is every port that sends to the computer, also those that are plugged in later.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]
 #[non_exhaustive]
@@ -44,9 +44,23 @@ pub struct InputConfig {
     /// error, and [`SavedPort::find`] gives those to choose from. A port that is open this way
     /// stays open when another of its name comes.
     pub accepts_same_name: bool,
+    /// How much earlier than it came a packet is said to have [arrived](InputEvent::Received):
+    /// the time that the device and the system take to deliver it. It can be below zero. It is
+    /// zero unless it is set, and one that is not finite counts as zero.
+    ///
+    /// A change of it alone keeps the ports open, and is that of what is given to the function
+    /// after `set_config`.
+    pub latency_offset: Seconds,
 }
 
 impl InputConfig {
+    /// Returns the config with an offset that is not finite replaced by zero.
+    pub(crate) fn normalized(mut self) -> Self {
+        let offset = Seconds::finite(self.latency_offset.get());
+        self.latency_offset = offset.unwrap_or(Seconds::ZERO);
+        self
+    }
+
     /// Creates the configuration for one port: a [`Port`] of the list, or a [`SavedPort`] that
     /// was saved.
     ///
@@ -56,7 +70,14 @@ impl InputConfig {
         Self {
             port: Some(port.into()),
             accepts_same_name: false,
+            latency_offset: Seconds::ZERO,
         }
+    }
+}
+
+impl PortChoice for InputConfig {
+    fn asks_for_another_port(&self, applied: &Self) -> bool {
+        self.port != applied.port || (applied.accepts_same_name && !self.accepts_same_name)
     }
 }
 
@@ -76,7 +97,7 @@ pub enum InputEvent {
         port: PortId,
         /// What it sent, in the port's version of MIDI.
         packet: Ump,
-        /// When it arrived.
+        /// When it arrived, less the [`latency_offset`](InputConfig::latency_offset).
         at: Instant,
     },
     /// Packets that a port sent were lost. They came faster than the connection's function or the
@@ -174,7 +195,7 @@ impl InputConnection {
     /// # }
     /// ```
     pub fn set_config(&self, config: InputConfig) {
-        self.cell.set_config(config);
+        self.cell.set_config(config.normalized());
         self.ports.connections.wake();
     }
 

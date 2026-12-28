@@ -7,9 +7,11 @@
 //! A route keeps a [`Record`] of what it has sent and not ended, and sends the ends itself: see
 //! [`OpenRoute::send_note_ends`]. Its lock is taken after the lock of the outputs, never before.
 
+use super::offset_time;
 use std::cell::Cell;
 use std::sync::mpsc::TrySendError;
 use std::sync::{Arc, Weak};
+use tutti_midi_os::tutti_units::Seconds;
 
 use tutti_midi_os::tutti_midi_time::Clock;
 use tutti_midi_os::tutti_ump;
@@ -125,6 +127,10 @@ struct OpenRoute {
     /// The time of the latest ends. Nothing is sent before it, or an end of an old note could
     /// stop a new one.
     note_ends_time: Option<tutti_ump::Instant>,
+    /// The offset of the latest packets, and the time before which none goes since it changed:
+    /// that of the latest one that was taken before.
+    latency_offset: Seconds,
+    offset_change_time: Option<tutti_ump::Instant>,
     note_end_retry: NoteEndRetry,
     /// For a route that stays for a port that was left: the route of the connection, which counts
     /// what this one gives up.
@@ -140,6 +146,8 @@ impl Default for OpenRoute {
             sounding_notes: Record::new(MAX_SOUNDING_NOTES),
             latest_send_time: None,
             note_ends_time: None,
+            latency_offset: Seconds::ZERO,
+            offset_change_time: None,
             note_end_retry: NoteEndRetry::default(),
             live_route: None,
         }
@@ -249,10 +257,7 @@ impl SendRoute {
         let mut route = self.open.lock();
         let port = route.port.clone().ok_or_else(disconnected)?;
         // It asks for another port by now, so nothing more goes to this one.
-        let leaves_port = |set: &OutputConfig, applied: &OutputConfig| {
-            set.port != applied.port || (applied.accepts_same_name && !set.accepts_same_name)
-        };
-        if self.cell.is_pending_where(leaves_port) {
+        if self.cell.is_asking_for_another_port() {
             return Err(disconnected());
         }
         // Ends that wait go first, or an end of an old note could stop a new one.
@@ -277,10 +282,15 @@ impl SendRoute {
         {
             return Err(full());
         }
-        let at = connections.clock().to_instant(at);
-        let at = route
-            .note_ends_time
-            .map_or(at, |note_ends_time| at.max(note_ends_time));
+        let offset = self.cell.read_config(|config| config.latency_offset);
+        if offset != route.latency_offset {
+            route.latency_offset = offset;
+            // Or what is sent from here on could pass what was sent with the other offset.
+            route.offset_change_time = route.latest_send_time;
+        }
+        let at = connections.clock().to_instant(offset_time(at, offset));
+        let earliest = route.note_ends_time.max(route.offset_change_time);
+        let at = earliest.map_or(at, |earliest| at.max(earliest));
         let output = port.output.read();
         let output = output.as_ref().ok_or_else(disconnected)?;
         let sent = {
@@ -391,6 +401,7 @@ impl PortKind for OutputPorts {
         let _ = target.send_note_ends();
         target.latest_send_time = None;
         target.note_ends_time = None;
+        target.offset_change_time = None;
     }
 
     fn give_up_note_ends(route: &mut Arc<SendRoute>) {
@@ -434,6 +445,8 @@ impl PortKind for OutputPorts {
             sounding_notes,
             latest_send_time: target.latest_send_time.take(),
             note_ends_time: target.note_ends_time.take(),
+            latency_offset: target.latency_offset,
+            offset_change_time: target.offset_change_time.take(),
             note_end_retry: std::mem::take(&mut target.note_end_retry),
             live_route: Some(live_route),
             earlier_losses: Losses::ZERO,
