@@ -73,10 +73,10 @@ impl<C: Clone + PartialEq> ConnectionCell<C> {
         (contents.set != *applied).then(|| contents.set.clone())
     }
 
-    /// Whether the config that was set is not yet the one that the reads are of.
-    pub(super) fn is_pending(&self) -> bool {
+    /// Whether `changes` says so of the config that was set and the one that the reads are of.
+    pub(super) fn is_pending_where(&self, changes: impl FnOnce(&C, &C) -> bool) -> bool {
         let contents = self.0.lock();
-        contents.set != contents.applied
+        changes(&contents.set, &contents.applied)
     }
 
     pub(super) fn write(&self, applied: C, reading: Reading) {

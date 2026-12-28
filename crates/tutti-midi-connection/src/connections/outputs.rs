@@ -249,7 +249,10 @@ impl SendRoute {
         let mut route = self.open.lock();
         let port = route.port.clone().ok_or_else(disconnected)?;
         // It asks for another port by now, so nothing more goes to this one.
-        if self.cell.is_pending() {
+        let leaves_port = |set: &OutputConfig, applied: &OutputConfig| {
+            set.port != applied.port || (applied.accepts_same_name && !set.accepts_same_name)
+        };
+        if self.cell.is_pending_where(leaves_port) {
             return Err(disconnected());
         }
         // Ends that wait go first, or an end of an old note could stop a new one.
@@ -399,6 +402,12 @@ impl PortKind for OutputPorts {
 
     fn give_up_after_drop(route: &mut Arc<SendRoute>) {
         route.open.lock().count_given_up();
+    }
+
+    const DIRECTION: PortDirection = PortDirection::Output;
+
+    fn accepts_same_name(config: &OutputConfig) -> bool {
+        config.accepts_same_name
     }
 
     fn chosen_port(config: &OutputConfig) -> Option<&SavedPort> {

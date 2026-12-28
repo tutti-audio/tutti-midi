@@ -11,6 +11,7 @@ mod output;
 mod output_notes;
 mod reads;
 mod ready;
+mod same_name;
 mod set_config;
 mod state;
 mod system;

@@ -285,6 +285,8 @@ impl Connections {
         table.set_listed_ports(is_listed.then_some(ports.as_slice()));
         // Before the ports are looked at, so that they follow what the app has set.
         table.apply_configs(clock);
+        // Those for which the saved port is back.
+        table.leave_replaced_ports(clock);
         let ports_to_close = table.close_ports(&ports, clock);
         // After the `Closed` of one that is gone, and before the slow opening of others.
         if is_listed {

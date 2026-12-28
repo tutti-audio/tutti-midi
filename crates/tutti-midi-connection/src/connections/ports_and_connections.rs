@@ -6,7 +6,7 @@ use std::sync::Arc;
 use tutti_midi_os::tutti_midi_time::Clock;
 use tutti_midi_os::tutti_ump::stream::Protocol;
 use tutti_midi_os::tutti_units::Losses;
-use tutti_midi_os::{Client, Error, Port, PortDirection, SavedPort};
+use tutti_midi_os::{Client, Error, OsPortIdentity, Port, PortDirection, PortMatch, SavedPort};
 use tutti_rt_lock::Mutex;
 use tutti_rt_panic::catch;
 use web_time::Instant;
@@ -36,6 +36,11 @@ pub(crate) trait PortKind: Sized {
 
     /// Returns the one port that `config` asks for, or `None` for all of them.
     fn chosen_port(config: &Self::Config) -> Option<&SavedPort>;
+
+    fn accepts_same_name(config: &Self::Config) -> bool;
+
+    /// The way that the ports of these connections go.
+    const DIRECTION: PortDirection;
 
     /// Ends what the connection sent to its port, because it asks for another one now. Returns
     /// what has to stay to offer that port the ends it refused.
@@ -145,6 +150,8 @@ pub(crate) struct ConnectionEntry<K: PortKind> {
     id: u64,
     /// The one port it asks for, or `None` for all of them.
     pub(super) chosen_port: Option<SavedPort>,
+    /// Whether it takes a port of the saved name while none has the saved identity.
+    accepts_same_name: bool,
     /// The config that is applied; `chosen_port` is its port.
     config: K::Config,
     /// What the app reads. The fields here are the source of it, and it is written from them.
@@ -295,23 +302,56 @@ impl<K: PortKind> PortsAndConnections<K> {
     /// Takes a connection off the ports that `config` does not ask for. Those that it does, and
     /// does not have, are opened and told of as at the start.
     fn apply_config(&mut self, id: u64, config: K::Config) {
-        let mut entries = self.entries.iter_mut();
-        let Some(entry) = entries.find(|entry| entry.id == id) else {
+        let mut entries = self.entries.iter();
+        let Some(index) = entries.position(|entry| entry.id == id) else {
             return;
         };
-        let chosen_port = K::chosen_port(&config).cloned();
-        let old_config = entry.config.clone();
-        // What stays for the old port is a connection of its own, as a dropped one is.
-        let left_behind = K::leave_port(&mut entry.state).map(|state| {
-            let cell = Arc::new(ConnectionCell::new(old_config.clone()));
-            let mut old = ConnectionEntry::new(old_config, cell, Box::new(|_| {}), state);
-            old.is_dropped_by_app = true;
-            old.open_ports = entry.open_ports.clone();
-            old
-        });
-        entry.chosen_port = chosen_port;
-        // It waits for another port from here on.
-        entry.has_said_missing = false;
+        let entry = &mut self.entries[index];
+        let previous = entry.chosen_port.clone();
+        entry.chosen_port = K::chosen_port(&config).cloned();
+        entry.accepts_same_name = K::accepts_same_name(&config);
+        // Before the app is told, so that its function finds the config applied.
+        entry.config = config;
+        if entry.chosen_port != previous {
+            // It waits for another port from here on.
+            entry.has_said_missing = false;
+        }
+        let identity = |chosen: &SavedPort| chosen.identity.clone();
+        let is_another_device =
+            entry.chosen_port.as_ref().map(identity) != previous.as_ref().map(identity);
+        self.leave_ports_not_asked_for(index, is_another_device);
+    }
+
+    /// Lets each connection leave the open ports that are listed and that it asks for no more,
+    /// as when the port that was saved is back.
+    pub(super) fn leave_replaced_ports(&mut self, clock: Clock) {
+        let is_leaving = |entry: &ConnectionEntry<K>| {
+            let is_listed = |port: &Port| {
+                let listed = entry.listed_ports.as_deref().unwrap_or_default();
+                listed.iter().any(|listed| is_same(listed, port))
+            };
+            let mut open = entry.open_ports.iter();
+            !entry.is_dropped_by_app
+                && entry.error.is_none()
+                && open.any(|open| is_listed(&open.port) && !entry.accepts(&open.port))
+        };
+        if !self.entries.iter().any(is_leaving) {
+            return;
+        }
+        // What arrived before belongs to the ports that are left.
+        self.read_all_ports(clock);
+        for index in 0..self.entries.len() {
+            if is_leaving(&self.entries[index]) {
+                self.leave_ports_not_asked_for(index, false);
+            }
+        }
+    }
+
+    /// Takes the connection off the ports that it does not ask for, with the ends of what it sent
+    /// to them. `is_another_device` says that it has been set to another one, so that ends that
+    /// wait for a port that is gone are given up.
+    fn leave_ports_not_asked_for(&mut self, index: usize, is_another_device: bool) {
+        let entry = &mut self.entries[index];
         let ports_not_opened = std::mem::take(&mut entry.ports_not_opened);
         entry.ports_not_opened = ports_not_opened
             .into_iter()
@@ -333,8 +373,22 @@ impl<K: PortKind> PortsAndConnections<K> {
                 left_ports.push(open.port.clone());
             }
         }
-        // Before the app is told, so that its function finds the config applied.
-        entry.config = config;
+        if left_ports.is_empty() && !(entry.open_ports.is_empty() && is_another_device) {
+            return;
+        }
+        // What stays for the old port is a connection of its own, as a dropped one is.
+        let left_behind = K::leave_port(&mut entry.state).map(|state| {
+            let config = entry.config.clone();
+            let cell = Arc::new(ConnectionCell::new(config.clone()));
+            let mut old = ConnectionEntry::new(config, cell, Box::new(|_| {}), state);
+            old.is_dropped_by_app = true;
+            old.open_ports = entry.open_ports.clone();
+            // It offers the ends to the port that it left, and to no other.
+            let left = old.open_ports.first();
+            old.chosen_port = left.map(|open| SavedPort::from(&open.port));
+            old.accepts_same_name = false;
+            old
+        });
         for port in left_ports {
             entry.close(&port, None);
         }
@@ -578,10 +632,12 @@ impl<K: PortKind> ConnectionEntry<K> {
         state: K::ConnectionState,
     ) -> Self {
         let chosen_port = K::chosen_port(&config).cloned();
+        let accepts_same_name = K::accepts_same_name(&config);
         Self {
             // The table gives the number.
             id: 0,
             chosen_port,
+            accepts_same_name,
             config,
             cell,
             listed_ports: None,
@@ -689,8 +745,24 @@ impl<K: PortKind> ConnectionEntry<K> {
 
     /// Whether it asks for this port.
     fn accepts(&self, port: &Port) -> bool {
-        let chosen_port = self.chosen_port.as_ref();
-        chosen_port.is_none_or(|chosen| chosen.identity == port.identity)
+        let identity = self.find_identity_to_use();
+        identity.is_none_or(|identity| *identity == port.identity)
+    }
+
+    /// Returns the identity of the ports that it asks for now, or `None` for all of them: the
+    /// saved one, or that of the port of the saved name that takes its place.
+    fn find_identity_to_use(&self) -> Option<&OsPortIdentity> {
+        let chosen = self.chosen_port.as_ref()?;
+        let listed = self.listed_ports.as_deref();
+        let same_name = listed.filter(|_| self.accepts_same_name).and_then(|ports| {
+            match chosen.find(ports, K::DIRECTION)? {
+                PortMatch::SameName(port) => Some(port),
+                // One that is open stays, when another of its name comes.
+                PortMatch::Ambiguous(ports) => ports.into_iter().find(|port| self.is_using(port)),
+                _ => None,
+            }
+        });
+        Some(same_name.map_or(&chosen.identity, |port| &port.identity))
     }
 
     /// Returns which of `ports` have to be open for it.

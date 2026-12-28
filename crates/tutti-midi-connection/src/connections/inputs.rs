@@ -23,6 +23,12 @@ impl PortKind for InputPorts {
         *losses
     }
 
+    const DIRECTION: PortDirection = PortDirection::Input;
+
+    fn accepts_same_name(config: &InputConfig) -> bool {
+        config.accepts_same_name
+    }
+
     fn chosen_port(config: &InputConfig) -> Option<&SavedPort> {
         config.port.as_ref()
     }

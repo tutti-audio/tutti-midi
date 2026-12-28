@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `accepts_same_name` on `OutputConfig` and `InputConfig`, `false` unless set: while no port has the saved identity, the one port of the saved name is opened, until the saved one is back.
 - `OutputConfig` and `InputConfig` take a `SavedPort`, the port's identity and name, where they took its identity: `OutputConfig::port(&port)`.
 - `set_config` and `config` on both connections, to connect other ports.
 - `state` on both connections, and `ConnectionState`.

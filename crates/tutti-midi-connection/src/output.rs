@@ -39,13 +39,29 @@ use crate::ports::MidiSystem;
 pub struct OutputConfig {
     /// The port to connect.
     ///
-    /// No other one takes its place while it is missing.
+    /// The port with the saved [identity](SavedPort::identity) is the one. While there is none,
+    /// no other takes its place, unless [`accepts_same_name`](Self::accepts_same_name) says so.
     ///
     /// # Platform-specific behavior
     ///
     /// On Linux two equal devices have the same identity. One of them is connected, and if it
     /// cannot be opened, another is tried.
     pub port: SavedPort,
+    /// Whether a port of the saved [name](SavedPort::name) takes the place of the saved port,
+    /// while no port has its identity. It is `false` unless it is set.
+    ///
+    /// A system can give a device another identity, as when it is moved to another socket. With
+    /// this, the one port of the saved name is opened: [`config`](OutputConnection::config) stays as it
+    /// was set, and the port is the one that `Opened` carries. When the saved port is back, the
+    /// other is closed as after [`set_config`](OutputConnection::set_config), and the saved one is
+    /// opened.
+    ///
+    /// Of two or more ports of that name, with none of the saved identity, none is opened: the
+    /// connection says `Missing`, its state is [`Lost`](crate::ConnectionState::Lost) with no
+    /// error, and [`SavedPort::find`] gives those to choose from. A port that is open this way
+    /// stays open when another of its name comes.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub accepts_same_name: bool,
 }
 
 impl OutputConfig {
@@ -55,7 +71,10 @@ impl OutputConfig {
     /// [`OutputConfig`] has an example.
     #[must_use]
     pub fn port(port: impl Into<SavedPort>) -> Self {
-        Self { port: port.into() }
+        Self {
+            port: port.into(),
+            accepts_same_name: false,
+        }
     }
 }
 
@@ -83,6 +102,10 @@ pub enum OutputEvent {
         error: Option<Error>,
     },
     /// The port that the config names is not there. It is opened when it is back.
+    ///
+    /// With `accepts_same_name`, a port of the saved name counts as it while it is the only one
+    /// of that name. Two or more count as missing, and
+    /// [`SavedPort::find`] tells which they are.
     ///
     /// It comes once each time the connection starts to wait for a port that is not listed: at
     /// the start, when the system has listed its ports; after `set_config` to such a port; after
