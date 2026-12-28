@@ -1,5 +1,6 @@
 //! [`InputConnection`]: MIDI from whichever ports there are.
 
+use crate::RefCounted;
 use std::fmt;
 use std::sync::Arc;
 
@@ -34,8 +35,8 @@ pub struct InputConfig {
     /// while no port has its identity. It is `false` unless it is set.
     ///
     /// A system can give a device another identity, as when it is moved to another socket. With
-    /// this, the one port of the saved name is opened: [`config`](InputConnection::config) stays as it
-    /// was set, and the port is the one that `Opened` carries. When the saved port is back, the
+    /// this, the one port of the saved name is opened: [`config`](InputConnection::config) stays as
+    /// it was set, and the port is the one that `Opened` carries. When the saved port is back, the
     /// other is closed as after [`set_config`](InputConnection::set_config), and the saved one is
     /// opened.
     ///
@@ -163,14 +164,14 @@ pub enum InputEvent {
 /// connection uses, as soon as it is not busy with another port.
 #[must_use = "the ports are closed when it is dropped"]
 pub struct InputConnection {
-    ports: Arc<MidiSystem>,
+    ports: RefCounted<MidiSystem>,
     id: u64,
     cell: Arc<ConnectionCell<InputConfig>>,
 }
 
 impl InputConnection {
     pub(crate) const fn new(
-        ports: Arc<MidiSystem>,
+        ports: RefCounted<MidiSystem>,
         id: u64,
         cell: Arc<ConnectionCell<InputConfig>>,
     ) -> Self {

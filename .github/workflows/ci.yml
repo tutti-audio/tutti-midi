@@ -103,6 +103,9 @@ jobs:
       - run: cargo test -p tutti-midi-os --target wasm32-unknown-unknown --lib --test web --locked
         env:
           CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
+      - run: cargo test -p tutti-midi-connection --target wasm32-unknown-unknown --test web --locked
+        env:
+          CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
 
   # The one public surface compiles on every target: a target whose backend has not arrived gets the
   # one that refuses `Client::open` by name. `DOCS_RS` is what lets the bindings of a later round

@@ -8,9 +8,10 @@
 //! [`OpenRoute::send_note_ends`]. Its lock is taken after the lock of the outputs, never before.
 
 use super::offset_time;
+use crate::{RefCounted, RefCountedWeak};
 use std::cell::Cell;
+use std::sync::Arc;
 use std::sync::mpsc::TrySendError;
-use std::sync::{Arc, Weak};
 use tutti_midi_os::tutti_units::Seconds;
 
 use tutti_midi_os::tutti_midi_time::Clock;
@@ -90,22 +91,25 @@ impl OutputPort {
 
 /// The open output ports, for the system's threads to see when one has failed.
 #[derive(Default)]
-pub(super) struct OpenOutputPorts(Mutex<Vec<Weak<OutputPort>>>);
+pub(super) struct OpenOutputPorts(Mutex<Vec<RefCountedWeak<OutputPort>>>);
 
 impl OpenOutputPorts {
-    fn add(&self, port: &Arc<OutputPort>) {
+    fn add(&self, port: &RefCounted<OutputPort>) {
         let mut ports = self.0.lock();
         ports.retain(|port| port.strong_count() > 0);
-        ports.push(Arc::downgrade(port));
+        ports.push(RefCounted::downgrade(port));
     }
 
     pub(super) fn has_closed_port(&self) -> bool {
         let ports = self.0.lock();
-        ports.iter().filter_map(Weak::upgrade).any(|port| {
-            // The thread has the lock only to close the port, and looks at the others after that.
-            let output = port.output.try_read();
-            output.is_some_and(|output| output.as_ref().is_some_and(Output::is_closed))
-        })
+        ports
+            .iter()
+            .filter_map(RefCountedWeak::upgrade)
+            .any(|port| {
+                // The thread has the lock only to close the port, and looks at the others after that.
+                let output = port.output.try_read();
+                output.is_some_and(|output| output.as_ref().is_some_and(Output::is_closed))
+            })
     }
 }
 
@@ -125,7 +129,7 @@ pub(crate) struct SendRoute {
 }
 
 struct OpenRoute {
-    port: Option<Arc<OutputPort>>,
+    port: Option<RefCounted<OutputPort>>,
     /// What the port had not sent before the connection knew of it.
     known_unsent: Losses,
     /// What the ports before this one did not send, and the ends that were given up.
@@ -144,7 +148,7 @@ struct OpenRoute {
     note_end_retry: NoteEndRetry,
     /// For a route that stays for a port that was left: the route of the connection, which counts
     /// what this one gives up.
-    live_route: Option<Arc<SendRoute>>,
+    live_route: Option<RefCounted<SendRoute>>,
 }
 
 impl Default for OpenRoute {
@@ -409,9 +413,9 @@ impl SendRoute {
 pub(crate) struct OutputPorts;
 
 impl PortKind for OutputPorts {
-    type Handle = Arc<OutputPort>;
+    type Handle = RefCounted<OutputPort>;
     type Event = OutputEvent;
-    type ConnectionState = Arc<SendRoute>;
+    type ConnectionState = RefCounted<SendRoute>;
     type Config = OutputConfig;
 
     fn table(connections: &Connections) -> &Mutex<PortsAndConnections<Self>> {
@@ -426,10 +430,10 @@ impl PortKind for OutputPorts {
         connections: &Connections,
         client: &Client,
         port: &Port,
-    ) -> Result<Arc<OutputPort>, Error> {
+    ) -> Result<RefCounted<OutputPort>, Error> {
         let output = client.open_output(port)?;
         let protocol = output.protocol();
-        let port = Arc::new(OutputPort {
+        let port = RefCounted::new(OutputPort {
             output: RwLock::new(Some(output)),
             protocol,
             clock: connections.clock(),
@@ -438,26 +442,35 @@ impl PortKind for OutputPorts {
         Ok(port)
     }
 
-    fn is_closed(port: &Arc<OutputPort>) -> bool {
+    fn is_closed(port: &RefCounted<OutputPort>) -> bool {
         port.is_closed()
     }
 
-    fn error(port: &Arc<OutputPort>) -> Option<Error> {
+    fn error(port: &RefCounted<OutputPort>) -> Option<Error> {
         port.output.read().as_ref().and_then(Output::error)
     }
 
-    fn protocol(port: &Arc<OutputPort>) -> Option<Protocol> {
+    fn protocol(port: &RefCounted<OutputPort>) -> Option<Protocol> {
         port.protocol
     }
 
     // Nothing arrives at an output.
-    fn read(_: &Port, port: &Arc<OutputPort>, _: &mut [ConnectionEntry<Self>], _: Clock) -> Losses {
+    fn read(
+        _: &Port,
+        port: &RefCounted<OutputPort>,
+        _: &mut [ConnectionEntry<Self>],
+        _: Clock,
+    ) -> Losses {
         port.unsent_losses()
     }
 
-    fn attach(route: &mut Arc<SendRoute>, port: &Arc<OutputPort>, known_losses: Losses) {
+    fn attach(
+        route: &mut RefCounted<SendRoute>,
+        port: &RefCounted<OutputPort>,
+        known_losses: Losses,
+    ) {
         let mut target = route.open.lock();
-        target.port = Some(Arc::clone(port));
+        target.port = Some(RefCounted::clone(port));
         target.known_unsent = known_losses;
         // Before the app is told, so that they come before what it sends then.
         if target.are_note_ends_waiting() {
@@ -466,12 +479,12 @@ impl PortKind for OutputPorts {
         }
     }
 
-    fn end_notes_before_reopen(route: &mut Arc<SendRoute>) {
+    fn end_notes_before_reopen(route: &mut RefCounted<SendRoute>) {
         // What is refused waits, and is offered to the port that is attached next.
         let _ = route.open.lock().send_note_ends(Ends::All, Instant::now());
     }
 
-    fn detach(route: &mut Arc<SendRoute>, is_port_left_open: bool) {
+    fn detach(route: &mut RefCounted<SendRoute>, is_port_left_open: bool) {
         let mut target = route.open.lock();
         if let Some(port) = target.port.take() {
             let losses = port.unsent_losses().saturating_sub(target.known_unsent);
@@ -487,14 +500,14 @@ impl PortKind for OutputPorts {
         }
     }
 
-    fn give_up_note_ends(route: &mut Arc<SendRoute>) {
+    fn give_up_note_ends(route: &mut RefCounted<SendRoute>) {
         let mut target = route.open.lock();
         // What is refused is counted below.
         let _ = target.send_note_ends(Ends::All, Instant::now());
         target.count_given_up();
     }
 
-    fn give_up_after_drop(route: &mut Arc<SendRoute>) {
+    fn give_up_after_drop(route: &mut RefCounted<SendRoute>) {
         route.open.lock().count_given_up();
     }
 
@@ -508,8 +521,8 @@ impl PortKind for OutputPorts {
         Some(&config.port)
     }
 
-    fn leave_port(route: &mut Arc<SendRoute>) -> Option<Arc<SendRoute>> {
-        let live_route = Arc::clone(route);
+    fn leave_port(route: &mut RefCounted<SendRoute>) -> Option<RefCounted<SendRoute>> {
+        let live_route = RefCounted::clone(route);
         let mut target = route.open.lock();
         // What is refused is offered again by the route that stays.
         let _ = target.send_note_ends(Ends::All, Instant::now());
@@ -545,10 +558,10 @@ impl PortKind for OutputPorts {
         }
         old.note_end_retry.start_give_up_timer(Instant::now());
         let cell = Arc::new(ConnectionCell::new(route.cell.config()));
-        Some(Arc::new(SendRoute::with_open_route(cell, old)))
+        Some(RefCounted::new(SendRoute::with_open_route(cell, old)))
     }
 
-    fn end_notes_at_drop(route: &mut Arc<SendRoute>) -> bool {
+    fn end_notes_at_drop(route: &mut RefCounted<SendRoute>) -> bool {
         let mut target = route.open.lock();
         // What is refused is offered again, if the connection is kept for that.
         let _ = target.send_note_ends(Ends::All, Instant::now());
@@ -559,7 +572,7 @@ impl PortKind for OutputPorts {
         is_kept
     }
 
-    fn retry_note_ends(route: &mut Arc<SendRoute>, now: Instant) {
+    fn retry_note_ends(route: &mut RefCounted<SendRoute>, now: Instant) {
         let mut target = route.open.lock();
         if target.note_end_retry.is_offer_due(now) {
             // What is refused is offered again.
@@ -567,17 +580,17 @@ impl PortKind for OutputPorts {
         }
     }
 
-    fn next_note_end_retry(route: &Arc<SendRoute>) -> Option<Instant> {
+    fn next_note_end_retry(route: &RefCounted<SendRoute>) -> Option<Instant> {
         route.open.lock().note_end_retry.next_due_at()
     }
 
-    fn is_finished_after_drop(route: &Arc<SendRoute>, now: Instant) -> bool {
+    fn is_finished_after_drop(route: &RefCounted<SendRoute>, now: Instant) -> bool {
         let target = route.open.lock();
         let are_waiting = target.are_note_ends_waiting();
         target.note_end_retry.is_finished(now, are_waiting)
     }
 
-    fn close(port: Arc<OutputPort>) -> Losses {
+    fn close(port: RefCounted<OutputPort>) -> Losses {
         let Some(output) = port.take() else {
             return Losses::ZERO;
         };
@@ -593,11 +606,11 @@ impl PortKind for OutputPorts {
         }
     }
 
-    fn discard(port: Arc<OutputPort>) {
+    fn discard(port: RefCounted<OutputPort>) {
         drop(port.take());
     }
 
-    fn add_losses(route: &mut Arc<SendRoute>, losses: Losses) {
+    fn add_losses(route: &mut RefCounted<SendRoute>, losses: Losses) {
         route.open.lock().earlier_losses += losses;
     }
 

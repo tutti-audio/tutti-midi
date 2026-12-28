@@ -87,7 +87,8 @@ impl<C: PortChoice> ConnectionCell<C> {
         (calls != applied_calls).then_some(calls)
     }
 
-    /// Whether the app has asked for the ports to be opened again, and the reads do not show it yet.
+    /// Whether the app has asked for the ports to be opened again, and the reads do not show it
+    /// yet.
     pub(super) fn is_asking_to_reopen(&self) -> bool {
         let contents = self.0.lock();
         contents.reopen_calls != contents.applied_reopen_calls

@@ -1,10 +1,14 @@
 //! [`Ports`]: the MIDI ports of the computer.
 
+use crate::RefCounted;
 use std::fmt;
 use std::sync::Arc;
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 use std::thread;
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 use std::time::Duration;
 
+use tutti_midi_os::custom::WasmNotSend;
 use tutti_midi_os::tutti_units::Losses;
 use tutti_midi_os::{Builder, Client, Error, Port};
 use tutti_rt_notify::Notifier;
@@ -18,6 +22,7 @@ use crate::output::{OutputConfig, OutputConnection, OutputEvent};
 use crate::ready::PortsReady;
 
 /// How long a drop waits for the system to close the ports.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// The MIDI ports of the computer, and what keeps connections to them.
@@ -77,12 +82,12 @@ const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 /// # Ok::<(), tutti_midi_connection::tutti_midi_os::Error>(())
 /// ```
 #[derive(Clone)]
-pub struct Ports(Arc<MidiSystem>);
+pub struct Ports(RefCounted<MidiSystem>);
 
 pub(crate) struct MidiSystem {
     /// Empty only while it is dropped.
-    client: Option<Arc<Client>>,
-    pub(crate) connections: Arc<Connections>,
+    client: Option<RefCounted<Client>>,
+    pub(crate) connections: RefCounted<Connections>,
 }
 
 impl Ports {
@@ -117,32 +122,23 @@ impl Ports {
     /// # Ok::<(), tutti_midi_connection::tutti_midi_os::Error>(())
     /// ```
     pub fn open_with(builder: Builder) -> Result<Self, Error> {
-        let connections = Arc::new(Connections::new());
-        let notified_connections = Arc::clone(&connections);
-        let client = Arc::new(
-            builder
-                .notify(move || notified_connections.read_client())
-                .open()?,
-        );
-        connections.set_client(Arc::downgrade(&client), client.clock());
-        let thread = thread::Builder::new().name("tutti-midi-connection".to_owned());
-        let thread = thread.spawn({
-            let (client, connections) = (Arc::clone(&client), Arc::clone(&connections));
-            move || {
-                connections.run(&client);
-                drop(client);
-                connections.mark_thread_ended();
-            }
-        });
-        thread.map_err(|error| Error::Thread(Arc::new(error)))?;
-        Ok(Self(Arc::new(MidiSystem {
+        let (client, connections) = open_client(builder)?;
+        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+        start_thread(&client, &connections)?;
+        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+        connections.start_page_steps(RefCounted::clone(&client));
+        Ok(Self::new(client, connections))
+    }
+
+    pub(crate) fn new(client: RefCounted<Client>, connections: RefCounted<Connections>) -> Self {
+        Self(RefCounted::new(MidiSystem {
             client: Some(client),
             connections,
-        })))
+        }))
     }
 
     /// Returns what waits until the system has listed its ports: a future, which also has a
-    /// blocking [`recv_timeout`](PortsReady::recv_timeout).
+    /// blocking `recv_timeout`, except in a web page.
     ///
     /// Without waiting, [`list`](Self::list) can be empty right after [`open`](Self::open). Any
     /// number of callers can wait at once.
@@ -215,7 +211,7 @@ impl Ports {
     pub fn connect_input(
         &self,
         config: InputConfig,
-        on_event: impl FnMut(InputEvent) + Send + 'static,
+        on_event: impl FnMut(InputEvent) + WasmNotSend + 'static,
     ) -> InputConnection {
         assert!(
             !is_in_function(),
@@ -231,7 +227,7 @@ impl Ports {
             Losses::ZERO,
         );
         let id = self.0.connections.add_connection(entry);
-        InputConnection::new(Arc::clone(&self.0), id, cell)
+        InputConnection::new(RefCounted::clone(&self.0), id, cell)
     }
 
     /// Connects the port that `config` names, to send to it, now and whenever it is plugged in,
@@ -282,7 +278,7 @@ impl Ports {
     pub fn connect_output(
         &self,
         config: OutputConfig,
-        on_event: impl FnMut(OutputEvent) + Send + 'static,
+        on_event: impl FnMut(OutputEvent) + WasmNotSend + 'static,
     ) -> OutputConnection {
         assert!(
             !is_in_function(),
@@ -290,18 +286,49 @@ impl Ports {
              itself: send what is needed to another thread, and connect there"
         );
         let config = config.normalized();
-        let route = Arc::new(SendRoute::new(config.clone()));
+        let route = RefCounted::new(SendRoute::new(config.clone()));
         let cell = Arc::clone(&route.cell);
-        let state = Arc::clone(&route);
+        let state = RefCounted::clone(&route);
         let entry = ConnectionEntry::<OutputPorts>::new(config, cell, Box::new(on_event), state);
         let id = self.0.connections.add_connection(entry);
-        OutputConnection::new(Arc::clone(&self.0), id, route)
+        OutputConnection::new(RefCounted::clone(&self.0), id, route)
     }
+}
+
+/// Opens the client, and what keeps the connections to it.
+pub(crate) fn open_client(
+    builder: Builder,
+) -> Result<(RefCounted<Client>, RefCounted<Connections>), Error> {
+    let connections = RefCounted::new(Connections::new());
+    let notified_connections = RefCounted::clone(&connections);
+    let builder = builder.notify(move || notified_connections.read_client());
+    let client = RefCounted::new(builder.open()?);
+    connections.set_client(RefCounted::downgrade(&client), client.clock());
+    Ok((client, connections))
+}
+
+/// Starts the thread that opens and closes the ports.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+fn start_thread(
+    client: &RefCounted<Client>,
+    connections: &RefCounted<Connections>,
+) -> Result<(), Error> {
+    let thread = thread::Builder::new().name("tutti-midi-connection".to_owned());
+    let thread = thread.spawn({
+        let (client, connections) = (RefCounted::clone(client), RefCounted::clone(connections));
+        move || {
+            connections.run(&client);
+            drop(client);
+            connections.mark_thread_ended();
+        }
+    });
+    thread.map_err(|error| Error::Thread(Arc::new(error)))?;
+    Ok(())
 }
 
 impl PartialEq for Ports {
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
+        RefCounted::ptr_eq(&self.0, &other.0)
     }
 }
 
@@ -317,13 +344,19 @@ impl Drop for MidiSystem {
     fn drop(&mut self) {
         // So that the thread has the last one: closing it can take long.
         drop(self.client.take());
-        // In a function of a connection the thread may be what calls, or may wait for the call.
-        let timeout = if is_in_function() {
-            Duration::ZERO
-        } else {
-            CLOSE_TIMEOUT
-        };
-        self.connections.stop(timeout);
+        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+        self.connections.stop();
+        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+        {
+            // In a function of a connection the thread may be what calls, or may wait for the
+            // call.
+            let timeout = if is_in_function() {
+                Duration::ZERO
+            } else {
+                CLOSE_TIMEOUT
+            };
+            self.connections.stop(timeout);
+        }
     }
 }
 

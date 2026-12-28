@@ -22,8 +22,7 @@ winmm = ["tutti-midi-os/winmm"]
 # `Serialize` and `Deserialize` for the configuration, which an app keeps in its settings.
 serde = ["dep:serde", "tutti-midi-os/serde"]
 
-# In a browser the crate is empty.
-[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]
+[dependencies]
 # The ports of the system.
 tutti-midi-os = { workspace = true }
 # Locks that catch a wait on the audio thread.
@@ -35,6 +34,15 @@ tutti-rt-panic = { workspace = true }
 # The time of a message, in the clock that also runs in a browser.
 web-time = { workspace = true }
 serde = { workspace = true, optional = true }
+
+# What sets the timer that does the thread's work in a web page.
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+js-sys = "0.3.107"
+wasm-bindgen = "0.2.130"
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dev-dependencies]
+wasm-bindgen-futures = "0.4.80"
+wasm-bindgen-test = "0.3.80"
 
 [dev-dependencies]
 # The MIDI system that the tests play.

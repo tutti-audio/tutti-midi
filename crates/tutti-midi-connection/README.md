@@ -10,7 +10,10 @@ Keep MIDI keyboards and synthesizers connected while they are unplugged and plug
 - Know when a device comes, goes, is missing, or is in use by another program.
 - Save the user's choice and find the same device after a restart.
 
-It is built on [`tutti-midi-os`](https://github.com/tutti-audio/tutti-midi/blob/main/crates/tutti-midi-os), and works on Linux, macOS and Windows.
+It is built on [`tutti-midi-os`](https://github.com/tutti-audio/tutti-midi/blob/main/crates/tutti-midi-os), and works on Linux, macOS, Windows and in web pages.
+
+In a web page the browser asks the user for access, there is no blocking `recv` (await `ready()`
+instead), and the functions of connections need not be `Send`.
 
 ## Example
 

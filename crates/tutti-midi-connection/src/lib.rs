@@ -77,15 +77,31 @@
 //!
 //! # Platform support
 //!
-//! Linux, macOS and Windows, as [`tutti_midi_os`]. In a web browser this crate is empty, since the
-//! ports of a browser cannot be used from a thread.
+//! Linux, macOS, Windows and web pages, as [`tutti_midi_os`].
+//!
+//! In a web page the same program works, with a timer of the page in place of the thread; a page
+//! whose timers are slowed opens ports later, and still receives. The browser asks the user for
+//! access, and a refusal is
+//! [`Error::PermissionDenied`](tutti_midi_os::Error::PermissionDenied). Nothing can block there, so
+//! [`PortsReady`] is only awaited, the functions of connections need not be `Send`, and a panic in
+//! one ends the program.
 //!
 //! # Crate features
 //!
 //! - `midi-services` (on by default) and `winmm`: the Windows backends, as in `tutti-midi-os`.
 //! - `serde`: `Serialize` and `Deserialize` for [`InputConfig`] and [`OutputConfig`].
-#![cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 #![forbid(unsafe_code)]
+
+/// The pointer that counts its users, of what a port's handle is in: in a web page such a thing
+/// cannot cross threads, so it is `Rc` there.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+type RefCounted<T> = std::sync::Arc<T>;
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+type RefCountedWeak<T> = std::sync::Weak<T>;
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+type RefCounted<T> = std::rc::Rc<T>;
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+type RefCountedWeak<T> = std::rc::Weak<T>;
 
 mod connections;
 mod input;

@@ -1085,12 +1085,16 @@ dependencies = [
 name = "tutti-midi-connection"
 version = "0.1.0"
 dependencies = [
+ "js-sys",
  "serde",
  "serde_json",
  "tutti-midi-os",
  "tutti-rt-lock",
  "tutti-rt-notify",
  "tutti-rt-panic",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "wasm-bindgen-test",
  "web-time",
 ]
 

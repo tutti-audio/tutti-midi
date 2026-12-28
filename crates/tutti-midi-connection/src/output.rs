@@ -1,7 +1,7 @@
 //! [`OutputConnection`]: MIDI to one port, whenever it is there.
 
+use crate::RefCounted;
 use std::fmt;
-use std::sync::Arc;
 use std::sync::mpsc::TrySendError;
 
 use tutti_midi_os::tutti_ump::Ump;
@@ -51,10 +51,10 @@ pub struct OutputConfig {
     /// while no port has its identity. It is `false` unless it is set.
     ///
     /// A system can give a device another identity, as when it is moved to another socket. With
-    /// this, the one port of the saved name is opened: [`config`](OutputConnection::config) stays as it
-    /// was set, and the port is the one that `Opened` carries. When the saved port is back, the
-    /// other is closed as after [`set_config`](OutputConnection::set_config), and the saved one is
-    /// opened.
+    /// this, the one port of the saved name is opened: [`config`](OutputConnection::config) stays
+    /// as it was set, and the port is the one that `Opened` carries. When the saved port is back,
+    /// the other is closed as after [`set_config`](OutputConnection::set_config), and the saved one
+    /// is opened.
     ///
     /// Of two or more ports of that name, with none of the saved identity, none is opened: the
     /// connection says `Missing`, its state is [`Lost`](crate::ConnectionState::Lost) with no
@@ -225,22 +225,26 @@ pub enum OutputEvent {
 /// ```
 #[must_use = "the port is closed when it is dropped"]
 pub struct OutputConnection {
-    ports: Arc<MidiSystem>,
+    ports: RefCounted<MidiSystem>,
     id: u64,
-    route: Arc<SendRoute>,
+    route: RefCounted<SendRoute>,
 }
 
 impl OutputConnection {
-    pub(crate) const fn new(ports: Arc<MidiSystem>, id: u64, route: Arc<SendRoute>) -> Self {
+    pub(crate) const fn new(
+        ports: RefCounted<MidiSystem>,
+        id: u64,
+        route: RefCounted<SendRoute>,
+    ) -> Self {
         Self { ports, id, route }
     }
 
     /// Asks for the port of `config` instead, and returns at once.
     ///
-    /// For the same config, nothing happens: the port stays open, and its notes go on. For
-    /// another port, the connection [ends](Self#notes-and-pedals) what it sent to the one it has,
-    /// says [`Closed`](OutputEvent::Closed), and connects the new one as at the start. Ends that the
-    /// old port refuses are offered to that port only, for one more second, and are then counted in
+    /// For the same config, nothing happens: the port stays open, and its notes go on. For another
+    /// port, the connection [ends](Self#notes-and-pedals) what it sent to the one it has, says
+    /// [`Closed`](OutputEvent::Closed), and connects the new one as at the start. Ends that the old
+    /// port refuses are offered to that port only, for one more second, and are then counted in
     /// [`losses`](Self::losses). Until the new port is open, [`send_at`](Self::send_at) is
     /// [`Disconnected`](TrySendError::Disconnected): nothing more goes to the old one.
     ///
@@ -395,9 +399,10 @@ impl OutputConnection {
     /// Ends every note and lifts the pedals that are down: what sent them is gone, or plays no
     /// more.
     ///
-    /// Each Note On that went out and has no Note Off yet gets one of its own, so a key struck twice
-    /// gets two. Until then every byte passes as given. Then the damper, the sostenuto and Hold 2
-    /// are lifted where they are down. Other controllers and the pitch wheel stay where they are.
+    /// Each Note On that went out and has no Note Off yet gets one of its own, so a key struck
+    /// twice gets two. Until then every byte passes as given. Then the damper, the sostenuto and
+    /// Hold 2 are lifted where they are down. Other controllers and the pitch wheel stay where they
+    /// are.
     ///
     /// The ends are sent after everything that was sent before. What the port refuses is offered
     /// again, and while the port is missing, they wait for it. It does not wait, and can be called

@@ -188,7 +188,11 @@ pub(crate) struct ReportedOpenPort {
 }
 
 /// The function of the app.
-pub(super) type EventFunction<K> = Box<dyn FnMut(<K as PortKind>::Event) + Send>;
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+pub(crate) type EventFunction<K> = Box<dyn FnMut(<K as PortKind>::Event) + Send>;
+/// The function of the app. In a page it may capture what cannot cross threads.
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+pub(crate) type EventFunction<K> = Box<dyn FnMut(<K as PortKind>::Event)>;
 
 struct OpenPort<K: PortKind> {
     port: Port,
@@ -690,7 +694,7 @@ impl<K: PortKind> ConnectionEntry<K> {
     pub(crate) fn new(
         config: K::Config,
         cell: Arc<ConnectionCell<K::Config>>,
-        on_event: Box<dyn FnMut(K::Event) + Send>,
+        on_event: EventFunction<K>,
         state: K::ConnectionState,
     ) -> Self {
         let chosen_port = K::chosen_port(&config).cloned();

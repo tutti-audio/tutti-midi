@@ -1,4 +1,5 @@
-//! What is connected, and the thread that opens and closes the ports.
+//! What is connected, and the opening and closing of the ports, by a thread or, in a web page, by
+//! a timer.
 //!
 //! Inputs and outputs are each a [`PortsAndConnections`] under a lock of its own, and follow the
 //! same rules: see `ports_and_connections`. What differs is in `inputs` and `outputs`, as their
@@ -9,11 +10,16 @@ mod failed_ports;
 mod inputs;
 mod note_end_retry;
 mod outputs;
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+mod page_timer;
 mod ports_and_connections;
 mod progress;
+#[cfg(all(test, not(all(target_arch = "wasm32", target_os = "unknown"))))]
+mod step_tests;
 
+use crate::RefCountedWeak;
 use std::cell::Cell;
-use std::sync::{Arc, OnceLock, Weak};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use tutti_midi_os::tutti_midi_time::Clock;
@@ -34,9 +40,16 @@ pub(crate) use ports_and_connections::{ConnectionEntry, PortKind, PortsAndConnec
 use ports_and_connections::{PortToClose, is_same};
 pub(crate) use progress::ThreadProgress;
 
-/// How long [`Connections::step`] lets pass before it is called again if nothing is due. A change
-/// wakes the one who calls it before.
-const IDLE_STEP_INTERVAL: Duration = Duration::from_secs(60);
+/// When [`Connections::step`] is to be called again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NextStep {
+    /// At this time, or when woken before it.
+    At(Instant),
+    /// Nothing is due: when woken.
+    WhenWoken,
+    /// All ports are closed: never.
+    Closed,
+}
 
 /// What [`Connections::step`] keeps from one call to the next.
 #[derive(Default)]
@@ -83,7 +96,7 @@ fn in_function<R>(function: impl FnOnce() -> R) -> R {
 pub(crate) struct Connections {
     /// The client, and its clock. The client is weak because it holds the function that uses
     /// this.
-    client: OnceLock<(Weak<Client>, Clock)>,
+    client: OnceLock<(RefCountedWeak<Client>, Clock)>,
     /// The functions of the app run while one of these is locked, so that none runs after its
     /// connection is dropped. No port is opened or closed meanwhile, because the system can take
     /// long for it. They are apart, so that what arrives does not wait for an output's function.
@@ -93,6 +106,8 @@ pub(crate) struct Connections {
     /// Those to notify when the list of ports changes.
     port_list_notifiers: Mutex<Vec<Notifier>>,
     progress: Arc<ThreadProgress>,
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    page_timer: page_timer::PageTimer,
 }
 
 impl Connections {
@@ -104,10 +119,12 @@ impl Connections {
             open_output_ports: OpenOutputPorts::default(),
             port_list_notifiers: Mutex::new(Vec::new()),
             progress: Arc::default(),
+            #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+            page_timer: Default::default(),
         }
     }
 
-    pub(crate) fn set_client(&self, client: Weak<Client>, clock: Clock) {
+    pub(crate) fn set_client(&self, client: RefCountedWeak<Client>, clock: Clock) {
         let _ = self.client.set((client, clock));
     }
 
@@ -193,9 +210,11 @@ impl Connections {
         has_events
     }
 
-    /// Lets the thread look at the ports.
+    /// Lets the thread, or the timer of a page, look at the ports.
     pub(crate) fn wake(&self) {
         self.progress.wake();
+        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+        self.page_timer.step_at(Instant::now());
     }
 
     pub(crate) fn add_change_notifier(&self, notifier: Notifier) {
@@ -211,11 +230,20 @@ impl Connections {
     }
 
     /// Stops the thread, and waits until it has closed the ports, for at most `timeout`.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub(crate) fn stop(&self, timeout: Duration) {
         self.progress.stop(timeout);
     }
 
+    /// Lets the steps close the ports. In a page nothing can be waited for.
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    pub(crate) fn stop(&self) {
+        self.progress.stop();
+        self.wake();
+    }
+
     /// Says that the thread holds nothing any more.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub(crate) fn mark_thread_ended(&self) {
         self.progress.mark_thread_ended();
     }
@@ -225,22 +253,23 @@ impl Connections {
     }
 
     /// Opens and closes ports until it is stopped.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub(crate) fn run(&self, client: &Client) {
         let mut state = StepState::default();
-        while let Some(next_step) = self.step(client, &mut state, Instant::now) {
-            self.progress.wait_for_change(next_step, state.is_closing);
+        loop {
+            let until = match self.step(client, &mut state, Instant::now) {
+                NextStep::At(time) => Some(time),
+                NextStep::WhenWoken => None,
+                NextStep::Closed => return,
+            };
+            self.progress.wait_for_change(until, state.is_closing);
         }
     }
 
-    /// Does what there is to do, and returns when to be called again if nothing changes before,
-    /// or `None` once all ports are closed. It does not wait for anything but the system.
+    /// Does what there is to do, and returns when to be called again if nothing changes before.
+    /// It does not wait for anything but the system.
     /// `now` is asked again after each call of the system that can take long.
-    fn step(
-        &self,
-        client: &Client,
-        state: &mut StepState,
-        now: impl Fn() -> Instant,
-    ) -> Option<Instant> {
+    fn step(&self, client: &Client, state: &mut StepState, now: impl Fn() -> Instant) -> NextStep {
         state.is_closing |= self.progress.is_stopped();
         if state.is_closing {
             return self.step_to_close(now());
@@ -287,24 +316,25 @@ impl Connections {
             let next_times = next_input.into_iter().chain(next_output);
             next_times.chain(next_note_end).min()
         };
-        Some(next_step.unwrap_or_else(|| now() + IDLE_STEP_INTERVAL))
+        next_step.map_or(NextStep::WhenWoken, NextStep::At)
     }
 
     /// [`step`](Self::step) once it is stopped. No connection is left then but the dropped ones
     /// that still have ends to send, and each of those gives up in a bounded time: they go on
     /// being offered before the ports are closed.
-    fn step_to_close(&self, now: Instant) -> Option<Instant> {
+    fn step_to_close(&self, now: Instant) -> NextStep {
         self.remove_dropped::<InputPorts>();
         self.remove_dropped::<OutputPorts>();
         let mut outputs = self.outputs.lock();
         outputs.retry_note_ends(now);
         let next_note_end = outputs.next_note_end_retry();
         drop(outputs);
-        if next_note_end.is_none() {
-            self.close_all_ports::<InputPorts>();
-            self.close_all_ports::<OutputPorts>();
+        if let Some(time) = next_note_end {
+            return NextStep::At(time);
         }
-        next_note_end
+        self.close_all_ports::<InputPorts>();
+        self.close_all_ports::<OutputPorts>();
+        NextStep::Closed
     }
 
     /// Closes the ports that are gone and opens those that are missing. Returns when to look
