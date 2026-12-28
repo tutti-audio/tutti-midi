@@ -1,7 +1,7 @@
 //! [`OutputConnection`]: MIDI to one port, whenever it is there.
 
-use crate::RefCounted;
 use std::fmt;
+use std::sync::Arc;
 use std::sync::mpsc::TrySendError;
 
 use tutti_midi_os::tutti_ump::Ump;
@@ -225,17 +225,13 @@ pub enum OutputEvent {
 /// ```
 #[must_use = "the port is closed when it is dropped"]
 pub struct OutputConnection {
-    ports: RefCounted<MidiSystem>,
+    ports: Arc<MidiSystem>,
     id: u64,
-    route: RefCounted<SendRoute>,
+    route: Arc<SendRoute>,
 }
 
 impl OutputConnection {
-    pub(crate) const fn new(
-        ports: RefCounted<MidiSystem>,
-        id: u64,
-        route: RefCounted<SendRoute>,
-    ) -> Self {
+    pub(crate) const fn new(ports: Arc<MidiSystem>, id: u64, route: Arc<SendRoute>) -> Self {
         Self { ports, id, route }
     }
 

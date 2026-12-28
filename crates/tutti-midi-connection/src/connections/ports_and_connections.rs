@@ -17,13 +17,14 @@ use super::failed_ports::{FailedPorts, MAX_RETRY_DELAY, RETRY_DELAY};
 use super::in_function;
 use super::{ConnectionCell, PortChoice};
 use crate::ConnectionState;
+use crate::page_local::PageLocal;
 
 /// Whether connections are inputs or outputs, and what differs between them.
 pub(crate) trait PortKind: Sized {
     /// An open port.
     type Handle;
     /// What the app's function is told.
-    type Event;
+    type Event: 'static;
     /// What a connection of this kind has besides what both have.
     type ConnectionState;
     /// What the app asks a connection of this kind for.
@@ -163,7 +164,8 @@ pub(crate) struct ConnectionEntry<K: PortKind> {
     /// The ports of the connection's direction that the system lists, once it has listed them.
     listed_ports: Option<Arc<[Port]>>,
     system_failure: Option<Error>,
-    on_event: EventFunction<K>,
+    /// `None` once it is called no more.
+    on_event: Option<EventFunction<K>>,
     /// Whether the app has dropped it, and it stays only to end what it sent.
     is_dropped_by_app: bool,
     /// The open ports that it has been told of.
@@ -189,10 +191,12 @@ pub(crate) struct ReportedOpenPort {
 
 /// The function of the app.
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-pub(crate) type EventFunction<K> = Box<dyn FnMut(<K as PortKind>::Event) + Send>;
+pub(crate) type BoxedFunction<K> = Box<dyn FnMut(<K as PortKind>::Event) + Send>;
 /// The function of the app. In a page it may capture what cannot cross threads.
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-pub(crate) type EventFunction<K> = Box<dyn FnMut(<K as PortKind>::Event)>;
+pub(crate) type BoxedFunction<K> = Box<dyn FnMut(<K as PortKind>::Event)>;
+/// The function of the app, which in a page stays on the page's thread.
+pub(crate) type EventFunction<K> = PageLocal<BoxedFunction<K>>;
 
 struct OpenPort<K: PortKind> {
     port: Port,
@@ -273,9 +277,9 @@ impl<K: PortKind> PortsAndConnections<K> {
         let entry = &mut self.entries[index];
         if K::end_notes_at_drop(&mut entry.state) && entry.error.is_none() {
             entry.is_dropped_by_app = true;
-            return Some(std::mem::replace(&mut entry.on_event, Box::new(|_| {})));
+            return entry.on_event.take();
         }
-        Some(self.entries.swap_remove(index).on_event)
+        self.entries.swap_remove(index).on_event
     }
 
     /// Offers the ports what they refused, and removes the dropped connections that are finished.
@@ -437,7 +441,7 @@ impl<K: PortKind> PortsAndConnections<K> {
         let left_behind = K::leave_port(&mut entry.state).map(|state| {
             let config = entry.config.clone();
             let cell = Arc::new(ConnectionCell::new(config.clone()));
-            let mut old = ConnectionEntry::new(config, cell, Box::new(|_| {}), state);
+            let mut old = ConnectionEntry::new(config, cell, None, state);
             old.is_dropped_by_app = true;
             old.open_ports = entry.open_ports.clone();
             // It offers the ends to the port that it left, and to no other.
@@ -694,7 +698,7 @@ impl<K: PortKind> ConnectionEntry<K> {
     pub(crate) fn new(
         config: K::Config,
         cell: Arc<ConnectionCell<K::Config>>,
-        on_event: EventFunction<K>,
+        on_event: Option<EventFunction<K>>,
         state: K::ConnectionState,
     ) -> Self {
         let chosen_port = K::chosen_port(&config).cloned();
@@ -718,6 +722,10 @@ impl<K: PortKind> ConnectionEntry<K> {
             error: None,
             state,
         }
+    }
+
+    pub(crate) fn set_function(&mut self, on_event: EventFunction<K>) {
+        self.on_event = Some(on_event);
     }
 
     pub(super) fn is_config_pending(&self) -> bool {
@@ -795,7 +803,8 @@ impl<K: PortKind> ConnectionEntry<K> {
     pub(super) fn deliver(&mut self, event: K::Event) {
         if self.error.is_none()
             && !self.cell.is_dropped()
-            && in_function(|| catch(|| (self.on_event)(event)).is_err())
+            && let Some(on_event) = &mut self.on_event
+            && in_function(|| catch(|| on_event.with_mut(|on_event| on_event(event))).is_err())
         {
             // The thread closes the ports that no other connection asks for.
             self.error = Some(Error::Panicked);

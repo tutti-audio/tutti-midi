@@ -17,9 +17,8 @@ mod progress;
 #[cfg(all(test, not(all(target_arch = "wasm32", target_os = "unknown"))))]
 mod step_tests;
 
-use crate::RefCountedWeak;
 use std::cell::Cell;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, Weak};
 use std::time::Duration;
 
 use tutti_midi_os::tutti_midi_time::Clock;
@@ -30,13 +29,16 @@ use tutti_rt_notify::Notifier;
 use tutti_rt_panic::catch;
 use web_time::Instant;
 
+use crate::page_local::PageLocal;
 use crate::ready::PortsReady;
 
 pub(crate) use connection_cell::{ConnectionCell, PortChoice};
 pub(crate) use inputs::InputPorts;
 use outputs::{OpenOutputPorts, is_sending};
 pub(crate) use outputs::{OutputPorts, SendRoute};
-pub(crate) use ports_and_connections::{ConnectionEntry, PortKind, PortsAndConnections};
+pub(crate) use ports_and_connections::{
+    BoxedFunction, ConnectionEntry, PortKind, PortsAndConnections,
+};
 use ports_and_connections::{PortToClose, is_same};
 pub(crate) use progress::ThreadProgress;
 
@@ -54,7 +56,6 @@ enum NextStep {
 /// What [`Connections::step`] keeps from one call to the next.
 #[derive(Default)]
 struct StepState {
-    last_listed_ports: Vec<Port>,
     has_notified_failure: bool,
     /// Whether it has seen that it is stopped.
     is_closing: bool,
@@ -96,7 +97,7 @@ fn in_function<R>(function: impl FnOnce() -> R) -> R {
 pub(crate) struct Connections {
     /// The client, and its clock. The client is weak because it holds the function that uses
     /// this.
-    client: OnceLock<(RefCountedWeak<Client>, Clock)>,
+    client: OnceLock<(Weak<PageLocal<Client>>, Clock)>,
     /// The functions of the app run while one of these is locked, so that none runs after its
     /// connection is dropped. No port is opened or closed meanwhile, because the system can take
     /// long for it. They are apart, so that what arrives does not wait for an output's function.
@@ -105,6 +106,8 @@ pub(crate) struct Connections {
     open_output_ports: OpenOutputPorts,
     /// Those to notify when the list of ports changes.
     port_list_notifiers: Mutex<Vec<Notifier>>,
+    /// The list of ports as the last step saw it.
+    listed_ports: Mutex<Vec<Port>>,
     progress: Arc<ThreadProgress>,
     #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
     page_timer: page_timer::PageTimer,
@@ -118,13 +121,14 @@ impl Connections {
             outputs: Mutex::new(PortsAndConnections::default()),
             open_output_ports: OpenOutputPorts::default(),
             port_list_notifiers: Mutex::new(Vec::new()),
+            listed_ports: Mutex::new(Vec::new()),
             progress: Arc::default(),
             #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
             page_timer: Default::default(),
         }
     }
 
-    pub(crate) fn set_client(&self, client: RefCountedWeak<Client>, clock: Clock) {
+    pub(crate) fn set_client(&self, client: Weak<PageLocal<Client>>, clock: Clock) {
         let _ = self.client.set((client, clock));
     }
 
@@ -146,8 +150,9 @@ impl Connections {
     /// Removes a connection that the app drops. Its function is not called after this returns,
     /// except that a call that runs on another thread finishes, if this is itself in a function.
     pub(crate) fn remove_connection<K: PortKind>(&self, id: u64, cell: &ConnectionCell<K::Config>) {
-        if is_in_function() {
-            // The table may be locked around this call, so the thread removes it.
+        if is_in_function() || !self.is_on_page_thread() {
+            // The table may be locked around this call, or the function is out of reach from this
+            // thread of a page. So the thread, or the page, removes it.
             cell.mark_dropped();
             self.wake();
             return;
@@ -156,6 +161,23 @@ impl Connections {
         // What the app's function holds can run any code when it is dropped, so no lock is held.
         drop(on_event);
         self.wake();
+    }
+
+    /// Whether this thread can reach what stays on the thread that opened the ports: always,
+    /// but in a web page with threads.
+    pub(crate) fn is_on_page_thread(&self) -> bool {
+        let client = self.client.get().and_then(|(client, _)| client.upgrade());
+        client.is_none_or(|client| client.with(|_| ()).is_some())
+    }
+
+    /// Returns the ports that the last step saw.
+    pub(crate) fn last_listed_ports(&self) -> Vec<Port> {
+        self.listed_ports.lock().clone()
+    }
+
+    /// Returns why the system failed, as far as it has been seen.
+    pub(crate) fn system_failure(&self) -> Option<Error> {
+        self.progress.system_failure()
     }
 
     /// Removes the connections that were dropped in a function.
@@ -186,7 +208,8 @@ impl Connections {
         };
         let has_events = client
             .upgrade()
-            .is_some_and(|client| self.take_events(&client));
+            .and_then(|client| client.with(|client| self.take_events(client)))
+            .unwrap_or(false);
         let must_close = self.inputs.lock().read_all_ports(*clock);
         if has_events || must_close || self.open_output_ports.has_closed_port() {
             self.wake();
@@ -279,8 +302,13 @@ impl Connections {
         // Before the list is read, so that one that is ready by now is in it.
         let was_ready = self.progress.is_ready();
         let ports = client.ports();
-        if ports != state.last_listed_ports {
-            state.last_listed_ports.clone_from(&ports);
+        let mut listed_ports = self.listed_ports.lock();
+        let has_changed = ports != *listed_ports;
+        if has_changed {
+            listed_ports.clone_from(&ports);
+        }
+        drop(listed_ports);
+        if has_changed {
             self.notify_port_list_change();
         }
         if !ports.is_empty() {

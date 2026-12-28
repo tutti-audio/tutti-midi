@@ -92,23 +92,15 @@
 //! - `serde`: `Serialize` and `Deserialize` for [`InputConfig`] and [`OutputConfig`].
 #![forbid(unsafe_code)]
 
-/// The pointer that counts its users, of what a port's handle is in: in a web page such a thing
-/// cannot cross threads, so it is `Rc` there.
-#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-type RefCounted<T> = std::sync::Arc<T>;
-#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-type RefCountedWeak<T> = std::sync::Weak<T>;
-#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-type RefCounted<T> = std::rc::Rc<T>;
-#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-type RefCountedWeak<T> = std::rc::Weak<T>;
-
 mod connections;
 mod input;
 mod output;
+mod page_local;
 mod ports;
 mod ready;
 mod state;
+#[cfg(all(test, target_arch = "wasm32", target_os = "unknown"))]
+mod web_tests;
 
 /// Runs the example of the README as a documentation test.
 #[cfg(doctest)]
@@ -120,6 +112,15 @@ pub use output::{OutputConfig, OutputConnection, OutputEvent};
 pub use ports::Ports;
 pub use ready::PortsReady;
 pub use state::ConnectionState;
+
+// What a program shares between threads it can share in a web page too.
+const _: () = {
+    const fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<Ports>();
+    assert_send_sync::<InputConnection>();
+    assert_send_sync::<OutputConnection>();
+    assert_send_sync::<PortsReady>();
+};
 /// The ports of the system, whose types this crate takes and gives, re-exported.
 pub use tutti_midi_os;
 /// The notifier that [`Ports::add_change_notifier`] takes, re-exported.

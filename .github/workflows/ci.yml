@@ -103,7 +103,7 @@ jobs:
       - run: cargo test -p tutti-midi-os --target wasm32-unknown-unknown --lib --test web --locked
         env:
           CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
-      - run: cargo test -p tutti-midi-connection --target wasm32-unknown-unknown --test web --locked
+      - run: cargo test -p tutti-midi-connection --target wasm32-unknown-unknown --lib --locked
         env:
           CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
 

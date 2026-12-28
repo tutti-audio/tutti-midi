@@ -1,6 +1,5 @@
 //! [`Ports`]: the MIDI ports of the computer.
 
-use crate::RefCounted;
 use std::fmt;
 use std::sync::Arc;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
@@ -14,11 +13,12 @@ use tutti_midi_os::{Builder, Client, Error, Port};
 use tutti_rt_notify::Notifier;
 
 use crate::connections::{
-    ConnectionCell, ConnectionEntry, Connections, InputPorts, OutputPorts, SendRoute,
-    is_in_function,
+    BoxedFunction, ConnectionCell, ConnectionEntry, Connections, InputPorts, OutputPorts, PortKind,
+    SendRoute, is_in_function,
 };
 use crate::input::{InputConfig, InputConnection, InputEvent};
 use crate::output::{OutputConfig, OutputConnection, OutputEvent};
+use crate::page_local::PageLocal;
 use crate::ready::PortsReady;
 
 /// How long a drop waits for the system to close the ports.
@@ -32,6 +32,17 @@ const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 /// not let it happen on the audio thread. A port that takes longer is closed afterwards.
 ///
 /// Within that second, what was sent to an output and is due by then still comes out.
+///
+/// # In a web page
+///
+/// `Ports` and its connections are `Send` and `Sync` there as elsewhere, but the ports belong to
+/// the thread that opened them. Only a build with threads has another one. On such a thread
+/// `connect_input` and `connect_output` return a connection that has ended with
+/// [`Error::Unsupported`], `send_at` is `Disconnected`, and [`list`](Self::list) and
+/// [`error`](Self::error) answer what the ports' thread last saw. What `set_config`, `reopen`,
+/// `release`, `give_up` and a drop ask for is done when the ports' thread next has something to
+/// do: at a timer that is set, at a change of the ports, or at a call on that thread. While
+/// nothing is due there is no timer, so that can take long.
 ///
 /// # What a connection's function may call
 ///
@@ -82,12 +93,12 @@ const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 /// # Ok::<(), tutti_midi_connection::tutti_midi_os::Error>(())
 /// ```
 #[derive(Clone)]
-pub struct Ports(RefCounted<MidiSystem>);
+pub struct Ports(Arc<MidiSystem>);
 
 pub(crate) struct MidiSystem {
     /// Empty only while it is dropped.
-    client: Option<RefCounted<Client>>,
-    pub(crate) connections: RefCounted<Connections>,
+    client: Option<Arc<PageLocal<Client>>>,
+    pub(crate) connections: Arc<Connections>,
 }
 
 impl Ports {
@@ -126,12 +137,30 @@ impl Ports {
         #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
         start_thread(&client, &connections)?;
         #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-        connections.start_page_steps(RefCounted::clone(&client));
+        connections.start_page_steps(Arc::clone(&client));
         Ok(Self::new(client, connections))
     }
 
-    pub(crate) fn new(client: RefCounted<Client>, connections: RefCounted<Connections>) -> Self {
-        Self(RefCounted::new(MidiSystem {
+    /// Adds a connection with its function, and returns its number. On another thread of a page
+    /// than the one of these `Ports`, the function could not be called: the connection has ended.
+    fn add_connection<K: PortKind>(
+        &self,
+        mut entry: ConnectionEntry<K>,
+        cell: &ConnectionCell<K::Config>,
+        on_event: BoxedFunction<K>,
+    ) -> u64 {
+        if !self.0.connections.is_on_page_thread() {
+            cell.mark_ended(Error::Unsupported(
+                "a connection is made on the thread of the page that opened the Ports",
+            ));
+            return u64::MAX;
+        }
+        entry.set_function(PageLocal::new(on_event));
+        self.0.connections.add_connection(entry)
+    }
+
+    pub(crate) fn new(client: Arc<PageLocal<Client>>, connections: Arc<Connections>) -> Self {
+        Self(Arc::new(MidiSystem {
             client: Some(client),
             connections,
         }))
@@ -153,7 +182,8 @@ impl Ports {
     /// Returns the ports that are there now.
     #[must_use]
     pub fn list(&self) -> Vec<Port> {
-        self.0.client().ports()
+        let ports = self.0.client().with(Client::ports);
+        ports.unwrap_or_else(|| self.0.connections.last_listed_ports())
     }
 
     /// Notifies `notifier` each time what [`list`](Self::list) returns has changed, and when the
@@ -187,7 +217,8 @@ impl Ports {
     /// After a failure nothing is connected any more. Open new `Ports` to try again.
     #[must_use]
     pub fn error(&self) -> Option<Error> {
-        self.0.client().error()
+        let error = self.0.client().with(Client::error);
+        error.unwrap_or_else(|| self.0.connections.system_failure())
     }
 
     /// Connects the ports that `config` asks for, now and whenever they are plugged in, until the
@@ -201,6 +232,10 @@ impl Ports {
     /// what it can do with `Ports` and the connections.
     ///
     /// If it panics, the connection ends with [`Error::Panicked`]. See [`InputConnection::error`].
+    ///
+    /// No function of a connection is called from inside this call, `connect_output`,
+    /// `set_config`, `reopen` or a drop, on any platform. The function hears of nothing before
+    /// this has returned.
     ///
     /// # Panics
     ///
@@ -220,14 +255,10 @@ impl Ports {
         );
         let config = config.normalized();
         let cell = Arc::new(ConnectionCell::new(config.clone()));
-        let entry = ConnectionEntry::<InputPorts>::new(
-            config,
-            Arc::clone(&cell),
-            Box::new(on_event),
-            Losses::ZERO,
-        );
-        let id = self.0.connections.add_connection(entry);
-        InputConnection::new(RefCounted::clone(&self.0), id, cell)
+        let entry =
+            ConnectionEntry::<InputPorts>::new(config, Arc::clone(&cell), None, Losses::ZERO);
+        let id = self.add_connection(entry, &cell, Box::new(on_event));
+        InputConnection::new(Arc::clone(&self.0), id, cell)
     }
 
     /// Connects the port that `config` names, to send to it, now and whenever it is plugged in,
@@ -246,6 +277,8 @@ impl Ports {
     ///
     /// If it panics, the connection ends with [`Error::Panicked`]. See
     /// [`OutputConnection::error`].
+    ///
+    /// As with [`connect_input`](Self::connect_input), it is not called from inside this call.
     ///
     /// # Examples
     ///
@@ -286,38 +319,40 @@ impl Ports {
              itself: send what is needed to another thread, and connect there"
         );
         let config = config.normalized();
-        let route = RefCounted::new(SendRoute::new(config.clone()));
+        let route = Arc::new(SendRoute::new(config.clone()));
         let cell = Arc::clone(&route.cell);
-        let state = RefCounted::clone(&route);
-        let entry = ConnectionEntry::<OutputPorts>::new(config, cell, Box::new(on_event), state);
-        let id = self.0.connections.add_connection(entry);
-        OutputConnection::new(RefCounted::clone(&self.0), id, route)
+        let state = Arc::clone(&route);
+        let entry = ConnectionEntry::<OutputPorts>::new(config, Arc::clone(&cell), None, state);
+        let id = self.add_connection(entry, &cell, Box::new(on_event));
+        OutputConnection::new(Arc::clone(&self.0), id, route)
     }
 }
 
 /// Opens the client, and what keeps the connections to it.
 pub(crate) fn open_client(
     builder: Builder,
-) -> Result<(RefCounted<Client>, RefCounted<Connections>), Error> {
-    let connections = RefCounted::new(Connections::new());
-    let notified_connections = RefCounted::clone(&connections);
+) -> Result<(Arc<PageLocal<Client>>, Arc<Connections>), Error> {
+    let connections = Arc::new(Connections::new());
+    let notified_connections = Arc::clone(&connections);
     let builder = builder.notify(move || notified_connections.read_client());
-    let client = RefCounted::new(builder.open()?);
-    connections.set_client(RefCounted::downgrade(&client), client.clock());
+    let client = builder.open()?;
+    let clock = client.clock();
+    let client = Arc::new(PageLocal::new(client));
+    connections.set_client(Arc::downgrade(&client), clock);
     Ok((client, connections))
 }
 
 /// Starts the thread that opens and closes the ports.
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 fn start_thread(
-    client: &RefCounted<Client>,
-    connections: &RefCounted<Connections>,
+    client: &Arc<PageLocal<Client>>,
+    connections: &Arc<Connections>,
 ) -> Result<(), Error> {
     let thread = thread::Builder::new().name("tutti-midi-connection".to_owned());
     let thread = thread.spawn({
-        let (client, connections) = (RefCounted::clone(client), RefCounted::clone(connections));
+        let (client, connections) = (Arc::clone(client), Arc::clone(connections));
         move || {
-            connections.run(&client);
+            client.with(|client| connections.run(client));
             drop(client);
             connections.mark_thread_ended();
         }
@@ -328,14 +363,14 @@ fn start_thread(
 
 impl PartialEq for Ports {
     fn eq(&self, other: &Self) -> bool {
-        RefCounted::ptr_eq(&self.0, &other.0)
+        Arc::ptr_eq(&self.0, &other.0)
     }
 }
 
 impl Eq for Ports {}
 
 impl MidiSystem {
-    pub(crate) fn client(&self) -> &Client {
+    pub(crate) fn client(&self) -> &PageLocal<Client> {
         self.client.as_ref().expect("it is taken only by a drop")
     }
 }
@@ -362,8 +397,11 @@ impl Drop for MidiSystem {
 
 impl fmt::Debug for Ports {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Ports")
-            .field("client", &self.0.client())
-            .finish_non_exhaustive()
+        let mut debug = f.debug_struct("Ports");
+        // Another thread of a page cannot read it.
+        self.0.client().with(|client| {
+            debug.field("client", client);
+        });
+        debug.finish_non_exhaustive()
     }
 }

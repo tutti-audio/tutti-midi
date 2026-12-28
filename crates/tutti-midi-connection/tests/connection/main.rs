@@ -4,6 +4,7 @@
 //! slow machine does not make it fail unless it stops for most of a second.
 #![cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 
+mod calls;
 mod input;
 mod list;
 mod missing;

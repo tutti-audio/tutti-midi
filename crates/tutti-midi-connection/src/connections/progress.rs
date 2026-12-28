@@ -50,6 +50,14 @@ impl ThreadProgress {
         self.flags.lock().is_stopped = true;
     }
 
+    /// Returns why the system failed, if it has.
+    pub(super) fn system_failure(&self) -> Option<Error> {
+        match &self.flags.lock().ready {
+            Some(Err(error)) if !matches!(error, Error::Closed) => Some(error.clone()),
+            _ => None,
+        }
+    }
+
     pub(super) fn is_stopped(&self) -> bool {
         self.flags.lock().is_stopped
     }

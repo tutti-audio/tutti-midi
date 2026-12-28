@@ -1,8 +1,8 @@
 //! [`PageTimer`]: what calls the step in a web page, where no thread can start. It is the page's
 //! own `setTimeout`.
 
-use crate::RefCounted;
-use std::cell::RefCell;
+use std::sync::Arc;
+use std::sync::OnceLock;
 
 use js_sys::{Function, Reflect};
 use tutti_midi_os::Client;
@@ -11,27 +11,27 @@ use wasm_bindgen::{JsCast, JsValue};
 use web_time::Instant;
 
 use super::{Connections, NextStep, StepState};
+use crate::page_local::PageLocal;
 
-/// The timer of the steps. Empty before they start, and again once all ports are closed, so that
-/// nothing keeps itself alive then.
+/// The timer of the steps, on the thread that started them; on another thread of a page it does
+/// nothing. It keeps the client, whose hook keeps [`Connections`], which keeps this, until the step
+/// that has closed all ports: that one drops the client, so that nothing keeps itself alive.
 #[derive(Default)]
-pub(super) struct PageTimer(RefCell<Option<Stepping>>);
+pub(super) struct PageTimer(OnceLock<PageLocal<TimedSteps>>);
 
-struct Stepping {
+struct TimedSteps {
     /// The client and what the steps keep. Empty while a step is running.
-    step_input: Option<(RefCounted<Client>, StepState)>,
+    client_and_state: Option<(Arc<PageLocal<Client>>, StepState)>,
     on_timer: Closure<dyn FnMut()>,
     /// The timer that is set.
     timeout: Option<Timeout>,
-    /// Kept until all ports are closed: a client that has failed keeps no hook, which else
-    /// would, and a timer must not outlive what it calls.
-    _connections: RefCounted<Connections>,
 }
 
-/// A timer that is set when all is dropped is one that was woken during the last step.
-impl Drop for Stepping {
+/// A timer must not outlive what it calls. One can be set when this is dropped: where the client
+/// has failed, it keeps no hook, so the drop of `Ports` drops all.
+impl Drop for TimedSteps {
     fn drop(&mut self) {
-        clear(self.timeout.take());
+        clear_timeout(self.timeout.take());
     }
 }
 
@@ -49,7 +49,7 @@ fn global_function(name: &str) -> Function {
         .expect("a page and node have timers")
 }
 
-fn clear(timeout: Option<Timeout>) {
+fn clear_timeout(timeout: Option<Timeout>) {
     if let Some(timeout) = timeout {
         global_function("clearTimeout")
             .call1(&js_sys::global(), &timeout.id)
@@ -60,74 +60,72 @@ fn clear(timeout: Option<Timeout>) {
 impl PageTimer {
     /// Sets the timer for a step at `time`, unless one that is as early is set.
     pub(super) fn step_at(&self, time: Instant) {
-        let mut stepping = self.0.borrow_mut();
-        let Some(stepping) = stepping.as_mut() else {
-            return;
-        };
-        if stepping
-            .timeout
-            .as_ref()
-            .is_some_and(|set| set.due_at <= time)
-        {
+        if let Some(steps) = self.0.get() {
+            steps.with_shared_mut(|steps| steps.set_timeout(time));
+        }
+    }
+}
+
+impl TimedSteps {
+    fn set_timeout(&mut self, time: Instant) {
+        if self.timeout.as_ref().is_some_and(|set| set.due_at <= time) {
             return;
         }
-        clear(stepping.timeout.take());
+        clear_timeout(self.timeout.take());
         // Rounded up, so that the step finds it due.
         let wait = time.saturating_duration_since(Instant::now());
         let milliseconds = (wait.as_secs_f64() * 1000.0).ceil();
         let id = global_function("setTimeout")
             .call2(
                 &js_sys::global(),
-                stepping.on_timer.as_ref(),
+                self.on_timer.as_ref(),
                 &JsValue::from_f64(milliseconds),
             )
             .expect("setTimeout does not throw");
-        stepping.timeout = Some(Timeout { id, due_at: time });
+        self.timeout = Some(Timeout { id, due_at: time });
     }
 }
 
 impl Connections {
     /// Lets the timer of the page open and close ports from here on.
-    pub(crate) fn start_page_steps(self: &RefCounted<Self>, client: RefCounted<Client>) {
-        let connections = RefCounted::downgrade(self);
+    pub(crate) fn start_page_steps(self: &Arc<Self>, client: Arc<PageLocal<Client>>) {
+        let connections = Arc::downgrade(self);
         let on_timer = Closure::new(move || {
             if let Some(connections) = connections.upgrade() {
                 connections.step_on_timer();
             }
         });
-        *self.page_timer.0.borrow_mut() = Some(Stepping {
-            step_input: Some((client, StepState::default())),
+        let steps = PageLocal::new(TimedSteps {
+            client_and_state: Some((client, StepState::default())),
             on_timer,
             timeout: None,
-            _connections: RefCounted::clone(self),
         });
+        // They are started once.
+        let _ = self.page_timer.0.set(steps);
         self.wake();
     }
 
     fn step_on_timer(&self) {
-        // Nothing is borrowed during the step, as it calls what wakes.
-        let step_input = self
-            .page_timer
-            .0
-            .borrow_mut()
-            .as_mut()
-            .and_then(|stepping| {
-                stepping.timeout = None;
-                stepping.step_input.take()
-            });
-        let Some((client, mut state)) = step_input else {
+        let Some(timer) = self.page_timer.0.get() else {
             return;
         };
-        let next_step = self.step(&client, &mut state, Instant::now);
+        // Nothing is borrowed during the step, as it calls what wakes.
+        let client_and_state = timer.with_shared_mut(|steps| {
+            steps.timeout = None;
+            steps.client_and_state.take()
+        });
+        let Some((client, mut state)) = client_and_state.flatten() else {
+            return;
+        };
+        let Some(next_step) = client.with(|client| self.step(client, &mut state, Instant::now))
+        else {
+            return;
+        };
         if next_step == NextStep::Closed {
-            // Nothing is borrowed while it is dropped.
-            let stepping = self.page_timer.0.borrow_mut().take();
-            drop(stepping);
+            // The client goes with this return.
             return;
         }
-        if let Some(stepping) = self.page_timer.0.borrow_mut().as_mut() {
-            stepping.step_input = Some((client, state));
-        }
+        timer.with_shared_mut(|steps| steps.client_and_state = Some((client, state)));
         if let NextStep::At(time) = next_step {
             self.page_timer.step_at(time);
         }

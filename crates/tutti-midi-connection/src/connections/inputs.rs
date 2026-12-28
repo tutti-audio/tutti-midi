@@ -1,6 +1,7 @@
 //! What is particular to inputs: what arrives, and what is lost of it.
 
 use super::offset_time;
+use crate::page_local::PageLocal;
 use tutti_midi_os::tutti_midi_time::Clock;
 use tutti_midi_os::tutti_ump::stream::Protocol;
 use tutti_midi_os::tutti_units::Losses;
@@ -14,7 +15,7 @@ use crate::input::{InputConfig, InputEvent};
 pub(crate) struct InputPorts;
 
 impl PortKind for InputPorts {
-    type Handle = Input;
+    type Handle = PageLocal<Input>;
     type Event = InputEvent;
     /// The packets lost, of which the connection has been told.
     type ConnectionState = Losses;
@@ -42,63 +43,67 @@ impl PortKind for InputPorts {
         direction.is_input()
     }
 
-    fn open_port(_: &Connections, client: &Client, port: &Port) -> Result<Input, Error> {
-        client.open_input(port)
+    fn open_port(_: &Connections, client: &Client, port: &Port) -> Result<PageLocal<Input>, Error> {
+        client.open_input(port).map(PageLocal::new)
     }
 
-    fn is_closed(input: &Input) -> bool {
-        input.is_closed()
+    fn is_closed(input: &PageLocal<Input>) -> bool {
+        input.with(Input::is_closed).unwrap_or(false)
     }
 
-    fn error(input: &Input) -> Option<Error> {
-        input.error()
+    fn error(input: &PageLocal<Input>) -> Option<Error> {
+        input.with(Input::error)?
     }
 
-    fn protocol(input: &Input) -> Option<Protocol> {
-        input.protocol()
+    fn protocol(input: &PageLocal<Input>) -> Option<Protocol> {
+        input.with(Input::protocol)?
     }
 
     fn read(
         port: &Port,
-        input: &Input,
+        input: &PageLocal<Input>,
         entries: &mut [ConnectionEntry<Self>],
         clock: Clock,
     ) -> Losses {
-        // What was lost by now came after what is in the queue. What is lost from now on is told the
-        // next time, because more can be in the queue before it.
-        let losses = input.losses();
-        while let Some(arrival) = input.next_event() {
-            for entry in entries.iter_mut().filter(|entry| entry.is_using(port)) {
-                entry.deliver(InputEvent::Received {
-                    port: port.id,
-                    packet: arrival.ump,
-                    at: offset_time(
-                        clock.to_reading(arrival.arrived_at),
-                        -entry.cell.read_config(|config| config.latency_offset),
-                    ),
-                });
+        // The ports are read on the thread that opened them.
+        let losses = input.with(|input| {
+            // What was lost by now came after what is in the queue. What is lost from now on is told the
+            // next time, because more can be in the queue before it.
+            let losses = input.losses();
+            while let Some(arrival) = input.next_event() {
+                for entry in entries.iter_mut().filter(|entry| entry.is_using(port)) {
+                    entry.deliver(InputEvent::Received {
+                        port: port.id,
+                        packet: arrival.ump,
+                        at: offset_time(
+                            clock.to_reading(arrival.arrived_at),
+                            -entry.cell.read_config(|config| config.latency_offset),
+                        ),
+                    });
+                }
             }
-        }
 
-        for entry in entries {
-            if entry.is_using(port) {
-                entry.report_losses(port, losses);
+            for entry in entries {
+                if entry.is_using(port) {
+                    entry.report_losses(port, losses);
+                }
             }
-        }
-        losses
+            losses
+        });
+        losses.unwrap_or(Losses::ZERO)
     }
 
     // Which ports it uses is in its list of them, and that is all an input needs.
-    fn attach(_: &mut Losses, _: &Input, _: Losses) {}
+    fn attach(_: &mut Losses, _: &PageLocal<Input>, _: Losses) {}
 
     fn detach(_: &mut Losses, _: bool) {}
 
-    fn close(input: Input) -> Losses {
+    fn close(input: PageLocal<Input>) -> Losses {
         drop(input);
         Losses::ZERO
     }
 
-    fn discard(input: Input) {
+    fn discard(input: PageLocal<Input>) {
         drop(input);
     }
 

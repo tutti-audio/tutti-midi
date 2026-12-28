@@ -125,6 +125,13 @@ impl<C: PortChoice> ConnectionCell<C> {
         drop(old);
     }
 
+    /// Ends a connection that was never made.
+    pub(crate) fn mark_ended(&self, error: Error) {
+        let mut contents = self.0.lock();
+        contents.reading.state = ConnectionState::Ended(error.clone());
+        contents.reading.error = Some(error);
+    }
+
     pub(crate) fn state(&self) -> ConnectionState {
         let contents = self.0.lock();
         let state = &contents.reading.state;

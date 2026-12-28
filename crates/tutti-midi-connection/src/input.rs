@@ -1,6 +1,5 @@
 //! [`InputConnection`]: MIDI from whichever ports there are.
 
-use crate::RefCounted;
 use std::fmt;
 use std::sync::Arc;
 
@@ -164,14 +163,14 @@ pub enum InputEvent {
 /// connection uses, as soon as it is not busy with another port.
 #[must_use = "the ports are closed when it is dropped"]
 pub struct InputConnection {
-    ports: RefCounted<MidiSystem>,
+    ports: Arc<MidiSystem>,
     id: u64,
     cell: Arc<ConnectionCell<InputConfig>>,
 }
 
 impl InputConnection {
     pub(crate) const fn new(
-        ports: RefCounted<MidiSystem>,
+        ports: Arc<MidiSystem>,
         id: u64,
         cell: Arc<ConnectionCell<InputConfig>>,
     ) -> Self {

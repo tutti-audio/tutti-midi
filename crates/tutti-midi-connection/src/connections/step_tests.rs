@@ -1,6 +1,6 @@
 //! The steps at times that the test makes, with no thread to take them.
 
-use crate::RefCounted;
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
@@ -9,6 +9,7 @@ use tutti_midi_os::{Client, Error, Port, PortDirection};
 use web_time::Instant;
 
 use super::{Connections, NextStep, StepState};
+use crate::page_local::PageLocal;
 use crate::ports::open_client;
 use crate::{OutputConfig, OutputConnection, OutputEvent, Ports};
 
@@ -19,8 +20,8 @@ const NANOSECOND: Duration = Duration::from_nanos(1);
 struct SteppedRig {
     system: TestSystem,
     ports: Ports,
-    client: RefCounted<Client>,
-    connections: RefCounted<Connections>,
+    client: Arc<PageLocal<Client>>,
+    connections: Arc<Connections>,
     state: StepState,
     synth: Port,
 }
@@ -30,7 +31,7 @@ impl SteppedRig {
         let system = TestSystem::new();
         let synth = system.plug_in("Synth", PortDirection::Output);
         let (client, connections) = open_client(system.builder()).unwrap();
-        let ports = Ports::new(RefCounted::clone(&client), RefCounted::clone(&connections));
+        let ports = Ports::new(Arc::clone(&client), Arc::clone(&connections));
         Self {
             system,
             ports,
@@ -56,7 +57,8 @@ impl SteppedRig {
     }
 
     fn step_at(&mut self, now: Instant) -> NextStep {
-        self.connections.step(&self.client, &mut self.state, || now)
+        let step = |client: &Client| self.connections.step(client, &mut self.state, || now);
+        self.client.with(step).expect("this thread opened it")
     }
 
     /// Takes each step when the one before it said, `count` times, and returns how many seconds
