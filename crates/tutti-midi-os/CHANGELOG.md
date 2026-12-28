@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The `test-system` feature: `testing::TestSystem`, a backend whose ports a test plugs in, unplugs, plays and fails, and which says what they were sent. `OutputHandle::as_interface` lets a backend that wraps another pass calls on to its outputs.
 - A Web MIDI output that is closed or dropped with a System Exclusive message not whole counts its packets as unsent, as a WinMM output does.
 - `Client::clock` gives the client's clock, to convert between its times and a `web_time::Instant`; `tutti_midi_time` is re-exported.
 - The skeleton, the types and the ALSA backend: `Client`, `Builder`, `Input`, `Output`, `VirtualEndpoint`, `Port`, `Event`, `Arrival` and `Error`, listing the sequencer and following its changes, inputs, outputs with `send_at` through the kernel's queue, and `publish` through `snd_seq_create_ump_endpoint`. Every other target refuses `Client::open` as `Error::Unsupported`.

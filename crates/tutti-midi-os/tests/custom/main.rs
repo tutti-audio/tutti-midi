@@ -15,3 +15,5 @@ mod list;
 mod loopback;
 mod output;
 mod reentry;
+#[cfg(feature = "test-system")]
+mod testing;

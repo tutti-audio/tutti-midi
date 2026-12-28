@@ -215,8 +215,6 @@ impl TestSystem {
     /// Returns what the port is sent: all of it so far, and then what follows. Each packet comes
     /// with the time it is for, in the [client's clock](crate::Client::now).
     ///
-    /// # Examples
-    ///
     /// What has been sent by now is `sent(port).try_iter()`. To wait for a packet, call
     /// [`recv_timeout`](Receiver::recv_timeout).
     pub fn sent(&self, port: &Port) -> Receiver<(Instant, Ump)> {
