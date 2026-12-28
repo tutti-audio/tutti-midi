@@ -9,6 +9,7 @@ mod list;
 mod missing;
 mod output;
 mod output_notes;
+mod reads;
 mod ready;
 mod set_config;
 mod state;

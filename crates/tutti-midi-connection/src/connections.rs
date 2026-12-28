@@ -4,14 +4,15 @@
 //! same rules: see `ports_and_connections`. What differs is in `inputs` and `outputs`, as their
 //! [`PortKind`].
 
+mod connection_cell;
 mod failed_ports;
 mod inputs;
 mod note_end_retry;
 mod outputs;
 mod ports_and_connections;
 mod progress;
-mod shared_config;
 
+use std::cell::Cell;
 use std::sync::{Arc, OnceLock, Weak};
 use std::thread;
 use std::time::Duration;
@@ -23,16 +24,34 @@ use tutti_rt_notify::Notifier;
 use tutti_rt_panic::catch;
 use web_time::Instant;
 
-use crate::ConnectionState;
 use crate::ready::PortsReady;
 
+pub(crate) use connection_cell::ConnectionCell;
 pub(crate) use inputs::InputPorts;
 use outputs::{OpenOutputPorts, is_sending};
 pub(crate) use outputs::{OutputPorts, SendRoute};
 pub(crate) use ports_and_connections::{ConnectionEntry, PortKind, PortsAndConnections};
 use ports_and_connections::{PortToClose, is_same};
 pub(crate) use progress::ThreadProgress;
-pub(crate) use shared_config::SharedConfig;
+
+thread_local! {
+    static IS_IN_FUNCTION: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Whether this thread is in a function of the app, around which a lock of this crate may be
+/// taken, or is dropping what one captured. What waits for such a lock, or for the thread of
+/// `Ports`, must not do so here.
+pub(crate) fn is_in_function() -> bool {
+    IS_IN_FUNCTION.get()
+}
+
+/// Calls `function` as [`is_in_function`] says. It must not panic.
+fn in_function<R>(function: impl FnOnce() -> R) -> R {
+    let was_in_function = IS_IN_FUNCTION.replace(true);
+    let result = function();
+    IS_IN_FUNCTION.set(was_in_function);
+    result
+}
 
 pub(crate) struct Connections {
     /// The client, and its clock. The client is weak because it holds the function that uses
@@ -80,35 +99,30 @@ impl Connections {
         id
     }
 
-    pub(crate) fn remove_connection<K: PortKind>(&self, id: u64) {
+    /// Removes a connection that the app drops. Its function is not called after this returns,
+    /// except that a call that runs on another thread finishes, if this is itself in a function.
+    pub(crate) fn remove_connection<K: PortKind>(&self, id: u64, cell: &ConnectionCell<K::Config>) {
+        if is_in_function() {
+            // The table may be locked around this call, so the thread removes it.
+            cell.mark_dropped();
+            self.wake();
+            return;
+        }
         let on_event = K::table(self).lock().remove(id);
         // What the app's function holds can run any code when it is dropped, so no lock is held.
         drop(on_event);
         self.wake();
     }
 
-    pub(crate) fn read_connection<K: PortKind, R>(
-        &self,
-        id: u64,
-        read: impl FnOnce(&ConnectionEntry<K>) -> R,
-    ) -> R {
-        read(K::table(self).lock().find_connection(id))
-    }
-
-    pub(crate) fn state<K: PortKind>(&self, id: u64, client: &Client) -> ConnectionState {
-        // Neither is read under the lock of the connections.
-        let is_ready = self.progress.is_ready();
-        let ports = client.ports();
-        let failure = client.error();
-        let table = K::table(self).lock();
-        let entry = table.find_connection(id);
-        if let Some(error) = entry.error.clone().or(failure) {
-            return ConnectionState::Ended(error);
+    /// Removes the connections that were dropped in a function.
+    fn remove_dropped<K: PortKind>(&self) {
+        let functions = K::table(self).lock().remove_dropped();
+        // What they captured may drop connections and `Ports`, on the thread of `Ports`.
+        for function in functions {
+            in_function(|| {
+                let _ = catch(|| drop(function));
+            });
         }
-        if !is_ready || entry.is_config_pending() {
-            return ConnectionState::Opening;
-        }
-        entry.state(&ports)
     }
 
     /// Gives the app what has arrived. The client calls it when something has, and when a port
@@ -204,12 +218,15 @@ impl Connections {
             // Until then, no port is missing.
             let is_listed = was_ready || !ports.is_empty();
             // Before the ports are looked at, so that one that is no longer used is closed now.
+            self.remove_dropped::<InputPorts>();
+            self.remove_dropped::<OutputPorts>();
             self.outputs.lock().retry_note_ends(Instant::now());
             // After the ports, so that a failure in between is seen.
             let next_update = if let Some(error) = client.error() {
+                // First, so that a function that is told of the end does not wait for it.
+                self.progress.set_ready(Err(error.clone()));
                 self.end_connections::<InputPorts>(&error, clock);
                 self.end_connections::<OutputPorts>(&error, clock);
-                self.progress.set_ready(Err(error));
                 if !has_notified_failure {
                     has_notified_failure = true;
                     self.notify_port_list_change();
@@ -228,6 +245,8 @@ impl Connections {
                 next_times.chain(next_note_end).min()
             };
             if self.progress.wait_for_change(next_update) {
+                self.remove_dropped::<InputPorts>();
+                self.remove_dropped::<OutputPorts>();
                 self.send_note_ends_before_close();
                 self.close_all_ports::<InputPorts>();
                 self.close_all_ports::<OutputPorts>();
@@ -263,6 +282,7 @@ impl Connections {
     ) -> Option<Instant> {
         ports.retain(|port| K::has_direction(port.direction));
         let mut table = K::table(self).lock();
+        table.set_listed_ports(is_listed.then_some(ports.as_slice()));
         // Before the ports are looked at, so that they follow what the app has set.
         table.apply_configs(clock);
         let ports_to_close = table.close_ports(&ports, clock);
@@ -270,6 +290,8 @@ impl Connections {
         if is_listed {
             table.report_missing(&ports);
         }
+        // Not only with an event, and before the slow opening of others.
+        table.publish_all();
         let to_open = table.find_ports_to_open(&ports);
         drop(table);
         // The old ones first, and not under the lock.
@@ -323,6 +345,8 @@ impl Connections {
     /// Ends all connections because the system has failed.
     fn end_connections<K: PortKind>(&self, error: &Error, clock: Clock) {
         let mut table = K::table(self).lock();
+        // First, so that what closes now reads as ended.
+        table.set_system_failure(error);
         let closed = table.close_ports(&[], clock);
         table.end_connections(error);
         drop(table);

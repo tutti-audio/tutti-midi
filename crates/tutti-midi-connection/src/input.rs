@@ -9,7 +9,7 @@ use tutti_midi_os::{Error, OsPortIdentity, Port, PortId};
 use web_time::Instant;
 
 use crate::ConnectionState;
-use crate::connections::{ConnectionEntry, InputPorts, SharedConfig};
+use crate::connections::{ConnectionCell, InputPorts};
 use crate::ports::MidiSystem;
 
 /// Which ports [`Ports::connect_input`](crate::Ports::connect_input) connects.
@@ -123,20 +123,16 @@ pub enum InputEvent {
 pub struct InputConnection {
     ports: Arc<MidiSystem>,
     id: u64,
-    config: Arc<SharedConfig<InputConfig>>,
+    cell: Arc<ConnectionCell<InputConfig>>,
 }
 
 impl InputConnection {
     pub(crate) const fn new(
         ports: Arc<MidiSystem>,
         id: u64,
-        config: Arc<SharedConfig<InputConfig>>,
+        cell: Arc<ConnectionCell<InputConfig>>,
     ) -> Self {
-        Self { ports, id, config }
-    }
-
-    fn read<R>(&self, read: impl FnOnce(&ConnectionEntry<InputPorts>) -> R) -> R {
-        self.ports.connections.read_connection(self.id, read)
+        Self { ports, id, cell }
     }
 
     /// Asks for the ports of `config` instead, and returns at once.
@@ -157,7 +153,7 @@ impl InputConnection {
     /// # }
     /// ```
     pub fn set_config(&self, config: InputConfig) {
-        self.config.set(config);
+        self.cell.set_config(config);
         self.ports.connections.wake();
     }
 
@@ -166,39 +162,33 @@ impl InputConnection {
     /// It can be called from the functions of connections, this one's too.
     #[must_use]
     pub fn config(&self) -> InputConfig {
-        self.config.get()
+        self.cell.config()
     }
 
     /// Returns the ports that are open now.
     #[must_use]
     pub fn open_ports(&self) -> Vec<Port> {
-        self.read(|entry| {
-            let ports = entry.open_ports.iter().map(|open| open.port.clone());
-            ports.collect()
-        })
+        self.cell.open_ports()
     }
 
     /// Returns the ports that could not be opened, and why. They are tried again, except those of
     /// which an equal device is open instead.
     #[must_use]
     pub fn ports_not_opened(&self) -> Vec<(Port, Error)> {
-        self.read(|entry| entry.ports_not_opened.clone())
+        self.cell.ports_not_opened()
     }
 
     /// Returns how many packets were lost, of all ports since the connection was made: the sum of
     /// what [`InputEvent::PacketsLost`] has reported.
     #[must_use]
     pub fn losses(&self) -> Losses {
-        self.read(|entry| entry.state)
+        self.cell.losses()
     }
 
     /// Returns where the connection is now.
-    ///
-    /// The functions of connections must not call it: that would wait for itself.
     #[must_use]
     pub fn state(&self) -> ConnectionState {
-        let client = self.ports.client();
-        self.ports.connections.state::<InputPorts>(self.id, client)
+        self.cell.state()
     }
 
     /// Returns why the connection has ended, or `None` while it goes on.
@@ -207,7 +197,7 @@ impl InputConnection {
     /// could not be opened does not end the connection.
     #[must_use]
     pub fn error(&self) -> Option<Error> {
-        self.read(|entry| entry.error.clone())
+        self.cell.error()
     }
 }
 
@@ -215,7 +205,7 @@ impl Drop for InputConnection {
     fn drop(&mut self) {
         self.ports
             .connections
-            .remove_connection::<InputPorts>(self.id);
+            .remove_connection::<InputPorts>(self.id, &self.cell);
     }
 }
 

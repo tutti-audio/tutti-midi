@@ -10,7 +10,7 @@ use tutti_midi_os::{Error, OsPortIdentity, Port};
 use web_time::Instant;
 
 use crate::ConnectionState;
-use crate::connections::{ConnectionEntry, OutputPorts, SendRoute};
+use crate::connections::{OutputPorts, SendRoute};
 use crate::ports::MidiSystem;
 
 /// Which port [`Ports::connect_output`](crate::Ports::connect_output) connects.
@@ -186,10 +186,6 @@ impl OutputConnection {
         Self { ports, id, route }
     }
 
-    fn read<R>(&self, read: impl FnOnce(&ConnectionEntry<OutputPorts>) -> R) -> R {
-        self.ports.connections.read_connection(self.id, read)
-    }
-
     /// Asks for the port of `config` instead, and returns at once.
     ///
     /// For the same config, nothing happens: the port stays open, and its notes go on. For
@@ -212,7 +208,7 @@ impl OutputConnection {
     /// # }
     /// ```
     pub fn set_config(&self, config: OutputConfig) {
-        self.route.config.set(config);
+        self.route.cell.set_config(config);
         self.ports.connections.wake();
     }
 
@@ -221,7 +217,7 @@ impl OutputConnection {
     /// It can be called from the functions of connections, this one's too.
     #[must_use]
     pub fn config(&self) -> OutputConfig {
-        self.route.config.get()
+        self.route.cell.config()
     }
 
     /// Schedules `packets` to be sent to the port at `at`.
@@ -295,7 +291,7 @@ impl OutputConnection {
     /// Returns the port, if it is open now.
     #[must_use]
     pub fn open_port(&self) -> Option<Port> {
-        self.read(|entry| entry.open_ports.first().map(|open| open.port.clone()))
+        self.route.cell.open_ports().into_iter().next()
     }
 
     /// Returns the ports that could not be opened, and why.
@@ -304,7 +300,7 @@ impl OutputConnection {
     /// open instead.
     #[must_use]
     pub fn ports_not_opened(&self) -> Vec<(Port, Error)> {
-        self.read(|entry| entry.ports_not_opened.clone())
+        self.route.cell.ports_not_opened()
     }
 
     /// Returns how many packets were accepted and then not sent, since the connection was made.
@@ -322,12 +318,9 @@ impl OutputConnection {
     }
 
     /// Returns where the connection is now.
-    ///
-    /// The functions of connections must not call it: that would wait for itself.
     #[must_use]
     pub fn state(&self) -> ConnectionState {
-        let client = self.ports.client();
-        self.ports.connections.state::<OutputPorts>(self.id, client)
+        self.route.cell.state()
     }
 
     /// Returns why the connection has ended, or `None` while it goes on.
@@ -336,7 +329,7 @@ impl OutputConnection {
     /// could not be opened does not end the connection.
     #[must_use]
     pub fn error(&self) -> Option<Error> {
-        self.read(|entry| entry.error.clone())
+        self.route.cell.error()
     }
 }
 
@@ -344,7 +337,7 @@ impl Drop for OutputConnection {
     fn drop(&mut self) {
         self.ports
             .connections
-            .remove_connection::<OutputPorts>(self.id);
+            .remove_connection::<OutputPorts>(self.id, &self.route.cell);
     }
 }
 

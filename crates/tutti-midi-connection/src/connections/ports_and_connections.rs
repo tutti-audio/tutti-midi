@@ -11,9 +11,11 @@ use tutti_rt_lock::Mutex;
 use tutti_rt_panic::catch;
 use web_time::Instant;
 
+use super::ConnectionCell;
 use super::Connections;
-use super::SharedConfig;
+use super::connection_cell::Reading;
 use super::failed_ports::{FailedPorts, MAX_RETRY_DELAY, RETRY_DELAY};
+use super::in_function;
 use crate::ConnectionState;
 
 /// Whether connections are inputs or outputs, and what differs between them.
@@ -26,6 +28,11 @@ pub(crate) trait PortKind: Sized {
     type ConnectionState;
     /// What the app asks a connection of this kind for.
     type Config: Clone + PartialEq;
+
+    /// Returns what the connection has lost, if this is where that is counted.
+    fn losses(_: &Self::ConnectionState) -> Losses {
+        Losses::ZERO
+    }
 
     /// Returns the one port that `config` asks for, or `None` for all of them.
     fn chosen_port(config: &Self::Config) -> Option<&OsPortIdentity>;
@@ -138,8 +145,13 @@ pub(crate) struct ConnectionEntry<K: PortKind> {
     id: u64,
     /// The one port it asks for, or `None` for all of them.
     pub(super) chosen_port: Option<OsPortIdentity>,
-    /// The config that the app sets; `chosen_port` is that of the applied one.
-    config: Arc<SharedConfig<K::Config>>,
+    /// The config that is applied; `chosen_port` is its port.
+    config: K::Config,
+    /// What the app reads. The fields here are the source of it, and it is written from them.
+    cell: Arc<ConnectionCell<K::Config>>,
+    /// The ports of the connection's direction that the system lists, once it has listed them.
+    listed_ports: Option<Arc<[Port]>>,
+    system_failure: Option<Error>,
     on_event: EventFunction<K>,
     /// Whether the app has dropped it, and it stays only to end what it sent.
     is_dropped_by_app: bool,
@@ -201,6 +213,40 @@ impl<K: PortKind> PortsAndConnections<K> {
         id
     }
 
+    /// Gives every connection the ports of its direction that are listed now.
+    pub(super) fn set_listed_ports(&mut self, ports: Option<&[Port]>) {
+        let ports: Option<Arc<[Port]>> = ports.map(Arc::from);
+        for entry in &mut self.entries {
+            entry.listed_ports.clone_from(&ports);
+        }
+    }
+
+    /// Records that the system has failed, before the connections are told.
+    pub(super) fn set_system_failure(&mut self, error: &Error) {
+        for entry in &mut self.entries {
+            entry.system_failure.get_or_insert_with(|| error.clone());
+        }
+    }
+
+    /// Writes what each app reads.
+    pub(super) fn publish_all(&self) {
+        self.entries.iter().for_each(ConnectionEntry::publish);
+    }
+
+    /// Removes the connections that were dropped in a function, and returns their functions.
+    pub(super) fn remove_dropped(&mut self) -> Vec<EventFunction<K>> {
+        let dropped: Vec<_> = self
+            .entries
+            .iter()
+            .filter(|entry| entry.cell.is_dropped() && !entry.is_dropped_by_app)
+            .map(|entry| entry.id)
+            .collect();
+        dropped
+            .into_iter()
+            .filter_map(|id| self.remove(id))
+            .collect()
+    }
+
     /// Removes a connection that the app has dropped, or keeps it until what it sent has ended.
     /// Returns the app's function, which is called no more.
     pub(super) fn remove(&mut self, id: u64) -> Option<EventFunction<K>> {
@@ -234,7 +280,7 @@ impl<K: PortKind> PortsAndConnections<K> {
         let pending: Vec<_> = self
             .entries
             .iter()
-            .filter_map(|entry| Some((entry.id, entry.config.pending()?)))
+            .filter_map(|entry| Some((entry.id, entry.cell.pending(&entry.config)?)))
             .collect();
         if pending.is_empty() {
             return;
@@ -254,11 +300,11 @@ impl<K: PortKind> PortsAndConnections<K> {
             return;
         };
         let chosen_port = K::chosen_port(&config).cloned();
-        let old_config = entry.config.applied();
+        let old_config = entry.config.clone();
         // What stays for the old port is a connection of its own, as a dropped one is.
         let left_behind = K::leave_port(&mut entry.state).map(|state| {
-            let old_config = Arc::new(SharedConfig::new(old_config));
-            let mut old = ConnectionEntry::new(old_config, Box::new(|_| {}), state);
+            let cell = Arc::new(ConnectionCell::new(old_config.clone()));
+            let mut old = ConnectionEntry::new(old_config, cell, Box::new(|_| {}), state);
             old.is_dropped_by_app = true;
             old.open_ports = entry.open_ports.clone();
             old
@@ -288,7 +334,7 @@ impl<K: PortKind> PortsAndConnections<K> {
             }
         }
         // Before the app is told, so that its function finds the config applied.
-        entry.config.mark_applied(config);
+        entry.config = config;
         for port in left_ports {
             entry.close(&port, None);
         }
@@ -321,11 +367,6 @@ impl<K: PortKind> PortsAndConnections<K> {
             .min()
     }
 
-    pub(super) fn find_connection(&self, id: u64) -> &ConnectionEntry<K> {
-        let entry = self.entries.iter().find(|entry| entry.id == id);
-        entry.expect("a connection is removed when it is dropped")
-    }
-
     pub(super) fn add_losses(&mut self, connection_ids: &[u64], losses: Losses) {
         if losses == Losses::ZERO {
             return;
@@ -333,6 +374,7 @@ impl<K: PortKind> PortsAndConnections<K> {
         let entries = self.entries.iter_mut();
         for entry in entries.filter(|entry| connection_ids.contains(&entry.id)) {
             K::add_losses(&mut entry.state, losses);
+            entry.publish();
         }
     }
 
@@ -530,16 +572,20 @@ impl<K: PortKind> PortsAndConnections<K> {
 
 impl<K: PortKind> ConnectionEntry<K> {
     pub(crate) fn new(
-        config: Arc<SharedConfig<K::Config>>,
+        config: K::Config,
+        cell: Arc<ConnectionCell<K::Config>>,
         on_event: Box<dyn FnMut(K::Event) + Send>,
         state: K::ConnectionState,
     ) -> Self {
-        let chosen_port = K::chosen_port(&config.applied()).cloned();
+        let chosen_port = K::chosen_port(&config).cloned();
         Self {
             // The table gives the number.
             id: 0,
             chosen_port,
             config,
+            cell,
+            listed_ports: None,
+            system_failure: None,
             on_event,
             is_dropped_by_app: false,
             open_ports: Vec::new(),
@@ -552,7 +598,7 @@ impl<K: PortKind> ConnectionEntry<K> {
     }
 
     pub(super) fn is_config_pending(&self) -> bool {
-        self.config.is_pending()
+        self.cell.pending(&self.config).is_some()
     }
 
     /// Whether it names a port that is not among `ports`, of which it has none open. It is
@@ -566,11 +612,27 @@ impl<K: PortKind> ConnectionEntry<K> {
         self.chosen_port.is_some() && !is_listed()
     }
 
-    /// Returns where the connection is, with the config applied and `ports` listed.
-    pub(super) fn state(&self, ports: &[Port]) -> ConnectionState {
-        if let Some(error) = &self.error {
+    /// Writes what the app reads.
+    pub(super) fn publish(&self) {
+        let open_ports = self.open_ports.iter().map(|open| open.port.clone());
+        let reading = Reading {
+            state: self.current_state(),
+            open_ports: open_ports.collect(),
+            ports_not_opened: self.ports_not_opened.clone(),
+            error: self.error.clone().or_else(|| self.system_failure.clone()),
+            losses: K::losses(&self.state),
+        };
+        self.cell.write(self.config.clone(), reading);
+    }
+
+    /// Returns where the connection is, with the config applied.
+    fn current_state(&self) -> ConnectionState {
+        if let Some(error) = self.error.as_ref().or(self.system_failure.as_ref()) {
             return ConnectionState::Ended(error.clone());
         }
+        let Some(ports) = &self.listed_ports else {
+            return ConnectionState::Opening;
+        };
         if !self.open_ports.is_empty() {
             return ConnectionState::Running;
         }
@@ -595,13 +657,27 @@ impl<K: PortKind> ConnectionEntry<K> {
         })
     }
 
-    /// Calls the app's function, unless the connection has ended.
+    /// Writes what the app reads, so that it says what `event` says, and calls the app's function,
+    /// unless the connection has ended.
     pub(super) fn send(&mut self, event: K::Event) {
-        if self.error.is_none() && catch(|| (self.on_event)(event)).is_err() {
+        if self.error.is_none() {
+            self.publish();
+            self.deliver(event);
+        }
+    }
+
+    /// Calls the app's function with an event that changes nothing that it can read, such as a
+    /// packet.
+    pub(super) fn deliver(&mut self, event: K::Event) {
+        if self.error.is_none()
+            && !self.cell.is_dropped()
+            && in_function(|| catch(|| (self.on_event)(event)).is_err())
+        {
             // The thread closes the ports that no other connection asks for.
             self.error = Some(Error::Panicked);
             K::give_up_note_ends(&mut self.state);
             K::detach(&mut self.state);
+            self.publish();
         }
     }
 

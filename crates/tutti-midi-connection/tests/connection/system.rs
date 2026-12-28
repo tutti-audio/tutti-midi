@@ -3,11 +3,13 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
-use std::sync::mpsc::TrySendError;
+use std::sync::mpsc::{self, Receiver, Sender, TrySendError};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use tutti_midi_connection::Ports;
+
+use crate::HANG_GUARD;
 use tutti_midi_connection::tutti_midi_os::custom::{
     ClientInterface, Context, InputHandle, InputSink, Listing, OpenInput, OpenOutput, OutputHandle,
     OutputInterface, OutputSink,
@@ -37,6 +39,8 @@ struct Faults {
     opened_count: usize,
     opened_output_count: usize,
     open_delay: Duration,
+    /// Each open waits for one message of this, or for its sender to go.
+    open_gate: Option<Arc<Mutex<Receiver<()>>>>,
     close_delay: Duration,
     /// Whether each input ends as soon as it is open.
     is_flapping: bool,
@@ -184,6 +188,13 @@ impl FaultySystem {
         self.lock().open_delay = delay;
     }
 
+    /// Lets no open finish until the returned sender says so, once for each, or is dropped.
+    pub(crate) fn close_open_gate(&self) -> Sender<()> {
+        let (sender, receiver) = mpsc::channel();
+        self.lock().open_gate = Some(Arc::new(Mutex::new(receiver)));
+        sender
+    }
+
     /// Sets how long the system takes to close.
     pub(crate) fn set_close_delay(&self, delay: Duration) {
         self.lock().close_delay = delay;
@@ -286,6 +297,11 @@ impl FaultyBackend {
     fn open<T>(&self, open: impl FnOnce(&TestBackend) -> Result<T, Error>) -> Result<T, Error> {
         let open_delay = self.system.lock().open_delay;
         std::thread::sleep(open_delay);
+        let open_gate = self.system.lock().open_gate.clone();
+        if let Some(open_gate) = open_gate {
+            // A time out is a test that has failed already.
+            let _ = open_gate.lock().unwrap().recv_timeout(HANG_GUARD);
+        }
         let opened = open(&self.backend);
         let mut faults = self.system.lock();
         match &opened {

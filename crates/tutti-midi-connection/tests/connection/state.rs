@@ -8,8 +8,8 @@ use tutti_midi_connection::{
     OutputEvent, Ports,
 };
 
-use crate::HANG_GUARD;
 use crate::system::{FaultySystem, keyboard, port};
+use crate::{HANG_GUARD, assert_silent, wait_until};
 
 /// Connects an input, and returns a channel that says when its function was called.
 fn connect_input(ports: &Ports, config: InputConfig) -> (InputConnection, Receiver<InputEvent>) {
@@ -62,8 +62,8 @@ fn a_missing_port_is_lost_until_it_is_plugged_in() {
     let state = output.state();
     assert!(matches!(state, ConnectionState::Lost(None)), "{state:?}");
     let (all, _all_events) = connect_input(&ports, InputConfig::default());
-    let state = all.state();
-    assert!(matches!(state, ConnectionState::Running), "{state:?}");
+    // It says nothing, as there is nothing to say.
+    wait_until(|| matches!(all.state(), ConnectionState::Running));
 
     system.list(std::slice::from_ref(&synth));
     assert!(matches!(next(&events), OutputEvent::Opened(_)));
@@ -174,9 +174,27 @@ fn a_function_that_panics_ends_the_state() {
         panic!("as the test asks");
     });
     next(&called);
+    wait_until(|| input.error().is_some());
     let state = input.state();
     assert!(
         matches!(state, ConnectionState::Ended(Error::Panicked)),
         "{state:?}"
     );
+}
+
+#[test]
+fn an_input_of_all_ports_follows_a_change_that_has_no_event() {
+    let system = FaultySystem::default();
+    let ports = system.open();
+    let keys = keyboard(1, "Keys");
+    system.set_busy(&keys, true);
+    system.list(std::slice::from_ref(&keys));
+    let (input, events) = connect_input(&ports, InputConfig::default());
+    assert!(matches!(next(&events), InputEvent::NotOpened { .. }));
+    let state = input.state();
+    assert!(matches!(state, ConnectionState::Lost(Some(_))), "{state:?}");
+    system.list(&[]);
+    wait_until(|| matches!(input.state(), ConnectionState::Running));
+    assert!(input.ports_not_opened().is_empty());
+    assert_silent(&events);
 }

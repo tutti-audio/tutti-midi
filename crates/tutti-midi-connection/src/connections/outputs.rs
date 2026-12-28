@@ -21,8 +21,8 @@ use tutti_midi_os::{Client, Error, OsPortIdentity, Output, Port, PortDirection};
 use tutti_rt_lock::{Mutex, RwLock};
 use web_time::Instant;
 
+use super::ConnectionCell;
 use super::Connections;
-use super::SharedConfig;
 use super::note_end_retry::NoteEndRetry;
 use super::ports_and_connections::{ConnectionEntry, PortKind, PortsAndConnections};
 use crate::output::{OutputConfig, OutputEvent};
@@ -108,7 +108,7 @@ impl OpenOutputPorts {
 
 /// Where an output connection sends now.
 pub(crate) struct SendRoute {
-    pub(crate) config: Arc<SharedConfig<OutputConfig>>,
+    pub(crate) cell: Arc<ConnectionCell<OutputConfig>>,
     open: Mutex<OpenRoute>,
 }
 
@@ -228,12 +228,12 @@ fn starts_note(packet: Ump) -> bool {
 
 impl SendRoute {
     pub(crate) fn new(config: OutputConfig) -> Self {
-        Self::with_open_route(Arc::new(SharedConfig::new(config)), OpenRoute::default())
+        Self::with_open_route(Arc::new(ConnectionCell::new(config)), OpenRoute::default())
     }
 
-    fn with_open_route(config: Arc<SharedConfig<OutputConfig>>, open: OpenRoute) -> Self {
+    fn with_open_route(cell: Arc<ConnectionCell<OutputConfig>>, open: OpenRoute) -> Self {
         Self {
-            config,
+            cell,
             open: Mutex::new(open),
         }
     }
@@ -249,7 +249,7 @@ impl SendRoute {
         let mut route = self.open.lock();
         let port = route.port.clone().ok_or_else(disconnected)?;
         // It asks for another port by now, so nothing more goes to this one.
-        if self.config.is_pending() {
+        if self.cell.is_pending() {
             return Err(disconnected());
         }
         // Ends that wait go first, or an end of an old note could stop a new one.
@@ -439,8 +439,8 @@ impl PortKind for OutputPorts {
             return None;
         }
         old.note_end_retry.start_give_up_timer(Instant::now());
-        let config = Arc::new(SharedConfig::new(route.config.applied()));
-        Some(Arc::new(SendRoute::with_open_route(config, old)))
+        let cell = Arc::new(ConnectionCell::new(route.cell.config()));
+        Some(Arc::new(SendRoute::with_open_route(cell, old)))
     }
 
     fn end_notes_at_drop(route: &mut Arc<SendRoute>) -> bool {

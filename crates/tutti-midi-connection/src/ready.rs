@@ -55,8 +55,8 @@ impl PortsReady {
     /// Blocks the thread until the ports are listed.
     ///
     /// It can wait for as long as the system takes, so most programs want
-    /// [`recv_timeout`](Self::recv_timeout). Do not call it on the audio thread, or in a function
-    /// that was given to a connection.
+    /// [`recv_timeout`](Self::recv_timeout). Do not call it on the audio thread. In the function of
+    /// a connection's event it returns at once, as the ports are listed by then.
     ///
     /// # Errors
     ///

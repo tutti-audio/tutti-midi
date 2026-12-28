@@ -10,7 +10,8 @@ use tutti_midi_os::{Builder, Client, Error, Port};
 use tutti_rt_notify::Notifier;
 
 use crate::connections::{
-    ConnectionEntry, Connections, InputPorts, OutputPorts, SendRoute, SharedConfig,
+    ConnectionCell, ConnectionEntry, Connections, InputPorts, OutputPorts, SendRoute,
+    is_in_function,
 };
 use crate::input::{InputConfig, InputConnection, InputEvent};
 use crate::output::{OutputConfig, OutputConnection, OutputEvent};
@@ -26,6 +27,33 @@ const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 /// not let it happen on the audio thread. A port that takes longer is closed afterwards.
 ///
 /// Within that second, what was sent to an output and is due by then still comes out.
+///
+/// # What a connection's function may call
+///
+/// The function given to [`connect_input`](Self::connect_input) or
+/// [`connect_output`](Self::connect_output) may call, of any connection, its own too:
+///
+/// - every read: `state`, `open_ports` or `open_port`, `ports_not_opened`, `error`, `losses` and
+///   `config`, and print the connection;
+/// - `set_config`;
+/// - [`send_at`](crate::OutputConnection::send_at) and
+///   [`release`](crate::OutputConnection::release) of an output.
+///
+/// And of `Ports`: [`list`](Self::list), [`error`](Self::error), [`ready`](Self::ready) and
+/// [`add_change_notifier`](Self::add_change_notifier). By the time a connection has an event, the
+/// ports are listed, so [`recv`](crate::PortsReady::recv) returns at once.
+///
+/// In the function of an event, the reads say what the event says: at `Opened` the port is in
+/// `open_ports` and the state is `Running`, and at `Closed` it is gone from it.
+///
+/// It may drop connections and `Ports`, its own connection too. A function that is dropped this
+/// way is not called again, but a call of it that runs on another thread then finishes, where a
+/// drop outside every function waits for it. The last handle of `Ports` that is dropped in a
+/// function does not wait for the ports to close.
+///
+/// It must not call [`connect_input`](Self::connect_input) or
+/// [`connect_output`](Self::connect_output), which would wait for the function itself to return:
+/// they panic instead. Send what is needed to another thread, and connect there.
 ///
 /// # Examples
 ///
@@ -171,23 +199,36 @@ impl Ports {
     ///
     /// `on_event` gets what they send, and is told when one opens or closes. It is called for one
     /// event at a time, on a thread of the system or of these `Ports`. All connections wait for it,
-    /// so it must be quick. It may call [`OutputConnection::send_at`], such as to pass on what a
-    /// keyboard plays, and `set_config` and `config` of a connection, its own too. It must not call
-    /// anything else of `Ports` or of a connection, or print or drop them: that would wait for
-    /// itself.
+    /// so it must be quick. [What it may call](Ports#what-a-connections-function-may-call) says
+    /// what it can do with `Ports` and the connections.
     ///
     /// If it panics, the connection ends with [`Error::Panicked`]. See [`InputConnection::error`].
+    ///
+    /// # Panics
+    ///
+    /// If it is called from the function of a connection, of these `Ports` or of others, or as
+    /// something that such a function captured is dropped on the thread of `Ports`.
+    /// [What a function may call](Ports#what-a-connections-function-may-call) says what to do
+    /// instead.
     pub fn connect_input(
         &self,
         config: InputConfig,
         on_event: impl FnMut(InputEvent) + Send + 'static,
     ) -> InputConnection {
-        let config = Arc::new(SharedConfig::new(config));
-        let shared_config = Arc::clone(&config);
-        let entry =
-            ConnectionEntry::<InputPorts>::new(shared_config, Box::new(on_event), Losses::ZERO);
+        assert!(
+            !is_in_function(),
+            "connect_input was called from the function of a connection, which would wait for \
+             itself: send what is needed to another thread, and connect there"
+        );
+        let cell = Arc::new(ConnectionCell::new(config.clone()));
+        let entry = ConnectionEntry::<InputPorts>::new(
+            config,
+            Arc::clone(&cell),
+            Box::new(on_event),
+            Losses::ZERO,
+        );
         let id = self.0.connections.add_connection(entry);
-        InputConnection::new(Arc::clone(&self.0), id, config)
+        InputConnection::new(Arc::clone(&self.0), id, cell)
     }
 
     /// Connects the port that `config` names, to send to it, now and whenever it is plugged in,
@@ -200,9 +241,9 @@ impl Ports {
     ///
     /// `on_event` is told when the port opens or closes. It is called for one event at a time, on
     /// the thread of these `Ports`. The opening and closing of ports, and most calls of output
-    /// connections, wait for it, so it must be quick. It may call [`OutputConnection::send_at`], and
-    /// `set_config` and `config` of a connection, its own too, but nothing else of `Ports` or of a
-    /// connection, and it must not print or drop them: that would wait for itself.
+    /// connections, wait for it, so it must be quick.
+    /// [What it may call](Ports#what-a-connections-function-may-call) says what it can do with
+    /// `Ports` and the connections.
     ///
     /// If it panics, the connection ends with [`Error::Panicked`]. See
     /// [`OutputConnection::error`].
@@ -228,15 +269,27 @@ impl Ports {
     /// }
     /// # }
     /// ```
+    ///
+    /// # Panics
+    ///
+    /// If it is called from the function of a connection, of these `Ports` or of others, or as
+    /// something that such a function captured is dropped on the thread of `Ports`.
+    /// [What a function may call](Ports#what-a-connections-function-may-call) says what to do
+    /// instead.
     pub fn connect_output(
         &self,
         config: OutputConfig,
         on_event: impl FnMut(OutputEvent) + Send + 'static,
     ) -> OutputConnection {
-        let route = Arc::new(SendRoute::new(config));
-        let config = Arc::clone(&route.config);
+        assert!(
+            !is_in_function(),
+            "connect_output was called from the function of a connection, which would wait for \
+             itself: send what is needed to another thread, and connect there"
+        );
+        let route = Arc::new(SendRoute::new(config.clone()));
+        let cell = Arc::clone(&route.cell);
         let state = Arc::clone(&route);
-        let entry = ConnectionEntry::<OutputPorts>::new(config, Box::new(on_event), state);
+        let entry = ConnectionEntry::<OutputPorts>::new(config, cell, Box::new(on_event), state);
         let id = self.0.connections.add_connection(entry);
         OutputConnection::new(Arc::clone(&self.0), id, route)
     }
@@ -260,7 +313,13 @@ impl Drop for MidiSystem {
     fn drop(&mut self) {
         // So that the thread has the last one: closing it can take long.
         drop(self.client.take());
-        self.connections.stop(CLOSE_TIMEOUT);
+        // In a function of a connection the thread may be what calls, or may wait for the call.
+        let timeout = if is_in_function() {
+            Duration::ZERO
+        } else {
+            CLOSE_TIMEOUT
+        };
+        self.connections.stop(timeout);
     }
 }
 

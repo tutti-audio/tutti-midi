@@ -5,6 +5,9 @@ use tutti_midi_os::Error;
 /// Where a connection is, from [`InputConnection::state`](crate::InputConnection::state) and
 /// [`OutputConnection::state`](crate::OutputConnection::state).
 ///
+/// It says where the thread of `Ports` is: a new connection is `Opening` until the thread has
+/// looked at it, and a failure shows once the thread has seen it.
+///
 /// For a connection that names a port, every change that leads to `Running`, `Lost` or `Ended`
 /// comes with an event of its function: `Opened`, `NotOpened`, `Closed`, `Missing` or `Ended`.
 /// There is none for a function that panicked, which is called no more, and a config that is set

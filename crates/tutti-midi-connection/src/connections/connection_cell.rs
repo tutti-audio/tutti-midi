@@ -1,0 +1,115 @@
+//! [`ConnectionCell`]: what a connection and the thread of `Ports` tell each other.
+
+use tutti_midi_os::tutti_units::Losses;
+use tutti_midi_os::{Error, Port};
+use tutti_rt_lock::Mutex;
+
+use crate::ConnectionState;
+
+/// The one thing that a connection reads, so that every read works in a function of a connection:
+/// nothing else is locked or called under its lock.
+///
+/// The app writes the config that it sets. The thread of `Ports` writes the rest, from its tables,
+/// before it calls a function of the app.
+pub(crate) struct ConnectionCell<C>(Mutex<CellContents<C>>);
+
+struct CellContents<C> {
+    set: C,
+    /// The config that `reading` is of. Until it is what was set, that is pending.
+    applied: C,
+    reading: Reading,
+    /// Whether the app has dropped the connection in a function of a connection, and the thread
+    /// of `Ports` has yet to remove it.
+    is_dropped: bool,
+}
+
+/// What a connection's reads answer.
+pub(crate) struct Reading {
+    pub(crate) state: ConnectionState,
+    pub(crate) open_ports: Vec<Port>,
+    pub(crate) ports_not_opened: Vec<(Port, Error)>,
+    pub(crate) error: Option<Error>,
+    /// What an input has lost. An output counts its losses where it sends.
+    pub(crate) losses: Losses,
+}
+
+impl<C: Clone + PartialEq> ConnectionCell<C> {
+    pub(crate) fn new(config: C) -> Self {
+        Self(Mutex::new(CellContents {
+            set: config.clone(),
+            applied: config,
+            reading: Reading {
+                state: ConnectionState::Opening,
+                open_ports: Vec::new(),
+                ports_not_opened: Vec::new(),
+                error: None,
+                losses: Losses::ZERO,
+            },
+            is_dropped: false,
+        }))
+    }
+
+    /// Returns the config that was set last.
+    pub(crate) fn config(&self) -> C {
+        self.0.lock().set.clone()
+    }
+
+    pub(crate) fn set_config(&self, config: C) {
+        self.0.lock().set = config;
+    }
+
+    /// Records that the app has dropped the connection, so that its function is called no more.
+    pub(super) fn mark_dropped(&self) {
+        self.0.lock().is_dropped = true;
+    }
+
+    pub(super) fn is_dropped(&self) -> bool {
+        self.0.lock().is_dropped
+    }
+
+    /// Returns the config that was set, if it is not `applied`.
+    pub(super) fn pending(&self, applied: &C) -> Option<C> {
+        let contents = self.0.lock();
+        (contents.set != *applied).then(|| contents.set.clone())
+    }
+
+    /// Whether the config that was set is not yet the one that the reads are of.
+    pub(super) fn is_pending(&self) -> bool {
+        let contents = self.0.lock();
+        contents.set != contents.applied
+    }
+
+    pub(super) fn write(&self, applied: C, reading: Reading) {
+        let mut contents = self.0.lock();
+        contents.applied = applied;
+        // What was there is dropped after the lock.
+        let old = std::mem::replace(&mut contents.reading, reading);
+        drop(contents);
+        drop(old);
+    }
+
+    pub(crate) fn state(&self) -> ConnectionState {
+        let contents = self.0.lock();
+        let state = &contents.reading.state;
+        if contents.set != contents.applied && !matches!(state, ConnectionState::Ended(_)) {
+            return ConnectionState::Opening;
+        }
+        state.clone()
+    }
+
+    pub(crate) fn open_ports(&self) -> Vec<Port> {
+        self.0.lock().reading.open_ports.clone()
+    }
+
+    pub(crate) fn ports_not_opened(&self) -> Vec<(Port, Error)> {
+        self.0.lock().reading.ports_not_opened.clone()
+    }
+
+    pub(crate) fn error(&self) -> Option<Error> {
+        self.0.lock().reading.error.clone()
+    }
+
+    pub(crate) fn losses(&self) -> Losses {
+        self.0.lock().reading.losses
+    }
+}

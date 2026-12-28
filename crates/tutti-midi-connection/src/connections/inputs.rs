@@ -19,6 +19,10 @@ impl PortKind for InputPorts {
     type ConnectionState = Losses;
     type Config = InputConfig;
 
+    fn losses(losses: &Losses) -> Losses {
+        *losses
+    }
+
     fn chosen_port(config: &InputConfig) -> Option<&OsPortIdentity> {
         config.port.as_ref()
     }
@@ -58,7 +62,7 @@ impl PortKind for InputPorts {
         let losses = input.losses();
         while let Some(arrival) = input.next_event() {
             for entry in entries.iter_mut().filter(|entry| entry.is_using(port)) {
-                entry.send(InputEvent::Received {
+                entry.deliver(InputEvent::Received {
                     port: port.id,
                     packet: arrival.ump,
                     at: clock.to_reading(arrival.arrived_at),
