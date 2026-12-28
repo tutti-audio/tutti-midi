@@ -8,18 +8,21 @@ use std::thread;
 use std::time::Duration;
 
 use tutti_midi_os::custom::WasmNotSend;
+use tutti_midi_os::tutti_rt_main_thread::MainThreadMarker;
+use tutti_midi_os::tutti_ump::discovery::Endpoint;
 use tutti_midi_os::tutti_units::Losses;
 use tutti_midi_os::{Builder, Client, Error, Port};
 use tutti_rt_notify::Notifier;
 
 use crate::connections::{
     BoxedFunction, ConnectionCell, ConnectionEntry, Connections, InputPorts, OutputPorts, PortKind,
-    SendRoute, is_in_function,
+    SendRoute, VirtualRoute, call_without_functions, is_in_function,
 };
 use crate::input::{InputConfig, InputConnection, InputEvent};
 use crate::output::{OutputConfig, OutputConnection, OutputEvent};
 use crate::page_local::PageLocal;
 use crate::ready::PortsReady;
+use crate::virtual_port::{VirtualPort, VirtualPortEvent};
 
 /// How long a drop waits for the system to close the ports.
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
@@ -27,9 +30,10 @@ const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// The MIDI ports of the computer, and what keeps connections to them.
 ///
-/// Clones are the same `Ports`, and only they are equal. When the last one and the last connection
-/// are dropped, all ports are closed. That drop waits for the system, for at most a second, so do
-/// not let it happen on the audio thread. A port that takes longer is closed afterwards.
+/// Clones are the same `Ports`, and only they are equal. When the last one, the last connection and
+/// the last [`VirtualPort`] are dropped, all ports are closed. That drop waits for the system, for
+/// at most a second, so do not let it happen on the audio thread. A port that takes longer is
+/// closed afterwards.
 ///
 /// Within that second, what was sent to an output and is due by then still comes out.
 ///
@@ -69,9 +73,10 @@ const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 /// drop outside every function waits for it. The last handle of `Ports` that is dropped in a
 /// function does not wait for the ports to close.
 ///
-/// It must not call [`connect_input`](Self::connect_input) or
-/// [`connect_output`](Self::connect_output), which would wait for the function itself to return:
-/// they panic instead. Send what is needed to another thread, and connect there.
+/// It must not call [`connect_input`](Self::connect_input),
+/// [`connect_output`](Self::connect_output) or [`publish`](Self::publish), which would wait for
+/// the function itself to return: they panic instead. Send what is needed to another thread, and
+/// connect there.
 ///
 /// # Examples
 ///
@@ -259,6 +264,95 @@ impl Ports {
             ConnectionEntry::<InputPorts>::new(config, Arc::clone(&cell), None, Losses::ZERO);
         let id = self.add_connection(entry, &cell, Box::new(on_event));
         InputConnection::new(Arc::clone(&self.0), id, cell)
+    }
+
+    /// Makes a MIDI port of this program, which other programs see and connect to.
+    ///
+    /// `endpoint` says what the port is and speaks, and needs a Device Identity. `on_event` gets
+    /// what other programs send to it, and is told when it fails. It is called for one event at a
+    /// time, on a thread of the system or of these `Ports`, and follows the rules of the function
+    /// of a connection: [what it may call](Ports#what-a-connections-function-may-call), with the
+    /// calls of a [`VirtualPortSender`](crate::VirtualPortSender) too. If it panics, the port
+    /// ends with [`Error::Panicked`], and its notes are ended.
+    ///
+    /// The port is there when this returns, which can take a moment. No function is called from
+    /// inside this call, nor from inside [`VirtualPort::close`] or the drop.
+    ///
+    /// The system wants the main thread for this, which `main` shows.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Client::publish`], among them
+    /// [`NoDeviceIdentity`](Error::NoDeviceIdentity), and
+    /// [`Unsupported`](Error::Unsupported) where the system makes no virtual port: Windows and
+    /// web browsers.
+    ///
+    /// # Panics
+    ///
+    /// If it is called from the function of a connection or of a virtual port.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_midi_connection::tutti_midi_os::tutti_rt_main_thread::MainThreadMarker;
+    /// use tutti_midi_connection::tutti_midi_os::tutti_ump::Ump;
+    /// use tutti_midi_connection::tutti_midi_os::tutti_ump::discovery::{
+    ///     Capabilities, Endpoint, Protocols,
+    /// };
+    /// use tutti_midi_connection::tutti_midi_os::tutti_ump::midi1::device_inquiry::IdentityReply;
+    /// use tutti_midi_connection::tutti_midi_os::tutti_ump::stream::{EndpointName, Protocol};
+    /// use tutti_midi_connection::web_time::Instant;
+    /// use tutti_midi_connection::{Ports, VirtualPortEvent};
+    ///
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let main = MainThreadMarker::new().expect("called on the main thread");
+    /// // Who makes it. This one is free software: a product that is sold needs its maker's own
+    /// // System Exclusive id (M2-101 Appendix D).
+    /// let endpoint = Endpoint::builder(Capabilities::new(Protocols::Both), Protocol::Midi2)
+    ///     .identity(IdentityReply::MIDI2_NON_COMMERCIAL)
+    ///     .name(EndpointName::new("My Synth")?)
+    ///     .build()?;
+    /// let ports = Ports::open()?;
+    /// let port = ports.publish(main, &endpoint, |event| {
+    ///     if let VirtualPortEvent::Received { packet, .. } = event {
+    ///         println!("{packet:?}");
+    ///     }
+    /// })?;
+    ///
+    /// // For another thread.
+    /// let sender = port.sender();
+    /// let note_on = Ump::masked([0x4090_3C00, 0x8000_0000, 0, 0]);
+    /// sender.send_at(Instant::now(), &[note_on])?;
+    /// // Ends the note, and removes the port.
+    /// port.close()?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn publish(
+        &self,
+        main: MainThreadMarker,
+        endpoint: &Endpoint,
+        on_event: impl FnMut(VirtualPortEvent) + WasmNotSend + 'static,
+    ) -> Result<VirtualPort, Error> {
+        assert!(
+            !is_in_function(),
+            "publish was called from the function of a connection or of a virtual port: send what \
+             is needed to the main thread, and publish there"
+        );
+        let publish = |client: &Client| client.publish(main, endpoint);
+        let published = call_without_functions(|| self.0.client().with(publish));
+        let published = published.unwrap_or(Err(Error::Unsupported(
+            "a port is published on the thread of the page that opened the Ports",
+        )))?;
+        let connections = &self.0.connections;
+        let route = Arc::new(VirtualRoute::to(
+            published.sender(),
+            published.protocol(),
+            connections.clock(),
+        ));
+        let receiver = published.receiver();
+        connections.add_virtual_port(Arc::clone(&route), receiver, Box::new(on_event));
+        Ok(VirtualPort::new(published, route, Arc::clone(&self.0)))
     }
 
     /// Connects the port that `config` names, to send to it, now and whenever it is plugged in,

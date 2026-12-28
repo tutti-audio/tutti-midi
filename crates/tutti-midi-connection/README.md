@@ -9,6 +9,7 @@ Keep MIDI keyboards and synthesizers connected while they are unplugged and plug
 - Send notes to a synthesizer, now or at a time you choose.
 - Know when a device comes, goes, is missing, or is in use by another program.
 - Save the user's choice and find the same device after a restart.
+- Make a port of your program that other programs see (Linux and macOS).
 
 It is built on [`tutti-midi-os`](https://github.com/tutti-audio/tutti-midi/blob/main/crates/tutti-midi-os), and works on Linux, macOS, Windows and in web pages.
 

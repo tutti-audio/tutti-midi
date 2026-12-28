@@ -16,6 +16,7 @@ mod ports_and_connections;
 mod progress;
 #[cfg(all(test, not(all(target_arch = "wasm32", target_os = "unknown"))))]
 mod step_tests;
+mod virtual_ports;
 
 use std::cell::Cell;
 use std::sync::{Arc, OnceLock, Weak};
@@ -35,12 +36,14 @@ use crate::ready::PortsReady;
 pub(crate) use connection_cell::{ConnectionCell, PortChoice};
 pub(crate) use inputs::InputPorts;
 use outputs::{OpenOutputPorts, is_sending};
-pub(crate) use outputs::{OutputPorts, SendRoute};
+pub(crate) use outputs::{OutputPorts, SendRoute, call_without_functions};
 pub(crate) use ports_and_connections::{
     BoxedFunction, ConnectionEntry, PortKind, PortsAndConnections,
 };
 use ports_and_connections::{PortToClose, is_same};
 pub(crate) use progress::ThreadProgress;
+use virtual_ports::VirtualReader;
+pub(crate) use virtual_ports::VirtualRoute;
 
 /// When [`Connections::step`] is to be called again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,6 +107,12 @@ pub(crate) struct Connections {
     inputs: Mutex<PortsAndConnections<InputPorts>>,
     outputs: Mutex<PortsAndConnections<OutputPorts>>,
     open_output_ports: OpenOutputPorts,
+    /// The virtual ports and their functions, apart from the tables so that what arrives at one
+    /// does not wait for a connection's function.
+    virtual_ports: Mutex<Vec<VirtualReader>>,
+    /// Where the virtual ports send, for the steps to offer the ends that wait. No function of
+    /// the app is called under its lock.
+    virtual_routes: Mutex<Vec<Arc<VirtualRoute>>>,
     /// Those to notify when the list of ports changes.
     port_list_notifiers: Mutex<Vec<Notifier>>,
     /// The list of ports as the last step saw it.
@@ -120,6 +129,8 @@ impl Connections {
             inputs: Mutex::new(PortsAndConnections::default()),
             outputs: Mutex::new(PortsAndConnections::default()),
             open_output_ports: OpenOutputPorts::default(),
+            virtual_ports: Mutex::new(Vec::new()),
+            virtual_routes: Mutex::new(Vec::new()),
             port_list_notifiers: Mutex::new(Vec::new()),
             listed_ports: Mutex::new(Vec::new()),
             progress: Arc::default(),
@@ -211,6 +222,7 @@ impl Connections {
             .and_then(|client| client.with(|client| self.take_events(client)))
             .unwrap_or(false);
         let must_close = self.inputs.lock().read_all_ports(*clock);
+        self.read_virtual_ports(*clock);
         if has_events || must_close || self.open_output_ports.has_closed_port() {
             self.wake();
         }
@@ -321,6 +333,9 @@ impl Connections {
         self.remove_dropped::<InputPorts>();
         self.remove_dropped::<OutputPorts>();
         self.outputs.lock().retry_note_ends(now());
+        let next_virtual_note_end = self.retry_virtual_note_ends(now());
+        // Before the first read of a port that has just been published, or after its failure.
+        self.read_virtual_ports(clock);
         // After the ports, so that a failure in between is seen.
         let next_step = if let Some(error) = client.error() {
             // First, so that a function that is told of the end does not wait for it.
@@ -344,6 +359,7 @@ impl Connections {
             let next_times = next_input.into_iter().chain(next_output);
             next_times.chain(next_note_end).min()
         };
+        let next_step = next_step.into_iter().chain(next_virtual_note_end).min();
         next_step.map_or(NextStep::WhenWoken, NextStep::At)
     }
 

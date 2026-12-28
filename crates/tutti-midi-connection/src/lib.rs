@@ -57,6 +57,12 @@
 //! # }
 //! ```
 //!
+//! # A port of the program
+//!
+//! [`Ports::publish`] makes a port that other programs see and connect to, which receives and
+//! sends: see [`VirtualPort`]. Linux and macOS have them; Windows and web pages answer
+//! [`Error::Unsupported`](tutti_midi_os::Error::Unsupported).
+//!
 //! # One `Ports` for a program
 //!
 //! [`Ports`] owns the program's link to the MIDI system. Make one and clone it for each part of the
@@ -99,6 +105,7 @@ mod page_local;
 mod ports;
 mod ready;
 mod state;
+mod virtual_port;
 #[cfg(all(test, target_arch = "wasm32", target_os = "unknown"))]
 mod web_tests;
 
@@ -112,6 +119,7 @@ pub use output::{OutputConfig, OutputConnection, OutputEvent};
 pub use ports::Ports;
 pub use ready::PortsReady;
 pub use state::ConnectionState;
+pub use virtual_port::{VirtualPort, VirtualPortEvent, VirtualPortSender};
 
 // What a program shares between threads it can share in a web page too.
 const _: () = {
@@ -120,6 +128,7 @@ const _: () = {
     assert_send_sync::<InputConnection>();
     assert_send_sync::<OutputConnection>();
     assert_send_sync::<PortsReady>();
+    assert_send_sync::<VirtualPortSender>();
 };
 /// The ports of the system, whose types this crate takes and gives, re-exported.
 pub use tutti_midi_os;

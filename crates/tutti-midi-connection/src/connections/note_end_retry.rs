@@ -8,7 +8,7 @@ use web_time::Instant;
 const NOTE_END_RETRY_INTERVAL: Duration = Duration::from_millis(10);
 
 /// How long after its drop a connection goes on offering them.
-const GIVE_UP_NOTE_ENDS_AFTER: Duration = Duration::from_secs(1);
+pub(super) const GIVE_UP_NOTE_ENDS_AFTER: Duration = Duration::from_secs(1);
 
 /// When to offer a port again the ends of notes that it refused, and when a dropped connection
 /// stops.
