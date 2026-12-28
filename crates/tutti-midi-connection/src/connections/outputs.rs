@@ -17,7 +17,7 @@ use tutti_midi_os::tutti_ump::Ump;
 use tutti_midi_os::tutti_ump::sender::Record;
 use tutti_midi_os::tutti_ump::stream::Protocol;
 use tutti_midi_os::tutti_units::Losses;
-use tutti_midi_os::{Client, Error, OsPortIdentity, Output, Port, PortDirection};
+use tutti_midi_os::{Client, Error, Output, Port, PortDirection, SavedPort};
 use tutti_rt_lock::{Mutex, RwLock};
 use web_time::Instant;
 
@@ -401,7 +401,7 @@ impl PortKind for OutputPorts {
         route.open.lock().count_given_up();
     }
 
-    fn chosen_port(config: &OutputConfig) -> Option<&OsPortIdentity> {
+    fn chosen_port(config: &OutputConfig) -> Option<&SavedPort> {
         Some(&config.port)
     }
 

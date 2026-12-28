@@ -231,6 +231,7 @@ mod port_table;
 #[cfg(any(target_os = "macos", test))]
 mod process_thread;
 mod queue;
+mod saved_port;
 // What an output scheduled with a system that holds the packets and cannot be asked for them.
 mod packet_filter;
 #[cfg(any(services_backend, target_os = "macos", test))]
@@ -257,6 +258,7 @@ pub use identity::{OsPortIdentity, WinMmPort};
 pub use input::Input;
 pub use output::Output;
 pub use port::{Port, PortDirection, PortId};
+pub use saved_port::{PortMatch, SavedPort};
 /// The crate of [`Clock`](tutti_midi_time::Clock), the clock of a [`Client`], re-exported.
 pub use tutti_midi_time;
 pub use tutti_rt_main_thread;

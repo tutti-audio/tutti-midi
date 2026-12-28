@@ -43,7 +43,7 @@ fn a_connection_is_opening_until_the_ports_are_listed() {
     let system = FaultySystem::default();
     let ports = system.open();
     let keys = keyboard(1, "Keys");
-    let (input, _events) = connect_input(&ports, InputConfig::port(keys.identity.clone()));
+    let (input, _events) = connect_input(&ports, InputConfig::port(&keys));
     let (all, _all_events) = connect_input(&ports, InputConfig::default());
     for state in [input.state(), all.state()] {
         assert!(matches!(state, ConnectionState::Opening), "{state:?}");
@@ -57,7 +57,7 @@ fn a_missing_port_is_lost_until_it_is_plugged_in() {
     system.list(&[]);
     ports.ready().recv_timeout(HANG_GUARD).unwrap();
     let synth = port(1, "Synth", PortDirection::Output);
-    let (output, events) = connect_output(&ports, OutputConfig::port(synth.identity.clone()));
+    let (output, events) = connect_output(&ports, OutputConfig::port(&synth));
     assert!(matches!(next(&events), OutputEvent::Missing));
     let state = output.state();
     assert!(matches!(state, ConnectionState::Lost(None)), "{state:?}");
@@ -84,7 +84,7 @@ fn a_port_that_cannot_be_opened_is_lost_for_that_reason() {
     let keys = keyboard(1, "Keys");
     system.set_busy(&keys, true);
     system.list(std::slice::from_ref(&keys));
-    let (input, events) = connect_input(&ports, InputConfig::port(keys.identity.clone()));
+    let (input, events) = connect_input(&ports, InputConfig::port(&keys));
     assert!(matches!(next(&events), InputEvent::NotOpened { .. }));
     let state = input.state();
     assert!(
@@ -129,14 +129,14 @@ fn a_config_that_is_set_and_not_applied_is_opening() {
     // The thread of `Ports` applies configs, so while it is in this function it applies none.
     let (opened, openings) = mpsc::channel();
     let (go_on, gate) = mpsc::channel::<()>();
-    let config = OutputConfig::port(synth.identity.clone());
+    let config = OutputConfig::port(&synth);
     let _output = ports.connect_output(config, move |_| {
         let _ = opened.send(());
         let _ = gate.recv_timeout(HANG_GUARD);
     });
     next(&openings);
     let absent = keyboard(3, "Pads");
-    input.set_config(InputConfig::port(absent.identity.clone()));
+    input.set_config(InputConfig::port(&absent));
     let state = input.state();
     assert!(matches!(state, ConnectionState::Opening), "{state:?}");
 

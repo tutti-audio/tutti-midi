@@ -37,7 +37,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let synth = outputs.find(|port| port.name.contains(&name));
     let synth = synth.ok_or("no such MIDI output")?;
     println!("playing {}", synth.name);
-    let config = OutputConfig::port(synth.identity);
+    let config = OutputConfig::port(&synth);
     let synth = ports.connect_output(config, |event| println!("{event:?}"));
     let _keyboards = ports.connect_input(InputConfig::default(), move |event| {
         if let InputEvent::Received { packet, at, .. } = event {

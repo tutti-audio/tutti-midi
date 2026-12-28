@@ -29,7 +29,7 @@ fn piano() -> Port {
 
 fn connect(ports: &Ports, port: &Port) -> (OutputConnection, Receiver<OutputEvent>) {
     let (sender, events) = mpsc::channel();
-    let config = OutputConfig::port(port.identity.clone());
+    let config = OutputConfig::port(port);
     let connection = ports.connect_output(config, move |event| {
         // The test may be over.
         let _ = sender.send(event);
@@ -288,7 +288,7 @@ fn a_function_that_panics_has_its_notes_ended() {
     let piano = piano();
     let own: Arc<OnceLock<Weak<OutputConnection>>> = Arc::default();
     let own_in_function = Arc::clone(&own);
-    let config = OutputConfig::port(piano.identity.clone());
+    let config = OutputConfig::port(&piano);
     let connection = Arc::new(ports.connect_output(config, move |_| {
         let connection = own_in_function.wait().upgrade().expect("it is there");
         connection.send_at(Instant::now(), &[note()]).unwrap();

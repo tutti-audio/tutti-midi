@@ -48,7 +48,7 @@ fn next(events: &Receiver<String>) -> String {
 
 fn connect_output(ports: &Ports, to: &Port) -> (OutputConnection, Receiver<String>) {
     let (sender, events) = mpsc::channel();
-    let config = OutputConfig::port(to.identity.clone());
+    let config = OutputConfig::port(to);
     let connection = ports.connect_output(config, move |event| {
         // The test may be over.
         let _ = sender.send(describe(&event));
@@ -100,7 +100,7 @@ impl Rig {
 
     #[track_caller]
     fn choose(&self, port: &Port) {
-        let config = OutputConfig::port(port.identity.clone());
+        let config = OutputConfig::port(port);
         self.connection.set_config(config.clone());
         assert_eq!(self.connection.config(), config);
     }
@@ -205,8 +205,7 @@ fn a_function_of_an_output_can_set_its_own_config() {
     let own: Arc<OnceLock<Weak<OutputConnection>>> = Arc::default();
     let own_in_function = Arc::clone(&own);
     let (sender, events) = mpsc::channel();
-    let [to_piano, to_drums] =
-        [&piano, &drums].map(|port| OutputConfig::port(port.identity.clone()));
+    let [to_piano, to_drums] = [&piano, &drums].map(OutputConfig::port);
     let connection = Arc::new(ports.connect_output(to_piano, move |event| {
         let connection = own_in_function.wait().upgrade().expect("it is there");
         let mut said = describe(&event);
@@ -237,7 +236,7 @@ fn a_function_of_an_input_can_set_its_own_config_as_packets_arrive() {
     let own: Arc<OnceLock<Weak<InputConnection>>> = Arc::default();
     let own_in_function = Arc::clone(&own);
     let (sender, events) = mpsc::channel();
-    let [to_keys, to_pads] = [&keys, &pads].map(|port| InputConfig::port(port.identity.clone()));
+    let [to_keys, to_pads] = [&keys, &pads].map(InputConfig::port);
     let connection = Arc::new(ports.connect_input(to_keys, move |event| {
         if matches!(event, InputEvent::Received { .. }) {
             let connection = own_in_function.wait().upgrade().expect("it is there");
@@ -266,13 +265,13 @@ fn one_of_two_inputs_can_leave_their_port() {
     let ports = system.open();
     let (keys, pads) = (keyboard(1, "Keys"), keyboard(2, "Pads"));
     system.list(&[keys.clone(), pads.clone()]);
-    let to_keys = InputConfig::port(keys.identity.clone());
+    let to_keys = InputConfig::port(&keys);
     let (leaving, leaving_events) = connect_input(&ports, to_keys.clone());
     let (_staying, staying_events) = connect_input(&ports, to_keys);
     assert_eq!(next(&leaving_events), "Keys opened");
     assert_eq!(next(&staying_events), "Keys opened");
 
-    leaving.set_config(InputConfig::port(pads.identity.clone()));
+    leaving.set_config(InputConfig::port(&pads));
     assert_eq!(next(&leaving_events), "Keys closed");
     assert_eq!(next(&leaving_events), "Pads opened");
     system.play(&keys, note());
@@ -292,7 +291,7 @@ fn a_port_that_stays_says_nothing_as_the_others_come_and_go() {
     system.list(&[keys.clone(), pads.clone()]);
     assert_eq!(next(&events), "Pads opened");
 
-    connection.set_config(InputConfig::port(keys.identity.clone()));
+    connection.set_config(InputConfig::port(&keys));
     assert_eq!(next(&events), "Pads closed");
     wait_until(|| system.count_open(&pads) == 0);
     system.play(&keys, note());

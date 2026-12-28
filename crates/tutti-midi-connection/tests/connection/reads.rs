@@ -39,7 +39,7 @@ fn read_output(output: &OutputConnection) -> String {
         output.state(),
         output.error(),
         output.losses().total(),
-        output.config().port,
+        output.config().port.identity,
     )
 }
 
@@ -87,7 +87,7 @@ fn inputs(
     to: &Port,
 ) -> ([Arc<InputConnection>; 2], [Receiver<(String, String)>; 2]) {
     let subject: Shared<InputConnection> = Arc::default();
-    let config = InputConfig::port(to.identity.clone());
+    let config = InputConfig::port(to);
     let (own, own_reports) = report::<_, InputEvent>(&subject, read_input);
     let (other, other_reports) = report::<_, InputEvent>(&subject, read_input);
     let own = Arc::new(ports.connect_input(config.clone(), own));
@@ -102,7 +102,7 @@ fn outputs(
     to: &Port,
 ) -> ([Arc<OutputConnection>; 2], [Receiver<(String, String)>; 2]) {
     let subject: Shared<OutputConnection> = Arc::default();
-    let config = OutputConfig::port(to.identity.clone());
+    let config = OutputConfig::port(to);
     let (own, own_reports) = report::<_, OutputEvent>(&subject, read_output);
     let (other, other_reports) = report::<_, OutputEvent>(&subject, read_output);
     let own = Arc::new(ports.connect_output(config.clone(), own));
@@ -224,7 +224,7 @@ fn a_function_can_read_the_other_kind_of_connection_and_ports() {
     let keys = keyboard(1, "Keys");
     let synth = port(2, "Synth", PortDirection::Output);
     system.list(&[keys.clone(), synth.clone()]);
-    let config = OutputConfig::port(synth.identity.clone());
+    let config = OutputConfig::port(&synth);
     let output = Arc::new(ports.connect_output(config, |_| {}));
     wait_until(|| output.open_port().is_some());
     let (sender, reports) = mpsc::channel();
@@ -269,7 +269,7 @@ fn a_function_of_an_output_can_release_it() {
             .unwrap_or_default()
             .to_owned()
     });
-    let config = OutputConfig::port(synth.identity.clone());
+    let config = OutputConfig::port(&synth);
     let output = Arc::new(ports.connect_output(config, function));
     subject.set(Arc::downgrade(&output)).unwrap();
     assert_eq!(next(&reports).0, "Opened");
@@ -328,7 +328,7 @@ fn a_function_can_drop_an_output_whose_notes_are_then_ended() {
     let keys = keyboard(1, "Keys");
     let synth = port(2, "Synth", PortDirection::Output);
     system.list(&[keys.clone(), synth.clone()]);
-    let config = OutputConfig::port(synth.identity.clone());
+    let config = OutputConfig::port(&synth);
     let output = ports.connect_output(config, |_| {});
     wait_until(|| output.open_port().is_some());
     output.send_at(Instant::now(), &[note()]).unwrap();
@@ -387,7 +387,7 @@ fn a_function_that_connects_panics_and_its_connection_ends() {
     let input = ports.connect_input(InputConfig::default(), move |_| {
         let _connection = in_function.connect_input(InputConfig::default(), |_| {});
     });
-    let config = OutputConfig::port(synth.identity.clone());
+    let config = OutputConfig::port(&synth);
     let in_function = ports.clone();
     let to = config.clone();
     let output = ports.connect_output(config, move |_| {

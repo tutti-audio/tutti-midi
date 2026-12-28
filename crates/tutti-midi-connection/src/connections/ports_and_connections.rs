@@ -6,7 +6,7 @@ use std::sync::Arc;
 use tutti_midi_os::tutti_midi_time::Clock;
 use tutti_midi_os::tutti_ump::stream::Protocol;
 use tutti_midi_os::tutti_units::Losses;
-use tutti_midi_os::{Client, Error, OsPortIdentity, Port, PortDirection};
+use tutti_midi_os::{Client, Error, Port, PortDirection, SavedPort};
 use tutti_rt_lock::Mutex;
 use tutti_rt_panic::catch;
 use web_time::Instant;
@@ -35,7 +35,7 @@ pub(crate) trait PortKind: Sized {
     }
 
     /// Returns the one port that `config` asks for, or `None` for all of them.
-    fn chosen_port(config: &Self::Config) -> Option<&OsPortIdentity>;
+    fn chosen_port(config: &Self::Config) -> Option<&SavedPort>;
 
     /// Ends what the connection sent to its port, because it asks for another one now. Returns
     /// what has to stay to offer that port the ends it refused.
@@ -144,7 +144,7 @@ impl<K: PortKind> Default for PortsAndConnections<K> {
 pub(crate) struct ConnectionEntry<K: PortKind> {
     id: u64,
     /// The one port it asks for, or `None` for all of them.
-    pub(super) chosen_port: Option<OsPortIdentity>,
+    pub(super) chosen_port: Option<SavedPort>,
     /// The config that is applied; `chosen_port` is its port.
     config: K::Config,
     /// What the app reads. The fields here are the source of it, and it is written from them.
@@ -690,7 +690,7 @@ impl<K: PortKind> ConnectionEntry<K> {
     /// Whether it asks for this port.
     fn accepts(&self, port: &Port) -> bool {
         let chosen_port = self.chosen_port.as_ref();
-        chosen_port.is_none_or(|identity| *identity == port.identity)
+        chosen_port.is_none_or(|chosen| chosen.identity == port.identity)
     }
 
     /// Returns which of `ports` have to be open for it.

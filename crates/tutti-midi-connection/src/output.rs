@@ -6,7 +6,7 @@ use std::sync::mpsc::TrySendError;
 
 use tutti_midi_os::tutti_ump::Ump;
 use tutti_midi_os::tutti_units::Losses;
-use tutti_midi_os::{Error, OsPortIdentity, Port};
+use tutti_midi_os::{Error, Port, SavedPort};
 use web_time::Instant;
 
 use crate::ConnectionState;
@@ -29,7 +29,7 @@ use crate::ports::MidiSystem;
 /// let mut list = ports.list().into_iter();
 /// let port = list.find(|port| port.direction.is_output() && port.name.contains("Synth"))?;
 /// // Save this configuration in the settings of the app.
-/// let config = OutputConfig::port(port.identity);
+/// let config = OutputConfig::port(&port);
 /// # Some(config)
 /// # }
 /// ```
@@ -45,16 +45,17 @@ pub struct OutputConfig {
     ///
     /// On Linux two equal devices have the same identity. One of them is connected, and if it
     /// cannot be opened, another is tried.
-    pub port: OsPortIdentity,
+    pub port: SavedPort,
 }
 
 impl OutputConfig {
-    /// Creates the configuration for one port. Its [identity](Port::identity) can be saved.
+    /// Creates the configuration for one port: a [`Port`] of the list, or a [`SavedPort`] that
+    /// was saved.
     ///
     /// [`OutputConfig`] has an example.
     #[must_use]
-    pub const fn port(identity: OsPortIdentity) -> Self {
-        Self { port: identity }
+    pub fn port(port: impl Into<SavedPort>) -> Self {
+        Self { port: port.into() }
     }
 }
 
@@ -149,12 +150,12 @@ pub enum OutputEvent {
 /// ```no_run
 /// use std::sync::mpsc;
 /// use std::time::Duration;
-/// use tutti_midi_connection::tutti_midi_os::OsPortIdentity;
+/// use tutti_midi_connection::tutti_midi_os::SavedPort;
 /// use tutti_midi_connection::tutti_midi_os::tutti_ump::Ump;
 /// use tutti_midi_connection::web_time::Instant;
 /// use tutti_midi_connection::{OutputConfig, OutputEvent, Ports};
 ///
-/// # fn play(ports: &Ports, saved: OsPortIdentity) -> Result<(), Box<dyn std::error::Error>> {
+/// # fn play(ports: &Ports, saved: SavedPort) -> Result<(), Box<dyn std::error::Error>> {
 /// let (opened, openings) = mpsc::channel();
 /// let synth = ports.connect_output(OutputConfig::port(saved), move |event| {
 ///     if matches!(event, OutputEvent::Opened(_)) {
@@ -200,11 +201,11 @@ impl OutputConnection {
     /// # Examples
     ///
     /// ```no_run
-    /// use tutti_midi_connection::tutti_midi_os::OsPortIdentity;
+    /// use tutti_midi_connection::tutti_midi_os::Port;
     /// use tutti_midi_connection::{OutputConfig, OutputConnection};
     ///
-    /// # fn choose(synth: &OutputConnection, identity: OsPortIdentity) {
-    /// synth.set_config(OutputConfig::port(identity));
+    /// # fn choose(synth: &OutputConnection, picked: &Port) {
+    /// synth.set_config(OutputConfig::port(picked));
     /// # }
     /// ```
     pub fn set_config(&self, config: OutputConfig) {

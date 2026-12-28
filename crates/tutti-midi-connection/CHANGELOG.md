@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `OutputConfig` and `InputConfig` take a `SavedPort`, the port's identity and name, where they took its identity: `OutputConfig::port(&port)`.
 - `set_config` and `config` on both connections, to connect other ports.
 - `state` on both connections, and `ConnectionState`.
 - `InputEvent::Missing` and `OutputEvent::Missing`: the port that the config names is not there.

@@ -42,10 +42,10 @@
 //! For example, play what comes from any keyboard on a synthesizer that the user has chosen:
 //!
 //! ```no_run
-//! use tutti_midi_connection::tutti_midi_os::OsPortIdentity;
+//! use tutti_midi_connection::tutti_midi_os::SavedPort;
 //! use tutti_midi_connection::{InputConfig, InputEvent, OutputConfig, Ports};
 //!
-//! # fn play_through(ports: &Ports, saved: OsPortIdentity) {
+//! # fn play_through(ports: &Ports, saved: SavedPort) {
 //! let synth = ports.connect_output(OutputConfig::port(saved), |event| println!("{event:?}"));
 //! let _keyboards = ports.connect_input(InputConfig::default(), move |event| {
 //!     if let InputEvent::Received { packet, at, .. } = event {

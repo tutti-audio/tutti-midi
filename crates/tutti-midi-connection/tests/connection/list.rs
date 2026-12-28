@@ -52,7 +52,7 @@ fn a_port_that_is_opened_is_no_change_of_the_list_and_a_failure_is() {
     // Each connection makes the thread look at the list again.
     for _ in 0..2 {
         let (opened, events) = std::sync::mpsc::channel();
-        let config = OutputConfig::port(piano.identity.clone());
+        let config = OutputConfig::port(&piano);
         let connection = ports.connect_output(config, move |event| {
             let _ = opened.send(event);
         });

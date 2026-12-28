@@ -3,7 +3,7 @@
 use tutti_midi_os::tutti_midi_time::Clock;
 use tutti_midi_os::tutti_ump::stream::Protocol;
 use tutti_midi_os::tutti_units::Losses;
-use tutti_midi_os::{Client, Error, Input, OsPortIdentity, Port, PortDirection};
+use tutti_midi_os::{Client, Error, Input, Port, PortDirection, SavedPort};
 use tutti_rt_lock::Mutex;
 
 use super::Connections;
@@ -23,7 +23,7 @@ impl PortKind for InputPorts {
         *losses
     }
 
-    fn chosen_port(config: &InputConfig) -> Option<&OsPortIdentity> {
+    fn chosen_port(config: &InputConfig) -> Option<&SavedPort> {
         config.port.as_ref()
     }
 

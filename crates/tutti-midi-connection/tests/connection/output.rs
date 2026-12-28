@@ -23,7 +23,7 @@ fn synth(id: u64, name: &str) -> Port {
 
 fn connect(ports: &Ports, port: &Port) -> (OutputConnection, Receiver<OutputEvent>) {
     let (sender, events) = mpsc::channel();
-    let config = OutputConfig::port(port.identity.clone());
+    let config = OutputConfig::port(port);
     let connection = ports.connect_output(config, move |event| {
         // The test may be over.
         let _ = sender.send(event);
@@ -322,7 +322,7 @@ fn sending_does_not_wait_for_a_function_of_the_app() {
     system.list(std::slice::from_ref(&piano));
     let (started, has_started) = mpsc::channel();
     let (go_on, may_go_on) = mpsc::channel::<()>();
-    let config = OutputConfig::port(piano.identity.clone());
+    let config = OutputConfig::port(&piano);
     let connection = Arc::new(ports.connect_output(config, move |_| {
         started.send(()).unwrap();
         // Until the test lets it, or has failed.
@@ -385,7 +385,7 @@ fn a_function_of_an_output_can_send_also_as_the_output_fails() {
         let piano = synth(1, "Piano");
         let own: Arc<OnceLock<Weak<OutputConnection>>> = Arc::default();
         let (sent, results) = mpsc::channel();
-        let config = OutputConfig::port(piano.identity.clone());
+        let config = OutputConfig::port(&piano);
         let connection = Arc::new(ports.connect_output(config, {
             let own = Arc::clone(&own);
             move |event| {
@@ -537,7 +537,7 @@ fn a_function_that_panics_ends_only_its_own_connection() {
     let system = FaultySystem::default();
     let ports = system.open();
     let piano = synth(1, "Piano");
-    let config = OutputConfig::port(piano.identity.clone());
+    let config = OutputConfig::port(&piano);
     let connection = ports.connect_output(config, |_| panic!("a test"));
     let (other_connection, events) = connect(&ports, &piano);
     system.list(std::slice::from_ref(&piano));
@@ -603,7 +603,7 @@ fn a_connection_can_be_used_from_any_thread() {
 #[cfg(feature = "serde")]
 #[test]
 fn the_choice_of_a_synthesizer_can_be_saved() {
-    let config = OutputConfig::port(synth(1, "Piano").identity);
+    let config = OutputConfig::port(&synth(1, "Piano"));
     let saved = serde_json::to_string(&config).unwrap();
     assert_eq!(
         serde_json::from_str::<OutputConfig>(&saved).unwrap(),

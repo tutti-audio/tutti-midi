@@ -78,7 +78,7 @@ fn one_keyboard_is_found_again_and_no_other_takes_its_place() {
     let ports = system.open();
     let (piano, drums) = (keyboard(1, "Piano"), keyboard(2, "Drums"));
     system.list(&[drums.clone(), piano.clone()]);
-    let config = InputConfig::port(piano.identity.clone());
+    let config = InputConfig::port(&piano);
     let (connection, events) = connect(&ports, config);
     assert_eq!(next(&events), "Piano opened");
     system.play(&drums, note());
@@ -108,7 +108,7 @@ fn of_two_equal_keyboards_the_open_one_stays() {
     let ports = system.open();
     let (first, second) = (keyboard(1, "Piano"), keyboard(2, "Piano"));
     system.list(std::slice::from_ref(&second));
-    let config = InputConfig::port(second.identity.clone());
+    let config = InputConfig::port(&second);
     let (connection, events) = connect(&ports, config);
     assert_eq!(next(&events), "Piano opened");
     system.list(&[first.clone(), second.clone()]);
@@ -131,7 +131,7 @@ fn of_two_equal_keyboards_the_one_that_works_is_opened() {
     ports.ready().recv_timeout(HANG_GUARD).unwrap();
     // Nothing else wakes the thread while it tries them.
     std::thread::sleep(Duration::from_millis(50));
-    let config = InputConfig::port(first.identity.clone());
+    let config = InputConfig::port(&first);
     let (connection, events) = connect(&ports, config.clone());
     let not_opened = format!("Piano not opened: {}", Error::ResourceBusy);
     assert_eq!(next(&events), not_opened);
@@ -159,7 +159,7 @@ fn two_connections_to_one_of_two_equal_keyboards_share_it() {
     let system = FaultySystem::default();
     let ports = system.open();
     let (first, second) = (keyboard(1, "Piano"), keyboard(2, "Piano"));
-    let config = InputConfig::port(first.identity.clone());
+    let config = InputConfig::port(&first);
     system.list(std::slice::from_ref(&second));
     let (_connection, events) = connect(&ports, config.clone());
     assert_eq!(next(&events), "Piano opened");
@@ -529,7 +529,7 @@ fn messages_that_come_too_fast_are_counted() {
 #[test]
 fn the_choice_of_a_keyboard_can_be_saved() {
     let piano = keyboard(1, "Piano");
-    for config in [InputConfig::default(), InputConfig::port(piano.identity)] {
+    for config in [InputConfig::default(), InputConfig::port(&piano)] {
         let saved = serde_json::to_string(&config).unwrap();
         assert_eq!(serde_json::from_str::<InputConfig>(&saved).unwrap(), config);
     }

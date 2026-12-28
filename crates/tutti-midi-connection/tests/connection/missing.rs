@@ -48,12 +48,12 @@ fn connect_input(ports: &Ports, config: InputConfig) -> (InputConnection, Receiv
 
 /// Connects the input that names `to`.
 fn connect_to(ports: &Ports, to: &Port) -> (InputConnection, Receiver<String>) {
-    connect_input(ports, InputConfig::port(to.identity.clone()))
+    connect_input(ports, InputConfig::port(to))
 }
 
 fn connect_output(ports: &Ports, to: &Port) -> (OutputConnection, Receiver<String>) {
     let (sender, events) = mpsc::channel();
-    let config = OutputConfig::port(to.identity.clone());
+    let config = OutputConfig::port(to);
     let connection = ports.connect_output(config, move |event| {
         // The test may be over.
         let _ = sender.send(describe_output(&event));
@@ -133,11 +133,11 @@ fn a_config_that_names_a_missing_port_says_it() {
     let (output, events) = connect_output(&ports, &piano);
     assert_eq!(next(&events), "opened");
 
-    output.set_config(OutputConfig::port(synth(2, "Drums").identity));
+    output.set_config(OutputConfig::port(&synth(2, "Drums")));
     assert_eq!(next(&events), "closed");
     assert_eq!(next(&events), "missing");
     // From one missing port to another.
-    output.set_config(OutputConfig::port(synth(3, "Strings").identity));
+    output.set_config(OutputConfig::port(&synth(3, "Strings")));
     assert_eq!(next(&events), "missing");
     assert_lost_and_missing(output.state());
 }
@@ -208,8 +208,8 @@ fn a_config_set_as_the_port_closes_leaves_only_the_new_one_missing() {
     let own: Arc<OnceLock<Weak<InputConnection>>> = Arc::default();
     let own_in_function = Arc::clone(&own);
     let (sender, events) = mpsc::channel();
-    let pads = InputConfig::port(keyboard(2, "Pads").identity);
-    let to_keys = InputConfig::port(keys.identity.clone());
+    let pads = InputConfig::port(&keyboard(2, "Pads"));
+    let to_keys = InputConfig::port(&keys);
     let connection = Arc::new(ports.connect_input(to_keys, move |event| {
         if matches!(event, InputEvent::Closed { .. }) {
             let connection = own_in_function.wait().upgrade().expect("it is there");

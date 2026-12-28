@@ -70,7 +70,7 @@ const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 /// }
 /// # let choice = 0;
 /// // Save this configuration in the settings of the app.
-/// let config = InputConfig::port(ports.list()[choice].identity.clone());
+/// let config = InputConfig::port(&ports.list()[choice]);
 /// let keyboard = ports.connect_input(config, |event| println!("{event:?}"));
 /// # Ok::<(), tutti_midi_connection::tutti_midi_os::Error>(())
 /// ```
@@ -254,10 +254,10 @@ impl Ports {
     ///
     /// ```no_run
     /// use std::sync::mpsc;
-    /// use tutti_midi_connection::tutti_midi_os::OsPortIdentity;
+    /// use tutti_midi_connection::tutti_midi_os::SavedPort;
     /// use tutti_midi_connection::{OutputConfig, OutputEvent, Ports};
     ///
-    /// # fn set_up(ports: &Ports, saved: OsPortIdentity) {
+    /// # fn set_up(ports: &Ports, saved: SavedPort) {
     /// let (opened, openings) = mpsc::channel();
     /// let _synth = ports.connect_output(OutputConfig::port(saved), move |event| {
     ///     if let OutputEvent::Opened(port) = event {

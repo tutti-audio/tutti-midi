@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use tutti_midi_os::tutti_ump::Ump;
 use tutti_midi_os::tutti_units::Losses;
-use tutti_midi_os::{Error, OsPortIdentity, Port, PortId};
+use tutti_midi_os::{Error, Port, PortId, SavedPort};
 use web_time::Instant;
 
 use crate::ConnectionState;
@@ -28,17 +28,18 @@ pub struct InputConfig {
     ///
     /// On Linux two equal devices have the same identity. One of them is connected, and if it
     /// cannot be opened, another is tried.
-    pub port: Option<OsPortIdentity>,
+    pub port: Option<SavedPort>,
 }
 
 impl InputConfig {
-    /// Creates the configuration for one port. Its [identity](Port::identity) can be saved.
+    /// Creates the configuration for one port: a [`Port`] of the list, or a [`SavedPort`] that
+    /// was saved.
     ///
     /// [`Ports`](crate::Ports) has an example.
     #[must_use]
-    pub const fn port(identity: OsPortIdentity) -> Self {
+    pub fn port(port: impl Into<SavedPort>) -> Self {
         Self {
-            port: Some(identity),
+            port: Some(port.into()),
         }
     }
 }
