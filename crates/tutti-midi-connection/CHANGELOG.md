@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The ends that an output sends are in the protocol that the port speaks then, also when it has come back with the other version of MIDI.
 - `latency_offset` on `OutputConfig` and `InputConfig`: added to the time of what is sent, and taken from the time of what arrives. The configs are no longer `Eq` or `Hash`.
 - `accepts_same_name` on `OutputConfig` and `InputConfig`, `false` unless set: while no port has the saved identity, the one port of the saved name is opened, until the saved one is back.
 - `OutputConfig` and `InputConfig` take a `SavedPort`, the port's identity and name, where they took its identity: `OutputConfig::port(&port)`.

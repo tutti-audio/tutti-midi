@@ -164,7 +164,8 @@ pub enum OutputEvent {
 /// are down. It ends them itself when it is [released](Self::release) or dropped, and when its
 /// function panics. After a port is gone, the ends are sent when it is opened again, before
 /// [`OutputEvent::Opened`]. They come after everything that was sent before, also what is
-/// scheduled for later, and nothing sent after them comes before them.
+/// scheduled for later, and nothing sent after them comes before them. They are in the version of
+/// MIDI that the port speaks then, also if it has come back with the other one.
 ///
 /// Ends that the port refuses are offered again until it takes them. While some wait,
 /// [`send_at`](Self::send_at) offers them first, and is [`Full`](TrySendError::Full) if they are

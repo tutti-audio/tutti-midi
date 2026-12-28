@@ -480,12 +480,13 @@ fn a_port_that_changes_to_midi_2_is_opened_again_and_loses_nothing() {
     system.list(std::slice::from_ref(&piano));
     assert_eq!(next(&events), "Piano closed");
     assert_eq!(next(&events), "Piano opened");
-    assert_eq!(system.delivered(&piano), [note()]);
+    // The end of the MIDI 1.0 note is now a MIDI 2.0 Note Off, of velocity 64 as before.
+    let end = Ump::masked([0x4080_3C00, 0x8000_0000, 0, 0]);
+    assert_eq!(system.delivered(&piano), [note(), end]);
     send(&connection, midi2_note());
-    assert_eq!(system.delivered(&piano), [note(), midi2_note()]);
-    // That of the closed port still counts, and so does the end of the MIDI 1.0 note, which a
-    // port of MIDI 2.0 does not take.
-    assert_eq!(connection.losses().total(), 2);
+    assert_eq!(system.delivered(&piano), [note(), end, midi2_note()]);
+    // That of the closed port still counts.
+    assert_eq!(connection.losses().total(), 1);
 }
 
 #[test]
@@ -502,8 +503,8 @@ fn what_a_close_gives_up_on_is_counted() {
     system.list(&[piano.with_protocol(Protocol::Midi2)]);
     assert_eq!(next(&events), "Piano closed");
     assert_eq!(next(&events), "Piano opened");
-    // The two notes, and their ends, which a port of MIDI 2.0 does not take.
-    assert_eq!(connection.losses().total(), 4);
+    // The two notes. Their ends go to the port of MIDI 2.0.
+    assert_eq!(connection.losses().total(), 2);
 }
 
 #[test]

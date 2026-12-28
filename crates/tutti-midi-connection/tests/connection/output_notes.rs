@@ -4,9 +4,11 @@ use std::sync::mpsc::{self, Receiver, TrySendError};
 use std::sync::{Arc, OnceLock, Weak};
 use std::time::Duration;
 
+use tutti_midi_connection::tutti_midi_os::tutti_ump::discovery::Protocols;
 use tutti_midi_connection::tutti_midi_os::tutti_ump::midi1::channel_voice;
 use tutti_midi_connection::tutti_midi_os::tutti_ump::midi1::control_change::ControllerNumber;
 use tutti_midi_connection::tutti_midi_os::tutti_ump::midi1::{MidiChannel, U7};
+use tutti_midi_connection::tutti_midi_os::tutti_ump::stream::Protocol;
 use tutti_midi_connection::tutti_midi_os::tutti_ump::{Message, Ump};
 use tutti_midi_connection::tutti_midi_os::{Error, Port, PortDirection};
 use tutti_midi_connection::web_time::Instant;
@@ -342,4 +344,42 @@ fn a_pedal_that_is_down_takes_no_place_of_a_note() {
         .unwrap();
     let result = rig.connection.send_at(Instant::now(), &[other_note()]);
     assert!(matches!(result, Err(TrySendError::Full(_))), "{result:?}");
+}
+
+/// The first eight digits of each packet's first word, without the velocity.
+fn without_velocity(packets: &[Ump]) -> Vec<u32> {
+    let words = packets.iter().map(|packet| packet.words()[0]);
+    words.map(|word| word & 0xFFFF_FF00).collect()
+}
+
+#[track_caller]
+fn next_opened(events: &Receiver<OutputEvent>) {
+    while !matches!(next(events), OutputEvent::Opened(_)) {}
+}
+
+#[test]
+fn ends_go_out_in_the_protocol_that_the_port_speaks_now() {
+    // A MIDI 2.0 Note On, and a MIDI 1.0 one, and the Note Off of each in the other protocol.
+    let cases = [
+        (Protocol::Midi2, midi2_note(), Protocol::Midi1, 0x2080_3C00),
+        (Protocol::Midi1, note(), Protocol::Midi2, 0x4080_3C00),
+    ];
+    for (first, on, then, off) in cases {
+        let system = FaultySystem::default();
+        let ports = system.open();
+        let speaks = |protocol| {
+            piano()
+                .with_protocols(Protocols::Both)
+                .with_protocol(protocol)
+        };
+        system.list(&[speaks(first)]);
+        let (connection, events) = connect(&ports, &piano());
+        next_opened(&events);
+        connection.send_at(Instant::now(), &[on]).unwrap();
+        system.list(&[speaks(then)]);
+        next_opened(&events);
+        let delivered = system.delivered(&piano());
+        assert_eq!(without_velocity(&delivered[1..]), [off], "{first:?}");
+        assert_eq!(connection.losses().total(), 0);
+    }
 }

@@ -18,6 +18,7 @@ use tutti_midi_os::tutti_ump;
 use tutti_midi_os::tutti_ump::Ump;
 use tutti_midi_os::tutti_ump::sender::Record;
 use tutti_midi_os::tutti_ump::stream::Protocol;
+use tutti_midi_os::tutti_ump::translation::Translation;
 use tutti_midi_os::tutti_units::Losses;
 use tutti_midi_os::{Client, Error, Output, Port, PortDirection, SavedPort};
 use tutti_rt_lock::{Mutex, RwLock};
@@ -191,7 +192,7 @@ impl OpenRoute {
             // After one that is refused, the rest waits too, so that the order stays.
             if result.is_ok() {
                 result = output
-                    .send_at(end_time, &[packet])
+                    .send_at(end_time, &[in_protocol(packet, port.protocol)])
                     .map_err(error_without_packets);
                 is_any_taken |= result.is_ok();
             }
@@ -236,6 +237,22 @@ impl OpenRoute {
     fn are_note_ends_waiting(&self) -> bool {
         self.sounding_notes.pending() != 0
     }
+}
+
+/// Returns an end in the protocol that a port speaks: the record has it in that of the message that
+/// started what it ends, and the port may have been opened again with the other one (M2-104
+/// Appendix D.2 and D.3).
+fn in_protocol(end: Ump, protocol: Option<Protocol>) -> Ump {
+    let message = end.decode().ok();
+    let translated = match protocol {
+        Some(Protocol::Midi1) => message.and_then(|message| {
+            let mut messages = message.to_midi1_messages(Translation::Default).ok()?;
+            messages.next()
+        }),
+        Some(Protocol::Midi2) => message.and_then(|message| message.to_midi2().ok()),
+        _ => None,
+    };
+    translated.map_or(end, Ump::from)
 }
 
 fn error_without_packets(error: TrySendError<Vec<Ump>>) -> TrySendError<()> {
