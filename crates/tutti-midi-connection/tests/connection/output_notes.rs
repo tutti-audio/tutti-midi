@@ -136,6 +136,8 @@ fn a_port_that_is_back_has_the_ends_before_the_app_is_told() {
     rig.system.list(&[]);
     let event = next(&rig.events);
     assert!(matches!(event, OutputEvent::Closed { .. }), "{event:?}");
+    let event = next(&rig.events);
+    assert!(matches!(event, OutputEvent::Missing), "{event:?}");
     // The port is gone, so there is nothing to send them to yet.
     rig.connection.release();
 

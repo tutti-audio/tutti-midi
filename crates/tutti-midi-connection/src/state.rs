@@ -5,9 +5,14 @@ use tutti_midi_os::Error;
 /// Where a connection is, from [`InputConnection::state`](crate::InputConnection::state) and
 /// [`OutputConnection::state`](crate::OutputConnection::state).
 ///
-/// Not every change of state has an event of the connection's function. A port that is missing says
-/// nothing: ask after [`Ports::ready`](crate::Ports::ready), when the
-/// [list of ports changes](crate::Ports::add_change_notifier), and after `set_config`.
+/// For a connection that names a port, every change that leads to `Running`, `Lost` or `Ended`
+/// comes with an event of its function: `Opened`, `NotOpened`, `Closed`, `Missing` or `Ended`.
+/// There is none for a function that panicked, which is called no more, and a config that is set
+/// and then set back before it is applied changes nothing and says nothing.
+///
+/// An input that asks for all ports can change state without an event: when a port that did not
+/// work goes away, which the [change notifier of the list](crate::Ports::add_change_notifier)
+/// tells, and when `set_config` leaves it with no port to open.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub enum ConnectionState {

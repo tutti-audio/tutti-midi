@@ -58,6 +58,7 @@ fn a_missing_port_is_lost_until_it_is_plugged_in() {
     ports.ready().recv_timeout(HANG_GUARD).unwrap();
     let synth = port(1, "Synth", PortDirection::Output);
     let (output, events) = connect_output(&ports, OutputConfig::port(synth.identity.clone()));
+    assert!(matches!(next(&events), OutputEvent::Missing));
     let state = output.state();
     assert!(matches!(state, ConnectionState::Lost(None)), "{state:?}");
     let (all, _all_events) = connect_input(&ports, InputConfig::default());
@@ -71,6 +72,7 @@ fn a_missing_port_is_lost_until_it_is_plugged_in() {
 
     system.list(&[]);
     assert!(matches!(next(&events), OutputEvent::Closed { .. }));
+    assert!(matches!(next(&events), OutputEvent::Missing));
     let state = output.state();
     assert!(matches!(state, ConnectionState::Lost(None)), "{state:?}");
 }
@@ -140,6 +142,7 @@ fn a_config_that_is_set_and_not_applied_is_opening() {
 
     go_on.send(()).unwrap();
     assert!(matches!(next(&events), InputEvent::Closed { .. }));
+    assert!(matches!(next(&events), InputEvent::Missing));
     let state = input.state();
     assert!(matches!(state, ConnectionState::Lost(None)), "{state:?}");
 }

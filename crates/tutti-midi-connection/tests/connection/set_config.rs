@@ -24,6 +24,7 @@ fn describe(event: &OutputEvent) -> String {
         OutputEvent::Closed {
             port, error: None, ..
         } => format!("{} closed", port.name),
+        OutputEvent::Missing => "missing".into(),
         event => format!("{event:?}"),
     }
 }
@@ -142,6 +143,7 @@ fn nothing_goes_to_the_old_port_while_the_new_one_is_not_there() {
         "{result:?}"
     );
     assert_eq!(next(&rig.events), "Piano closed");
+    assert_eq!(next(&rig.events), "missing");
     assert_eq!(rig.system.delivered(&rig.piano), [note(), note_end()]);
 }
 
@@ -181,6 +183,7 @@ fn ends_for_a_port_that_is_left_while_it_is_gone_are_given_up() {
     rig.send(note());
     rig.system.list(std::slice::from_ref(&rig.drums));
     assert_eq!(next(&rig.events), "Piano closed");
+    assert_eq!(next(&rig.events), "missing");
     rig.choose(&rig.drums);
     assert_eq!(next(&rig.events), "Drums opened");
     assert_eq!(rig.connection.losses().total(), 1);

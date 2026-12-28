@@ -2,7 +2,8 @@
 //!
 //! The crate `tutti-midi-os` lists the MIDI ports of a computer and opens them. An open port ends
 //! when its device is unplugged. A connection from this crate stays: it opens the port again when
-//! the device is back, and says when it comes and goes.
+//! the device is back, and says when it comes and goes. A connection to one named port also says
+//! that it is missing.
 //!
 //! # Quick start
 //!

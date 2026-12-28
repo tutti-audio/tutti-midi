@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `set_config` and `config` on both connections, to connect other ports.
+- `state` on both connections, and `ConnectionState`.
+- `InputEvent::Missing` and `OutputEvent::Missing`: the port that the config names is not there.
 - `Ports`: the program's one link to the MIDI system, to clone for each part that needs it (`open`, `open_with`, `ready`, `list`, `error`, `connect_input`).
 - `PortsReady`, from `Ports::ready`: a future that ends once the system has listed its ports, with `recv` and `recv_timeout` for a program without async. It takes the place of `Ports::wait_until_ready(timeout)`.
 - `InputConfig`, `InputConnection` and `InputEvent`: MIDI from one keyboard or from all of them, which goes on when they are unplugged and plugged in again.

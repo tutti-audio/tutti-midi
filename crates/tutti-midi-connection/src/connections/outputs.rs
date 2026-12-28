@@ -504,6 +504,10 @@ impl PortKind for OutputPorts {
         OutputEvent::Closed { port, error }
     }
 
+    fn missing_event() -> OutputEvent {
+        OutputEvent::Missing
+    }
+
     fn not_opened_event(port: Port, error: Error) -> OutputEvent {
         OutputEvent::NotOpened { port, error }
     }

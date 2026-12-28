@@ -6,6 +6,7 @@
 
 mod input;
 mod list;
+mod missing;
 mod output;
 mod output_notes;
 mod ready;

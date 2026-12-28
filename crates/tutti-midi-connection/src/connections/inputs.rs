@@ -99,6 +99,10 @@ impl PortKind for InputPorts {
         InputEvent::Closed { port, error }
     }
 
+    fn missing_event() -> InputEvent {
+        InputEvent::Missing
+    }
+
     fn not_opened_event(port: Port, error: Error) -> InputEvent {
         InputEvent::NotOpened { port, error }
     }

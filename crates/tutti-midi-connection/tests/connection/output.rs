@@ -44,6 +44,7 @@ fn next(events: &Receiver<OutputEvent>) -> String {
             ..
         } => format!("{} closed: {error}", port.name),
         OutputEvent::NotOpened { port, error, .. } => format!("{} not opened: {error}", port.name),
+        OutputEvent::Missing => "missing".into(),
         OutputEvent::Ended(error) => format!("ended: {error}"),
         event => panic!("{event:?} is unknown"),
     }
@@ -79,6 +80,7 @@ fn a_synthesizer_is_found_again_and_no_other_port_takes_its_place() {
     let (connection, events) = connect(&ports, &piano);
     assert_disconnected(&connection);
     system.list(&[source.clone(), drums.clone()]);
+    assert_eq!(next(&events), "missing");
     assert_silent(&events);
     assert_eq!(open_name(&connection), None);
 
@@ -91,6 +93,7 @@ fn a_synthesizer_is_found_again_and_no_other_port_takes_its_place() {
 
     system.list(std::slice::from_ref(&drums));
     assert_eq!(next(&events), "Piano closed");
+    assert_eq!(next(&events), "missing");
     assert_disconnected(&connection);
     assert_eq!(open_name(&connection), None);
 
@@ -522,6 +525,7 @@ fn losses_count_from_when_a_connection_knew_the_port() {
 
     system.list(&[]);
     assert_eq!(next(&events), "Piano closed");
+    assert_eq!(next(&events), "missing");
     system.list(std::slice::from_ref(&piano));
     assert_eq!(next(&events), "Piano opened");
     send(&connection, midi2_note());

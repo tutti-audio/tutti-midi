@@ -45,7 +45,8 @@ impl InputConfig {
 
 /// What happens on an [`InputConnection`].
 ///
-/// For each port they come in order: `Opened`, then what it sends, then `Closed`.
+/// For each port they come in order: `Opened`, then what it sends, then `Closed`. A connection that
+/// names a port also says when it is [`Missing`](Self::Missing).
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub enum InputEvent {
@@ -87,6 +88,16 @@ pub enum InputEvent {
         /// failed.
         error: Option<Error>,
     },
+    /// The port that the config names is not there. It is opened when it is back.
+    ///
+    /// It comes once each time the connection starts to wait for a port that is not listed: at
+    /// the start, when the system has listed its ports; after `set_config` to such a port; after
+    /// the `Closed` of one that was unplugged; and when one that was not opened, or stopped
+    /// working, is unplugged.
+    /// [`state`](InputConnection::state) is [`Lost`](crate::ConnectionState::Lost) with no error.
+    ///
+    /// A connection that asks for all ports never says it.
+    Missing,
     /// A port could not be opened, such as one that another program has to itself.
     ///
     /// It is tried again, at first after a second and then less often. This event does not come

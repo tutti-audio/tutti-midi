@@ -24,7 +24,6 @@ use tutti_rt_panic::catch;
 use web_time::Instant;
 
 use crate::ConnectionState;
-
 use crate::ready::PortsReady;
 
 pub(crate) use inputs::InputPorts;
@@ -191,6 +190,8 @@ impl Connections {
         let mut has_notified_failure = false;
         loop {
             self.take_events(client);
+            // Before the list is read, so that one that is ready by now is in it.
+            let was_ready = self.progress.is_ready();
             let ports = client.ports();
             if ports != last_listed_ports {
                 last_listed_ports.clone_from(&ports);
@@ -200,6 +201,8 @@ impl Connections {
                 // `Ready` is lost if the client's queue is too short for all events before it.
                 self.progress.set_ready(Ok(()));
             }
+            // Until then, no port is missing.
+            let is_listed = was_ready || !ports.is_empty();
             // Before the ports are looked at, so that one that is no longer used is closed now.
             self.outputs.lock().retry_note_ends(Instant::now());
             // After the ports, so that a failure in between is seen.
@@ -213,11 +216,12 @@ impl Connections {
                 }
                 None
             } else {
-                let next_input = self.update_ports::<InputPorts>(client, ports.clone(), clock);
+                let next_input =
+                    self.update_ports::<InputPorts>(client, ports.clone(), is_listed, clock);
                 let next_output = if client.error().is_some() {
                     Some(Instant::now())
                 } else {
-                    self.update_ports::<OutputPorts>(client, ports, clock)
+                    self.update_ports::<OutputPorts>(client, ports, is_listed, clock)
                 };
                 let next_note_end = self.outputs.lock().next_note_end_retry();
                 let next_times = next_input.into_iter().chain(next_output);
@@ -249,11 +253,12 @@ impl Connections {
     }
 
     /// Closes the ports that are gone and opens those that are missing. Returns when to look
-    /// again, if nothing changes before.
+    /// again, if nothing changes before. `is_listed` says whether the system has listed its ports.
     fn update_ports<K: PortKind>(
         &self,
         client: &Client,
         mut ports: Vec<Port>,
+        is_listed: bool,
         clock: Clock,
     ) -> Option<Instant> {
         ports.retain(|port| K::has_direction(port.direction));
@@ -261,6 +266,10 @@ impl Connections {
         // Before the ports are looked at, so that they follow what the app has set.
         table.apply_configs(clock);
         let ports_to_close = table.close_ports(&ports, clock);
+        // After the `Closed` of one that is gone, and before the slow opening of others.
+        if is_listed {
+            table.report_missing(&ports);
+        }
         let to_open = table.find_ports_to_open(&ports);
         drop(table);
         // The old ones first, and not under the lock.

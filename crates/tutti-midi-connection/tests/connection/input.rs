@@ -35,6 +35,7 @@ fn next(events: &Receiver<InputEvent>) -> String {
         } => format!("{} closed: {error}", port.name),
         InputEvent::NotOpened { port, error, .. } => format!("{} not opened: {error}", port.name),
         InputEvent::PacketsLost { port, losses, .. } => format!("{port} lost {}", losses.total()),
+        InputEvent::Missing => "missing".into(),
         InputEvent::Ended(error) => format!("ended: {error}"),
         event => panic!("{event:?} is unknown"),
     }
@@ -89,6 +90,7 @@ fn one_keyboard_is_found_again_and_no_other_takes_its_place() {
     system.list(std::slice::from_ref(&drums));
     assert_eq!(next(&events), "1 sent 60");
     assert_eq!(next(&events), "Piano closed");
+    assert_eq!(next(&events), "missing");
     assert!(connection.open_ports().is_empty());
 
     // The system gives it another number now.

@@ -60,7 +60,8 @@ impl OutputConfig {
 
 /// What happens on an [`OutputConnection`].
 ///
-/// The port comes as `Opened` and goes as `Closed`, and can do so again and again.
+/// The port comes as `Opened` and goes as `Closed`, and can do so again and again. While it is not
+/// there, it is [`Missing`](Self::Missing).
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub enum OutputEvent {
@@ -80,6 +81,14 @@ pub enum OutputEvent {
         /// failed.
         error: Option<Error>,
     },
+    /// The port that the config names is not there. It is opened when it is back.
+    ///
+    /// It comes once each time the connection starts to wait for a port that is not listed: at
+    /// the start, when the system has listed its ports; after `set_config` to such a port; after
+    /// the `Closed` of one that was unplugged; and when one that was not opened, or stopped
+    /// working, is unplugged.
+    /// [`state`](OutputConnection::state) is [`Lost`](crate::ConnectionState::Lost) with no error.
+    Missing,
     /// The port could not be opened, such as one that another program has to itself.
     ///
     /// It is tried again, at first after a second and then less often. This event does not come

@@ -108,6 +108,8 @@ pub(crate) trait PortKind: Sized {
 
     fn opened_event(port: Port) -> Self::Event;
     fn closed_event(port: Port, error: Option<Error>) -> Self::Event;
+    fn missing_event() -> Self::Event;
+
     fn not_opened_event(port: Port, error: Error) -> Self::Event;
     fn ended_event(error: Error) -> Self::Event;
 }
@@ -147,6 +149,8 @@ pub(crate) struct ConnectionEntry<K: PortKind> {
     pub(crate) ports_not_opened: Vec<(Port, Error)>,
     /// Why each port that stopped working did, until it is open again.
     ports_failed: Vec<(Port, Error)>,
+    /// Whether it has been told that its port is missing, in the wait that goes on.
+    has_said_missing: bool,
     pub(crate) error: Option<Error>,
     pub(crate) state: K::ConnectionState,
 }
@@ -260,6 +264,8 @@ impl<K: PortKind> PortsAndConnections<K> {
             old
         });
         entry.chosen_port = chosen_port;
+        // It waits for another port from here on.
+        entry.has_said_missing = false;
         let ports_not_opened = std::mem::take(&mut entry.ports_not_opened);
         entry.ports_not_opened = ports_not_opened
             .into_iter()
@@ -288,6 +294,23 @@ impl<K: PortKind> PortsAndConnections<K> {
         }
         if let Some(old) = left_behind {
             self.add(old);
+        }
+    }
+
+    /// Tells each connection that has begun to wait for a port that is not listed, with `ports`
+    /// listed.
+    pub(super) fn report_missing(&mut self, ports: &[Port]) {
+        for entry in &mut self.entries {
+            // One with a config to apply does not wait for a port of the old one.
+            if entry.is_config_pending() {
+                continue;
+            }
+            let is_missing = entry.is_missing(ports);
+            let is_new_wait = is_missing && !entry.has_said_missing;
+            entry.has_said_missing = is_missing;
+            if is_new_wait {
+                entry.send(K::missing_event());
+            }
         }
     }
 
@@ -522,6 +545,7 @@ impl<K: PortKind> ConnectionEntry<K> {
             open_ports: Vec::new(),
             ports_not_opened: Vec::new(),
             ports_failed: Vec::new(),
+            has_said_missing: false,
             error: None,
             state,
         }
@@ -531,6 +555,17 @@ impl<K: PortKind> ConnectionEntry<K> {
         self.config.is_pending()
     }
 
+    /// Whether it names a port that is not among `ports`, of which it has none open. It is
+    /// what both [`InputEvent::Missing`](crate::InputEvent::Missing) and
+    /// [`ConnectionState::Lost`] with no error go by.
+    fn is_missing(&self, ports: &[Port]) -> bool {
+        let is_listed = || {
+            let mut listed = ports.iter();
+            listed.any(|port| K::has_direction(port.direction) && self.accepts(port))
+        };
+        self.chosen_port.is_some() && !is_listed()
+    }
+
     /// Returns where the connection is, with the config applied and `ports` listed.
     pub(super) fn state(&self, ports: &[Port]) -> ConnectionState {
         if let Some(error) = &self.error {
@@ -538,6 +573,9 @@ impl<K: PortKind> ConnectionEntry<K> {
         }
         if !self.open_ports.is_empty() {
             return ConnectionState::Running;
+        }
+        if self.is_missing(ports) {
+            return ConnectionState::Lost(None);
         }
         // Why each port that it asks for does not work, if none of them is still to be tried.
         let mut failure = None;
@@ -551,11 +589,10 @@ impl<K: PortKind> ConnectionEntry<K> {
             };
             failure.get_or_insert_with(|| error.clone());
         }
-        match failure {
-            Some(error) => ConnectionState::Lost(Some(error)),
-            None if self.chosen_port.is_some() => ConnectionState::Lost(None),
-            None => ConnectionState::Running,
-        }
+        // Without a failure, it asks for all ports and there are none.
+        failure.map_or(ConnectionState::Running, |error| {
+            ConnectionState::Lost(Some(error))
+        })
     }
 
     /// Calls the app's function, unless the connection has ended.
