@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `OutputConnection::give_up`: for refused packets that the app does not send again, the connection ends what they would have ended, and nothing else.
+- A note that All Notes Off or All Sound Off silenced gives its place to a new one, and a pedal that is down takes none of the 1024.
 - The ends that an output sends are in the protocol that the port speaks then, also when it has come back with the other version of MIDI.
 - `latency_offset` on `OutputConfig` and `InputConfig`: added to the time of what is sent, and taken from the time of what arrives. The configs are no longer `Eq` or `Hash`.
 - `accepts_same_name` on `OutputConfig` and `InputConfig`, `false` unless set: while no port has the saved identity, the one port of the saved name is opened, until the saved one is back.

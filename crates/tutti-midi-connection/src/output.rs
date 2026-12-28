@@ -315,6 +315,49 @@ impl OutputConnection {
         self.route.send_at(&self.ports.connections, at, packets)
     }
 
+    /// Gives up `refused`: packets that [`send_at`](Self::send_at) refused and that you do not
+    /// send again. What they would have ended, the connection ends itself.
+    ///
+    /// It sends a Note Off for a note whose Note Off is among them, and for each note that an All
+    /// Notes Off, All Sound Off, mode message or System Reset among them would have ended. For a
+    /// pedal lift or Reset All Controllers it lifts the pedals that are down. Nothing else is
+    /// ended, and a packet that ends nothing does nothing. A Note Off whose Note On comes before
+    /// it in `refused` ends nothing, as neither was sent. A Note Off names a key, not one of the
+    /// notes struck on it: of a key struck twice, one note is ended.
+    ///
+    /// The ends go at once if the port takes them. Else they wait as those of
+    /// [`release`](Self::release) do: they are offered again until it takes them, before anything
+    /// that `send_at` sends, which is [`Full`](TrySendError::Full) until then, and while the port
+    /// is missing they wait for it. It does not block, and can be called from the functions of
+    /// connections.
+    ///
+    /// Call it only for what you drop. If you give up a Note Off and also send it again, its end
+    /// goes out twice, and the second can stop the next note of that key.
+    ///
+    /// A packet that gives the connection nothing more to end is counted in
+    /// [`losses`](Self::losses). One whose end the connection takes over is not, unless that end
+    /// is given up too.
+    ///
+    /// # Examples
+    ///
+    /// Drop what a full port refuses, without leaving a note on:
+    ///
+    /// ```no_run
+    /// use std::sync::mpsc::TrySendError;
+    /// # use tutti_midi_connection::OutputConnection;
+    /// # use tutti_midi_connection::tutti_midi_os::tutti_ump::Ump;
+    /// use tutti_midi_connection::web_time::Instant;
+    ///
+    /// # fn play(synth: &OutputConnection, packets: &[Ump]) {
+    /// if let Err(TrySendError::Full(refused)) = synth.send_at(Instant::now(), packets) {
+    ///     synth.give_up(&refused);
+    /// }
+    /// # }
+    /// ```
+    pub fn give_up(&self, refused: &[Ump]) {
+        self.route.give_up(&self.ports.connections, refused);
+    }
+
     /// Ends every note and lifts the pedals that are down: what sent them is gone, or plays no
     /// more.
     ///
@@ -353,7 +396,8 @@ impl OutputConnection {
         self.route.cell.ports_not_opened()
     }
 
-    /// Returns how many packets were accepted and then not sent, since the connection was made.
+    /// Returns how many packets were accepted and then not sent, or
+    /// [given up](Self::give_up) with nothing to end, since the connection was made.
     ///
     /// It counts the ends of notes that were given up as the connection ended, and
     /// [`Output::unsent`](tutti_midi_os::Output::unsent) from when the connection knew

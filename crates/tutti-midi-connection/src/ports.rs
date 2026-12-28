@@ -36,7 +36,8 @@ const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 /// - every read: `state`, `open_ports` or `open_port`, `ports_not_opened`, `error`, `losses` and
 ///   `config`, and print the connection;
 /// - `set_config`;
-/// - [`send_at`](crate::OutputConnection::send_at) and
+/// - [`send_at`](crate::OutputConnection::send_at),
+///   [`give_up`](crate::OutputConnection::give_up) and
 ///   [`release`](crate::OutputConnection::release) of an output.
 ///
 /// And of `Ports`: [`list`](Self::list), [`error`](Self::error), [`ready`](Self::ready) and

@@ -239,6 +239,23 @@ impl OpenRoute {
     }
 }
 
+/// Whether `packet` is the Note Off of a Note On among `before` that no Note Off among them is of.
+fn ends_a_note_among(before: &[Ump], packet: Ump) -> bool {
+    let decode = |packet: &Ump| packet.decode().ok();
+    let Some(key) = decode(&packet).and_then(|message| message.ended_note()) else {
+        return false;
+    };
+    let mut on = 0_usize;
+    for message in before.iter().filter_map(decode) {
+        if message.started_note() == Some(key) {
+            on += 1;
+        } else if message.ended_note() == Some(key) {
+            on = on.saturating_sub(1);
+        }
+    }
+    on > 0
+}
+
 /// Returns an end in the protocol that a port speaks: the record has it in that of the message that
 /// started what it ends, and the port may have been opened again with the other one (M2-104
 /// Appendix D.2 and D.3).
@@ -344,6 +361,29 @@ impl SendRoute {
             Err(TrySendError::Full(_)) => {}
         }
         sent
+    }
+
+    /// Ends what `refused` would have ended, as [`OutputConnection::give_up`] says.
+    ///
+    /// [`OutputConnection::give_up`]: crate::OutputConnection::give_up
+    pub(crate) fn give_up(&self, connections: &Connections, refused: &[Ump]) {
+        let mut route = self.open.lock();
+        let mut lost = 0;
+        for (index, &packet) in refused.iter().enumerate() {
+            let waiting = route.sounding_notes.pending();
+            // The Note Off of a note that was refused with it ends no other note of the key.
+            if !ends_a_note_among(&refused[..index], packet) {
+                // Refused: what it would have ended waits, and nothing else changes.
+                let _ = route.sounding_notes.send(packet, |_| false);
+            }
+            if route.sounding_notes.pending() == waiting {
+                lost += 1;
+            }
+        }
+        route.earlier_losses += Losses::lost(lost);
+        if route.are_note_ends_waiting() && route.send_note_ends(Ends::Waiting).is_err() {
+            connections.wake();
+        }
     }
 
     /// Ends what was sent. What the port refuses is offered again by the thread of `Ports`.

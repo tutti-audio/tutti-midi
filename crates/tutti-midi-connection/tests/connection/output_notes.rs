@@ -16,7 +16,8 @@ use tutti_midi_connection::{OutputConfig, OutputConnection, OutputEvent, Ports};
 
 use crate::system::{FaultySystem, port};
 use crate::{
-    HANG_GUARD, damper, midi2_note, note, note_end, other_note, other_note_end, wait_until,
+    HANG_GUARD, assert_silent, damper, midi2_note, note, note_end, other_note, other_note_end,
+    wait_until,
 };
 
 /// The system with one synthesizer, and an open connection to it.
@@ -382,4 +383,90 @@ fn ends_go_out_in_the_protocol_that_the_port_speaks_now() {
         assert_eq!(without_velocity(&delivered[1..]), [off], "{first:?}");
         assert_eq!(connection.losses().total(), 0);
     }
+}
+
+/// A synthesizer with two notes on, whose port refuses a Note Off.
+fn refusing_rig() -> Rig {
+    let rig = Rig::new();
+    rig.send(note());
+    rig.send(other_note());
+    rig.system.set_refusing_note_offs(&rig.piano, true);
+    rig
+}
+
+#[test]
+fn a_note_off_that_is_given_up_ends_its_note_and_no_other() {
+    let rig = refusing_rig();
+    let result = rig.connection.send_at(Instant::now(), &[note_end()]);
+    let Err(TrySendError::Full(refused)) = result else {
+        panic!("{result:?}");
+    };
+    rig.connection.give_up(&refused);
+    // It waits, and goes before anything else.
+    let result = rig.connection.send_at(Instant::now(), &[note()]);
+    assert!(matches!(result, Err(TrySendError::Full(_))), "{result:?}");
+    assert_eq!(rig.delivered(), [note(), other_note()]);
+
+    rig.system.set_refusing_note_offs(&rig.piano, false);
+    wait_until(|| rig.delivered() == [note(), other_note(), note_end()]);
+    assert_eq!(rig.connection.losses().total(), 0);
+    // The other one is still known to be on.
+    rig.connection.release();
+    let all = [note(), other_note(), note_end(), other_note_end()];
+    assert_eq!(rig.delivered(), all);
+}
+
+#[test]
+fn an_end_that_is_given_up_is_offered_again_without_another_call() {
+    let rig = refusing_rig();
+    // Nothing comes, so the thread of `Ports` is past what opened the port, and waits.
+    assert_silent(&rig.events);
+    rig.connection.give_up(&[note_end()]);
+    rig.system.set_refusing_note_offs(&rig.piano, false);
+    // Nothing is called on the connection: its thread was told to offer the end again.
+    wait_until(|| rig.delivered() == [note(), other_note(), note_end()]);
+}
+
+#[test]
+fn what_is_given_up_is_ended_at_once_if_the_port_takes_it() {
+    let rig = Rig::new();
+    rig.send(note());
+    rig.send(other_note());
+    rig.connection.give_up(&[all_notes_off()]);
+    let all = [note(), other_note(), note_end(), other_note_end()];
+    assert_eq!(rig.delivered(), all);
+}
+
+#[test]
+fn a_pedal_lift_that_is_given_up_lifts_the_pedal_and_ends_no_note() {
+    let rig = Rig::new();
+    rig.send(damper(true));
+    rig.send(note());
+    rig.connection.give_up(&[damper(false)]);
+    assert_eq!(rig.delivered(), [damper(true), note(), damper(false)]);
+}
+
+#[test]
+fn packets_that_end_nothing_are_given_up_without_a_trace_but_the_count() {
+    let rig = Rig::new();
+    rig.send(note());
+    // A note that was never sent with its end, and the end of a note that is not on.
+    rig.connection
+        .give_up(&[note(), note_end(), other_note_end(), damper(false)]);
+    assert_eq!(rig.delivered(), [note()]);
+    assert_eq!(rig.connection.losses().total(), 4);
+    // The note that was sent before them is still on.
+    rig.connection.release();
+    assert_eq!(rig.delivered(), [note(), note_end()]);
+}
+
+#[test]
+fn an_end_that_is_given_up_waits_for_a_port_that_is_gone() {
+    let rig = Rig::new();
+    rig.send(note());
+    rig.system.list(&[]);
+    wait_until(|| rig.connection.open_port().is_none());
+    rig.connection.give_up(&[note_end()]);
+    rig.system.list(std::slice::from_ref(&rig.piano));
+    wait_until(|| rig.delivered() == [note(), note_end()]);
 }
