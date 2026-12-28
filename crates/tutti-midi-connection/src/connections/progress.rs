@@ -104,7 +104,8 @@ impl ThreadProgress {
         key: &mut Option<u64>,
         waker: &Waker,
     ) -> Poll<Result<(), Error>> {
-        // Cloning and dropping a waker runs code of the executor, so neither is done under the lock.
+        // Cloning and dropping a waker runs code of the executor, so neither is done under the
+        // lock.
         let waker = waker.clone();
         let mut flags = self.flags.lock();
         if let Some(ready) = &flags.ready {

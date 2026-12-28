@@ -67,8 +67,8 @@ impl PortKind for InputPorts {
     ) -> Losses {
         // The ports are read on the thread that opened them.
         let losses = input.with(|input| {
-            // What was lost by now came after what is in the queue. What is lost from now on is told the
-            // next time, because more can be in the queue before it.
+            // What was lost by now came after what is in the queue. What is lost from now on is
+            // told the next time, because more can be in the queue before it.
             let losses = input.losses();
             while let Some(arrival) = input.next_event() {
                 for entry in entries.iter_mut().filter(|entry| entry.is_using(port)) {
