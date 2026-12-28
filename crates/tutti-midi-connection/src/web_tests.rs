@@ -16,9 +16,6 @@ use crate::page_local::value_count;
 use crate::{InputConfig, InputConnection, InputEvent, Ports};
 
 /// Counts the timers that are set, as `timers`, and gives a promise of there being none.
-///
-/// Node ends, with success, once it has nothing to wait for, which a test that hangs brings
-/// about. So one more timer, which is not counted, keeps it running and then fails it.
 const COUNT_TIMERS: &str = "
     const real = { set: globalThis.setTimeout, clear: globalThis.clearTimeout };
     const pending = new Set();
@@ -32,10 +29,8 @@ const COUNT_TIMERS: &str = "
         return id;
     };
     globalThis.clearTimeout = (id) => { pending.delete(id); real.clear(id); check(); };
-    const hangGuard = real.set(() => { throw new Error('a test hangs'); }, 20000);
     globalThis.timers = {
         real,
-        hangGuard,
         count: () => pending.size,
         none: () => new Promise((resolve) => { waiting.push(resolve); check(); }),
     };
@@ -102,7 +97,6 @@ fn remove_stand_ins() {
         if (globalThis.timers) {
             globalThis.setTimeout = globalThis.timers.real.set;
             globalThis.clearTimeout = globalThis.timers.real.clear;
-            globalThis.timers.real.clear(globalThis.timers.hangGuard);
             delete globalThis.timers;
         }
     ");

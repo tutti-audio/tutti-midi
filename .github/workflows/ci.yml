@@ -100,12 +100,13 @@ jobs:
           version=$(awk '/^name = "wasm-bindgen"$/ {getline; gsub(/[^0-9.]/, "", $0); print; exit}' Cargo.lock)
           cargo install wasm-bindgen-cli --version "$version" --locked
       # The unit tests of the backend run there too: they reach what no public call shows.
+      # Under this runner a test that hangs fails. It is named from the root of the workspace.
       - run: cargo test -p tutti-midi-os --target wasm32-unknown-unknown --lib --test web --locked
         env:
-          CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
+          CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: .github/scripts/wasm-test-runner.sh
       - run: cargo test -p tutti-midi-connection --target wasm32-unknown-unknown --lib --locked
         env:
-          CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
+          CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: .github/scripts/wasm-test-runner.sh
 
   # The one public surface compiles on every target: a target whose backend has not arrived gets the
   # one that refuses `Client::open` by name. `DOCS_RS` is what lets the bindings of a later round
