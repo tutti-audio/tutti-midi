@@ -4,7 +4,10 @@ use std::sync::mpsc::{self, Receiver, TrySendError};
 use std::sync::{Arc, OnceLock, Weak};
 use std::time::Duration;
 
-use tutti_midi_connection::tutti_midi_os::tutti_ump::Ump;
+use tutti_midi_connection::tutti_midi_os::tutti_ump::midi1::channel_voice;
+use tutti_midi_connection::tutti_midi_os::tutti_ump::midi1::control_change::ControllerNumber;
+use tutti_midi_connection::tutti_midi_os::tutti_ump::midi1::{MidiChannel, U7};
+use tutti_midi_connection::tutti_midi_os::tutti_ump::{Message, Ump};
 use tutti_midi_connection::tutti_midi_os::{Error, Port, PortDirection};
 use tutti_midi_connection::web_time::Instant;
 use tutti_midi_connection::{OutputConfig, OutputConnection, OutputEvent, Ports};
@@ -311,4 +314,32 @@ fn ends_given_up_because_the_system_failed_are_counted() {
     assert!(matches!(event, OutputEvent::Ended(_)), "{event:?}");
     wait_until(|| rig.connection.losses().total() == 1);
     assert_eq!(rig.delivered(), [note()]);
+}
+
+/// All Notes Off (CC 123) on the channel of [`note`].
+fn all_notes_off() -> Ump {
+    let number = ControllerNumber::new(123).expect("a controller");
+    let voice = channel_voice::Message::control_change(number, U7::MIN);
+    Ump::from(Message::midi1(MidiChannel::MIN, voice))
+}
+
+#[test]
+fn the_places_of_notes_that_were_silenced_go_to_new_ones() {
+    let rig = Rig::new();
+    rig.connection
+        .send_at(Instant::now(), &vec![note(); 1024])
+        .unwrap();
+    rig.send(all_notes_off());
+    rig.send(other_note());
+}
+
+#[test]
+fn a_pedal_that_is_down_takes_no_place_of_a_note() {
+    let rig = Rig::new();
+    rig.send(damper(true));
+    rig.connection
+        .send_at(Instant::now(), &vec![note(); 1024])
+        .unwrap();
+    let result = rig.connection.send_at(Instant::now(), &[other_note()]);
+    assert!(matches!(result, Err(TrySendError::Full(_))), "{result:?}");
 }
