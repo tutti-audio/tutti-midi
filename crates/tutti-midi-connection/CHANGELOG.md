@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A connection whose device goes while the list of ports is being followed reads as `Lost` in its `Closed`, not as `Opening`, and `Missing` follows at once.
 - `Ports::publish`, `VirtualPort`, `VirtualPortSender` and `VirtualPortEvent`: a MIDI port of the program, which other programs see and connect to. Its notes and pedals are ended when it is closed or dropped. Windows and web pages answer `Unsupported`.
 - The crate works in a web page, where a timer of the page does the work of the thread. `PortsReady` is only awaited there, and the functions of connections need not be `Send`. `Ports`, the connections and `PortsReady` are `Send` and `Sync` there too.
 - `reopen` on both connections, for an app's "try again": the ports are left and opened again, and what did not open is tried now.

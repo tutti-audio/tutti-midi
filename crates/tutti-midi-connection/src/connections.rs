@@ -309,6 +309,8 @@ impl Connections {
         self.take_events(client);
         // Before the list is read, so that one that is ready by now is in it.
         let was_ready = self.progress.is_ready();
+        self.inputs.lock().note_closed_ports();
+        self.outputs.lock().note_closed_ports();
         let ports = client.ports();
         let mut listed_ports = self.listed_ports.lock();
         let has_changed = ports != *listed_ports;
@@ -328,7 +330,8 @@ impl Connections {
         // Before the ports are looked at, so that one that is no longer used is closed now.
         self.remove_dropped::<InputPorts>();
         self.remove_dropped::<OutputPorts>();
-        self.outputs.lock().retry_note_ends(now());
+        let note_ends_at = now();
+        self.outputs.lock().retry_note_ends(note_ends_at);
         let next_virtual_note_end = self.retry_virtual_note_ends(now());
         // Before the first read of a port that has just been published, or after its failure.
         self.read_virtual_ports(clock);
