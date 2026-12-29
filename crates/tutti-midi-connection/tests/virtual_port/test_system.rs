@@ -2,8 +2,8 @@
 //! port, and what runs inside a function.
 
 use std::cell::Cell;
-use std::sync::Arc;
 use std::sync::mpsc::{self, TrySendError};
+use std::sync::{Arc, OnceLock, Weak};
 use std::thread;
 
 use tutti_midi_connection::tutti_midi_os::testing::TestSystem;
@@ -12,7 +12,9 @@ use tutti_midi_connection::tutti_midi_os::tutti_ump::stream::Protocol;
 use tutti_midi_connection::tutti_midi_os::tutti_ump::{Instant as ClientInstant, Ump};
 use tutti_midi_connection::tutti_midi_os::{Error, OsPortIdentity, Port, PortDirection, SavedPort};
 use tutti_midi_connection::web_time::Instant;
-use tutti_midi_connection::{ConnectionState, InputConfig, InputEvent, Ports, VirtualPort};
+use tutti_midi_connection::{
+    ConnectionState, InputConfig, InputEvent, OutputConfig, OutputConnection, Ports, VirtualPort,
+};
 
 use crate::reporting;
 use crate::support::{
@@ -336,6 +338,21 @@ fn a_function_that_panics_ends_its_connection_and_leaves_the_port() {
     assert!(matches!(published.port.state(), ConnectionState::Running));
     published.system.receive(&published.listed, &[note_off(70)]);
     assert_eq!(input.next_packet(), note_off(70));
+
+    // The notes that such a function sent are ended at the port.
+    let own: Arc<OnceLock<Weak<OutputConnection>>> = Arc::default();
+    let own_in_function = Arc::clone(&own);
+    let config = OutputConfig::port(&published.port);
+    let sending = Arc::new(ports.connect_output(config, move |_| {
+        let sending = own_in_function.wait().upgrade().expect("it is there");
+        sending
+            .send_at(Instant::now(), &[note_on(72)])
+            .expect("sent");
+        panic!("on purpose");
+    }));
+    own.set(Arc::downgrade(&sending)).expect("set once");
+    assert_eq!(published.next_packet(), note_on(72));
+    assert_eq!(published.next_packet(), note_off(72));
 }
 
 fn a_port_can_be_published_and_closed_in_a_function() {
