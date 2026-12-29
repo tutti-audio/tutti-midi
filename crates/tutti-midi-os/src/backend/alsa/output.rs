@@ -22,6 +22,7 @@ use super::own::client_name;
 use super::seq_client::{SeqClient, version_for};
 use crate::custom::{Context, OutputInterface, OutputSink};
 use crate::one_shot::OneShot;
+use crate::pairing::Departures;
 use crate::{Error, Port};
 
 /// How long [`Output::close`] sleeps between looks at the queue once the time of the last packet
@@ -47,6 +48,7 @@ pub(crate) struct Output {
     port: PortId,
     context: Context,
     sink: OutputSink,
+    departures: Mutex<Departures>,
     /// The latest time any packet was scheduled for.
     latest: Mutex<Option<Instant>>,
 }
@@ -63,6 +65,7 @@ impl Output {
             port,
             context,
             sink,
+            departures: Mutex::default(),
             latest: Mutex::new(None),
         }
     }
@@ -83,9 +86,8 @@ impl Output {
             Ok(_) => return Err(ScheduleError::Full),
             Err(error) => return Err(ScheduleError::Failed(os_error(error))),
         }
-        // Read afresh for each call: the two clocks do not keep step.
         let departure = match pair(|| self.sink.now(), queue, client) {
-            Ok(pairing) => pairing.departure(at),
+            Ok(pairing) => self.departures.lock().departure(at, pairing),
             Err(error) => return Err(ScheduleError::Failed(os_error(error))),
         };
         for (sent, packet) in packets.iter().enumerate() {

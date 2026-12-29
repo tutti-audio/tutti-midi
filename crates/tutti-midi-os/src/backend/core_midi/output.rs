@@ -14,7 +14,7 @@ use super::event_list::{first_too_long, fits, list_prefix_len};
 use super::input::not_found_or_os;
 use super::listing::unique_id;
 use crate::custom::{Context, OutputInterface, OutputSink};
-use crate::pairing::Pairing;
+use crate::pairing::{Departures, Pairing};
 use crate::port::protocol_to_ask;
 use crate::scheduled::{Scheduled, wait_for_schedule};
 use crate::{Error, OsPortIdentity, Port};
@@ -34,6 +34,7 @@ pub(crate) struct CoreMidiOutput {
     /// The protocol of the lists sent: the one the port is in, and MIDI 2.0 where none is agreed.
     protocol: Protocol,
     timebase: Timebase,
+    departures: Mutex<Departures>,
     scheduled: Mutex<Scheduled>,
     context: Context,
     sink: OutputSink,
@@ -64,6 +65,7 @@ pub(super) fn open_output(
         destination,
         protocol: protocol_to_ask(port.protocol),
         timebase,
+        departures: Mutex::default(),
         scheduled: Mutex::new(Scheduled::new(context.settings().scheduled_capacity)),
         context: context.clone(),
         sink,
@@ -73,7 +75,7 @@ pub(super) fn open_output(
 impl CoreMidiOutput {
     /// The host time of the client's instant `at`: the time Core MIDI is asked to send at.
     fn to_host_time(&self, at: Instant) -> HostTime {
-        to_host_time(&self.context, &self.timebase, at)
+        to_host_time(&self.context, &self.timebase, &self.departures, at)
     }
 
     /// Unschedules what the destination holds for a future time, and counts what was ahead as lost.
@@ -194,9 +196,14 @@ impl Drop for CoreMidiOutput {
     }
 }
 
-/// The host time of the client's instant `at`, by a pairing of the host clock with the client's
-/// read now: the time Core MIDI is asked to send at.
-pub(super) fn to_host_time(context: &Context, timebase: &Timebase, at: Instant) -> HostTime {
+/// The host time of the client's instant `at` for the output whose `departures` these are: the time
+/// Core MIDI is asked to send at.
+pub(super) fn to_host_time(
+    context: &Context,
+    timebase: &Timebase,
+    departures: &Mutex<Departures>,
+    at: Instant,
+) -> HostTime {
     let pairing = Pairing::measure(|| context.now(), || timebase.to_duration(HostTime::now()));
-    timebase.to_host_time(pairing.departure(at))
+    timebase.to_host_time(departures.lock().departure(at, pairing))
 }

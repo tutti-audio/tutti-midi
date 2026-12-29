@@ -32,7 +32,7 @@ use crate::Error;
 use crate::custom::{
     Context, OutputInterface, OutputSink, Publish, VirtualEndpointHandle, VirtualEndpointInterface,
 };
-use crate::pairing::Arrivals;
+use crate::pairing::{Arrivals, Departures};
 use crate::scheduled::{Scheduled, wait_for_schedule};
 
 /// How long a refused step waits before it is tried again.
@@ -118,6 +118,7 @@ pub(super) fn publish(
     let output_half = EndpointOutput {
         sender,
         timebase,
+        departures: Mutex::default(),
         scheduled: Mutex::new(Scheduled::new(context.settings().scheduled_capacity)),
         context: context.clone(),
         sink: output,
@@ -196,6 +197,7 @@ impl VirtualEndpointInterface for CoreMidiEndpoint {
 struct EndpointOutput {
     sender: UmpSender,
     timebase: Timebase,
+    departures: Mutex<Departures>,
     scheduled: Mutex<Scheduled>,
     context: Context,
     sink: OutputSink,
@@ -204,7 +206,7 @@ struct EndpointOutput {
 impl EndpointOutput {
     /// The host time of the client's instant `at`.
     fn to_host_time(&self, at: Instant) -> HostTime {
-        to_host_time(&self.context, &self.timebase, at)
+        to_host_time(&self.context, &self.timebase, &self.departures, at)
     }
 }
 

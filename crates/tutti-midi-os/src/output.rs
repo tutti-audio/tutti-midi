@@ -201,7 +201,8 @@ impl Output {
 
     /// Schedules `packets` to be sent at `at`, a time of the client's clock.
     ///
-    /// A time that has passed means now.
+    /// A time that has passed means now. What several calls schedule for one time is sent in the
+    /// order of the calls.
     ///
     /// A packet the port does not take is left out and counted in [`unsent`](Self::unsent), and the
     /// rest is accepted. So is a packet that cannot be sent when its time comes.
