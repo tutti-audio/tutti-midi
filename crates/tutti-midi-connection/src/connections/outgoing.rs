@@ -5,6 +5,7 @@ use std::borrow::Cow;
 use tutti_midi_os::tutti_ump::midi1::system::{self, RealTime};
 use tutti_midi_os::tutti_ump::translation::{Translation, Translator, TranslatorChannel};
 use tutti_midi_os::tutti_ump::{Group, Message, MessageType, Midi1Messages, Ump};
+use tutti_midi_os::tutti_units::Losses;
 
 /// What stands for a packet in the MIDI 1.0 Protocol (M2-104 Appendix D.2).
 pub(super) enum Midi1Form {
@@ -30,8 +31,8 @@ pub(super) fn midi1_form(packet: Ump) -> Midi1Form {
 pub(super) struct Outgoing<'a> {
     /// Borrowed where they are those given.
     pub(super) packets: Cow<'a, [Ump]>,
-    /// How many of the packets given have no form in that version.
-    left_out: u64,
+    /// The packets given that have no form in that version, and what the translator dropped.
+    losses: Losses,
     /// The channels of the translator as they were, of each Group that the call changed.
     channels_before: Vec<(Group, [TranslatorChannel; 16])>,
 }
@@ -49,7 +50,7 @@ impl<'a> Outgoing<'a> {
     ) -> Self {
         let mut outgoing = Self {
             packets: Cow::Borrowed(packets),
-            left_out: 0,
+            losses: Losses::ZERO,
             channels_before: Vec::new(),
         };
         let has_type = |message_type| {
@@ -74,13 +75,14 @@ impl<'a> Outgoing<'a> {
             match midi1_form(packet) {
                 Midi1Form::AsGiven => translated.push(packet),
                 Midi1Form::Messages(messages) => translated.extend(messages.map(Ump::from)),
-                Midi1Form::Missing => self.left_out += 1,
+                Midi1Form::Missing => self.losses += Losses::refused(1),
             }
         }
         self.packets = Cow::Owned(translated);
     }
 
     fn translate_to_midi2(&mut self, packets: &[Ump], translator: &mut Translator) {
+        let losses_before = translator.losses();
         let mut translated = Vec::with_capacity(packets.len());
         for &packet in packets {
             let is_midi1_voice = packet.message_type() == MessageType::Midi1ChannelVoice;
@@ -96,19 +98,23 @@ impl<'a> Outgoing<'a> {
             }
             translated.extend(translator.push(packet));
         }
+        self.losses = translator.losses().saturating_sub(losses_before);
         self.packets = Cow::Owned(translated);
     }
 
-    /// The port took the call. Returns how many of the packets given were left out.
-    pub(super) fn accept(self, translator: Option<&mut Translator>) -> u64 {
+    /// The port took the call. Returns what of it was not sent.
+    pub(super) fn accept(self, translator: Option<&mut Translator>) -> Losses {
+        let mut losses = self.losses;
         // Where nothing was translated, the translator has yet to hear of a System Reset.
         if let (Cow::Borrowed(packets), Some(translator)) = (&self.packets, translator) {
+            let losses_before = translator.losses();
             for &packet in packets.iter().filter(|&&packet| is_system_reset(packet)) {
                 // It goes out as given.
                 let _ = translator.push(packet);
             }
+            losses += translator.losses().saturating_sub(losses_before);
         }
-        self.left_out
+        losses
     }
 
     /// The port refused the call: the translator is as before it.

@@ -335,7 +335,9 @@ impl OutputConnection {
     /// with the Program Change after it, and the select of a parameter number with its Data Entry.
     /// What is only kept for a later message sends nothing, and is no loss. A Data Entry MSB (CC 6)
     /// is sent at once, and a Data Entry LSB (CC 38) after it sends the value again with both.
-    /// What was kept is forgotten when the port is opened again.
+    /// A Data Entry LSB that comes before its MSB waits for it, and is counted as `lost` if a reset
+    /// (CC 121 or a System Reset) comes first. What was kept is forgotten when the port is opened
+    /// again.
     ///
     /// # Errors
     ///

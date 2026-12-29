@@ -455,8 +455,7 @@ impl SendRoute {
         let translator = route.translator.as_deref_mut();
         match result {
             Ok(()) => {
-                let left_out = outgoing.accept(translator);
-                route.earlier_losses += Losses::refused(left_out);
+                route.earlier_losses += outgoing.accept(translator);
                 Ok(())
             }
             Err(error) => {

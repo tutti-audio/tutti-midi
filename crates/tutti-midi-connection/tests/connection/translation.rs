@@ -246,6 +246,25 @@ fn a_system_reset_forgets_what_was_selected_once_the_port_has_it() {
     assert_eq!(rig.delivered(), expected);
 }
 
+/// Both resets drop a Data Entry LSB whose MSB has not come (RP-015; MIDI 1.0, System Reset).
+#[test]
+fn a_data_entry_that_a_reset_drops_is_counted_once_the_port_has_the_reset() {
+    let data_lsb = 0x20B0_2632;
+    let reset_all_controllers = 0x20B0_7900;
+    for reset in [reset_all_controllers, SYSTEM_RESET] {
+        let rig = Rig::new(Protocol::Midi2);
+        rig.send(&[RPN_MSB_0, RPN_LSB_0, data_lsb].map(midi1));
+        assert_eq!(rig.connection.losses().total(), 0);
+        rig.system.set_full(&rig.piano, true);
+        let refused = rig.connection.send_at(Instant::now(), &[midi1(reset)]);
+        assert!(matches!(refused, Err(TrySendError::Full(_))), "{refused:?}");
+        assert_eq!(rig.connection.losses().total(), 0);
+        rig.system.set_full(&rig.piano, false);
+        rig.send(&[midi1(reset)]);
+        assert_eq!(rig.connection.losses().lost, 1, "{reset:#x}");
+    }
+}
+
 #[test]
 fn a_port_that_is_opened_again_has_forgotten_what_was_selected() {
     let rig = Rig::new(Protocol::Midi2);
