@@ -1,7 +1,8 @@
 //! The steps at times that the test makes, with no thread to take them.
 
-use std::sync::Arc;
+use std::cell::Cell;
 use std::sync::mpsc::{self, Receiver};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use tutti_midi_os::testing::TestSystem;
@@ -91,6 +92,50 @@ fn nothing_is_due_once_the_ports_are_open() {
     assert_eq!(rig.system.open_count(&rig.synth), 0);
     assert_eq!(rig.step_at(Instant::now()), NextStep::WhenWoken);
     assert_eq!(events.try_iter().collect::<Vec<_>>(), ["opened"]);
+}
+
+/// The time that a step asks for is read after the list of ports, so a device that goes then is
+/// closed while the list that the step follows still has it.
+#[test]
+fn a_device_that_goes_during_a_step_is_missing_once_its_port_is_closed() {
+    let mut rig = SteppedRig::new();
+    let (state_sender, states) = mpsc::channel();
+    let connection = Arc::new(OnceLock::<OutputConnection>::new());
+    let read = Arc::clone(&connection);
+    let config = OutputConfig::port(&rig.synth);
+    let connected = rig.ports.connect_output(config, move |event| {
+        let state = read.get().expect("set before the first step").state();
+        let event = match event {
+            OutputEvent::Opened(_) => "Opened",
+            OutputEvent::Closed { .. } => "Closed",
+            OutputEvent::Missing => "Missing",
+            _ => "another",
+        };
+        // The test may be over.
+        let _ = state_sender.send(format!("{event}, {state:?}"));
+    });
+    connection.set(connected).unwrap();
+    let start = Instant::now();
+    rig.step_at(start);
+    assert_eq!(states.try_iter().collect::<Vec<_>>(), ["Opened, Running"]);
+
+    let is_unplugged = Cell::new(false);
+    let unplug_and_read_time = || {
+        if !is_unplugged.replace(true) {
+            rig.system.unplug(&rig.synth);
+        }
+        start
+    };
+    let step = |client: &Client| {
+        rig.connections
+            .step(client, &mut rig.state, unplug_and_read_time)
+    };
+    assert_eq!(rig.client.with(step), Some(NextStep::At(start)));
+    rig.step_at(start);
+    assert_eq!(
+        states.try_iter().collect::<Vec<_>>(),
+        ["Closed, Lost(None)", "Missing, Lost(None)"]
+    );
 }
 
 #[test]

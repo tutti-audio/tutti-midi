@@ -208,6 +208,8 @@ struct OpenPort<K: PortKind> {
     port: Port,
     handle: K::Handle,
     opened_at: Instant,
+    /// Whether it was closed before the list of ports was read that the thread follows now.
+    was_closed_before_list: bool,
     /// Whether no connection has been told of it yet.
     is_new: bool,
     /// Whether it is to be closed because all who use it asked to open it again.
@@ -514,7 +516,17 @@ impl<K: PortKind> PortsAndConnections<K> {
             || entries.any(|entry| entry.error.is_some() && !entry.open_ports.is_empty())
     }
 
-    /// Takes out the ports that no connection asks for, or that do not work.
+    /// Notes which ports are closed. The system takes a port that is gone off its list before it
+    /// closes it, so a list that is read after this no longer has the ports noted as gone.
+    pub(super) fn note_closed_ports(&mut self) {
+        for open in &mut self.open_ports {
+            open.was_closed_before_list = K::is_closed(&open.handle);
+        }
+    }
+
+    /// Takes out the ports that no connection asks for, or that did not work when
+    /// [`note_closed_ports`](Self::note_closed_ports) was called. One that is closed since then may
+    /// be gone and still be in `ports`: the next look at the list takes it out.
     pub(super) fn close_ports(
         &mut self,
         ports: &[Port],
@@ -548,7 +560,7 @@ impl<K: PortKind> PortsAndConnections<K> {
         };
         let kept = all_open_ports.iter();
         let kept: Vec<_> = kept
-            .map(|open| !K::is_closed(&open.handle) && should_stay_open(open))
+            .map(|open| !open.was_closed_before_list && should_stay_open(open))
             .collect();
         let mut closed = Vec::new();
         for (open, is_kept) in all_open_ports.into_iter().zip(kept) {
@@ -678,6 +690,7 @@ impl<K: PortKind> PortsAndConnections<K> {
             port,
             handle,
             opened_at: now,
+            was_closed_before_list: false,
             is_new: true,
             is_to_reopen: false,
         });

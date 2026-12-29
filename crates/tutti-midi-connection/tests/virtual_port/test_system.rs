@@ -5,9 +5,14 @@ use std::cell::Cell;
 use std::sync::mpsc::{self, TrySendError};
 use std::sync::{Arc, OnceLock, Weak};
 use std::thread;
+use std::time::Duration;
 
 use tutti_midi_connection::tutti_midi_os::testing::TestSystem;
 use tutti_midi_connection::tutti_midi_os::tutti_rt_main_thread::MainThreadMarker;
+use tutti_midi_connection::tutti_midi_os::tutti_ump::discovery::{
+    Capabilities, Endpoint, Protocols,
+};
+use tutti_midi_connection::tutti_midi_os::tutti_ump::midi1::device_inquiry::IdentityReply;
 use tutti_midi_connection::tutti_midi_os::tutti_ump::stream::Protocol;
 use tutti_midi_connection::tutti_midi_os::tutti_ump::{Instant as ClientInstant, Ump};
 use tutti_midi_connection::tutti_midi_os::{Error, OsPortIdentity, Port, PortDirection, SavedPort};

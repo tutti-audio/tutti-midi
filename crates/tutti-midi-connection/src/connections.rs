@@ -377,6 +377,8 @@ impl Connections {
         self.take_events(client);
         // Before the list is read, so that one that is ready by now is in it.
         let was_ready = self.progress.is_ready();
+        self.inputs.lock().note_closed_ports();
+        self.outputs.lock().note_closed_ports();
         let ports = client.ports();
         let mut listed_ports = self.listed_ports.lock();
         let has_changed = ports != *listed_ports;
@@ -396,7 +398,8 @@ impl Connections {
         // Before the ports are looked at, so that one that is no longer used is closed now.
         self.remove_dropped::<InputPorts>();
         self.remove_dropped::<OutputPorts>();
-        self.outputs.lock().retry_note_ends(now());
+        let note_ends_at = now();
+        self.outputs.lock().retry_note_ends(note_ends_at);
         // Dropped at the end of the step, when the connections have left them.
         let (_removed_ports, next_give_up) = self.remove_closed_ports(now());
         // After the ports, so that a failure in between is seen.
