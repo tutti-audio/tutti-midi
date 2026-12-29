@@ -172,8 +172,7 @@ pub(crate) struct ConnectionEntry<K: PortKind> {
     system_failure: Option<Error>,
     /// `None` once it is called no more.
     on_event: Option<EventFunction<K>>,
-    /// Whether the app has dropped it, and it stays only to end what it sent.
-    is_dropped_by_app: bool,
+    life: ConnectionLife,
     /// The open ports that it has been told of.
     pub(crate) open_ports: Vec<ReportedOpenPort>,
     /// The ports that could not be opened, of which it has been told, and why.
@@ -186,6 +185,15 @@ pub(crate) struct ConnectionEntry<K: PortKind> {
     has_said_missing: bool,
     pub(crate) error: Option<Error>,
     pub(crate) state: K::ConnectionState,
+}
+
+/// What a connection in the table is there for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ConnectionLife {
+    /// It follows what the app sets, until it is seen to be dropped.
+    InUse,
+    /// The app has dropped it, or left a port: it only offers that port the ends that it refused.
+    EndingNotes,
 }
 
 #[derive(Clone)]
@@ -269,7 +277,7 @@ impl<K: PortKind> PortsAndConnections<K> {
         let dropped: Vec<_> = self
             .entries
             .iter()
-            .filter(|entry| entry.cell.is_dropped() && !entry.is_dropped_by_app)
+            .filter(|entry| entry.cell.is_dropped() && entry.life == ConnectionLife::InUse)
             .map(|entry| entry.id)
             .collect();
         dropped
@@ -284,7 +292,7 @@ impl<K: PortKind> PortsAndConnections<K> {
         let index = self.entries.iter().position(|entry| entry.id == id)?;
         let entry = &mut self.entries[index];
         if K::end_notes_at_drop(&mut entry.state) && entry.error.is_none() {
-            entry.is_dropped_by_app = true;
+            entry.life = ConnectionLife::EndingNotes;
             return entry.on_event.take();
         }
         self.entries.swap_remove(index).on_event
@@ -297,8 +305,8 @@ impl<K: PortKind> PortsAndConnections<K> {
         }
         // The app's function of a dropped one is gone already.
         self.entries.retain_mut(|entry| {
-            let is_finished =
-                entry.is_dropped_by_app && K::is_finished_after_drop(&entry.state, now);
+            let is_finished = entry.life == ConnectionLife::EndingNotes
+                && K::is_finished_after_drop(&entry.state, now);
             if is_finished {
                 K::give_up_after_drop(&mut entry.state);
             }
@@ -308,14 +316,11 @@ impl<K: PortKind> PortsAndConnections<K> {
 
     /// Lets the connections follow the configs that were set since the last time.
     pub(super) fn apply_configs(&mut self, clock: Clock) {
-        let pending: Vec<_> = self
-            .entries
-            .iter()
+        let in_use = || self.entries.iter().filter(|entry| entry.is_in_use());
+        let pending: Vec<_> = in_use()
             .filter_map(|entry| Some((entry.id, entry.cell.pending(&entry.config)?)))
             .collect();
-        let reopens: Vec<_> = self
-            .entries
-            .iter()
+        let reopens: Vec<_> = in_use()
             .filter_map(|entry| {
                 let calls = entry.cell.pending_reopen(entry.applied_reopen_calls)?;
                 Some((entry.id, calls))
@@ -400,7 +405,7 @@ impl<K: PortKind> PortsAndConnections<K> {
                 listed.iter().any(|listed| is_same(listed, port))
             };
             let mut open = entry.open_ports.iter();
-            !entry.is_dropped_by_app
+            entry.is_in_use()
                 && entry.error.is_none()
                 && open.any(|open| is_listed(&open.port) && !entry.accepts(&open.port))
         };
@@ -450,7 +455,7 @@ impl<K: PortKind> PortsAndConnections<K> {
             let config = entry.config.clone();
             let cell = Arc::new(ConnectionCell::new(config.clone()));
             let mut old = ConnectionEntry::new(config, cell, None, state);
-            old.is_dropped_by_app = true;
+            old.life = ConnectionLife::EndingNotes;
             old.open_ports = entry.open_ports.clone();
             // It offers the ends to the port that it left, and to no other.
             let left = old.open_ports.first();
@@ -763,7 +768,7 @@ impl<K: PortKind> ConnectionEntry<K> {
             listed_ports: None,
             system_failure: None,
             on_event,
-            is_dropped_by_app: false,
+            life: ConnectionLife::InUse,
             open_ports: Vec::new(),
             ports_not_opened: Vec::new(),
             ports_failed: Vec::new(),
@@ -776,6 +781,11 @@ impl<K: PortKind> ConnectionEntry<K> {
 
     pub(crate) fn set_function(&mut self, on_event: EventFunction<K>) {
         self.on_event = Some(on_event);
+    }
+
+    /// Whether the app still has it. One that it has dropped takes no config and no new port.
+    fn is_in_use(&self) -> bool {
+        self.life == ConnectionLife::InUse && !self.cell.is_dropped()
     }
 
     pub(super) fn is_config_pending(&self) -> bool {

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- An output connection that is dropped right after `set_config` or `reopen` ends its notes and opens no port. Before, it could keep a port open for as long as `Ports` lived.
 - `Ports::publish` and `VirtualPort`: a MIDI port of the program, which other programs see and connect to. The program sends and receives through it with input and output connections, as through any port. Its notes and pedals are ended when it is closed or dropped. Windows and web pages answer `Unsupported`. A second port of a name that the program has published is refused (`Error::NameInUse`), and an input that asks for all ports leaves the published ones out.
 - A connection whose device goes while the list of ports is being followed reads as `Lost` in its `Closed`, not as `Opening`, and `Missing` follows at once.
 - The crate works in a web page, where a timer of the page does the work of the thread. `PortsReady` is only awaited there, and the functions of connections need not be `Send`. `Ports`, the connections and `PortsReady` are `Send` and `Sync` there too.
