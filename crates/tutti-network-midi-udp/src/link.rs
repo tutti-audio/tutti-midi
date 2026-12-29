@@ -73,7 +73,9 @@ enum Ending {
 /// Session timers.
 ///
 /// If the socket fails or the thread panics, the link closes and calls the [`Builder::notify`]
-/// function. [`error`](Self::error) then returns [`Error::Socket`] or [`Error::Panicked`].
+/// function. [`error`](Self::error) then returns [`Error::Socket`] or [`Error::Panicked`]. A
+/// failed link has no Session: it sends each peer one Bye, as far as the socket still sends, and
+/// from then on reads as `Idle`, with no Host or Client.
 ///
 /// `NetworkLink` is `Send` and `Sync`. Every method takes `&self`, so you can share it in an `Arc`
 /// and call [`close`](Self::close) from any thread.
@@ -219,7 +221,12 @@ impl NetworkLink<Client> {
     /// ```
     #[must_use]
     pub fn state(&self) -> session::State {
-        self.shared.lock().endpoint.state()
+        let locked = self.shared.lock();
+        // Nobody runs the endpoint of a failed link: its Bye stays unanswered in there.
+        if locked.failed.is_some() {
+            return session::State::Idle;
+        }
+        locked.endpoint.state()
     }
 
     /// Returns who the Host says it is, or `None` before it has accepted.
@@ -227,7 +234,11 @@ impl NetworkLink<Client> {
     /// See M2-124 section 6.5 and [`Client::remote`].
     #[must_use]
     pub fn remote(&self) -> Option<EndpointIdentity> {
-        self.shared.lock().endpoint.remote()
+        let locked = self.shared.lock();
+        if locked.failed.is_some() {
+            return None;
+        }
+        locked.endpoint.remote()
     }
 
     /// Ends the Session with the Host but keeps the link open.
@@ -452,7 +463,12 @@ impl NetworkLink<Host> {
     /// See [`sessions`](Self::sessions) for an example.
     #[must_use]
     pub fn state(&self, peer: SocketAddr) -> session::State {
-        self.shared.lock().endpoint.state(peer)
+        let locked = self.shared.lock();
+        // Nobody runs the endpoint of a failed link: its Byes stay unanswered in there.
+        if locked.failed.is_some() {
+            return session::State::Idle;
+        }
+        locked.endpoint.state(peer)
     }
 
     /// Returns how many Clients have a Session, an open Invitation or an unfinished authentication.
@@ -460,7 +476,11 @@ impl NetworkLink<Host> {
     /// See [`Host::session_count`].
     #[must_use]
     pub fn session_count(&self) -> usize {
-        self.shared.lock().endpoint.session_count()
+        let locked = self.shared.lock();
+        if locked.failed.is_some() {
+            return 0;
+        }
+        locked.endpoint.session_count()
     }
 
     /// Returns the address of every Client with a Session, in no particular order.
@@ -478,7 +498,11 @@ impl NetworkLink<Host> {
     /// ```
     #[must_use]
     pub fn sessions(&self) -> Vec<SocketAddr> {
-        self.shared.lock().endpoint.sessions().collect()
+        let locked = self.shared.lock();
+        if locked.failed.is_some() {
+            return Vec::new();
+        }
+        locked.endpoint.sessions().collect()
     }
 
     /// Asks the Client at `peer` to start the numbering of data packets again at both ends.
