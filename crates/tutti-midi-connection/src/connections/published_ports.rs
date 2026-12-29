@@ -85,7 +85,7 @@ impl PublishedPorts {
     }
 
     /// Throws away what has arrived at the ports that no input has open.
-    pub(super) fn discard_unread(&self, is_open: impl Fn(&Port) -> bool) {
+    pub(super) fn discard_unread_arrivals(&self, is_open: impl Fn(&Port) -> bool) {
         for published in self.0.lock().iter() {
             if !is_open(&published.port) {
                 published

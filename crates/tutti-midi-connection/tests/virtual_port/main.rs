@@ -31,7 +31,7 @@ mod test_system;
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("--other-program") {
-        other_program::run(&args[1]);
+        other_program::run_as_other_program(&args[1]);
         return;
     }
     let has = |flag: &str| args.iter().any(|arg| arg == flag);
@@ -57,19 +57,19 @@ fn main() {
         .collect();
     let simulated = both_systems::ALL
         .iter()
-        .map(|&(name, case)| (name, Run::Simulated(case)))
+        .map(|&(name, case)| (name, CaseRun::OverTestSystem(case)))
         .chain(
             test_system::ALL
                 .iter()
-                .map(|&(name, case)| (name, Run::Alone(case))),
+                .map(|&(name, case)| (name, CaseRun::TestSystemOnly(case))),
         );
     let real = on_this_system
         .iter()
         .zip(both_systems::ALL)
-        .map(|(name, &(_, case))| (name.as_str(), Run::Real(case)));
+        .map(|(name, &(_, case))| (name.as_str(), CaseRun::OverThisSystem(case)));
 
     let is_listing = has("--list");
-    let cases: Vec<(&str, Run)> = if has("--ignored") {
+    let cases: Vec<(&str, CaseRun)> = if has("--ignored") {
         real.collect()
     } else if has("--include-ignored") {
         simulated.chain(real).collect()
@@ -79,7 +79,7 @@ fn main() {
     let chosen: Vec<_> = cases.iter().filter(|(name, _)| is_chosen(name)).collect();
     let real_count = chosen
         .iter()
-        .filter(|(_, run)| matches!(run, Run::Real(_)))
+        .filter(|(_, run)| matches!(run, CaseRun::OverThisSystem(_)))
         .count();
     for (name, run) in &chosen {
         if is_listing {
@@ -87,22 +87,22 @@ fn main() {
             continue;
         }
         match run {
-            Run::Simulated(case) => case(&mut other_program::Simulated::new()),
-            Run::Alone(case) => case(),
+            CaseRun::OverTestSystem(case) => case(&mut other_program::SimulatedProgram::new()),
+            CaseRun::TestSystemOnly(case) => case(),
             // A process has one client of the system at a time on macOS, so one of several
             // real cases gets a process of its own.
-            Run::Real(_) if real_count > 1 => other_program::run_case_alone(name),
-            Run::Real(case) => case(&mut other_program::Real::new()),
+            CaseRun::OverThisSystem(_) if real_count > 1 => other_program::run_case_alone(name),
+            CaseRun::OverThisSystem(case) => case(&mut other_program::RealProgram::new()),
         }
         println!("test {name} ... ok");
     }
 }
 
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-enum Run {
-    Simulated(both_systems::Case),
-    Alone(fn()),
-    Real(both_systems::Case),
+enum CaseRun {
+    OverTestSystem(both_systems::Case),
+    TestSystemOnly(fn()),
+    OverThisSystem(both_systems::Case),
 }
 
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]

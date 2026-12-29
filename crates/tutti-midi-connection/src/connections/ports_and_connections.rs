@@ -608,12 +608,12 @@ impl<K: PortKind> PortsAndConnections<K> {
     }
 
     /// Whether `port` is open.
-    pub(super) fn has_open(&self, port: &Port) -> bool {
+    pub(super) fn has_open_port(&self, port: &Port) -> bool {
         self.open_ports.iter().any(|open| is_same(&open.port, port))
     }
 
     /// Returns the connections that use `port`, the dropped ones that still have ends to send too.
-    fn users_of<'a>(
+    fn find_users<'a>(
         &'a mut self,
         port: &'a Port,
     ) -> impl Iterator<Item = &'a mut ConnectionEntry<K>> {
@@ -622,19 +622,19 @@ impl<K: PortKind> PortsAndConnections<K> {
 
     /// Ends what was sent to `port`, which the connections still use.
     pub(super) fn end_notes_sent_to(&mut self, port: &Port) {
-        self.users_of(port)
+        self.find_users(port)
             .for_each(|entry| K::end_sent_notes(&mut entry.state));
     }
 
     /// Whether `port` has refused ends that still wait.
     pub(super) fn has_unsent_note_ends(&mut self, port: &Port) -> bool {
-        self.users_of(port)
+        self.find_users(port)
             .any(|entry| K::has_waiting_note_ends(&entry.state))
     }
 
     /// Offers `port` the ends once more, and counts as lost what it refuses.
     pub(super) fn give_up_note_ends_sent_to(&mut self, port: &Port) {
-        self.users_of(port)
+        self.find_users(port)
             .for_each(|entry| K::give_up_note_ends(&mut entry.state));
     }
 

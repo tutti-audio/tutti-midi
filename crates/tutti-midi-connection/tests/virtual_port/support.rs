@@ -39,7 +39,7 @@ pub(crate) fn main_thread() -> MainThreadMarker {
     MainThreadMarker::new().expect("the cases run on the main thread")
 }
 
-pub(crate) fn endpoint_in(name: &str, protocol: Protocol) -> Endpoint {
+pub(crate) fn endpoint_speaking(name: &str, protocol: Protocol) -> Endpoint {
     Endpoint::builder(Capabilities::new(Protocols::Both), protocol)
         .identity(IdentityReply::MIDI2_NON_COMMERCIAL)
         .name(EndpointName::new(name).expect("a name"))
@@ -50,7 +50,7 @@ pub(crate) fn endpoint_in(name: &str, protocol: Protocol) -> Endpoint {
 /// Publishes a MIDI 1.0 port named `name`.
 pub(crate) fn publish(ports: &Ports, name: &str) -> VirtualPort {
     ports
-        .publish(main_thread(), &endpoint_in(name, Protocol::Midi1))
+        .publish(main_thread(), &endpoint_speaking(name, Protocol::Midi1))
         .expect("a port")
 }
 
@@ -64,12 +64,12 @@ pub(crate) fn wait_until(what: &str, mut is_done: impl FnMut() -> bool) {
 }
 
 /// An input connection with what it is told.
-pub(crate) struct Input {
+pub(crate) struct InputWithEvents {
     pub(crate) connection: InputConnection,
     pub(crate) events: Receiver<InputEvent>,
 }
 
-impl Input {
+impl InputWithEvents {
     pub(crate) fn connect(ports: &Ports, config: InputConfig) -> Self {
         let (sender, events) = mpsc::channel();
         let connection = ports.connect_input(config, move |event| {
@@ -120,12 +120,12 @@ impl Input {
 }
 
 /// An output connection with what it is told.
-pub(crate) struct Output {
+pub(crate) struct OutputWithEvents {
     pub(crate) connection: OutputConnection,
     pub(crate) events: Receiver<OutputEvent>,
 }
 
-impl Output {
+impl OutputWithEvents {
     pub(crate) fn connect(ports: &Ports, config: OutputConfig) -> Self {
         let (sender, events) = mpsc::channel();
         let connection = ports.connect_output(config, move |event| {

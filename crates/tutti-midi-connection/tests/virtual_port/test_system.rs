@@ -16,7 +16,8 @@ use tutti_midi_connection::{ConnectionState, InputConfig, InputEvent, Ports, Vir
 
 use crate::reporting;
 use crate::support::{
-    HANG_GUARD, Input, Output, endpoint_in, main_thread, note_off, note_on, publish, wait_until,
+    HANG_GUARD, InputWithEvents, OutputWithEvents, endpoint_speaking, main_thread, note_off,
+    note_on, publish, wait_until,
 };
 
 macro_rules! cases {
@@ -44,7 +45,7 @@ cases![
 
 /// A published port of the name "Synth", with `Ports`, what it is in the system, and what it
 /// sends.
-struct Published {
+struct PublishedSynth {
     system: TestSystem,
     ports: Ports,
     port: VirtualPort,
@@ -52,7 +53,7 @@ struct Published {
     sent: mpsc::Receiver<(ClientInstant, Ump)>,
 }
 
-impl Published {
+impl PublishedSynth {
     fn new() -> Self {
         Self::on(TestSystem::new())
     }
@@ -71,31 +72,31 @@ impl Published {
         }
     }
 
-    fn next_sent(&self) -> Ump {
+    fn next_packet(&self) -> Ump {
         let sent = self.sent.recv_timeout(HANG_GUARD);
         sent.expect("a packet is sent").1
     }
 
-    fn sent_so_far(&self) -> Vec<Ump> {
+    fn packets_so_far(&self) -> Vec<Ump> {
         self.sent.try_iter().map(|(_, packet)| packet).collect()
     }
 }
 
 fn ends_that_are_refused_are_offered_again_while_the_port_is_up() {
-    let published = Published::new();
-    let output = Output::open(&published.ports, &published.port);
+    let published = PublishedSynth::new();
+    let output = OutputWithEvents::open(&published.ports, &published.port);
     output.send_now(&[note_on(60)]);
     published.system.set_full(&published.listed, true);
     output.connection.release();
-    assert_eq!(published.sent_so_far(), [note_on(60)]);
+    assert_eq!(published.packets_so_far(), [note_on(60)]);
     published.system.set_full(&published.listed, false);
     // Nobody calls the connection again: the thread of `Ports` offers the end.
-    assert_eq!(published.next_sent(), note_off(60));
+    assert_eq!(published.next_packet(), note_off(60));
 }
 
 fn a_close_offers_refused_ends_until_they_are_taken() {
-    let published = Published::new();
-    let output = Output::open(&published.ports, &published.port);
+    let published = PublishedSynth::new();
+    let output = OutputWithEvents::open(&published.ports, &published.port);
     output.send_now(&[note_on(60)]);
     published.system.set_full(&published.listed, true);
     let (system, listed) = (published.system.clone(), published.listed.clone());
@@ -123,9 +124,9 @@ fn a_close_offers_refused_ends_until_they_are_taken() {
 }
 
 fn a_drop_gives_up_ends_that_stay_refused_and_counts_them() {
-    let published = Published::new();
-    let output = Output::open(&published.ports, &published.port);
-    let dropped = Output::open(&published.ports, &published.port);
+    let published = PublishedSynth::new();
+    let output = OutputWithEvents::open(&published.ports, &published.port);
+    let dropped = OutputWithEvents::open(&published.ports, &published.port);
     output.send_now(&[note_on(60), note_on(61)]);
     dropped.send_now(&[note_on(62)]);
     published.system.set_full(&published.listed, true);
@@ -148,8 +149,8 @@ fn a_drop_gives_up_ends_that_stay_refused_and_counts_them() {
 }
 
 fn one_note_more_than_the_record_keeps_is_full() {
-    let published = Published::new();
-    let output = Output::open(&published.ports, &published.port);
+    let published = PublishedSynth::new();
+    let output = OutputWithEvents::open(&published.ports, &published.port);
     let keys = (0..1024_u32).map(|note| {
         let (channel, key) = (note / 128, note % 128);
         Ump::masked([0x2090_0064 | channel << 16 | key << 8, 0, 0, 0])
@@ -165,6 +166,11 @@ fn arrivals_past_the_queue_are_told_as_lost() {
     let ports = Ports::open_with(system.builder().event_capacity(4)).expect("a client");
     let port = publish(&ports, "Synth");
     let listed = system.published().remove(0);
+    // Ten arrive with nothing connected, and there is room for four: six are lost before the
+    // connection is there, and it is not told of them.
+    let notes: Vec<Ump> = (0..10).map(note_on).collect();
+    assert!(system.receive(&listed, &notes));
+    assert_eq!(port.losses().lost, 6);
     let (sender, events) = mpsc::channel();
     let (go_on, wait) = mpsc::channel::<()>();
     let mut is_first = true;
@@ -186,7 +192,7 @@ fn arrivals_past_the_queue_are_told_as_lost() {
     let first = receive(1);
     assert!(matches!(next(), InputEvent::Received { .. }));
     let ten = receive(10);
-    wait_until("something is lost", || port.losses().lost >= 6);
+    wait_until("something is lost", || port.losses().lost >= 12);
     go_on.send(()).expect("the function waits");
     first.join().expect("received");
     ten.join().expect("received");
@@ -200,16 +206,11 @@ fn arrivals_past_the_queue_are_told_as_lost() {
     }
     assert_eq!((received, lost), (4, 6));
     assert_eq!(input.losses().lost, 6);
-    // A connection made now is not told of what was lost before it.
-    let later = Input::open(&ports, &port);
-    system.receive(&listed, &[note_on(70)]);
-    assert_eq!(later.next_packet(), note_on(70));
-    assert_eq!(later.connection.losses().lost, 0);
 }
 
 fn arrivals_that_a_midi_1_port_does_not_take_are_told_as_lost() {
-    let published = Published::new();
-    let input = Input::open(&published.ports, &published.port);
+    let published = PublishedSynth::new();
+    let input = InputWithEvents::open(&published.ports, &published.port);
     let midi_2_note = Ump::masked([0x4090_3C00, 0x8000_0000, 0, 0]);
     published
         .system
@@ -229,16 +230,16 @@ fn arrivals_that_a_midi_1_port_does_not_take_are_told_as_lost() {
 
 /// What the two connections to a port that fails are told, and what follows.
 fn check_a_port_that_fails(fail: fn(&TestSystem, &Port)) {
-    let published = Published::new();
-    let Published {
+    let published = PublishedSynth::new();
+    let PublishedSynth {
         system,
         ports,
         port,
         listed,
         sent,
     } = published;
-    let input = Input::open(&ports, &port);
-    let output = Output::open(&ports, &port);
+    let input = InputWithEvents::open(&ports, &port);
+    let output = OutputWithEvents::open(&ports, &port);
     output.send_now(&[note_on(60)]);
     fail(&system, &listed);
     let is_the_failure = |error: Option<Error>| {
@@ -297,8 +298,8 @@ fn a_port_that_fails_to_send_is_told_once() {
 }
 
 fn a_failure_of_the_system_ends_the_port() {
-    let published = Published::new();
-    let input = Input::open(&published.ports, &published.port);
+    let published = PublishedSynth::new();
+    let input = InputWithEvents::open(&published.ports, &published.port);
     published
         .system
         .fail(Error::Unsupported("the system broke"));
@@ -319,14 +320,14 @@ fn a_failure_of_the_system_ends_the_port() {
 }
 
 fn a_function_that_panics_ends_its_connection_and_leaves_the_port() {
-    let published = Published::new();
+    let published = PublishedSynth::new();
     let ports = &published.ports;
     let panicking = ports.connect_input(InputConfig::port(&published.port), |event| {
         if matches!(event, InputEvent::Received { .. }) {
             panic!("on purpose");
         }
     });
-    let input = Input::open(ports, &published.port);
+    let input = InputWithEvents::open(ports, &published.port);
     wait_until("it opens", || panicking.open_ports().len() == 1);
     published.system.receive(&published.listed, &[note_on(70)]);
     assert_eq!(input.next_packet(), note_on(70));
@@ -348,7 +349,7 @@ fn a_port_can_be_published_and_closed_in_a_function() {
         if let InputEvent::Received { .. } = event
             && let Some(main) = MainThreadMarker::new()
         {
-            let published = publisher.publish(main, &endpoint_in("Inner", Protocol::Midi1));
+            let published = publisher.publish(main, &endpoint_speaking("Inner", Protocol::Midi1));
             let _ = sender.send(published.and_then(VirtualPort::close));
         }
     });
@@ -408,12 +409,12 @@ fn no_function_is_called_from_inside_publish_or_close() {
 }
 
 fn a_second_ports_neither_sees_the_port_nor_takes_its_name() {
-    let published = Published::new();
+    let published = PublishedSynth::new();
     let system = TestSystem::new();
     let second = Ports::open_with(system.builder()).expect("a client");
-    let refused = second.publish(main_thread(), &endpoint_in("Synth", Protocol::Midi1));
+    let refused = second.publish(main_thread(), &endpoint_speaking("Synth", Protocol::Midi1));
     assert!(matches!(refused, Err(Error::NameInUse(_))), "{refused:?}");
-    let input = Input::connect(&second, InputConfig::port(&published.port));
+    let input = InputWithEvents::connect(&second, InputConfig::port(&published.port));
     assert!(matches!(input.next_event(), InputEvent::Missing));
     assert!(matches!(
         input.connection.state(),
@@ -428,7 +429,7 @@ fn a_device_of_the_same_name_does_not_stand_in_for_a_published_port() {
     let saved = SavedPort::new(OsPortIdentity::Published("Synth".to_owned()), "Synth");
     let mut config = InputConfig::port(saved);
     config.accepts_same_name = true;
-    let input = Input::connect(&ports, config);
+    let input = InputWithEvents::connect(&ports, config);
     assert!(matches!(input.next_event(), InputEvent::Missing));
     let _port = publish(&ports, "Synth");
     input.expect_opened();

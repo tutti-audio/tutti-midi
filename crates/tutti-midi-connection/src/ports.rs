@@ -22,7 +22,7 @@ use crate::input::{InputConfig, InputConnection, InputEvent};
 use crate::output::{OutputConfig, OutputConnection, OutputEvent};
 use crate::page_local::PageLocal;
 use crate::ready::PortsReady;
-use crate::virtual_port::{ReservedName, VirtualPort};
+use crate::virtual_port::{ReservedPortName, VirtualPort};
 
 /// How long a drop waits for the system to close the ports.
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
@@ -292,7 +292,7 @@ impl Ports {
         endpoint: &Endpoint,
     ) -> Result<VirtualPort, Error> {
         let name = endpoint.name().map_or("", |name| name.as_str());
-        let reserved_name = ReservedName::new(name)?;
+        let reserved_name = ReservedPortName::new(name)?;
         let publish = |client: &Client| client.publish(main, endpoint);
         let published = call_without_functions(|| self.0.client().with(publish));
         let published = published.unwrap_or(Err(Error::Unsupported(

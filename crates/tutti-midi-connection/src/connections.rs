@@ -232,7 +232,8 @@ impl Connections {
     fn read_inputs(&self, clock: Clock) -> bool {
         let mut inputs = self.inputs.lock();
         let must_close = inputs.read_all_ports(clock);
-        self.published.discard_unread(|port| inputs.has_open(port));
+        self.published
+            .discard_unread_arrivals(|port| inputs.has_open_port(port));
         must_close
     }
 
@@ -260,11 +261,11 @@ impl Connections {
             let _ = removed.recv_timeout(GIVE_UP_NOTE_ENDS_AFTER + THREAD_DELAY_ALLOWANCE);
         }
         // Not waited for, or the thread has not come to it in time.
-        if let Some(left) = self.published.remove(port.id) {
+        if let Some(left_port) = self.published.remove(port.id) {
             if let Some(mut outputs) = self.outputs.try_lock() {
                 outputs.give_up_note_ends_sent_to(port);
             }
-            drop(left);
+            drop(left_port);
         }
     }
 
@@ -288,7 +289,7 @@ impl Connections {
 
     /// Returns the ports that connections can open: the system's, and the program's published
     /// ones.
-    fn with_published_ports(&self, mut ports: Vec<Port>) -> Vec<Port> {
+    fn add_published_ports(&self, mut ports: Vec<Port>) -> Vec<Port> {
         ports.extend(self.published.list());
         ports
     }
@@ -454,7 +455,7 @@ impl Connections {
         now: &impl Fn() -> Instant,
     ) -> Option<Instant> {
         // After `is_listed`, which is about the system's ports.
-        ports = self.with_published_ports(ports);
+        ports = self.add_published_ports(ports);
         ports.retain(|port| K::has_direction(port.direction));
         let mut table = K::table(self).lock();
         table.set_listed_ports(is_listed.then_some(ports.as_slice()));
@@ -483,7 +484,7 @@ impl Connections {
                 // The next look at the client ends all connections, and says why.
                 return Some(now());
             }
-            let listed = self.with_published_ports(client.ports());
+            let listed = self.add_published_ports(client.ports());
             let is_gone = !listed.iter().any(|listed| is_same(listed, &port));
             if is_gone && matches!(opened, Ok(_) | Err(Error::NotFound(_))) {
                 // Its number belongs to another device by now, and that one was opened, or a

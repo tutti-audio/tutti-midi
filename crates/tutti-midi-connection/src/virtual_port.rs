@@ -22,9 +22,9 @@ fn published_names() -> MutexGuard<'static, BTreeSet<String>> {
 }
 
 /// The name of one published port, which no other can have until this is dropped.
-pub(crate) struct ReservedName(String);
+pub(crate) struct ReservedPortName(String);
 
-impl ReservedName {
+impl ReservedPortName {
     pub(crate) fn new(name: &str) -> Result<Self, Error> {
         if published_names().insert(name.to_owned()) {
             Ok(Self(name.to_owned()))
@@ -34,7 +34,7 @@ impl ReservedName {
     }
 }
 
-impl Drop for ReservedName {
+impl Drop for ReservedPortName {
     fn drop(&mut self) {
         published_names().remove(&self.0);
     }
@@ -183,7 +183,7 @@ pub struct VirtualPort {
     port: Port,
     ports: Arc<MidiSystem>,
     /// Dropped last, so that the name is free once the port is gone.
-    _name: ReservedName,
+    _reserved_name: ReservedPortName,
 }
 
 impl VirtualPort {
@@ -191,13 +191,13 @@ impl VirtualPort {
         endpoint: VirtualEndpoint,
         port: Port,
         ports: Arc<MidiSystem>,
-        name: ReservedName,
+        name: ReservedPortName,
     ) -> Self {
         Self {
             endpoint: Some(endpoint),
             port,
             ports,
-            _name: name,
+            _reserved_name: name,
         }
     }
 

@@ -14,7 +14,8 @@ use tutti_midi_connection::{ConnectionState, InputConfig, InputEvent};
 
 use crate::other_program::OtherProgram;
 use crate::support::{
-    Input, Output, endpoint_in, main_thread, note_off, note_on, publish, wait_until,
+    InputWithEvents, OutputWithEvents, endpoint_speaking, main_thread, note_off, note_on, publish,
+    wait_until,
 };
 
 pub(crate) type Case = fn(&mut dyn OtherProgram);
@@ -45,15 +46,15 @@ cases![
 
 fn a_published_port_receives_and_sends(other: &mut dyn OtherProgram) {
     let ports = other.ports();
-    let name = other.unique("Synth");
+    let name = other.make_unique("Synth");
     let port = publish(&ports, &name);
     assert_eq!(port.protocol(), Protocol::Midi1);
     assert!(matches!(port.state(), ConnectionState::Running));
     assert!(port.error().is_none());
     assert!(!ports.list().iter().any(|listed| listed.name == name));
 
-    let input = Input::open(&ports, &port);
-    let output = Output::open(&ports, &port);
+    let input = InputWithEvents::open(&ports, &port);
+    let output = OutputWithEvents::open(&ports, &port);
     let opened = output.connection.open_port().expect("open");
     assert_eq!(opened.name, name);
     assert_eq!(opened.identity, OsPortIdentity::Published(name.clone()));
@@ -79,10 +80,10 @@ fn a_published_port_receives_and_sends(other: &mut dyn OtherProgram) {
 
 fn a_drop_ends_the_notes_and_removes_the_port(other: &mut dyn OtherProgram) {
     let ports = other.ports();
-    let name = other.unique("Synth");
+    let name = other.make_unique("Synth");
     let port = publish(&ports, &name);
-    let input = Input::open(&ports, &port);
-    let output = Output::open(&ports, &port);
+    let input = InputWithEvents::open(&ports, &port);
+    let output = OutputWithEvents::open(&ports, &port);
     other.connect(&name);
     output.send_now(&[note_on(60)]);
     assert_eq!(other.next_packet(&name), note_on(60));
@@ -105,9 +106,9 @@ fn a_drop_ends_the_notes_and_removes_the_port(other: &mut dyn OtherProgram) {
 
 fn a_close_ends_a_scheduled_note_after_it_starts(other: &mut dyn OtherProgram) {
     let ports = other.ports();
-    let name = other.unique("Synth");
+    let name = other.make_unique("Synth");
     let port = publish(&ports, &name);
-    let output = Output::open(&ports, &port);
+    let output = OutputWithEvents::open(&ports, &port);
     other.connect(&name);
     let at = Instant::now() + Duration::from_millis(100);
     output
@@ -123,11 +124,11 @@ fn a_close_ends_a_scheduled_note_after_it_starts(other: &mut dyn OtherProgram) {
 
 fn a_closed_port_published_again_is_connected_again(other: &mut dyn OtherProgram) {
     let ports = other.ports();
-    let name = other.unique("Synth");
+    let name = other.make_unique("Synth");
     let port = publish(&ports, &name);
     let saved = SavedPort::from(&port);
-    let input = Input::open(&ports, saved.clone());
-    let output = Output::open(&ports, saved);
+    let input = InputWithEvents::open(&ports, saved.clone());
+    let output = OutputWithEvents::open(&ports, saved);
     port.close().expect("it closes");
     assert!(input.expect_closed().is_none());
     assert!(output.expect_closed().is_none());
@@ -144,10 +145,10 @@ fn a_closed_port_published_again_is_connected_again(other: &mut dyn OtherProgram
 
 fn dropping_a_connection_ends_the_notes_it_sent(other: &mut dyn OtherProgram) {
     let ports = other.ports();
-    let name = other.unique("Synth");
+    let name = other.make_unique("Synth");
     let port = publish(&ports, &name);
-    let kept = Output::open(&ports, &port);
-    let dropped = Output::open(&ports, &port);
+    let kept = OutputWithEvents::open(&ports, &port);
+    let dropped = OutputWithEvents::open(&ports, &port);
     other.connect(&name);
     kept.send_now(&[note_on(60)]);
     dropped.send_now(&[note_on(62)]);
@@ -161,10 +162,10 @@ fn dropping_a_connection_ends_the_notes_it_sent(other: &mut dyn OtherProgram) {
 
 fn dropping_the_ports_and_the_connections_leaves_the_port(other: &mut dyn OtherProgram) {
     let ports = other.ports();
-    let name = other.unique("Synth");
+    let name = other.make_unique("Synth");
     let port = publish(&ports, &name);
-    let input = Input::open(&ports, &port);
-    let output = Output::open(&ports, &port);
+    let input = InputWithEvents::open(&ports, &port);
+    let output = OutputWithEvents::open(&ports, &port);
     other.connect(&name);
     output.send_now(&[note_on(60)]);
     assert_eq!(other.next_packet(&name), note_on(60));
@@ -179,10 +180,10 @@ fn dropping_the_ports_and_the_connections_leaves_the_port(other: &mut dyn OtherP
 
 fn all_ports_leaves_the_published_ones_out(other: &mut dyn OtherProgram) {
     let ports = other.ports();
-    let name = other.unique("Synth");
+    let name = other.make_unique("Synth");
     let port = publish(&ports, &name);
-    let all = Input::connect(&ports, InputConfig::default());
-    let named = Input::open(&ports, &port);
+    let all = InputWithEvents::connect(&ports, InputConfig::default());
+    let named = InputWithEvents::open(&ports, &port);
     other.connect(&name);
     other.send(&name, &[note_on(60)]);
     assert_eq!(named.next_packet(), note_on(60));
@@ -201,7 +202,7 @@ fn all_ports_leaves_the_published_ones_out(other: &mut dyn OtherProgram) {
 }
 
 fn a_saved_config_waits_until_the_port_is_published(other: &mut dyn OtherProgram) {
-    let name = other.unique("Synth");
+    let name = other.make_unique("Synth");
     // What one run of the program saves.
     let saved = {
         let ports = other.ports();
@@ -215,8 +216,9 @@ fn a_saved_config_waits_until_the_port_is_published(other: &mut dyn OtherProgram
 
     // And another loads, before it has published the port.
     let ports = other.ports();
-    let input = Input::connect(&ports, InputConfig::port(saved.clone()));
-    let output = Output::connect(&ports, tutti_midi_connection::OutputConfig::port(saved));
+    let input = InputWithEvents::connect(&ports, InputConfig::port(saved.clone()));
+    let output =
+        OutputWithEvents::connect(&ports, tutti_midi_connection::OutputConfig::port(saved));
     assert!(matches!(input.next_event(), InputEvent::Missing));
     wait_until("the output waits", || output.is_waiting());
 
@@ -240,7 +242,7 @@ fn pass_on(
     tutti_midi_connection::InputConnection,
     std::sync::mpsc::Receiver<Ump>,
 ) {
-    let output = Output::open(ports, to);
+    let output = OutputWithEvents::open(ports, to);
     let (passed, packets) = std::sync::mpsc::channel();
     let (opened, openings) = std::sync::mpsc::channel();
     let input = ports.connect_input(InputConfig::port(from), move |event| match event {
@@ -261,7 +263,7 @@ fn pass_on(
 
 fn passing_on_what_arrives_at_a_port_to_itself_does_not_loop(other: &mut dyn OtherProgram) {
     let ports = other.ports();
-    let name = other.unique("Synth");
+    let name = other.make_unique("Synth");
     let port = publish(&ports, &name);
     let (_input, passed) = pass_on(&ports, &port, &port);
     other.connect(&name);
@@ -277,7 +279,7 @@ fn passing_on_what_arrives_at_a_port_to_itself_does_not_loop(other: &mut dyn Oth
 
 fn two_ports_connected_both_ways_do_not_loop(other: &mut dyn OtherProgram) {
     let ports = other.ports();
-    let (first_name, second_name) = (other.unique("First"), other.unique("Second"));
+    let (first_name, second_name) = (other.make_unique("First"), other.make_unique("Second"));
     let first = publish(&ports, &first_name);
     let second = publish(&ports, &second_name);
     let (_there, passed_there) = pass_on(&ports, &first, &second);
@@ -295,9 +297,9 @@ fn two_ports_connected_both_ways_do_not_loop(other: &mut dyn OtherProgram) {
 
 fn midi_2_notes_are_not_sent_through_a_midi_1_port(other: &mut dyn OtherProgram) {
     let ports = other.ports();
-    let name = other.unique("Synth");
+    let name = other.make_unique("Synth");
     let port = publish(&ports, &name);
-    let output = Output::open(&ports, &port);
+    let output = OutputWithEvents::open(&ports, &port);
     other.connect(&name);
     let midi_2_note = Ump::masked([0x4090_3C00, 0x8000_0000, 0, 0]);
     output.send_now(&[midi_2_note, note_on(62)]);
@@ -309,7 +311,7 @@ fn midi_2_notes_are_not_sent_through_a_midi_1_port(other: &mut dyn OtherProgram)
     assert_eq!(other.packets_so_far(&name), []);
     // A connection made later does not count what was refused before it.
     drop(output);
-    let later = Output::open(&ports, &port);
+    let later = OutputWithEvents::open(&ports, &port);
     later.send_now(&[note_on(64)]);
     assert_eq!(other.next_packet(&name), note_on(64));
     assert_eq!(later.connection.losses().refused, 0);
@@ -317,15 +319,15 @@ fn midi_2_notes_are_not_sent_through_a_midi_1_port(other: &mut dyn OtherProgram)
 
 fn a_name_is_refused_while_a_port_has_it(other: &mut dyn OtherProgram) {
     let ports = other.ports();
-    let name = other.unique("Synth");
+    let name = other.make_unique("Synth");
     let port = publish(&ports, &name);
-    let again = ports.publish(main_thread(), &endpoint_in(&name, Protocol::Midi2));
+    let again = ports.publish(main_thread(), &endpoint_speaking(&name, Protocol::Midi2));
     assert!(
         matches!(&again, Err(Error::NameInUse(taken)) if *taken == name),
         "{again:?}"
     );
     // Another name is free, and this one is too once its port is gone.
-    let _second = publish(&ports, &other.unique("Bass"));
+    let _second = publish(&ports, &other.make_unique("Bass"));
     drop(port);
     let _again = publish(&ports, &name);
 }
@@ -336,10 +338,10 @@ const START: u32 = 0x10FA_0000;
 
 fn a_clock_goes_both_ways(other: &mut dyn OtherProgram) {
     let ports = other.ports();
-    let name = other.unique("Synth");
+    let name = other.make_unique("Synth");
     let port = publish(&ports, &name);
-    let input = Input::open(&ports, &port);
-    let output = Output::open(&ports, &port);
+    let input = InputWithEvents::open(&ports, &port);
+    let output = OutputWithEvents::open(&ports, &port);
     other.connect(&name);
     let clock = Ump::masked([CLOCK, 0, 0, 0]);
     let start = Ump::masked([START, 0, 0, 0]);
@@ -372,7 +374,7 @@ fn a_clock_goes_both_ways(other: &mut dyn OtherProgram) {
 
 fn arrivals_with_no_input_connected_are_thrown_away(other: &mut dyn OtherProgram) {
     let ports = other.ports();
-    let name = other.unique("Synth");
+    let name = other.make_unique("Synth");
     let port = publish(&ports, &name);
     other.connect(&name);
     // More than the queue has room for: none is left to be counted as lost.
@@ -380,7 +382,7 @@ fn arrivals_with_no_input_connected_are_thrown_away(other: &mut dyn OtherProgram
         other.send(&name, &[note_on(60)]);
     }
     other.wait_for_delivery();
-    let input = Input::open(&ports, &port);
+    let input = InputWithEvents::open(&ports, &port);
     other.send(&name, &[note_on(62)]);
     assert_eq!(input.next_packet(), note_on(62));
     assert_eq!(input.connection.losses().lost, 0);
@@ -389,10 +391,10 @@ fn arrivals_with_no_input_connected_are_thrown_away(other: &mut dyn OtherProgram
 
 fn a_close_while_another_thread_sends_leaves_no_note_on(other: &mut dyn OtherProgram) {
     let ports = other.ports();
-    let name = other.unique("Synth");
+    let name = other.make_unique("Synth");
     for _ in 0..20 {
         let port = publish(&ports, &name);
-        let output = Output::open(&ports, &port);
+        let output = OutputWithEvents::open(&ports, &port);
         let connection = Arc::new(output.connection);
         other.connect(&name);
         let has_sent = Arc::new(AtomicBool::new(false));

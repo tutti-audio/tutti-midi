@@ -21,7 +21,7 @@ pub(crate) trait OtherProgram {
     fn ports(&self) -> Ports;
 
     /// Returns `name`, made a name that no other run of the case has.
-    fn unique(&self, name: &str) -> String;
+    fn make_unique(&self, name: &str) -> String;
 
     /// Connects to the port named `name`, to read it and to send to it.
     fn connect(&mut self, name: &str);
@@ -42,12 +42,12 @@ pub(crate) trait OtherProgram {
     fn wait_for_delivery(&self) {}
 }
 
-pub(crate) struct Simulated {
+pub(crate) struct SimulatedProgram {
     system: TestSystem,
     connected: BTreeMap<String, (Port, Receiver<(Instant, Ump)>)>,
 }
 
-impl Simulated {
+impl SimulatedProgram {
     pub(crate) fn new() -> Self {
         Self {
             system: TestSystem::new(),
@@ -56,12 +56,12 @@ impl Simulated {
     }
 }
 
-impl OtherProgram for Simulated {
+impl OtherProgram for SimulatedProgram {
     fn ports(&self) -> Ports {
         Ports::open_with(self.system.builder()).expect("a client")
     }
 
-    fn unique(&self, name: &str) -> String {
+    fn make_unique(&self, name: &str) -> String {
         name.to_owned()
     }
 
@@ -116,11 +116,11 @@ impl Drop for OtherProcess {
     }
 }
 
-pub(crate) struct Real {
+pub(crate) struct RealProgram {
     connected: BTreeMap<String, OtherProcess>,
 }
 
-impl Real {
+impl RealProgram {
     pub(crate) fn new() -> Self {
         Self {
             connected: BTreeMap::new(),
@@ -150,12 +150,12 @@ fn parse_words(line: &str) -> Ump {
     Ump::masked(std::array::from_fn(|_| words.next().expect("four words")))
 }
 
-impl OtherProgram for Real {
+impl OtherProgram for RealProgram {
     fn ports(&self) -> Ports {
         Ports::open().expect("the MIDI system")
     }
 
-    fn unique(&self, name: &str) -> String {
+    fn make_unique(&self, name: &str) -> String {
         format!("{name} {}", std::process::id())
     }
 
@@ -215,7 +215,7 @@ impl OtherProgram for Real {
 }
 
 /// Uses the port named `name` as another program does, until the standard input ends.
-pub(crate) fn run(name: &str) {
+pub(crate) fn run_as_other_program(name: &str) {
     let ports = Ports::open().expect("the MIDI system");
     // The identity of the port is not known here: it is found by its name.
     let saved = SavedPort::new(OsPortIdentity::Other(name.to_owned()), name);
