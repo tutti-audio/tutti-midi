@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::{self, Receiver, TrySendError};
 use std::thread;
 use std::time::Duration;
 
@@ -244,7 +244,10 @@ pub(crate) fn run_as_other_program(name: &str) {
     println!("open");
     for line in std::io::stdin().lock().lines().map_while(Result::ok) {
         let now = tutti_midi_connection::web_time::Instant::now();
-        // The port may be gone by now.
-        let _ = output.send_at(now, &[parse_words(&line)]);
+        match output.send_at(now, &[parse_words(&line)]) {
+            // The port may be gone by now.
+            Ok(()) | Err(TrySendError::Disconnected(_)) => {}
+            Err(TrySendError::Full(packets)) => panic!("there is no room for {packets:?}"),
+        }
     }
 }

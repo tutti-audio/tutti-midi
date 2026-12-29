@@ -377,9 +377,10 @@ fn arrivals_with_no_input_connected_are_thrown_away(other: &mut dyn OtherProgram
     let name = other.make_unique("Synth");
     let port = publish(&ports, &name);
     other.connect(&name);
-    // More than the queue has room for: none is left to be counted as lost.
-    for _ in 0..5000 {
-        other.send(&name, &[note_on(60)]);
+    // More than the queue has room for: none is left to be counted as lost. Each note ends, as an
+    // output keeps a record of those that sound, with room for fewer.
+    for _ in 0..2500 {
+        other.send(&name, &[note_on(60), note_off(60)]);
     }
     other.wait_for_delivery();
     wait_until_thrown_away(&ports, &port);

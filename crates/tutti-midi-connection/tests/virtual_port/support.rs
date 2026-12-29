@@ -17,8 +17,9 @@ use tutti_midi_connection::{
     OutputEvent, Ports, VirtualPort,
 };
 
-/// A bound that only guards a hang.
-pub(crate) const HANG_GUARD: Duration = Duration::from_secs(30);
+/// A bound that only guards a hang. It is longer than the 30 seconds that a MIDI system has to
+/// start, so that a slow start is not taken for one.
+pub(crate) const HANG_GUARD: Duration = Duration::from_secs(45);
 
 fn packet(word: u32) -> Ump {
     Ump::masked([word, 0, 0, 0])
