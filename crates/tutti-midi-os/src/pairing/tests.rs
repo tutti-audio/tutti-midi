@@ -285,6 +285,28 @@ fn clocks_that_have_run_apart_are_paired_again() {
     );
 }
 
+/// The system's clock has fallen 10 ms behind, so the new pairing places every instant 10 ms
+/// earlier. What is for the instant of the packet before, or for one right after it, waits for that
+/// packet; what is for an earlier instant, or for one far enough after it, does not.
+#[test]
+fn a_new_pairing_sends_nothing_before_what_was_scheduled_ahead_of_it() {
+    let clock = Duration::from_secs(5);
+    let mut departures = Departures::default();
+    let start = departures.departure(instant(100), Pairing::new(instant(0), clock));
+    assert_eq!(start, clock + millis(100));
+    let behind = Pairing::new(instant(50), clock + millis(40));
+    assert_eq!(departures.departure(instant(100), behind), start);
+    assert_eq!(departures.departure(instant(105), behind), start);
+    assert_eq!(
+        departures.departure(instant(90), behind),
+        clock + millis(80)
+    );
+    assert_eq!(
+        departures.departure(instant(120), behind),
+        clock + millis(110)
+    );
+}
+
 /// A drift of 100 µs is kept, one of more is not.
 #[test]
 fn a_pairing_is_kept_up_to_the_drift() {
