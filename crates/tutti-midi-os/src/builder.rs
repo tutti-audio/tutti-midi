@@ -275,7 +275,7 @@ impl Builder {
     ///
     /// - Windows MIDI Services: the time to start the service if it is stopped. Starting it took a
     ///   little over ten seconds on Windows 11 25H2 (Preview 15).
-    /// - macOS: the time to retry making the client while the MIDI server starts.
+    /// - macOS: the time that Core MIDI may take to make the client.
     /// - Other systems ignore it. A browser may be waiting for the user's permission, which this
     ///   does not limit.
     ///

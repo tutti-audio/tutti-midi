@@ -15,7 +15,6 @@ use std::time::Duration;
 
 use tutti_core_midi::{Client, Notification, RunLoop};
 use tutti_rt_lock::{Condvar, Mutex};
-use web_time::Instant;
 
 use super::thread::Shared;
 use crate::Error;
@@ -51,8 +50,6 @@ struct Process {
     client: OnceLock<Client>,
     /// The open client, which a notification reaches.
     sink: Mutex<Option<Weak<Shared>>>,
-    /// When a window of retries last ran out: the server was gone for all of it.
-    last_timeout: Mutex<Option<Instant>>,
 }
 
 /// One attempt to make the client, and where its result goes.
@@ -105,7 +102,6 @@ fn process() -> &'static Process {
         asked: Condvar::new(),
         client: OnceLock::new(),
         sink: Mutex::new(None),
-        last_timeout: Mutex::new(None),
     })
 }
 
@@ -130,16 +126,6 @@ pub(super) fn client() -> Option<Client> {
     PROCESS
         .get()
         .and_then(|process| process.client.get().copied())
-}
-
-/// The instant of the last window of retries that ran out.
-pub(super) fn last_timeout() -> Option<Instant> {
-    *process().last_timeout.lock()
-}
-
-/// Notes that a window of retries ran out at `at`.
-pub(super) fn record_timeout(at: Instant) {
-    *process().last_timeout.lock() = Some(at);
 }
 
 /// Has the process thread make the client named `name`, once, and waits for it for at most `bound`.

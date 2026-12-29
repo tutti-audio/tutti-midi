@@ -211,6 +211,15 @@ pub enum Unavailable {
     ApiMissing,
     /// The service is installed and not running.
     ServiceNotRunning,
+    /// The service exited just as the program connected to it. Ask the user to start the program
+    /// again.
+    ///
+    /// # Platform-specific behavior
+    ///
+    /// Only macOS gives this. Its MIDI server exits a few seconds after the last program that uses
+    /// it. A program that connects in that moment gets no MIDI for as long as it runs (seen on macOS
+    /// 26.6), though other programs do.
+    ServiceExited,
     /// The browser has no Web MIDI.
     WebMidiMissing,
 }
@@ -220,6 +229,7 @@ impl fmt::Display for Unavailable {
         f.write_str(match self {
             Self::ApiMissing => "the API is not installed",
             Self::ServiceNotRunning => "the service is not running",
+            Self::ServiceExited => "the service exited as the program connected to it",
             Self::WebMidiMissing => "this browser has no Web MIDI",
         })
     }
