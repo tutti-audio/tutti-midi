@@ -119,6 +119,13 @@ impl InputWithEvents {
     }
 }
 
+/// Waits until what arrived at `port` with no input connected has been thrown away. The thread of
+/// `ports` opens this output, and throws the arrivals away, before it opens an input that is
+/// connected after this returns.
+pub(crate) fn wait_until_thrown_away(ports: &Ports, port: &VirtualPort) {
+    drop(OutputWithEvents::open(ports, port));
+}
+
 /// An output connection with what it is told.
 pub(crate) struct OutputWithEvents {
     pub(crate) connection: OutputConnection,

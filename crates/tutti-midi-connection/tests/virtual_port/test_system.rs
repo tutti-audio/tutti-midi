@@ -19,7 +19,7 @@ use tutti_midi_connection::{
 use crate::reporting;
 use crate::support::{
     HANG_GUARD, InputWithEvents, OutputWithEvents, endpoint_speaking, main_thread, note_off,
-    note_on, publish, wait_until,
+    note_on, publish, wait_until, wait_until_thrown_away,
 };
 
 macro_rules! cases {
@@ -168,11 +168,16 @@ fn arrivals_past_the_queue_are_told_as_lost() {
     let ports = Ports::open_with(system.builder().event_capacity(4)).expect("a client");
     let port = publish(&ports, "Synth");
     let listed = system.published().remove(0);
-    // Ten arrive with nothing connected, and there is room for four: six are lost before the
-    // connection is there, and it is not told of them.
+    // Ten at once, with nothing connected and room for four: some are lost before the connection
+    // is there, and it is not told of them. How many depends on how fast the others are thrown
+    // away.
     let notes: Vec<Ump> = (0..10).map(note_on).collect();
-    assert!(system.receive(&listed, &notes));
-    assert_eq!(port.losses().lost, 6);
+    wait_until("something is lost", || {
+        assert!(system.receive(&listed, &notes));
+        port.losses().lost > 0
+    });
+    let lost_before = port.losses().lost;
+    wait_until_thrown_away(&ports, &port);
     let (sender, events) = mpsc::channel();
     let (go_on, wait) = mpsc::channel::<()>();
     let mut is_first = true;
@@ -194,7 +199,9 @@ fn arrivals_past_the_queue_are_told_as_lost() {
     let first = receive(1);
     assert!(matches!(next(), InputEvent::Received { .. }));
     let ten = receive(10);
-    wait_until("something is lost", || port.losses().lost >= 12);
+    wait_until("six more are lost", || {
+        port.losses().lost >= lost_before + 6
+    });
     go_on.send(()).expect("the function waits");
     first.join().expect("received");
     ten.join().expect("received");

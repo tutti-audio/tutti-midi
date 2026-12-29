@@ -15,7 +15,7 @@ use tutti_midi_connection::{ConnectionState, InputConfig, InputEvent};
 use crate::other_program::OtherProgram;
 use crate::support::{
     InputWithEvents, OutputWithEvents, endpoint_speaking, main_thread, note_off, note_on, publish,
-    wait_until,
+    wait_until, wait_until_thrown_away,
 };
 
 pub(crate) type Case = fn(&mut dyn OtherProgram);
@@ -382,6 +382,7 @@ fn arrivals_with_no_input_connected_are_thrown_away(other: &mut dyn OtherProgram
         other.send(&name, &[note_on(60)]);
     }
     other.wait_for_delivery();
+    wait_until_thrown_away(&ports, &port);
     let input = InputWithEvents::open(&ports, &port);
     other.send(&name, &[note_on(62)]);
     assert_eq!(input.next_packet(), note_on(62));
