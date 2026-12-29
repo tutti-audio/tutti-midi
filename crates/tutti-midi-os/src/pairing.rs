@@ -168,10 +168,13 @@ impl Arrivals {
 /// never an earlier one.
 ///
 /// The clocks do not keep step for ever: one that stops across a sleep, or is slewed, runs away
-/// from the pairing, which is then read again.
+/// from the pairing, which is then read again. The new pairing may place an instant earlier than the
+/// one before did, so nothing departs before what was scheduled for an instant no later than its own.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Departures {
     pairing: Option<Pairing>,
+    /// The latest instant that was scheduled, and its departure.
+    last: Option<(Instant, Duration)>,
 }
 
 impl Departures {
@@ -183,7 +186,15 @@ impl Departures {
             let drift = kept.departure(latest.program).abs_diff(latest.os_time);
             drift <= MAX_DRIFT + latest.uncertainty
         });
-        self.pairing.insert(kept.unwrap_or(latest)).departure(at)
+        let departure = self.pairing.insert(kept.unwrap_or(latest)).departure(at);
+        match self.last {
+            Some((last_at, _)) if at < last_at => departure,
+            last => {
+                let departure = last.map_or(departure, |(_, last)| departure.max(last));
+                self.last = Some((at, departure));
+                departure
+            }
+        }
     }
 }
 
