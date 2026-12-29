@@ -40,6 +40,10 @@ pub(crate) trait OtherProgram {
 
     /// Waits until what it has sent has arrived, where nothing says so.
     fn wait_for_delivery(&self) {}
+
+    /// Gives the program under test time to read what was sent. The system keeps only so much for
+    /// a program that does not read, about 200 packets on Linux, and drops the rest.
+    fn let_it_read(&self) {}
 }
 
 pub(crate) struct SimulatedProgram {
@@ -212,13 +216,26 @@ impl OtherProgram for RealProgram {
     fn wait_for_delivery(&self) {
         thread::sleep(Duration::from_millis(500));
     }
+
+    fn let_it_read(&self) {
+        thread::sleep(Duration::from_millis(20));
+    }
 }
 
 /// Uses the port named `name` as another program does, until the standard input ends.
 pub(crate) fn run_as_other_program(name: &str) {
     let ports = Ports::open().expect("the MIDI system");
-    // The identity of the port is not known here: it is found by its name.
-    let saved = SavedPort::new(OsPortIdentity::Other(name.to_owned()), name);
+    // The identity of the port is not known here: it is found by its name. Linux lists it as
+    // "client: port", and the client has the name it was published with.
+    let client = format!("{name}: ");
+    let mut listed_name = None;
+    wait_until("the port is listed", || {
+        let mut names = ports.list().into_iter().map(|port| port.name);
+        listed_name = names.find(|listed| listed == name || listed.starts_with(&client));
+        listed_name.is_some()
+    });
+    let listed_name = listed_name.expect("it is listed");
+    let saved = SavedPort::new(OsPortIdentity::Other(listed_name.clone()), listed_name);
     let (opened, openings) = mpsc::channel();
     let input_opened = opened.clone();
     let mut config = InputConfig::port(saved.clone());

@@ -357,9 +357,11 @@ fn a_clock_goes_both_ways(other: &mut dyn OtherProgram) {
         assert!(at >= last);
         last = at;
     }
-    // Leading: each pulse is scheduled, 120 quarter notes a minute.
+    // Leading: each pulse is scheduled, 120 quarter notes a minute. The start has the time of the
+    // first one: what is sent for one time goes in the order of the calls.
     let first = Instant::now();
-    output.send_now(&[start]);
+    let is_sent = output.connection.send_at(first, &[start]);
+    is_sent.expect("there is room");
     for pulse in 0..24 {
         let at = first + Duration::from_micros(20_833) * pulse;
         output
@@ -380,8 +382,11 @@ fn arrivals_with_no_input_connected_are_thrown_away(other: &mut dyn OtherProgram
     other.connect(&name);
     // More than the queue has room for: none is left to be counted as lost. Each note ends, as an
     // output keeps a record of those that sound, with room for fewer.
-    for _ in 0..2500 {
-        other.send(&name, &[note_on(60), note_off(60)]);
+    for _ in 0..50 {
+        for _ in 0..50 {
+            other.send(&name, &[note_on(60), note_off(60)]);
+        }
+        other.let_it_read();
     }
     other.wait_for_delivery();
     wait_until_thrown_away(&ports, &port);
