@@ -234,7 +234,7 @@ fn a_function_can_read_the_other_kind_of_connection_and_ports() {
         let (ports, output) = (&ports_in_function, &output_in_function);
         output.release();
         ports.add_change_notifier(Notifiers::new().0.notifier().0);
-        let listed = ports.ready().recv_timeout(HANG_GUARD).is_ok();
+        let listed = ports.ready().wait_timeout(HANG_GUARD).is_ok();
         let sent = output.send_at(Instant::now(), &[note()]).is_ok();
         let read = format!(
             "{} ports={} listed={listed} sent={sent} error={:?} {output:?}",

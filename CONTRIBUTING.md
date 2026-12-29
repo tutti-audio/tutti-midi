@@ -48,6 +48,11 @@ The `sequencer-tests` feature needs the kernel's `snd-seq` loaded and `/dev/snd/
 user, so CI only lints that suite; run it locally. `services-tests` and `winmm-tests` need a
 running Windows MIDI service.
 
+Some cases of `tests/virtual_port` also run over the system's MIDI service, with a copy of the test
+program as the other program that uses the port. They make real ports, so they are ignored, and are
+run by name on macOS or Linux: `cargo test -p tutti-midi-connection --test virtual_port --
+--ignored`.
+
 The Rust examples of the crate READMEs are compiled and run by `cargo test`. The one in the
 repository README is a copy of `tutti-midi-os`'s: change both together.
 

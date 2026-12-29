@@ -14,12 +14,12 @@ mod outputs;
 mod page_timer;
 mod ports_and_connections;
 mod progress;
+mod published_ports;
 #[cfg(all(test, not(all(target_arch = "wasm32", target_os = "unknown"))))]
 mod step_tests;
-mod virtual_ports;
 
 use std::cell::Cell;
-use std::sync::{Arc, OnceLock, Weak};
+use std::sync::{Arc, OnceLock, Weak, mpsc};
 use std::time::Duration;
 
 use tutti_midi_os::tutti_midi_time::Clock;
@@ -32,6 +32,9 @@ use web_time::Instant;
 
 use crate::page_local::PageLocal;
 use crate::ready::PortsReady;
+use note_end_retry::GIVE_UP_NOTE_ENDS_AFTER;
+use published_ports::PublishedPort;
+pub(crate) use published_ports::PublishedPorts;
 
 pub(crate) use connection_cell::{ConnectionCell, PortChoice};
 pub(crate) use inputs::InputPorts;
@@ -42,8 +45,10 @@ pub(crate) use ports_and_connections::{
 };
 use ports_and_connections::{PortToClose, is_same};
 pub(crate) use progress::ThreadProgress;
-use virtual_ports::VirtualReader;
-pub(crate) use virtual_ports::VirtualRoute;
+
+/// How much longer than the thread offers ends a close of a published port waits for it, to guard
+/// against a thread that does not come to them.
+const THREAD_DELAY_ALLOWANCE: Duration = Duration::from_millis(500);
 
 /// When [`Connections::step`] is to be called again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -107,12 +112,8 @@ pub(crate) struct Connections {
     inputs: Mutex<PortsAndConnections<InputPorts>>,
     outputs: Mutex<PortsAndConnections<OutputPorts>>,
     open_output_ports: OpenOutputPorts,
-    /// The virtual ports and their functions, apart from the tables so that what arrives at one
-    /// does not wait for a connection's function.
-    virtual_ports: Mutex<Vec<VirtualReader>>,
-    /// Where the virtual ports send, for the steps to offer the ends that wait. No function of
-    /// the app is called under its lock.
-    virtual_routes: Mutex<Vec<Arc<VirtualRoute>>>,
+    /// The ports that the program has published. Its lock is taken after that of a table.
+    pub(crate) published: PublishedPorts,
     /// Those to notify when the list of ports changes.
     port_list_notifiers: NotifierList,
     /// The list of ports as the last step saw it.
@@ -129,8 +130,7 @@ impl Connections {
             inputs: Mutex::new(PortsAndConnections::default()),
             outputs: Mutex::new(PortsAndConnections::default()),
             open_output_ports: OpenOutputPorts::default(),
-            virtual_ports: Mutex::new(Vec::new()),
-            virtual_routes: Mutex::new(Vec::new()),
+            published: PublishedPorts::default(),
             port_list_notifiers: NotifierList::new(),
             listed_ports: Mutex::new(Vec::new()),
             progress: Arc::default(),
@@ -221,11 +221,79 @@ impl Connections {
             .upgrade()
             .and_then(|client| client.with(|client| self.take_events(client)))
             .unwrap_or(false);
-        let must_close = self.inputs.lock().read_all_ports(*clock);
-        self.read_virtual_ports(*clock);
+        let must_close = self.read_inputs(*clock);
         if has_events || must_close || self.open_output_ports.has_closed_port() {
             self.wake();
         }
+    }
+
+    /// Gives the input connections what has arrived at their ports. Returns whether there is
+    /// something to close.
+    fn read_inputs(&self, clock: Clock) -> bool {
+        let mut inputs = self.inputs.lock();
+        let must_close = inputs.read_all_ports(clock);
+        self.published
+            .discard_unread_arrivals(|port| inputs.has_open_port(port));
+        must_close
+    }
+
+    /// Removes a port that the program has published: its notes are ended, the connections leave
+    /// it, and then this returns. It does not wait in a function of a connection, which the
+    /// thread may be waiting for, nor longer than the ends are offered.
+    pub(crate) fn remove_published_port(&self, port: &Port) {
+        let (on_removed, removed) = mpsc::channel::<()>();
+        let is_in_function = is_in_function();
+        // Here and not only on the thread, so that the ends go out even while that is busy.
+        let outputs = if is_in_function {
+            self.outputs.try_lock()
+        } else {
+            Some(self.outputs.lock())
+        };
+        let give_up_at = Instant::now() + GIVE_UP_NOTE_ENDS_AFTER;
+        self.published
+            .begin_removal(port.id, give_up_at, on_removed);
+        if let Some(mut outputs) = outputs {
+            outputs.end_notes_sent_to(port);
+        }
+        self.wake();
+        // A page has one thread, so nobody would end the wait.
+        let is_on_page = cfg!(all(target_arch = "wasm32", target_os = "unknown"));
+        if !is_in_function && !is_on_page {
+            // Nothing is sent: the wait is over when the port's entry is dropped, or in time.
+            let _ = removed.recv_timeout(GIVE_UP_NOTE_ENDS_AFTER + THREAD_DELAY_ALLOWANCE);
+        }
+        // Not waited for, or the thread has not come to it in time.
+        if let Some(removed_port) = self.published.remove(port.id) {
+            if let Some(mut outputs) = self.outputs.try_lock() {
+                outputs.give_up_note_ends_sent_to(port);
+            }
+            drop(removed_port);
+        }
+    }
+
+    /// Goes on with the removal of the published ports that the app closes. Each leaves the list
+    /// once the ends of its notes are sent, or once it is time to give them up. Returns those,
+    /// which are to be dropped once the connections have left them, and when to give up next.
+    fn remove_closed_ports(&self, now: Instant) -> (Vec<PublishedPort>, Option<Instant>) {
+        let mut outputs = self.outputs.lock();
+        let mut removed = Vec::new();
+        let mut next_give_up: Option<Instant> = None;
+        for (port, give_up_at, is_up) in self.published.removals() {
+            if is_up && now < give_up_at && outputs.has_unsent_note_ends(&port) {
+                next_give_up = next_give_up.into_iter().chain([give_up_at]).min();
+            } else {
+                outputs.give_up_note_ends_sent_to(&port);
+                removed.extend(self.published.remove(port.id));
+            }
+        }
+        (removed, next_give_up)
+    }
+
+    /// Returns the ports that connections can open: the system's, and the program's published
+    /// ones.
+    fn add_published_ports(&self, mut ports: Vec<Port>) -> Vec<Port> {
+        ports.extend(self.published.list());
+        ports
     }
 
     /// Takes the events of the client, and returns whether the thread has to look at it.
@@ -332,9 +400,8 @@ impl Connections {
         self.remove_dropped::<OutputPorts>();
         let note_ends_at = now();
         self.outputs.lock().retry_note_ends(note_ends_at);
-        let next_virtual_note_end = self.retry_virtual_note_ends(now());
-        // Before the first read of a port that has just been published, or after its failure.
-        self.read_virtual_ports(clock);
+        // Dropped at the end of the step, when the connections have left them.
+        let (_removed_ports, next_give_up) = self.remove_closed_ports(now());
         // After the ports, so that a failure in between is seen.
         let next_step = if let Some(error) = client.error() {
             // First, so that a function that is told of the end does not wait for it.
@@ -354,11 +421,13 @@ impl Connections {
             } else {
                 self.update_ports::<OutputPorts>(client, ports, is_listed, clock, &now)
             };
+            // What arrived while no connection had a published port open.
+            self.read_inputs(clock);
             let next_note_end = self.outputs.lock().next_note_end_retry();
             let next_times = next_input.into_iter().chain(next_output);
             next_times.chain(next_note_end).min()
         };
-        let next_step = next_step.into_iter().chain(next_virtual_note_end).min();
+        let next_step = next_step.into_iter().chain(next_give_up).min();
         next_step.map_or(NextStep::WhenWoken, NextStep::At)
     }
 
@@ -390,6 +459,8 @@ impl Connections {
         clock: Clock,
         now: &impl Fn() -> Instant,
     ) -> Option<Instant> {
+        // After `is_listed`, which is about the system's ports.
+        ports = self.add_published_ports(ports);
         ports.retain(|port| K::has_direction(port.direction));
         let mut table = K::table(self).lock();
         table.set_listed_ports(is_listed.then_some(ports.as_slice()));
@@ -418,9 +489,11 @@ impl Connections {
                 // The next look at the client ends all connections, and says why.
                 return Some(now());
             }
-            if opened.is_ok() && !client.ports().iter().any(|listed| is_same(listed, &port)) {
-                // Its number belongs to another device by now, and that one was opened. The change
-                // of the list wakes the thread again.
+            let listed = self.add_published_ports(client.ports());
+            let is_gone = !listed.iter().any(|listed| is_same(listed, &port));
+            if is_gone && matches!(opened, Ok(_) | Err(Error::NotFound(_))) {
+                // Its number belongs to another device by now, and that one was opened, or a
+                // published port has been removed. The change wakes the thread again.
                 if let Ok(handle) = opened {
                     K::discard(handle);
                 }

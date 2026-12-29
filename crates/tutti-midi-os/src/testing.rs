@@ -393,9 +393,13 @@ impl ClientInterface for TestBackend {
     fn publish(&self, request: Publish<'_>) -> Result<VirtualEndpointHandle, Error> {
         let mut state = self.0.lock();
         let number = state.take_port_number();
-        let name = request.endpoint.name().map_or("", |name| name.as_str());
+        let own_name = request.endpoint.name().map(|name| name.as_str().to_owned());
+        let name = own_name.unwrap_or_else(|| {
+            let context = state.context.as_ref().expect("the client is open");
+            context.settings().name.clone()
+        });
         let protocol = request.endpoint.protocol();
-        let identity = OsPortIdentity::Other(name.to_owned());
+        let identity = OsPortIdentity::Other(name.clone());
         let port =
             Port::new(number, identity, name, PortDirection::Bidirectional).with_protocol(protocol);
         state.published.push(port);

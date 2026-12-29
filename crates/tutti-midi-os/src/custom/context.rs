@@ -131,6 +131,12 @@ impl Context {
         self.core.is_closed()
     }
 
+    /// Returns the first error that ended the client.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn error(&self) -> Option<Error> {
+        self.core.status.error()
+    }
+
     /// Starts a thread named `name` that runs `body`.
     ///
     /// Start one only where your system needs something waiting: a descriptor to poll, a run loop,

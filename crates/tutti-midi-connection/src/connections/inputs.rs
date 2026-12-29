@@ -5,7 +5,8 @@ use crate::page_local::PageLocal;
 use tutti_midi_os::tutti_midi_time::Clock;
 use tutti_midi_os::tutti_ump::stream::Protocol;
 use tutti_midi_os::tutti_units::Losses;
-use tutti_midi_os::{Client, Error, Input, Port, PortDirection, SavedPort};
+use tutti_midi_os::virtual_endpoint::Receiver;
+use tutti_midi_os::{Arrival, Client, Error, Input, Port, PortDirection, SavedPort};
 use tutti_rt_lock::Mutex;
 
 use super::Connections;
@@ -14,8 +15,62 @@ use crate::input::{InputConfig, InputEvent};
 
 pub(crate) struct InputPorts;
 
+/// What an open input reads.
+pub(crate) enum InputSource {
+    /// A port of the system.
+    System(Input),
+    /// What other programs send to a port that the program publishes.
+    Published {
+        receiver: Receiver,
+        protocol: Option<Protocol>,
+        /// What the port had lost before it was opened.
+        lost_before: Losses,
+    },
+}
+
+impl InputSource {
+    fn next_event(&self) -> Option<Arrival> {
+        match self {
+            Self::System(input) => input.next_event(),
+            Self::Published { receiver, .. } => receiver.next_event(),
+        }
+    }
+
+    fn losses(&self) -> Losses {
+        match self {
+            Self::System(input) => input.losses(),
+            Self::Published {
+                receiver,
+                lost_before,
+                ..
+            } => receiver.losses().saturating_sub(*lost_before),
+        }
+    }
+
+    fn is_closed(&self) -> bool {
+        match self {
+            Self::System(input) => input.is_closed(),
+            Self::Published { receiver, .. } => receiver.is_closed(),
+        }
+    }
+
+    fn error(&self) -> Option<Error> {
+        match self {
+            Self::System(input) => input.error(),
+            Self::Published { receiver, .. } => receiver.error(),
+        }
+    }
+
+    fn protocol(&self) -> Option<Protocol> {
+        match self {
+            Self::System(input) => input.protocol(),
+            Self::Published { protocol, .. } => *protocol,
+        }
+    }
+}
+
 impl PortKind for InputPorts {
-    type Handle = PageLocal<Input>;
+    type Handle = PageLocal<InputSource>;
     type Event = InputEvent;
     /// The packets lost, of which the connection has been told.
     type ConnectionState = Losses;
@@ -43,25 +98,37 @@ impl PortKind for InputPorts {
         direction.is_input()
     }
 
-    fn open_port(_: &Connections, client: &Client, port: &Port) -> Result<PageLocal<Input>, Error> {
-        client.open_input(port).map(PageLocal::new)
+    fn open_port(
+        connections: &Connections,
+        client: &Client,
+        port: &Port,
+    ) -> Result<PageLocal<InputSource>, Error> {
+        let source = match connections.published.find_receiver(port) {
+            Some(receiver) => InputSource::Published {
+                lost_before: receiver.losses(),
+                protocol: port.protocol,
+                receiver,
+            },
+            None => InputSource::System(client.open_input(port)?),
+        };
+        Ok(PageLocal::new(source))
     }
 
-    fn is_closed(input: &PageLocal<Input>) -> bool {
-        input.with(Input::is_closed).unwrap_or(false)
+    fn is_closed(input: &PageLocal<InputSource>) -> bool {
+        input.with(InputSource::is_closed).unwrap_or(false)
     }
 
-    fn error(input: &PageLocal<Input>) -> Option<Error> {
-        input.with(Input::error)?
+    fn error(input: &PageLocal<InputSource>) -> Option<Error> {
+        input.with(InputSource::error)?
     }
 
-    fn protocol(input: &PageLocal<Input>) -> Option<Protocol> {
-        input.with(Input::protocol)?
+    fn protocol(input: &PageLocal<InputSource>) -> Option<Protocol> {
+        input.with(InputSource::protocol)?
     }
 
     fn read(
         port: &Port,
-        input: &PageLocal<Input>,
+        input: &PageLocal<InputSource>,
         entries: &mut [ConnectionEntry<Self>],
         clock: Clock,
     ) -> Losses {
@@ -94,16 +161,16 @@ impl PortKind for InputPorts {
     }
 
     // Which ports it uses is in its list of them, and that is all an input needs.
-    fn attach(_: &mut Losses, _: &PageLocal<Input>, _: Losses) {}
+    fn attach(_: &mut Losses, _: &PageLocal<InputSource>, _: Losses) {}
 
     fn detach(_: &mut Losses, _: bool) {}
 
-    fn close(input: PageLocal<Input>) -> Losses {
+    fn close(input: PageLocal<InputSource>) -> Losses {
         drop(input);
         Losses::ZERO
     }
 
-    fn discard(input: PageLocal<Input>) {
+    fn discard(input: PageLocal<InputSource>) {
         drop(input);
     }
 

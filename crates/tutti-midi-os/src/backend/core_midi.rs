@@ -81,7 +81,8 @@
 //! # Virtual endpoints
 //!
 //! `publish` makes a `MIDIUMPMutableEndpoint` through the binding's `VirtualEndpoint`. It runs on
-//! the main thread, as Apple documents the class, and blocks there: Core MIDI refuses a step with
+//! the main thread, as Apple documents the class, and blocks there. It first waits until the
+//! process's client is made, for at most the same time as for a step. Core MIDI refuses a step with
 //! `kMIDINotPermitted` (-10844) for a few milliseconds while other processes create endpoints, so
 //! each step is repeated for at most
 //! [`Settings::publish_timeout`](crate::custom::Settings::publish_timeout) and then fails with

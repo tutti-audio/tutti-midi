@@ -59,8 +59,9 @@
 //!
 //! # A port of the program
 //!
-//! [`Ports::publish`] makes a port that other programs see and connect to, which receives and
-//! sends: see [`VirtualPort`]. Linux and macOS have them; Windows and web pages answer
+//! [`Ports::publish`] makes a port that other programs see and connect to. A program sends and
+//! receives through it with connections, as through any port: see [`VirtualPort`]. Linux and macOS
+//! have them; Windows and web pages answer
 //! [`Error::Unsupported`](tutti_midi_os::Error::Unsupported).
 //!
 //! # One `Ports` for a program
@@ -119,7 +120,7 @@ pub use output::{OutputConfig, OutputConnection, OutputEvent};
 pub use ports::Ports;
 pub use ready::PortsReady;
 pub use state::ConnectionState;
-pub use virtual_port::{VirtualPort, VirtualPortEvent, VirtualPortSender};
+pub use virtual_port::VirtualPort;
 
 // What a program shares between threads it can share in a web page too.
 const _: () = {
@@ -128,7 +129,6 @@ const _: () = {
     assert_send_sync::<InputConnection>();
     assert_send_sync::<OutputConnection>();
     assert_send_sync::<PortsReady>();
-    assert_send_sync::<VirtualPortSender>();
 };
 /// The ports of the system, whose types this crate takes and gives, re-exported.
 pub use tutti_midi_os;

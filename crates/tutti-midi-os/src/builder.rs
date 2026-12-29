@@ -299,14 +299,16 @@ impl Builder {
         self
     }
 
-    /// Sets how long [`Client::publish`] retries each step on Core MIDI.
+    /// Sets how long [`Client::publish`] waits for the client to start on Core MIDI, and how long it
+    /// retries each step.
     ///
     /// The default is 2 seconds.
     ///
     /// # Platform-specific behavior
     ///
-    /// Core MIDI may refuse a step for a while (`kMIDINotPermitted`), and the call blocks while it
-    /// retries. Other systems ignore this.
+    /// The client starts on another thread after [`open`](Self::open) returned, and Core MIDI may
+    /// refuse a step for a while (`kMIDINotPermitted`). The call blocks through both. Other systems
+    /// ignore this.
     ///
     /// # Errors
     ///

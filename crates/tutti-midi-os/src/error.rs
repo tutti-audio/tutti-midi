@@ -81,6 +81,14 @@ pub enum Error {
     /// On macOS it also means the process already has a client. Most WinMM drivers give it for a
     /// port another application has open.
     ResourceBusy,
+    /// The program has a published port of this name already. Nothing was published.
+    ///
+    /// `Ports::publish` of `tutti-midi-connection` gives it, and not
+    /// [`Client::publish`](crate::Client::publish).
+    ///
+    /// Names tell the published ports of a program apart, so drop the one that has the name, or
+    /// publish under another.
+    NameInUse(String),
     /// The Endpoint given to [`Client::publish`](crate::Client::publish) declares no Device
     /// Identity: say who it is with
     /// [`Builder::identity`](tutti_ump::discovery::Builder::identity). Nothing was published.
@@ -159,6 +167,7 @@ impl fmt::Display for Error {
                 write!(f, "port {id} does not allow {needed}")
             }
             Self::ResourceBusy => f.write_str("the port or client is in use by another user"),
+            Self::NameInUse(name) => write!(f, "a published port is named {name:?} already"),
             Self::NoDeviceIdentity => f.write_str("the Endpoint declares no Device Identity"),
             Self::NotReady => f.write_str("the first listing of ports is not complete"),
             Self::WouldBlock { taken } => {
@@ -383,6 +392,7 @@ impl Error {
 /// | `Unsupported` | `Unsupported` |
 /// | `NotFound` | `NotFound` |
 /// | `ResourceBusy` | `ResourceBusy` |
+/// | `NameInUse` | `AlreadyExists` |
 /// | `WouldBlock` | `WouldBlock` |
 /// | `PermissionDenied` | `PermissionDenied` |
 /// | `NotReady` | `NotConnected` |
@@ -402,6 +412,7 @@ impl From<Error> for io::Error {
             Error::Unsupported(_) => io::ErrorKind::Unsupported,
             Error::NotFound(_) => io::ErrorKind::NotFound,
             Error::ResourceBusy => io::ErrorKind::ResourceBusy,
+            Error::NameInUse(_) => io::ErrorKind::AlreadyExists,
             Error::WouldBlock { .. } => io::ErrorKind::WouldBlock,
             Error::PermissionDenied => io::ErrorKind::PermissionDenied,
             Error::NotReady => io::ErrorKind::NotConnected,

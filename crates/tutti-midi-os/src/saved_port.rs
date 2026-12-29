@@ -6,7 +6,9 @@ use crate::{OsPortIdentity, Port, PortDirection};
 ///
 /// The [identity](Port::identity) finds the same device as far as the system can tell it apart.
 /// The name finds it where the system has given it another identity, as it can when the device
-/// moves to another socket.
+/// moves to another socket. A port that the program
+/// [publishes](OsPortIdentity::Published) is found by its identity alone, and is never taken for
+/// a device of the same name, nor a device for it.
 ///
 /// # Examples
 ///
@@ -68,12 +70,18 @@ impl SavedPort {
             (!direction.is_input() || port.direction.is_input())
                 && (!direction.is_output() || port.direction.is_output())
         };
-        let mut candidates = ports.iter().filter(goes_that_way);
+        let candidates = ports.iter().filter(goes_that_way);
         if let Some(port) = candidates.clone().find(|p| p.identity == self.identity) {
             return Some(PortMatch::Exact(port));
         }
-        let first = candidates.find(|p| p.name == self.name)?;
-        let mut others = candidates.filter(|p| p.name == self.name).peekable();
+        let is_published =
+            |identity: &OsPortIdentity| matches!(identity, OsPortIdentity::Published(_));
+        let is_published_one = is_published(&self.identity);
+        let mut candidates = candidates.filter(|port| {
+            port.name == self.name && !is_published_one && !is_published(&port.identity)
+        });
+        let first = candidates.next()?;
+        let mut others = candidates.peekable();
         Some(if others.peek().is_none() {
             PortMatch::SameName(first)
         } else {
@@ -119,6 +127,20 @@ mod tests {
         let ports = [port(1, "First", PortDirection::Input), second];
         let found = saved(1, "Second").find(&ports, PortDirection::Input);
         assert_eq!(found, Some(PortMatch::Exact(&ports[0])));
+    }
+
+    #[test]
+    fn a_published_port_is_not_found_by_its_name() {
+        let mut published = port(1, "Synth", PortDirection::Bidirectional);
+        published.identity = OsPortIdentity::Published("Synth".into());
+        let device = port(2, "Synth", PortDirection::Input);
+        // Neither stands in for the other.
+        let ports = [published.clone()];
+        let found = SavedPort::from(&device).find(&ports, PortDirection::Input);
+        assert_eq!(found, None);
+        let ports = [device];
+        let found = SavedPort::from(&published).find(&ports, PortDirection::Input);
+        assert_eq!(found, None);
     }
 
     #[test]

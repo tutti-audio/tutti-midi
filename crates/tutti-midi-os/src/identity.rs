@@ -9,7 +9,8 @@ use core::fmt;
 /// depends on the backend.
 ///
 /// How sure the match is depends on the variant. A device that reports a serial number gives a
-/// better one, [`EndpointReport::product_instance_id`](tutti_ump::discovery::EndpointReport::product_instance_id),
+/// better one,
+/// [`EndpointReport::product_instance_id`](tutti_ump::discovery::EndpointReport::product_instance_id),
 /// and you may build your own identity from it.
 ///
 /// With the `serde` feature the identity is written by variant name, so a saved file stops reading
@@ -72,6 +73,11 @@ pub enum OsPortIdentity {
     ///
     /// The identifier must name one unit of the device and stay the same across restarts.
     Other(String),
+    /// A port that the program itself publishes, by its name.
+    ///
+    /// No system lists a program its own ports. `tutti-midi-connection` gives this identity to
+    /// those it publishes, so that a saved config finds the port of the same name again.
+    Published(String),
 }
 
 impl OsPortIdentity {
@@ -175,6 +181,7 @@ impl fmt::Display for OsPortIdentity {
             Self::MidiServices(id) => write!(f, "midi-services:{id}"),
             Self::WebMidi(id) => write!(f, "web-midi:{id}"),
             Self::Other(id) => write!(f, "other:{id}"),
+            Self::Published(name) => write!(f, "published:{name}"),
         }
     }
 }

@@ -13,7 +13,7 @@ Keep MIDI keyboards and synthesizers connected while they are unplugged and plug
 
 It is built on [`tutti-midi-os`](https://github.com/tutti-audio/tutti-midi/blob/main/crates/tutti-midi-os), and works on Linux, macOS, Windows and in web pages.
 
-In a web page the browser asks the user for access, there is no blocking `recv` (await `ready()`
+In a web page the browser asks the user for access, there is no blocking `wait` (await `ready()`
 instead), and the functions of connections need not be `Send`.
 
 ## Example
@@ -33,7 +33,7 @@ use tutti_midi_connection::{InputConfig, InputEvent, OutputConfig, Ports};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let ports = Ports::open()?;
-    ports.ready().recv_timeout(Duration::from_secs(2))?;
+    ports.ready().wait_timeout(Duration::from_secs(2))?;
     // Do not name a port that also sends to this program, such as a loopback: each note would
     // come back and be sent again.
     let name = std::env::args().nth(1).ok_or("the name of a synthesizer is missing")?;

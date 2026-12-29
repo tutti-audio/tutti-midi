@@ -86,8 +86,14 @@ pub(crate) trait PortKind: Sized {
     /// attached again.
     fn detach(record: &mut Self::ConnectionState, is_port_left_open: bool);
 
-    /// Ends what the connection sent to its port, before it leaves it to open it again.
-    fn end_notes_before_reopen(_: &mut Self::ConnectionState) {}
+    /// Ends what the connection sent to its port, which stays attached: before the port is left to
+    /// be opened again, or as it is removed. What is refused waits.
+    fn end_sent_notes(_: &mut Self::ConnectionState) {}
+
+    /// Whether ends that the port refused still wait.
+    fn has_waiting_note_ends(_: &Self::ConnectionState) -> bool {
+        false
+    }
 
     /// Ends what the connection sent, as far as the port takes it, because the connection has
     /// ended. The rest is counted as lost.
@@ -353,7 +359,7 @@ impl<K: PortKind> PortsAndConnections<K> {
             entry.ports_not_opened.clear();
             entry.ports_failed.clear();
             if !entry.open_ports.is_empty() {
-                K::end_notes_before_reopen(&mut entry.state);
+                K::end_sent_notes(&mut entry.state);
             }
             let left_open = self.open_ports.iter().filter(|open| !open.is_to_reopen);
             for open in left_open {
@@ -613,6 +619,37 @@ impl<K: PortKind> PortsAndConnections<K> {
         }
     }
 
+    /// Whether `port` is open.
+    pub(super) fn has_open_port(&self, port: &Port) -> bool {
+        self.open_ports.iter().any(|open| is_same(&open.port, port))
+    }
+
+    /// Returns the connections that use `port`, the dropped ones that still have ends to send too.
+    fn find_users<'a>(
+        &'a mut self,
+        port: &'a Port,
+    ) -> impl Iterator<Item = &'a mut ConnectionEntry<K>> {
+        self.entries.iter_mut().filter(|entry| entry.is_using(port))
+    }
+
+    /// Ends what was sent to `port`, which the connections still use.
+    pub(super) fn end_notes_sent_to(&mut self, port: &Port) {
+        self.find_users(port)
+            .for_each(|entry| K::end_sent_notes(&mut entry.state));
+    }
+
+    /// Whether `port` has refused ends that still wait.
+    pub(super) fn has_unsent_note_ends(&mut self, port: &Port) -> bool {
+        self.find_users(port)
+            .any(|entry| K::has_waiting_note_ends(&entry.state))
+    }
+
+    /// Offers `port` the ends once more, and counts as lost what it refuses.
+    pub(super) fn give_up_note_ends_sent_to(&mut self, port: &Port) {
+        self.find_users(port)
+            .for_each(|entry| K::give_up_note_ends(&mut entry.state));
+    }
+
     /// Takes all open ports out.
     pub(super) fn take_open_handles(&mut self) -> Vec<K::Handle> {
         let open = std::mem::take(&mut self.open_ports);
@@ -775,12 +812,13 @@ impl<K: PortKind> ConnectionEntry<K> {
         if let Some(error) = self.error.as_ref().or(self.system_failure.as_ref()) {
             return ConnectionState::Ended(error.clone());
         }
-        let Some(ports) = &self.listed_ports else {
-            return ConnectionState::Opening;
-        };
+        // First, as a port that the program publishes can open before the system has listed its own.
         if !self.open_ports.is_empty() {
             return ConnectionState::Running;
         }
+        let Some(ports) = &self.listed_ports else {
+            return ConnectionState::Opening;
+        };
         if self.is_missing(ports) {
             return ConnectionState::Lost(None);
         }
@@ -835,8 +873,11 @@ impl<K: PortKind> ConnectionEntry<K> {
 
     /// Whether it asks for this port.
     fn accepts(&self, port: &Port) -> bool {
-        let identity = self.find_identity_to_use();
-        identity.is_none_or(|identity| *identity == port.identity)
+        match self.find_identity_to_use() {
+            Some(identity) => *identity == port.identity,
+            // All ports are those of the system: a program does not hear itself by asking for all.
+            None => !matches!(port.identity, OsPortIdentity::Published(_)),
+        }
     }
 
     /// Returns the identity of the ports that it asks for now, or `None` for all of them: the
