@@ -168,8 +168,9 @@ impl Drop for ReservedPortName {
 /// to return. It waits at most half a second longer than the ends are offered for the function of
 /// an input connection, and then removes the port all the same.
 ///
-/// Inside a function of a connection it waits for none of this. The ends of notes may then not be
-/// sent, so close the port elsewhere.
+/// Inside a function of a connection it waits neither for the ends of notes nor for the
+/// connections, only for what is scheduled. The ends may then not be sent, so close the port
+/// elsewhere.
 ///
 /// The connections are told on the thread of `Ports`, never from inside the call. Arrivals that
 /// no input connection is there to get are thrown away.
