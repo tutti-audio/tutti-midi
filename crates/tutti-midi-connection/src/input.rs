@@ -14,7 +14,8 @@ use crate::ports::MidiSystem;
 
 /// Which ports [`Ports::connect_input`](crate::Ports::connect_input) connects.
 ///
-/// The default is every port that sends to the computer, also those that are plugged in later.
+/// The default is every port that sends to the computer, also those that are plugged in later. It
+/// leaves out the ports that the program [publishes](crate::Ports::publish): name one to hear it.
 #[derive(Clone, Debug, Default, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]

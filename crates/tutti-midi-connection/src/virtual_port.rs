@@ -1,70 +1,169 @@
 //! [`VirtualPort`]: a port that the program makes, for other programs to use.
 
+use std::collections::BTreeSet;
 use std::fmt;
-use std::sync::Arc;
-use std::sync::mpsc::TrySendError;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use tutti_midi_os::tutti_ump::Ump;
 use tutti_midi_os::tutti_ump::stream::Protocol;
 use tutti_midi_os::tutti_units::Losses;
-use tutti_midi_os::{Error, VirtualEndpoint};
-use web_time::Instant;
+use tutti_midi_os::{Error, Port, SavedPort, VirtualEndpoint};
 
 use crate::ConnectionState;
-use crate::connections::{Connections, VirtualRoute};
+use crate::connections::call_without_functions;
 use crate::ports::MidiSystem;
 
-/// What happens on a [`VirtualPort`].
-#[derive(Clone, Debug)]
-#[non_exhaustive]
-pub enum VirtualPortEvent {
-    /// Another program sent this to the port.
-    #[non_exhaustive]
-    Received {
-        /// When it arrived.
-        at: Instant,
-        /// What it sent, in the [protocol](VirtualPort::protocol) of the port.
-        packet: Ump,
-    },
-    /// Packets that another program sent did not reach the function, because more came than there
-    /// is room to keep, or the port does not take them.
-    #[non_exhaustive]
-    PacketsLost {
-        /// Those lost since the event before.
-        losses: Losses,
-    },
-    /// The port failed, or the MIDI system did. Nothing comes after this.
-    Ended(Error),
+/// The names of the ports that this program has published and not yet removed.
+static PUBLISHED_NAMES: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+fn published_names() -> MutexGuard<'static, BTreeSet<String>> {
+    PUBLISHED_NAMES
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The name of one published port, which no other can have until this is dropped.
+pub(crate) struct ReservedName(String);
+
+impl ReservedName {
+    pub(crate) fn new(name: &str) -> Result<Self, Error> {
+        if published_names().insert(name.to_owned()) {
+            Ok(Self(name.to_owned()))
+        } else {
+            Err(Error::NameInUse(name.to_owned()))
+        }
+    }
+}
+
+impl Drop for ReservedName {
+    fn drop(&mut self) {
+        published_names().remove(&self.0);
+    }
 }
 
 /// A MIDI port of this program, which other programs see and connect to, from
 /// [`Ports::publish`](crate::Ports::publish).
 ///
-/// It both receives and sends: the function given to `publish` gets what other programs send, and
-/// [`sender`](Self::sender) sends to those that read it. The program does not find it in its own
-/// [list](crate::Ports::list).
+/// The app keeps it: the port is there for as long as this is. To send to those that read it, and
+/// to receive what they send, connect to it as to any port, with
+/// [`OutputConfig::port`](crate::OutputConfig::port) and
+/// [`InputConfig::port`](crate::InputConfig::port).
 ///
-/// It is the app's: nothing is plugged in again, and its `Endpoint` cannot be changed. After it
-/// has ended, drop it and publish again.
+/// Those connections must be of the `Ports` that published it. It is not in
+/// [`Ports::list`](crate::Ports::list), and an input that asks for all ports leaves it out, so
+/// that a program does not hear itself by chance.
 ///
 /// Who reads it can come and go, and nothing says so. What was sent to one that has left has
-/// nobody to end its notes at, and notes that it sent and did not end are the instrument's matter.
+/// nobody to end its notes at.
+///
+/// # Examples
+///
+/// What a keyboard program sends to "My Synth" is printed, and a note goes to whoever reads it:
+///
+/// ```no_run
+/// use tutti_midi_connection::tutti_midi_os::tutti_rt_main_thread::MainThreadMarker;
+/// use tutti_midi_connection::tutti_midi_os::tutti_ump::Ump;
+/// use tutti_midi_connection::tutti_midi_os::tutti_ump::discovery::{
+///     Capabilities, Endpoint, Protocols,
+/// };
+/// use tutti_midi_connection::tutti_midi_os::tutti_ump::midi1::device_inquiry::IdentityReply;
+/// use tutti_midi_connection::tutti_midi_os::tutti_ump::stream::{EndpointName, Protocol};
+/// use tutti_midi_connection::web_time::Instant;
+/// use tutti_midi_connection::{
+///     InputConfig, InputEvent, OutputConfig, OutputEvent, Ports,
+/// };
+///
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// let main = MainThreadMarker::new().expect("called on the main thread");
+/// // Who makes it. This one is free software: a product that is sold needs its maker's own
+/// // System Exclusive id (M2-101 Appendix D).
+/// let endpoint = Endpoint::builder(Capabilities::new(Protocols::Both), Protocol::Midi2)
+///     .identity(IdentityReply::MIDI2_NON_COMMERCIAL)
+///     .name(EndpointName::new("My Synth")?)
+///     .build()?;
+/// let ports = Ports::open()?;
+/// let port = ports.publish(main, &endpoint)?;
+///
+/// let others = ports.connect_input(InputConfig::port(&port), |event| {
+///     if let InputEvent::Received { packet, .. } = event {
+///         println!("{packet:?}");
+///     }
+/// });
+/// let (opened, openings) = std::sync::mpsc::channel();
+/// let synth = ports.connect_output(OutputConfig::port(&port), move |event| {
+///     if let OutputEvent::Opened(_) = event {
+///         let _ = opened.send(());
+///     }
+/// });
+/// openings.recv()?;
+/// // Middle C.
+/// synth.send_at(Instant::now(), &[Ump::masked([0x4090_3C00, 0x8000_0000, 0, 0])])?;
+///
+/// // Ends the note, and removes the port. The two connections then wait for it.
+/// port.close()?;
+/// # drop((others, synth));
+/// # Ok(())
+/// # }
+/// ```
+///
+/// # Where there is none
+///
+/// Windows and web pages make no virtual port, and [`publish`](crate::Ports::publish) answers
+/// [`Error::Unsupported`]. A program that goes on without the port there says so:
+///
+/// ```no_run
+/// # use tutti_midi_connection::tutti_midi_os::tutti_rt_main_thread::MainThreadMarker;
+/// # use tutti_midi_connection::tutti_midi_os::tutti_ump::discovery::Endpoint;
+/// use tutti_midi_connection::Ports;
+/// use tutti_midi_connection::tutti_midi_os::Error;
+///
+/// # fn publish(ports: &Ports, main: MainThreadMarker, endpoint: &Endpoint) -> Result<(), Error> {
+/// let port = match ports.publish(main, endpoint) {
+///     Ok(port) => Some(port),
+///     Err(Error::Unsupported(_)) => None,
+///     Err(error) => return Err(error),
+/// };
+/// # Ok(())
+/// # }
+/// ```
+///
+/// # Connections that wait for it
+///
+/// A config that names the port can be saved and loaded as any other. It finds the port by its
+/// name, also in a later run of the program.
+///
+/// While there is no such port, its connection is
+/// [`Lost`](ConnectionState::Lost), as for a device that is unplugged. It opens when a port of
+/// that name is published.
+///
+/// # Passing on what arrives
+///
+/// An input of this port whose function sends to an output of it gives the others back what they
+/// send, which is what "MIDI thru" does. Nothing loops inside the program: what the port sends
+/// does not arrive at it.
+///
+/// A program that also passes on what it gets, or a patchbay of the system that connects the port
+/// back to itself, makes a loop that nothing here can see. The same holds for two published
+/// ports connected both ways.
 ///
 /// # Notes and pedals
 ///
-/// The port keeps which notes its senders have on and which pedals are down, as an
-/// [`OutputConnection`](crate::OutputConnection#notes-and-pedals) does, and ends them when it is
-/// closed or dropped, when its function panics, and at [`VirtualPortSender::release`].
+/// Each output connection ends the notes that it sent, as with a
+/// [device](crate::OutputConnection#notes-and-pedals). Closing or dropping the port ends them too,
+/// before the port goes.
 ///
 /// # Dropping
 ///
-/// Closing or dropping it blocks. It ends its notes and pedals, offering what is refused for up to
-/// a second, then waits for what is scheduled, at most
-/// [`Builder::close_timeout`](tutti_midi_os::Builder::close_timeout), and removes the port. Its
-/// function is not called after that, nor from inside the call.
+/// Closing or dropping it blocks. It waits until the ends of notes are sent, offering what is
+/// refused for up to a second, and until the connections have left the port. It then waits for
+/// what is scheduled, at most
+/// [`Builder::close_timeout`](tutti_midi_os::Builder::close_timeout).
 ///
-/// In a function of a connection it does not wait to offer what is refused: those ends are counted
-/// in [`VirtualPortSender::losses`].
+/// Ends that are still refused then are counted in the
+/// [`losses`](crate::OutputConnection::losses) of their connection. A function of a connection
+/// that does not return for that long can keep them from being sent.
+///
+/// The connections are told on the thread of `Ports`, never from inside the call. Arrivals that
+/// no input connection is there to get are thrown away.
 ///
 /// # Threads
 ///
@@ -75,25 +174,30 @@ pub enum VirtualPortEvent {
 /// send::<tutti_midi_connection::VirtualPort>();
 /// ```
 ///
-/// [`VirtualPortSender`] is for the other threads.
+/// The connections to it are what other threads use.
 #[must_use = "the port is removed when it is dropped"]
 pub struct VirtualPort {
     /// Empty once it is closed.
     endpoint: Option<VirtualEndpoint>,
-    route: Arc<VirtualRoute>,
+    /// What the connections see.
+    port: Port,
     ports: Arc<MidiSystem>,
+    /// Dropped last, so that the name is free once the port is gone.
+    _name: ReservedName,
 }
 
 impl VirtualPort {
     pub(crate) fn new(
         endpoint: VirtualEndpoint,
-        route: Arc<VirtualRoute>,
+        port: Port,
         ports: Arc<MidiSystem>,
+        name: ReservedName,
     ) -> Self {
         Self {
             endpoint: Some(endpoint),
-            route,
+            port,
             ports,
+            _name: name,
         }
     }
 
@@ -101,51 +205,82 @@ impl VirtualPort {
         self.endpoint.as_ref().expect("it is taken only by a close")
     }
 
-    /// Returns what sends to those that read the port, from any thread.
+    /// Returns [`Running`](ConnectionState::Running), or [`Ended`](ConnectionState::Ended) with
+    /// why.
+    ///
+    /// An ended port stays ended: drop it and publish again. The connections to it wait for that.
     ///
     /// # Examples
     ///
-    /// See the example of [`Ports::publish`](crate::Ports::publish).
-    #[must_use]
-    pub fn sender(&self) -> VirtualPortSender {
-        VirtualPortSender {
-            route: Arc::clone(&self.route),
-            connections: Arc::clone(&self.ports.connections),
-        }
-    }
-
-    /// Returns [`Running`](ConnectionState::Running), or
-    /// [`Ended`](ConnectionState::Ended) with why.
+    /// ```no_run
+    /// # use tutti_midi_connection::{ConnectionState, VirtualPort};
+    /// # fn check(port: &VirtualPort) {
+    /// if let ConnectionState::Ended(error) = port.state() {
+    ///     println!("the port is gone: {error}");
+    /// }
+    /// # }
+    /// ```
     #[must_use]
     pub fn state(&self) -> ConnectionState {
-        match self.route.error() {
-            Some(error) => ConnectionState::Ended(error),
-            None => ConnectionState::Running,
-        }
+        self.error()
+            .map_or(ConnectionState::Running, ConnectionState::Ended)
     }
 
     /// Returns why the port has ended, or `None` while it goes on.
     ///
-    /// The port or the MIDI system can fail, and the function can panic.
+    /// The system can close the port, and it or the MIDI system can fail.
+    ///
+    /// # Examples
+    ///
+    /// See [`state`](Self::state).
     #[must_use]
     pub fn error(&self) -> Option<Error> {
-        self.route.error()
+        let receiver = self.endpoint().receiver();
+        let sender = self.endpoint().sender();
+        let is_closed = receiver.is_closed() || sender.is_closed();
+        let error = receiver.error().or_else(|| sender.error());
+        error.or_else(|| is_closed.then_some(Error::Closed))
     }
 
-    /// Returns how many packets that other programs sent were lost. What was sent and lost is in
-    /// [`VirtualPortSender::losses`].
+    /// Returns how many packets that other programs sent did not arrive, because more came than
+    /// there is room to keep, or the port does not take them.
+    ///
+    /// An input connection is told of those lost while it is connected, and counts them in
+    /// [`InputConnection::losses`](crate::InputConnection::losses).
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # fn check(port: &tutti_midi_connection::VirtualPort) {
+    /// println!("{} packets lost", port.losses().lost);
+    /// # }
+    /// ```
     #[must_use]
     pub fn losses(&self) -> Losses {
         self.endpoint().losses()
     }
 
     /// Returns the version of MIDI that the port speaks, which is that of its `Endpoint`.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_midi_connection::tutti_midi_os::tutti_ump::stream::Protocol;
+    ///
+    /// # fn check(port: &tutti_midi_connection::VirtualPort) {
+    /// if port.protocol() == Protocol::Midi1 {
+    ///     println!("notes of MIDI 2.0 are not taken");
+    /// }
+    /// # }
+    /// ```
     #[must_use]
     pub fn protocol(&self) -> Protocol {
         self.endpoint().protocol()
     }
 
     /// Removes the port, as a drop does, and says what went wrong.
+    ///
+    /// It blocks: see [Dropping](Self#dropping).
     ///
     /// # Errors
     ///
@@ -169,9 +304,16 @@ impl VirtualPort {
         let Some(endpoint) = self.endpoint.take() else {
             return Ok(());
         };
-        let connections = &self.ports.connections;
-        connections.remove_virtual_port(&self.route);
-        self.route.close(connections, endpoint)
+        self.ports.connections.remove_published_port(&self.port);
+        call_without_functions(|| endpoint.close())
+    }
+}
+
+/// Saves a published port, so that a connection can be made to it: by its
+/// [name](tutti_midi_os::OsPortIdentity::Published).
+impl From<&VirtualPort> for SavedPort {
+    fn from(port: &VirtualPort) -> Self {
+        Self::from(&port.port)
     }
 }
 
@@ -187,82 +329,5 @@ impl fmt::Debug for VirtualPort {
         f.debug_struct("VirtualPort")
             .field("endpoint", &self.endpoint)
             .finish_non_exhaustive()
-    }
-}
-
-/// Sends to those that read a [`VirtualPort`], from any thread.
-///
-/// Its calls are those of an [`OutputConnection`](crate::OutputConnection) that have a meaning
-/// here. Once the port is closed, dropped or ended, nothing more goes to it. A sender does not
-/// keep the port.
-#[derive(Clone)]
-pub struct VirtualPortSender {
-    route: Arc<VirtualRoute>,
-    connections: Arc<Connections>,
-}
-
-impl VirtualPortSender {
-    /// Schedules `packets` to be sent at `at`. A time that has passed means now.
-    ///
-    /// It does not wait, and can be called from the functions of connections and of virtual
-    /// ports. Do not call it from an audio callback, as it may take a short lock and allocate.
-    ///
-    /// A packet that the port's version of MIDI does not take is left out, and counted in
-    /// [`losses`](Self::losses).
-    ///
-    /// # Errors
-    ///
-    /// Either error gives back every packet of the call, and none is scheduled:
-    ///
-    /// - [`TrySendError::Disconnected`] once the port is closed, dropped or ended.
-    /// - [`TrySendError::Full`] as
-    ///   [`OutputConnection::send_at`](crate::OutputConnection::send_at) is.
-    pub fn send_at(&self, at: Instant, packets: &[Ump]) -> Result<(), TrySendError<Vec<Ump>>> {
-        self.route.send_at(&self.connections, at, packets)
-    }
-
-    /// Gives up `refused`, as
-    /// [`OutputConnection::give_up`](crate::OutputConnection::give_up) does: what they would have
-    /// ended, the port ends itself. Once the port is closed or ended, they are only counted in
-    /// [`losses`](Self::losses).
-    pub fn give_up(&self, refused: &[Ump]) {
-        self.route.give_up(&self.connections, refused);
-    }
-
-    /// Ends every note and lifts the pedals that are down, as
-    /// [`OutputConnection::release`](crate::OutputConnection::release) does.
-    pub fn release(&self) {
-        self.route.release(&self.connections);
-    }
-
-    /// Returns how many packets were accepted and then not sent, or
-    /// [given up](Self::give_up) with nothing to end, with the ends of notes that could not be
-    /// sent.
-    #[must_use]
-    pub fn losses(&self) -> Losses {
-        self.route.losses()
-    }
-
-    /// Returns [`Running`](ConnectionState::Running), or
-    /// [`Ended`](ConnectionState::Ended) with why. A port that was closed or dropped is `Running`
-    /// to its senders, unless it had ended: [`send_at`](Self::send_at) says that it is gone.
-    #[must_use]
-    pub fn state(&self) -> ConnectionState {
-        match self.route.error() {
-            Some(error) => ConnectionState::Ended(error),
-            None => ConnectionState::Running,
-        }
-    }
-
-    /// Returns why the port has ended, or `None`. See [`VirtualPort::error`].
-    #[must_use]
-    pub fn error(&self) -> Option<Error> {
-        self.route.error()
-    }
-}
-
-impl fmt::Debug for VirtualPortSender {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("VirtualPortSender").finish_non_exhaustive()
     }
 }

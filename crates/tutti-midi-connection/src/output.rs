@@ -319,8 +319,9 @@ impl OutputConnection {
     ///
     /// Either error gives back every packet of the call, and none is scheduled:
     ///
-    /// - [`TrySendError::Disconnected`] while the port is missing, after the connection has ended,
-    ///   and after [`set_config`](Self::set_config) until the new port is open.
+    /// - [`TrySendError::Disconnected`] while the port is missing or, being a
+    ///   [published](crate::VirtualPort) one, is being removed, after the connection has ended, and
+    ///   after [`set_config`](Self::set_config) until the new port is open.
     /// - [`TrySendError::Full`] if the call cannot be taken whole, as in
     ///   [`Output::send_at`](tutti_midi_os::Output::send_at); if ends of notes wait that the port
     ///   still refuses; or if the call starts more notes than there is

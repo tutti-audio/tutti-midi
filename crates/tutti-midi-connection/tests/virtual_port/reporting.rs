@@ -24,7 +24,7 @@ impl Inputs {
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
         for sink in sinks {
-            sink.push(Arrival::new(crate::cases::note_on(60), sink.now()));
+            sink.push(Arrival::new(crate::support::note_on(60), sink.now()));
             sink.notify();
         }
     }
