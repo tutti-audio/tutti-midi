@@ -1,5 +1,7 @@
 //! Publishing: a virtual Endpoint other applications see, read and write.
 
+use std::path::Path;
+
 use tutti_alsa::{Client as Peer, MidiVersion, PortCaps, PortType};
 use tutti_midi_os::tutti_rt_main_thread::MainThreadMarker;
 use tutti_midi_os::tutti_ump::Group;
@@ -363,4 +365,42 @@ fn closing_the_endpoint_removes_it() {
     // Closed means gone: no announcement is waited for.
     assert!(clients_named(&peer, &name).is_empty());
     assert!(!rig.client.is_closed());
+}
+
+/// The kernel keeps a client for as long as any process has a descriptor of it, so each one closes
+/// as the application starts another program (`O_CLOEXEC`).
+#[test]
+fn no_descriptor_of_a_client_is_passed_on_to_a_child_process() {
+    const O_CLOEXEC: u32 = 0o2_000_000;
+    let _slot = crate::support::slot();
+    let rig = Rig::open("publish");
+    let _published = rig
+        .client
+        .publish(
+            main_thread(),
+            &endpoint(&unique("published"), Protocol::Midi2),
+        )
+        .expect("an Endpoint");
+    let mut descriptors = 0;
+    for entry in std::fs::read_dir("/proc/self/fd").expect("the descriptors") {
+        let entry = entry.expect("a descriptor");
+        // One of another test may close meanwhile.
+        let Ok(file) = std::fs::read_link(entry.path()) else {
+            continue;
+        };
+        if file != Path::new("/dev/snd/seq") {
+            continue;
+        }
+        let info = Path::new("/proc/self/fdinfo").join(entry.file_name());
+        let Ok(info) = std::fs::read_to_string(info) else {
+            continue;
+        };
+        let mut lines = info.lines();
+        let flags = lines.find_map(|line| line.strip_prefix("flags:"));
+        let flags = u32::from_str_radix(flags.expect("flags").trim(), 8).expect("octal");
+        assert_ne!(flags & O_CLOEXEC, 0, "{info}");
+        descriptors += 1;
+    }
+    // Of the announcements and of the Endpoint: that of alsa-lib, and the one the thread waits on.
+    assert!(descriptors >= 4, "{descriptors}");
 }

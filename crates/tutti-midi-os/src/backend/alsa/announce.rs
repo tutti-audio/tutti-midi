@@ -37,7 +37,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::os::fd::OwnedFd;
 use std::time::Duration;
 
-use rustix::io::dup;
+use rustix::io::fcntl_dupfd_cloexec;
 use tutti_alsa::{Client, ClientId, Event, MidiVersion, Notification, PortCaps, PortType};
 
 use super::error::os_error;
@@ -534,6 +534,9 @@ impl AnnounceClient {
 
 /// The input descriptors of `client`, duplicated so they can be polled without the client.
 ///
+/// A program that this one starts is not given them, as it is not given those of alsa-lib: the
+/// kernel keeps a client for as long as any process has a descriptor of it.
+///
 /// # Errors
 ///
 /// The code of the query or of the duplication that failed.
@@ -542,7 +545,10 @@ pub(super) fn descriptors_of(client: &Client) -> Result<Vec<OwnedFd>, Error> {
         .input_descriptors()
         .map_err(os_error)?
         .into_iter()
-        .map(|descriptor| dup(descriptor).map_err(|errno| Error::from_io("dup", errno.into())))
+        .map(|descriptor| {
+            fcntl_dupfd_cloexec(descriptor, 0)
+                .map_err(|errno| Error::from_io("fcntl(F_DUPFD_CLOEXEC)", errno.into()))
+        })
         .collect()
 }
 
