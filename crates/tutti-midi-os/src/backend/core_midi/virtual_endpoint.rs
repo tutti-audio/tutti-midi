@@ -9,14 +9,16 @@
 //! Core MIDI refuses a call with `kMIDINotPermitted` (-10844) for a few milliseconds while other
 //! processes create endpoints and accepts it later. Each step is repeated while it is refused, for
 //! at most [`Settings::publish_timeout`](crate::custom::Settings::publish_timeout), and then fails
-//! with [`Error::TimedOut`]; `publish` blocks that long, on the main thread.
+//! with [`Error::TimedOut`]; `publish` blocks that long, on the main thread. Before the first step
+//! it waits as long for the process's client, which another thread makes after `open` returned.
 
 use std::cell::RefCell;
 use std::sync::mpsc::TrySendError;
 use std::time::Duration;
 
 use tutti_core_midi::{
-    Event, FunctionBlock, HostTime, Timebase, UmpSender, VirtualEndpoint as Endpoint, endpoints,
+    Client, Event, FunctionBlock, HostTime, Timebase, UmpSender, VirtualEndpoint as Endpoint,
+    endpoints,
 };
 use tutti_rt_lock::Mutex;
 use tutti_ump::tutti_units::Losses;
@@ -38,12 +40,14 @@ use crate::scheduled::{Scheduled, wait_for_schedule};
 /// How long a refused step waits before it is tried again.
 const RETRY_PAUSE: Duration = Duration::from_millis(10);
 
-/// Publishes `request.endpoint`, and blocks while Core MIDI refuses a step.
+/// Publishes `request.endpoint`, and blocks until the process's client is made and while Core MIDI
+/// refuses a step.
 ///
 /// # Errors
 ///
-/// [`Error::TimedOut`] if a step is still refused at the publish timeout, [`Error::NotReady`]
-/// without the process's client, and [`Error::Os`] for the call of Core MIDI that failed.
+/// [`Error::TimedOut`] if the client is not made, or a step is still refused, at the publish
+/// timeout, what ended the client if its start failed, and [`Error::Os`] for the call of Core MIDI
+/// that failed.
 pub(super) fn publish(
     context: &Context,
     request: Publish<'_>,
@@ -54,9 +58,9 @@ pub(super) fn publish(
         input,
         output,
     } = request;
-    let client = super::process::client().ok_or(Error::NotReady)?;
-    let timebase = Timebase::current().map_err(os_error)?;
     let bound = context.settings().publish_timeout;
+    let client = wait_for_client(context, bound)?;
+    let timebase = Timebase::current().map_err(os_error)?;
     let name = endpoint.name().map_or_else(
         || context.settings().name.clone(),
         |name| name.as_str().to_owned(),
@@ -123,6 +127,23 @@ pub(super) fn publish(
         sink: output,
     };
     Ok(VirtualEndpointHandle::new(port, handle, output_half))
+}
+
+/// Waits until the process's client is made, for at most `bound`.
+fn wait_for_client(context: &Context, bound: Duration) -> Result<Client, Error> {
+    let started = Clock::now();
+    loop {
+        if let Some(client) = super::process::client() {
+            return Ok(client);
+        }
+        if context.is_closed() {
+            return Err(context.error().unwrap_or(Error::Closed));
+        }
+        if started.elapsed() >= bound {
+            return Err(Error::timed_out("the Core MIDI client to be made"));
+        }
+        std::thread::sleep(RETRY_PAUSE);
+    }
 }
 
 /// Calls `call` again while Core MIDI refuses it with `kMIDINotPermitted`, for at most `bound`.

@@ -63,6 +63,10 @@ pub(crate) const ALL: &[(&str, fn())] = &[
         a_published_endpoint_is_found_by_another_process_and_never_listed_to_its_client,
     ),
     (
+        "an_endpoint_is_published_right_after_the_open",
+        an_endpoint_is_published_right_after_the_open,
+    ),
+    (
         "a_reopened_client_does_not_list_an_endpoint_that_is_still_up",
         a_reopened_client_does_not_list_an_endpoint_that_is_still_up,
     ),
@@ -388,6 +392,19 @@ fn a_published_endpoint_is_found_by_another_process_and_never_listed_to_its_clie
             .iter()
             .all(|port| !port.name.contains(&name))
     );
+}
+
+/// `open` returns before the process's Core MIDI client is made, and a publish waits for it.
+fn an_endpoint_is_published_right_after_the_open() {
+    let rig = Rig::open("publish-at-once");
+    let main = MainThreadMarker::new().expect("main runs on the main thread");
+    let name = unique("at-once");
+    let published = rig
+        .client
+        .publish(main, &endpoint(&name))
+        .expect("an Endpoint");
+    let (_reader, id) = Peer::reader(&name);
+    assert_eq!(u64::from(published.port()), u64::from(id.cast_unsigned()));
 }
 
 /// An Endpoint that outlives its client is still the process's own: a client opened after the first

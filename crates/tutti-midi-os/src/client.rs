@@ -383,11 +383,11 @@ impl Client {
     /// # Platform-specific behavior
     ///
     /// On Linux this calls `snd_seq_create_ump_endpoint`. On macOS it creates a
-    /// `MIDIUMPMutableEndpoint`, which must be done on the main thread; the call blocks while the
-    /// system refuses a step, for at most
-    /// [`Builder::publish_timeout`](crate::Builder::publish_timeout). Linux takes `main` only so
-    /// that the signature is the same. Windows and web browsers have no virtual device and return
-    /// [`Error::Unsupported`].
+    /// `MIDIUMPMutableEndpoint`, which must be done on the main thread; the call blocks until the
+    /// client has started and while the system refuses a step, each for at most
+    /// [`Builder::publish_timeout`](crate::Builder::publish_timeout). You need not wait for
+    /// [`Event::Ready`] first. Linux takes `main` only so that the signature is the same. Windows
+    /// and web browsers have no virtual device and return [`Error::Unsupported`].
     ///
     /// # Platform-specific behavior
     ///
@@ -404,8 +404,8 @@ impl Client {
     /// - [`Error::Closed`] if the client is closed.
     /// - [`Error::NoDeviceIdentity`] if `endpoint` declares no Device Identity.
     /// - [`Error::Unsupported`] where the system has no virtual Endpoint (Windows, the web).
-    /// - [`Error::NotReady`] on Core MIDI if the process's Core MIDI client is not made.
-    /// - [`Error::TimedOut`] on Core MIDI if a step is still refused at the publish timeout.
+    /// - [`Error::TimedOut`] on Core MIDI if the client has not started, or a step is still
+    ///   refused, at the publish timeout. If its start failed, the error that it failed with.
     /// - [`Error::Os`] if a call of the system failed.
     ///
     /// # Examples
