@@ -12,7 +12,9 @@ use tutti_midi_connection::{
 };
 
 use crate::system::{FaultySystem, SendFailure, keyboard, port};
-use crate::{HANG_GUARD, assert_silent, midi2_note, note, note_end, other_note, wait_until};
+use crate::{
+    HANG_GUARD, assert_silent, midi2_note, note, note_end, other_note, reserved_midi2, wait_until,
+};
 
 /// A call that must not wait is much quicker than this, and what it must not wait for takes longer.
 const NO_WAIT: Duration = Duration::from_secs(1);
@@ -473,7 +475,7 @@ fn a_port_that_changes_to_midi_2_is_opened_again_and_loses_nothing() {
     assert_eq!(next(&events), "Piano opened");
     let at = Instant::now() + Duration::from_millis(200);
     connection.send_at(at, &[note()]).unwrap();
-    send(&connection, midi2_note());
+    send(&connection, reserved_midi2());
     assert_eq!(connection.losses().total(), 1);
 
     let piano = piano.with_protocol(Protocol::Midi2);
@@ -515,12 +517,12 @@ fn losses_count_from_when_a_connection_knew_the_port() {
     system.list(std::slice::from_ref(&piano));
     let (connection, events) = connect(&ports, &piano);
     assert_eq!(next(&events), "Piano opened");
-    send(&connection, midi2_note());
+    send(&connection, reserved_midi2());
     let (later, later_events) = connect(&ports, &piano);
     assert_eq!(next(&later_events), "Piano opened");
     assert_eq!(later.losses().total(), 0);
     // On a shared port, each counts what all of them lose.
-    send(&later, midi2_note());
+    send(&later, reserved_midi2());
     assert_eq!(connection.losses().total(), 2);
     assert_eq!(later.losses().total(), 1);
 
@@ -529,7 +531,7 @@ fn losses_count_from_when_a_connection_knew_the_port() {
     assert_eq!(next(&events), "missing");
     system.list(std::slice::from_ref(&piano));
     assert_eq!(next(&events), "Piano opened");
-    send(&connection, midi2_note());
+    send(&connection, reserved_midi2());
     assert_eq!(connection.losses().total(), 3);
 }
 

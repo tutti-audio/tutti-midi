@@ -17,7 +17,7 @@ use tutti_midi_connection::{OutputConfig, OutputConnection, OutputEvent, Ports};
 use crate::system::{FaultySystem, port};
 use crate::{
     HANG_GUARD, assert_silent, damper, midi2_note, note, note_end, other_note, other_note_end,
-    wait_until,
+    reserved_midi2, wait_until,
 };
 
 /// The system with one synthesizer, and an open connection to it.
@@ -279,9 +279,9 @@ fn more_notes_than_can_be_ended_are_refused_before_anything_is_sent() {
 }
 
 #[test]
-fn a_note_that_the_port_does_not_take_gets_no_end() {
+fn what_the_port_does_not_take_is_counted_and_gets_no_end() {
     let rig = Rig::new();
-    rig.send(midi2_note());
+    rig.send(reserved_midi2());
     rig.connection.release();
     assert!(rig.delivered().is_empty());
     assert_eq!(rig.connection.losses().total(), 1);

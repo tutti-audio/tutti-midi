@@ -9,6 +9,7 @@ mod connection_cell;
 mod failed_ports;
 mod inputs;
 mod note_end_retry;
+mod outgoing;
 mod outputs;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 mod page_timer;

@@ -18,6 +18,7 @@ mod same_name;
 mod set_config;
 mod state;
 mod system;
+mod translation;
 
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
@@ -96,6 +97,12 @@ pub(crate) fn midi2_note() -> Ump {
     let note = NoteNumber::new(60).expect("a note number");
     let voice = midi2::ChannelVoice::note_on(note, midi2::Velocity::new(0xC000));
     Ump::from(Message::midi2(MidiChannel::MIN, voice))
+}
+
+/// A MIDI 2.0 Channel Voice message of a reserved status (M2-104 section 7.4), which is not
+/// translated and which a port of MIDI 1.0 does not take.
+pub(crate) fn reserved_midi2() -> Ump {
+    Ump::masked([0x4070_0000, 0, 0, 0])
 }
 
 /// Returns once the thread of `Ports` has applied what was set for outputs before this call: it

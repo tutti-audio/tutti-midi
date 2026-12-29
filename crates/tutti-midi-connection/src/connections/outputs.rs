@@ -8,7 +8,9 @@
 //! [`OpenRoute::send_note_ends`]. Its lock is taken after the lock of the outputs, never before.
 
 use super::offset_time;
+use super::outgoing::{Midi1Form, Outgoing, midi1_form};
 use crate::page_local::PageLocal;
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::TrySendError;
@@ -20,7 +22,7 @@ use tutti_midi_os::tutti_ump;
 use tutti_midi_os::tutti_ump::Ump;
 use tutti_midi_os::tutti_ump::sender::Record;
 use tutti_midi_os::tutti_ump::stream::Protocol;
-use tutti_midi_os::tutti_ump::translation::Translation;
+use tutti_midi_os::tutti_ump::translation::Translator;
 use tutti_midi_os::tutti_units::Losses;
 use tutti_midi_os::virtual_endpoint::Sender;
 use tutti_midi_os::{Client, Error, Output, Port, PortDirection, SavedPort};
@@ -228,6 +230,9 @@ pub(crate) struct SendRoute {
 
 struct OpenRoute {
     port: Option<Arc<OutputPort>>,
+    /// What MIDI 1.0 sent to the port is read by, if the port speaks MIDI 2.0. It is of the port
+    /// as it was attached.
+    translator: Option<Box<Translator>>,
     /// What the port had not sent before the connection knew of it.
     known_unsent: Losses,
     /// What the ports before this one did not send, and the ends that were given up.
@@ -253,6 +258,7 @@ impl Default for OpenRoute {
     fn default() -> Self {
         Self {
             port: None,
+            translator: None,
             known_unsent: Losses::ZERO,
             earlier_losses: Losses::ZERO,
             sounding_notes: Record::new(MAX_SOUNDING_NOTES),
@@ -369,16 +375,20 @@ fn ends_a_note_among(before: &[Ump], packet: Ump) -> bool {
 /// started what it ends, and the port may have been opened again with the other one (M2-104
 /// Appendix D.2 and D.3).
 fn in_protocol(end: Ump, protocol: Option<Protocol>) -> Ump {
-    let message = end.decode().ok();
     let translated = match protocol {
-        Some(Protocol::Midi1) => message.and_then(|message| {
-            let mut messages = message.to_midi1_messages(Translation::Default).ok()?;
-            messages.next()
-        }),
-        Some(Protocol::Midi2) => message.and_then(|message| message.to_midi2().ok()),
+        Some(Protocol::Midi1) => match midi1_form(end) {
+            Midi1Form::Messages(mut messages) => messages.next().map(Ump::from),
+            Midi1Form::AsGiven | Midi1Form::Missing => None,
+        },
+        Some(Protocol::Midi2) => {
+            let message = end.decode().ok();
+            message
+                .and_then(|message| message.to_midi2().ok())
+                .map(Ump::from)
+        }
         _ => None,
     };
-    translated.map_or(end, Ump::from)
+    translated.unwrap_or(end)
 }
 
 fn error_without_packets(error: TrySendError<Vec<Ump>>) -> TrySendError<()> {
@@ -435,6 +445,44 @@ impl SendRoute {
                 TrySendError::Disconnected(()) => disconnected(),
             })?;
         }
+        let route = &mut *route;
+        let outgoing = Outgoing::new(
+            packets,
+            port.protocol == Some(Protocol::Midi1),
+            route.translator.as_deref_mut(),
+        );
+        let result = self.send_outgoing(connections, route, &port, at, &outgoing.packets);
+        let translator = route.translator.as_deref_mut();
+        match result {
+            Ok(()) => {
+                let left_out = outgoing.accept(translator);
+                route.earlier_losses += Losses::refused(left_out);
+                Ok(())
+            }
+            Err(error) => {
+                // What comes back is what was given, not what it was translated to.
+                let error = match (&outgoing.packets, error) {
+                    (Cow::Borrowed(_), error) => error,
+                    (Cow::Owned(_), TrySendError::Full(_)) => full(),
+                    (Cow::Owned(_), TrySendError::Disconnected(_)) => disconnected(),
+                };
+                outgoing.undo(translator);
+                Err(error)
+            }
+        }
+    }
+
+    /// Sends `packets`, which are in the version of MIDI that the port speaks, and keeps what they
+    /// start and end. An error has these packets, not those of the call.
+    fn send_outgoing(
+        &self,
+        connections: &Connections,
+        route: &mut OpenRoute,
+        port: &OutputPort,
+        at: Instant,
+        packets: &[Ump],
+    ) -> Result<(), TrySendError<Vec<Ump>>> {
+        let disconnected = || TrySendError::Disconnected(packets.to_vec());
         // A note that the record had no room for could not be ended.
         let room = route.sounding_notes.remaining_capacity();
         if packets
@@ -443,7 +491,7 @@ impl SendRoute {
             .count()
             > room
         {
-            return Err(full());
+            return Err(TrySendError::Full(packets.to_vec()));
         }
         let offset = self.cell.read_config(|config| config.latency_offset);
         if offset != route.latency_offset {
@@ -591,6 +639,9 @@ impl PortKind for OutputPorts {
     fn attach(route: &mut Arc<SendRoute>, port: &Arc<OutputPort>, known_losses: Losses) {
         let mut open_route = route.open.lock();
         open_route.port = Some(Arc::clone(port));
+        // With the MSB at once, no Data Entry is kept back that would need a timer to go out.
+        open_route.translator = (port.protocol == Some(Protocol::Midi2))
+            .then(|| Box::new(Translator::new().with_msb_at_once()));
         open_route.known_unsent = known_losses;
         // Before the app is told, so that they come before what it sends then.
         if open_route.are_note_ends_waiting() {
@@ -610,6 +661,7 @@ impl PortKind for OutputPorts {
             let losses = port.unsent_losses().saturating_sub(open_route.known_unsent);
             open_route.earlier_losses += losses;
         }
+        open_route.translator = None;
         // The port is gone or starts anew, so it gets the ends when it is back.
         let _ = open_route.send_note_ends(Ends::All, Instant::now());
         // On a port that stays open, what is scheduled there still comes first.
@@ -651,6 +703,7 @@ impl PortKind for OutputPorts {
         // What is refused is offered again by the route that stays.
         let _ = open_route.send_note_ends(Ends::All, Instant::now());
         let port = open_route.port.take();
+        open_route.translator = None;
         if let Some(port) = &port {
             let losses = port.unsent_losses().saturating_sub(open_route.known_unsent);
             open_route.earlier_losses += losses;
@@ -664,6 +717,8 @@ impl PortKind for OutputPorts {
                 .as_ref()
                 .map_or(Losses::ZERO, |port| port.unsent_losses()),
             port,
+            // It only sends ends.
+            translator: None,
             sounding_notes,
             latest_send_time: open_route.latest_send_time.take(),
             note_ends_time: open_route.note_ends_time.take(),

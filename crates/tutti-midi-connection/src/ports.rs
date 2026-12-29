@@ -281,8 +281,10 @@ impl Ports {
     ///
     /// - [`Error::NameInUse`] if this program has a published port of that name, of these `Ports`
     ///   or of others. Drop it first.
-    /// - [`Error::Unsupported`] where the system makes no virtual port: Windows and web browsers.
-    ///   [The example](VirtualPort#where-there-is-none) shows how to go on without one.
+    /// - [`Error::Unsupported`] where the system makes no virtual port: Windows.
+    ///   [The example](VirtualPort#where-there-is-none) shows how to go on without one. A web
+    ///   browser makes none either, but there [`MainThreadMarker::new`] is always `None`, so a
+    ///   program has no marker to call this with.
     /// - [`Error::NoDeviceIdentity`] and the other errors of [`Client::publish`].
     ///
     /// # Examples

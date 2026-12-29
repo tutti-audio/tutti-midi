@@ -160,8 +160,9 @@ pub enum OutputEvent {
 ///
 /// # Notes and pedals
 ///
-/// The connection passes every packet on as given, and keeps which notes are on and which pedals
-/// are down. It ends them itself when it is [released](Self::release) or dropped, and when its
+/// The connection passes every packet on, in the version of MIDI that the port speaks (see
+/// [`send_at`](Self::send_at)), and keeps which notes are on and which pedals are down. It ends
+/// them itself when it is [released](Self::release) or dropped, and when its
 /// function panics. After a port is gone, the ends are sent when it is opened again, before
 /// [`OutputEvent::Opened`]. They come after everything that was sent before, also what is
 /// scheduled for later, and nothing sent after them comes before them. They are in the version of
@@ -312,12 +313,34 @@ impl OutputConnection {
     ///
     /// Do not call it from an audio callback, as it may take a short lock and allocate.
     ///
-    /// A packet that the port's version of MIDI does not take is left out, and counted in
-    /// [`losses`](Self::losses). See [`Output`](tutti_midi_os::Output#what-a-port-takes).
+    /// A packet that the port does not take is left out, and counted in [`losses`](Self::losses).
+    /// See [`Output`](tutti_midi_os::Output#what-a-port-takes).
+    ///
+    /// # The version of MIDI
+    ///
+    /// Notes and controllers can be given in MIDI 1.0 or MIDI 2.0, whichever the port speaks.
+    /// Where the port agreed on the other one, they are translated (M2-104 Appendix D), and go at
+    /// the same time, in the place of the packet given. All other packets go as given, and so does
+    /// everything to a port that agreed on neither.
+    ///
+    /// To a port of MIDI 1.0, one MIDI 2.0 message can be several packets: a program with a bank is
+    /// three, a registered or assignable controller four, and a note can have a High Resolution
+    /// Velocity Prefix before it. Values lose the resolution that MIDI 1.0 lacks. MIDI 1.0 has no
+    /// message for a per-note controller or pitch bend, a per-note management message, a relative
+    /// controller, or a Control Change that MIDI 2.0 ignores (CC 0, 6, 32, 38 and 98 to 101). Such
+    /// a packet is left out, and counted once in the `refused` of [`losses`](Self::losses) when the
+    /// call is accepted.
+    ///
+    /// To a port of MIDI 2.0, MIDI 1.0 messages can make one message together: a Bank Select goes
+    /// with the Program Change after it, and the select of a parameter number with its Data Entry.
+    /// What is only kept for a later message sends nothing, and is no loss. A Data Entry MSB (CC 6)
+    /// is sent at once, and a Data Entry LSB (CC 38) after it sends the value again with both.
+    /// What was kept is forgotten when the port is opened again.
     ///
     /// # Errors
     ///
-    /// Either error gives back every packet of the call, and none is scheduled:
+    /// Either error gives back every packet of the call, as it was given, and none is scheduled.
+    /// Sent again, they are translated as they would have been.
     ///
     /// - [`TrySendError::Disconnected`] while the port is missing or, being a
     ///   [published](crate::VirtualPort) one, is being removed, after the connection has ended, and
@@ -397,7 +420,7 @@ impl OutputConnection {
     /// more.
     ///
     /// Each Note On that went out and has no Note Off yet gets one of its own, so a key struck
-    /// twice gets two. Until then every byte passes as given. Then the damper, the sostenuto and
+    /// twice gets two. Then the damper, the sostenuto and
     /// Hold 2 are lifted where they are down. Other controllers and the pitch wheel stay where they
     /// are.
     ///
@@ -438,7 +461,8 @@ impl OutputConnection {
     /// It counts the ends of notes that were given up as the connection ended, and
     /// [`Output::unsent`](tutti_midi_os::Output::unsent) from when the connection knew
     /// the port. Connections that share a port cannot be told apart: each counts what all of them
-    /// lost on it.
+    /// lost on it. What has no form in the port's version of MIDI, as
+    /// [`send_at`](Self::send_at) says, is counted by the connection that sent it alone.
     ///
     /// Packets that still waited for a port when it was unplugged, failed or was closed may not be
     /// counted.

@@ -279,7 +279,7 @@ impl VirtualPort {
     ///
     /// # fn check(port: &tutti_midi_connection::VirtualPort) {
     /// if port.protocol() == Protocol::Midi1 {
-    ///     println!("notes of MIDI 2.0 are not taken");
+    ///     println!("what is sent to it is translated to MIDI 1.0");
     /// }
     /// # }
     /// ```

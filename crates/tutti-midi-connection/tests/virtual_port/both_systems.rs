@@ -37,7 +37,7 @@ cases![
     a_saved_config_waits_until_the_port_is_published,
     passing_on_what_arrives_at_a_port_to_itself_does_not_loop,
     two_ports_connected_both_ways_do_not_loop,
-    midi_2_notes_are_not_sent_through_a_midi_1_port,
+    what_a_midi_1_port_does_not_take_is_not_sent_through_it,
     a_name_is_refused_while_a_port_has_it,
     a_clock_goes_both_ways,
     arrivals_with_no_input_connected_are_thrown_away,
@@ -295,14 +295,15 @@ fn two_ports_connected_both_ways_do_not_loop(other: &mut dyn OtherProgram) {
     assert_eq!(passed_back.try_iter().collect::<Vec<_>>(), [note_on(62)]);
 }
 
-fn midi_2_notes_are_not_sent_through_a_midi_1_port(other: &mut dyn OtherProgram) {
+fn what_a_midi_1_port_does_not_take_is_not_sent_through_it(other: &mut dyn OtherProgram) {
     let ports = other.ports();
     let name = other.make_unique("Synth");
     let port = publish(&ports, &name);
     let output = OutputWithEvents::open(&ports, &port);
     other.connect(&name);
-    let midi_2_note = Ump::masked([0x4090_3C00, 0x8000_0000, 0, 0]);
-    output.send_now(&[midi_2_note, note_on(62)]);
+    // A MIDI 2.0 Channel Voice message of a reserved status, which is not translated.
+    let reserved = Ump::masked([0x4070_0000, 0, 0, 0]);
+    output.send_now(&[reserved, note_on(62)]);
     assert_eq!(other.next_packet(&name), note_on(62));
     assert_eq!(output.connection.losses().refused, 1);
     // What was left out has no end.
