@@ -55,7 +55,7 @@ fn a_missing_port_is_lost_until_it_is_plugged_in() {
     let system = FaultySystem::default();
     let ports = system.open();
     system.list(&[]);
-    ports.ready().recv_timeout(HANG_GUARD).unwrap();
+    ports.ready().wait_timeout(HANG_GUARD).unwrap();
     let synth = port(1, "Synth", PortDirection::Output);
     let (output, events) = connect_output(&ports, OutputConfig::port(&synth));
     assert!(matches!(next(&events), OutputEvent::Missing));

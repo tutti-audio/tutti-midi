@@ -13,7 +13,7 @@ use crate::connections::ThreadProgress;
 
 /// Waits until the system has listed its ports. From [`Ports::ready`](crate::Ports::ready).
 ///
-/// Await it, or wait with [`recv`](Self::recv) or [`recv_timeout`](Self::recv_timeout) where there
+/// Await it, or wait with [`wait`](Self::wait) or [`wait_timeout`](Self::wait_timeout) where there
 /// is no async runtime; a web page only awaits it. It needs no executor in particular and has no
 /// timeout of its own: to give up, race it with a timer and drop it.
 ///
@@ -38,7 +38,7 @@ use crate::connections::ThreadProgress;
 ///     Ok(())
 /// }
 /// ```
-#[must_use = "it does nothing unless it is awaited or received"]
+#[must_use = "it does nothing unless it is awaited or waited for"]
 pub struct PortsReady {
     progress: Arc<ThreadProgress>,
     /// Where its waker is kept, once it has been polled and has to wait.
@@ -56,7 +56,7 @@ impl PortsReady {
     /// Blocks the thread until the ports are listed.
     ///
     /// It can wait for as long as the system takes, so most programs want
-    /// [`recv_timeout`](Self::recv_timeout). Do not call it on the audio thread. In the function of
+    /// [`wait_timeout`](Self::wait_timeout). Do not call it on the audio thread. In the function of
     /// a connection's event it returns at once, as the ports are listed by then.
     ///
     /// # Errors
@@ -70,29 +70,29 @@ impl PortsReady {
     /// use tutti_midi_connection::Ports;
     ///
     /// let ports = Ports::open()?;
-    /// ports.ready().recv()?;
+    /// ports.ready().wait()?;
     /// # Ok::<(), tutti_midi_connection::tutti_midi_os::Error>(())
     /// ```
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    pub fn recv(&self) -> Result<(), Error> {
-        self.progress.receive(None)
+    pub fn wait(&self) -> Result<(), Error> {
+        self.progress.wait_until_ready(None)
     }
 
     /// Blocks the thread until the ports are listed, for at most `timeout`.
     ///
-    /// After a timeout it can be asked again. As with [`recv`](Self::recv), do not call it on the
+    /// After a timeout it can be asked again. As with [`wait`](Self::wait), do not call it on the
     /// audio thread, or in a function that was given to a connection.
     ///
     /// # Errors
     ///
-    /// [`Error::TimedOut`] after `timeout`, and as [`recv`](Self::recv).
+    /// [`Error::TimedOut`] after `timeout`, and as [`wait`](Self::wait).
     ///
     /// # Examples
     ///
     /// See [`Ports`](crate::Ports).
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    pub fn recv_timeout(&self, timeout: Duration) -> Result<(), Error> {
-        self.progress.receive(Some(timeout))
+    pub fn wait_timeout(&self, timeout: Duration) -> Result<(), Error> {
+        self.progress.wait_until_ready(Some(timeout))
     }
 }
 

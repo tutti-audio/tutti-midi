@@ -83,7 +83,7 @@ impl ThreadProgress {
     /// Waits for the answer of [`set_ready`](Self::set_ready), for at most `timeout` if one is
     /// given.
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    pub(crate) fn receive(&self, timeout: Option<Duration>) -> Result<(), Error> {
+    pub(crate) fn wait_until_ready(&self, timeout: Option<Duration>) -> Result<(), Error> {
         let flags = self.flags.lock();
         let is_waiting = |flags: &mut ProgressFlags| flags.ready.is_none();
         let flags = match timeout {
@@ -98,7 +98,8 @@ impl ThreadProgress {
         flags.ready.clone().unwrap_or_else(timed_out)
     }
 
-    /// As [`receive`](Self::receive), for a future. `key` is where its waker is kept.
+    /// As [`wait_until_ready`](Self::wait_until_ready), for a future. `key` is where its waker is
+    /// kept.
     pub(crate) fn poll_ready(
         &self,
         key: &mut Option<u64>,

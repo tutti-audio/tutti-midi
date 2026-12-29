@@ -63,7 +63,7 @@ const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 ///
 /// And of `Ports`: [`list`](Self::list), [`error`](Self::error), [`ready`](Self::ready) and
 /// [`add_change_notifier`](Self::add_change_notifier). By the time a connection has an event, the
-/// ports are listed, so [`recv`](crate::PortsReady::recv) returns at once.
+/// ports are listed, so [`wait`](crate::PortsReady::wait) returns at once.
 ///
 /// In the function of an event, the reads say what the event says: at `Opened` the port is in
 /// `open_ports` and the state is `Running`, and at `Closed` it is gone from it.
@@ -86,7 +86,7 @@ const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 /// use tutti_midi_connection::{InputConfig, Ports};
 ///
 /// let ports = Ports::open()?;
-/// ports.ready().recv_timeout(Duration::from_secs(2))?;
+/// ports.ready().wait_timeout(Duration::from_secs(2))?;
 /// for port in ports.list() {
 ///     println!("{}", port.name);
 /// }
@@ -171,7 +171,7 @@ impl Ports {
     }
 
     /// Returns what waits until the system has listed its ports: a future, which also has a
-    /// blocking `recv_timeout`, except in a web page.
+    /// blocking `wait_timeout`, except in a web page.
     ///
     /// Without waiting, [`list`](Self::list) can be empty right after [`open`](Self::open). Any
     /// number of callers can wait at once.

@@ -39,12 +39,12 @@ fn ports_listed_before_the_first_poll_are_ready_at_once() {
     let system = FaultySystem::default();
     let ports = system.open();
     system.list(&[keyboard(1, "Piano")]);
-    ports.ready().recv_timeout(HANG_GUARD).unwrap();
+    ports.ready().wait_timeout(HANG_GUARD).unwrap();
     let mut ready = ports.ready();
     takes_any_executor(&ready);
     let woken = Arc::default();
     assert!(matches!(poll(&mut ready, &woken), Poll::Ready(Ok(()))));
-    assert!(matches!(ready.recv(), Ok(())));
+    assert!(matches!(ready.wait(), Ok(())));
 }
 
 #[test]
@@ -56,7 +56,7 @@ fn all_who_wait_are_woken() {
     assert!(poll(&mut first, &first_woken).is_pending());
     assert!(poll(&mut second, &second_woken).is_pending());
     system.list(&[keyboard(1, "Piano")]);
-    second.recv_timeout(HANG_GUARD).unwrap();
+    second.wait_timeout(HANG_GUARD).unwrap();
     // The wakers are woken after those who block.
     crate::wait_until(|| first_woken.count() == 1 && second_woken.count() == 1);
     assert!(matches!(
@@ -106,7 +106,7 @@ fn a_failure_of_the_system_ends_the_wait() {
     let woken = Arc::default();
     assert!(poll(&mut ready, &woken).is_pending());
     system.fail(Error::PermissionDenied);
-    let error = ready.recv_timeout(HANG_GUARD);
+    let error = ready.wait_timeout(HANG_GUARD);
     assert!(matches!(error, Err(Error::PermissionDenied)));
     crate::wait_until(|| woken.count() == 1);
     let polled = poll(&mut ready, &woken);
@@ -123,10 +123,10 @@ fn closing_the_ports_ends_the_wait() {
     // A connection keeps the ports open, and what waits does not.
     let connection = ports.connect_input(InputConfig::default(), |_| {});
     drop(ports);
-    let short = ready.recv_timeout(Duration::from_millis(1));
+    let short = ready.wait_timeout(Duration::from_millis(1));
     assert!(matches!(short, Err(Error::TimedOut { .. })));
     std::thread::scope(|scope| {
-        let waiting = scope.spawn(|| ready.recv_timeout(Duration::from_secs(5)));
+        let waiting = scope.spawn(|| ready.wait_timeout(Duration::from_secs(5)));
         drop(connection);
         assert!(matches!(waiting.join().unwrap(), Err(Error::Closed)));
     });
@@ -144,7 +144,7 @@ fn a_failure_is_told_while_a_port_is_being_opened() {
     let system = FaultySystem::default();
     let ports = system.open();
     system.list(&[keyboard(1, "Piano")]);
-    ports.ready().recv_timeout(HANG_GUARD).unwrap();
+    ports.ready().wait_timeout(HANG_GUARD).unwrap();
     system.set_open_delay(Duration::from_secs(2));
     let _connection = ports.connect_input(InputConfig::default(), |_| {});
     std::thread::sleep(Duration::from_millis(200));
