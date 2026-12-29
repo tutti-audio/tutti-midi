@@ -11,7 +11,9 @@ use tutti_midi_connection::{
 };
 
 use crate::system::{FaultySystem, keyboard, port};
-use crate::{HANG_GUARD, assert_silent, note, note_end, other_note, wait_until};
+use crate::{
+    HANG_GUARD, assert_silent, note, note_end, other_note, wait_for_outputs_to_apply, wait_until,
+};
 
 fn synth(id: u64, name: &str) -> Port {
     port(id, name, PortDirection::Output)
@@ -303,4 +305,59 @@ fn a_port_that_stays_says_nothing_as_the_others_come_and_go() {
     assert_eq!(next(&events), format!("{:?}", note_end()));
     // The keyboard was opened once for all of this.
     assert_eq!(system.count_opened(), 3);
+}
+
+/// Asks `ask_first` of a connection and drops it, while its port still refuses the Note Off of
+/// what it sent. All of it happens inside a function of a connection, so that the thread sees it
+/// in one step. Checks that the dropped connection ends its note and opens no port.
+#[track_caller]
+fn assert_a_dropped_connection_only_ends_its_notes(
+    ask_first: impl Fn(&OutputConnection, &Port) + Send + 'static,
+) {
+    let Rig {
+        system,
+        _ports: ports,
+        piano,
+        drums,
+        connection,
+        ..
+    } = Rig::new();
+    connection.send_at(Instant::now(), &[note()]).unwrap();
+    system.set_refusing_note_offs(&piano, true);
+
+    let connection = std::sync::Mutex::new(Some(connection));
+    let (done, is_done) = mpsc::channel();
+    let absent = OutputConfig::port(&synth(9, "not there"));
+    let _helper = ports.connect_output(absent, move |_| {
+        if let Some(connection) = connection.lock().unwrap().take() {
+            ask_first(&connection, &drums);
+            drop(connection);
+            let _ = done.send(());
+        }
+    });
+    is_done.recv_timeout(HANG_GUARD).expect("it is dropped");
+
+    // Once the thread has seen the drop, the piano takes the Note Off again, and the dropped
+    // connection is done with it.
+    wait_for_outputs_to_apply(&ports);
+    system.set_refusing_note_offs(&piano, false);
+    wait_until(|| system.count_open_outputs(&piano) == 0);
+    assert_eq!(system.delivered(&piano), [note(), note_end()]);
+    assert_eq!(
+        system.count_opened_outputs(),
+        1,
+        "only the piano was opened"
+    );
+}
+
+#[test]
+fn a_connection_dropped_with_a_config_pending_takes_no_new_port() {
+    assert_a_dropped_connection_only_ends_its_notes(|connection, drums| {
+        connection.set_config(OutputConfig::port(drums));
+    });
+}
+
+#[test]
+fn a_connection_dropped_as_it_is_reopened_does_not_open_its_port_again() {
+    assert_a_dropped_connection_only_ends_its_notes(|connection, _| connection.reopen());
 }

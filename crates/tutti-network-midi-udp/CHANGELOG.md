@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A link whose thread has failed has no Session: `state`, `remote`, `sessions` and `session_count` say so, where they kept what was last there, and each peer is sent one Bye.
 - Unset settings are the defaults of `tutti_network_midi` (`SessionConfig`, `EventCapacity`, `AuthThrottle`, `HostConfig`), and `Role` is built on its `Endpoint`. A UDP packet longer than `MAX_RECEIVED_PACKET_SIZE` is refused whole and counted in `losses`.
 - `Error::Endpoint` of a peer that does not support UMP Data (`SendError::NotSupportedByPeer`) says so, and converts to `io::ErrorKind::Unsupported`.
 - `Builder::max_auth_failure_delay`, `Builder::auth_failure_lifetime` and `Builder::tracked_auth_peers`, the rest of a Host's `AuthThrottle`.

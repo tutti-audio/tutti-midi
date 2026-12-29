@@ -40,6 +40,14 @@ impl<E: Role> NetworkLink<E> {
                     }
                 }
                 if failed {
+                    // Best effort, so that a peer need not wait for its own timeout: the socket
+                    // may be what failed, and nobody repeats the Bye.
+                    let _ = catch(|| {
+                        shared.exchange(
+                            |locked| locked.endpoint.power_down(shared.clock.now()),
+                            |t| shared.send_datagram(t),
+                        )
+                    });
                     // The hook is the application's: a panic in it ends nothing more.
                     let _ = catch(|| shared.notify());
                 }
