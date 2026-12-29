@@ -17,6 +17,7 @@ fn every_variant() -> Vec<Error> {
             needed: PortDirection::Output,
         },
         Error::ResourceBusy,
+        Error::NameInUse("My Synth".to_owned()),
         Error::NoDeviceIdentity,
         Error::NotReady,
         Error::WouldBlock { taken: 2 },
@@ -171,6 +172,10 @@ fn an_error_converts_into_the_io_error_kind_of_its_cause() {
         Kind::InvalidInput
     );
     assert_eq!(kind(Error::ResourceBusy), Kind::ResourceBusy);
+    assert_eq!(
+        kind(Error::NameInUse("My Synth".to_owned())),
+        Kind::AlreadyExists
+    );
     assert_eq!(kind(Error::NoDeviceIdentity), Kind::InvalidInput);
     assert_eq!(kind(Error::NotReady), Kind::NotConnected);
     assert_eq!(kind(Error::WouldBlock { taken: 0 }), Kind::WouldBlock);

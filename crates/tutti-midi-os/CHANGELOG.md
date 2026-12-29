@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `OsPortIdentity::Published`, a port that the program publishes, which `SavedPort::find` finds by its identity alone, and `Error::NameInUse`.
 - `testing::TestSystem` publishes virtual Endpoints, which `TestSystem::published` gives as ports, and `virtual_endpoint::Sender::takes` says whether the device takes a packet.
 - `custom::WasmNotSend`: `Send` on every target but `wasm32-unknown-unknown`, where it asks for nothing.
 - `SavedPort`, a port's identity and name as a program saves them, and `SavedPort::find` with `PortMatch`: the port of that identity, else the one of that name, else those of that name to choose from.
