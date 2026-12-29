@@ -86,6 +86,10 @@ pub(crate) const ALL: &[(&str, fn())] = &[
         "closing_with_packets_still_scheduled_delivers_those_scheduled_behind_them",
         closing_with_packets_still_scheduled_delivers_those_scheduled_behind_them,
     ),
+    (
+        "what_separate_calls_schedule_for_one_time_arrives_in_their_order",
+        what_separate_calls_schedule_for_one_time_arrives_in_their_order,
+    ),
 ];
 
 /// The packet of a MIDI 2.0 Note On, channel 1, key `key`.
@@ -555,4 +559,39 @@ fn closing_with_packets_still_scheduled_delivers_those_scheduled_behind_them() {
     published.close().expect("a close that waited for both");
     assert_eq!(reader.next_line(), format!("got {}", words(&note(60))));
     assert_eq!(reader.next_line(), format!("got {}", words(&note_off)));
+}
+
+/// Six packets for one time, each in a call of its own, over an output and over a published
+/// Endpoint. Twenty rounds, as one that is not ordered may come out right by chance.
+fn what_separate_calls_schedule_for_one_time_arrives_in_their_order() {
+    let rig = Rig::open("one-time");
+    rig.ready();
+    let main = MainThreadMarker::new().expect("main runs on the main thread");
+    let (device, name) = (unique("one-time-device"), unique("one-time"));
+    let peer = Peer::destination(&device, Protocol::Midi2);
+    let output = rig
+        .client
+        .open_output(&rig.listed(&device))
+        .expect("an output");
+    let published = rig
+        .client
+        .publish(main, &endpoint(&name))
+        .expect("an Endpoint");
+    let (reader, _) = Peer::reader(&name);
+    let keys = 60..66;
+    let expected: Vec<_> = keys
+        .clone()
+        .map(|key| format!("got {}", words(&note(key))))
+        .collect();
+    for _ in 0..20 {
+        let at = rig.client.now() + Duration::from_millis(50);
+        for key in keys.clone() {
+            output.send_at(at, &[note(key)]).expect("scheduled");
+            published.send_at(at, &[note(key)]).expect("scheduled");
+        }
+        for receiver in [&peer, &reader] {
+            let got: Vec<_> = keys.clone().map(|_| receiver.next_line()).collect();
+            assert_eq!(got, expected);
+        }
+    }
 }

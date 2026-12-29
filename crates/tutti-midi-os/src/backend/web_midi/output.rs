@@ -1,6 +1,6 @@
 //! An output: a `MIDIOutput` the bytes of each message are sent to.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::fmt;
 use std::sync::mpsc::TrySendError;
 
@@ -16,7 +16,7 @@ use super::failure::{SendFailure, send_failure};
 use super::time::{time, timestamp};
 use crate::Error;
 use crate::custom::{Context, OutputInterface, OutputSink};
-use crate::pairing::Pairing;
+use crate::pairing::{Departures, Pairing};
 
 /// The backend half of an output.
 ///
@@ -31,6 +31,7 @@ pub(crate) struct WebOutput {
     writer: RefCell<Writer>,
     /// The bytes of the message being sent, kept to be reused.
     scratch: RefCell<Vec<u8>>,
+    departures: Cell<Departures>,
     context: Context,
     sink: OutputSink,
 }
@@ -48,6 +49,7 @@ pub(super) fn open_output(port: MidiOutput, context: &Context, sink: OutputSink)
         port,
         writer: RefCell::new(writer),
         scratch: RefCell::new(Vec::new()),
+        departures: Cell::default(),
         context: context.clone(),
         sink,
     }
@@ -104,15 +106,18 @@ impl WebOutput {
         }
     }
 
-    /// The `DOMHighResTimeStamp` of the client's instant `at`, by a pairing of the two clocks read
-    /// now.
+    /// The `DOMHighResTimeStamp` of the client's instant `at`. `None` where the page has no
+    /// `performance`.
     fn departure_timestamp(&self, at: Instant) -> Option<f64> {
         let pairing = Pairing::try_measure(
             || self.context.now(),
             || performance_now().and_then(time).ok_or(()),
         )
         .ok()?;
-        Some(timestamp(pairing.departure(at)))
+        let mut departures = self.departures.get();
+        let departure = departures.departure(at, pairing);
+        self.departures.set(departures);
+        Some(timestamp(departure))
     }
 }
 

@@ -3,7 +3,7 @@
 use tutti_midi_services::{Session, TimestampFrequency};
 use tutti_ump::Instant;
 
-use crate::pairing::Pairing;
+use crate::pairing::{Departures, Pairing};
 
 /// The service's clock read between two readings of the client's.
 ///
@@ -20,14 +20,15 @@ pub(super) fn pair(
     .ok()
 }
 
-/// The ticks of the service's clock at which `at` falls, by `pairing`: the fewest that last at
-/// least until then. `None` where the time is past what the clock counts.
+/// The ticks of the service's clock at which `at` falls, by `departures` and the `pairing` read now:
+/// the fewest that last at least until then. `None` where the time is past what the clock counts.
 pub(super) fn ticks_at(
     frequency: TimestampFrequency,
+    departures: &mut Departures,
     pairing: Pairing,
     at: Instant,
 ) -> Option<u64> {
-    frequency.to_ticks(pairing.departure(at))
+    frequency.to_ticks(departures.departure(at, pairing))
 }
 
 #[cfg(test)]

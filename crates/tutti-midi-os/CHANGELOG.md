@@ -2,7 +2,9 @@
 
 ## Unreleased
 
+- `Client::publish` waits for the client to start on Core MIDI, for at most `Builder::publish_timeout`. Right after `open` it failed.
 - `OsPortIdentity::Published`, a port that the program publishes, which `SavedPort::find` finds by its identity alone, and `Error::NameInUse`.
+- What several calls of `send_at` schedule for one time is sent in the order of the calls. The clocks were read anew for each call, so the end of a note could be sent before its start.
 - `testing::TestSystem` publishes virtual Endpoints, which `TestSystem::published` gives as ports, and `virtual_endpoint::Sender::takes` says whether the device takes a packet.
 - `custom::WasmNotSend`: `Send` on every target but `wasm32-unknown-unknown`, where it asks for nothing.
 - `SavedPort`, a port's identity and name as a program saves them, and `SavedPort::find` with `PortMatch`: the port of that identity, else the one of that name, else those of that name to choose from.

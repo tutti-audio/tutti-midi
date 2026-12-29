@@ -77,6 +77,24 @@ fn send_at_delivers_in_the_order_of_the_times() {
     assert_eq!(output.scheduled(), 0);
 }
 
+/// Six packets for one time, each in a call of its own, arrive in the order of the calls. Twenty
+/// rounds, as one that is not ordered may come out right by chance.
+#[test]
+fn what_separate_calls_schedule_for_one_time_arrives_in_their_order() {
+    let _slot = crate::support::slot();
+    let (rig, device, output) = rig_with_output("onetime");
+    // Note On of six keys, channel 1.
+    let notes: [Ump; 6] =
+        [60, 61, 62, 63, 64, 65].map(|key| Ump::masked([0x2090_0040 | key << 8, 0, 0, 0]));
+    for _ in 0..20 {
+        let at = rig.client.now() + Duration::from_millis(20);
+        for note in notes {
+            output.send_at(at, &[note]).expect("scheduled");
+        }
+        assert_eq!(notes.map(|_| next_ump(&device.client)), notes);
+    }
+}
+
 /// A MIDI 2.0 packet to a MIDI 1.0 port is refused by name, with its position, and nothing is
 /// sent, not even the packets before it.
 #[test]

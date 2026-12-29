@@ -11,6 +11,7 @@ use super::client::Shared;
 use super::clock::{pair, ticks_at};
 use super::error::os_error;
 use crate::custom::{Context, OutputInterface, OutputSink};
+use crate::pairing::Departures;
 use crate::scheduled::{Scheduled, wait_for_schedule};
 use crate::{Error, OsPortIdentity, Port};
 
@@ -25,6 +26,7 @@ use crate::{Error, OsPortIdentity, Port};
 pub(crate) struct Output {
     /// Read for each send, taken when the output ends.
     connection: RwLock<Option<Connection>>,
+    departures: Mutex<Departures>,
     scheduled: Mutex<Scheduled>,
     shared: Shared,
     context: Context,
@@ -78,13 +80,12 @@ impl Output {
         let sent = if at <= now {
             connection.send_some(packets)
         } else {
-            // Read afresh for each call: the two clocks do not keep step.
             let Ok(started) = self.shared.started() else {
                 return Err(ScheduleError::Closed);
             };
             let (session, frequency) = (&started.session, started.frequency);
             let ticks = pair(|| self.context.now(), session, frequency)
-                .and_then(|pairing| ticks_at(frequency, pairing, at));
+                .and_then(|pairing| ticks_at(frequency, &mut self.departures.lock(), pairing, at));
             match ticks {
                 Some(ticks) => connection.send_some_at(ticks, packets),
                 None => return Err(ScheduleError::Full),
@@ -238,6 +239,7 @@ pub(super) fn open_output(
             })?;
     Ok(Output {
         connection: RwLock::new(Some(connection)),
+        departures: Mutex::default(),
         scheduled: Mutex::new(Scheduled::new(context.settings().scheduled_capacity)),
         shared: shared.clone(),
         context: context.clone(),

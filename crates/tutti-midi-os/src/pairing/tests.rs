@@ -255,3 +255,62 @@ fn arrivals_of_one_input_never_run_backward() {
         last = placed;
     }
 }
+
+/// Two calls for one instant, between which the two clocks were read with an error of 1 µs each
+/// way, get one reading of the system's clock.
+#[test]
+fn one_instant_departs_at_one_reading() {
+    let mut departures = Departures::default();
+    let at = instant(1_100);
+    let clock = Duration::from_secs(5);
+    let first = departures.departure(at, Pairing::new(Instant::from_micros(1_000_000), clock));
+    assert_eq!(first, clock + millis(100));
+    for (program, read) in [(1_000_201, 200), (1_000_299, 300), (1_050_000, 50_000)] {
+        let read = clock + Duration::from_micros(read);
+        let latest = Pairing::new(Instant::from_micros(program), read);
+        assert_eq!(departures.departure(at, latest), first);
+    }
+}
+
+/// A clock that stood still for a second, as across a sleep, has the pairing read again.
+#[test]
+fn clocks_that_have_run_apart_are_paired_again() {
+    let mut departures = Departures::default();
+    let clock = Duration::from_secs(5);
+    departures.departure(instant(1_000), Pairing::new(instant(1_000), clock));
+    let latest = Pairing::new(instant(3_000), clock + millis(1_000));
+    assert_eq!(
+        departures.departure(instant(3_500), latest),
+        clock + millis(1_500)
+    );
+}
+
+/// A drift of 100 µs is kept, one of more is not.
+#[test]
+fn a_pairing_is_kept_up_to_the_drift() {
+    let clock = Duration::from_secs(5);
+    for (drift, expected) in [(100, 0), (101, 101)] {
+        let mut departures = Departures::default();
+        departures.departure(instant(0), Pairing::new(instant(0), clock));
+        let read = clock + Duration::from_micros(drift);
+        let departure = departures.departure(instant(0), Pairing::new(instant(0), read));
+        assert_eq!(departure, clock + Duration::from_micros(expected));
+    }
+}
+
+/// The thread was away for 20 ms while it read the clocks: that the reading is off by up to 10 ms is
+/// no drift.
+#[test]
+fn a_slow_reading_does_not_replace_the_pairing() {
+    let mut departures = Departures::default();
+    let clock = Duration::from_secs(5);
+    let first = departures.departure(instant(500), Pairing::new(instant(0), clock));
+    // The system's clock was read right after the first of the client's.
+    let slow = Pairing::midpoint(instant(100), instant(120), clock + millis(100));
+    assert_eq!(departures.departure(instant(500), slow), first);
+    // And the other way round: a kept pairing that was read slowly gives way to a quick one.
+    let mut departures = Departures::default();
+    departures.departure(instant(500), slow);
+    let quick = Pairing::new(instant(200), clock + millis(200));
+    assert_eq!(departures.departure(instant(500), quick), first);
+}

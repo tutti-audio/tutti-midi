@@ -6,8 +6,9 @@
 //! clock and the client's read at one moment, and every backend places an event by it: as far from
 //! the client's reading as its stamp is from the operating system's, never after the moment it was
 //! seen, and at that moment where it has no stamp. A send time becomes the operating system's
-//! reading by the inverse. [`Arrivals`] keeps a pairing of a clock that can be read;
-//! `PortStart` one of a clock that only says how long a port has run.
+//! reading by the inverse. [`Arrivals`] keeps a pairing of a clock that can be read, and
+//! [`Departures`] one for what is sent; `PortStart` keeps one of a clock that only says how long a
+//! port has run.
 
 use std::time::Duration;
 
@@ -17,23 +18,29 @@ use tutti_ump::Instant;
 /// a pairing this old has drifted by microseconds at most.
 pub(crate) const PAIRING_AGE: Duration = Duration::from_secs(1);
 
+/// How far apart the two clocks may run before what is sent is placed by a new pairing. Larger than
+/// the error of reading them, and a third of the time one byte of MIDI takes on a cable.
+const MAX_DRIFT: Duration = Duration::from_micros(100);
+
 /// An operating system clock read together with the client's.
-///
-/// A pairing for output is read afresh for each batch and not kept for the life of an output,
-/// because the two clocks do not keep step: one that stops across a sleep, or is slewed, would
-/// carry a pairing further from the instants the client is given with every second.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Pairing {
     /// The client's reading.
     program: Instant,
     /// The operating system clock's reading, at the same moment.
     os_time: Duration,
+    /// How far from that moment the client's reading may be.
+    uncertainty: Duration,
 }
 
 impl Pairing {
     /// The pairing of `program` and `os_time`, read at the same moment.
     pub(crate) const fn new(program: Instant, os_time: Duration) -> Self {
-        Self { program, os_time }
+        Self {
+            program,
+            os_time,
+            uncertainty: Duration::ZERO,
+        }
     }
 
     /// The pairing of the reading `os_time` with the midpoint of `before` and `after`, the two
@@ -41,7 +48,10 @@ impl Pairing {
     /// delay is split between the two sides. Readings out of order pair at `before`.
     pub(crate) fn midpoint(before: Instant, after: Instant, os_time: Duration) -> Self {
         let half = after.saturating_duration_since(before) / 2;
-        Self::new(before.checked_add(half).unwrap_or(before), os_time)
+        Self {
+            uncertainty: half,
+            ..Self::new(before.checked_add(half).unwrap_or(before), os_time)
+        }
     }
 
     /// The pairing of the operating system's clock with the client's, read now: `now` reads the
@@ -146,6 +156,34 @@ impl Arrivals {
         self.pairing
             .map_or(now, |(pairing, _)| pairing.arrival(stamp))
             .min(now)
+    }
+}
+
+/// When the operating system is to send what one output schedules: a pairing kept while the clocks
+/// keep step.
+///
+/// A pairing read afresh for each call would differ from the one before by the error of reading
+/// two clocks, so what is sent for one time in two calls could leave in either order: the end of a
+/// note before its start. By one pairing, one instant is always one reading, and a later instant
+/// never an earlier one.
+///
+/// The clocks do not keep step for ever: one that stops across a sleep, or is slewed, runs away
+/// from the pairing, which is then read again.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Departures {
+    pairing: Option<Pairing>,
+}
+
+impl Departures {
+    /// The operating system clock's reading at `at`. `latest` is a pairing read now, which takes
+    /// the place of the kept one if the clocks have run apart by more than [`MAX_DRIFT`] and what
+    /// the reading may be wrong by.
+    pub(crate) fn departure(&mut self, at: Instant, latest: Pairing) -> Duration {
+        let kept = self.pairing.filter(|kept| {
+            let drift = kept.departure(latest.program).abs_diff(latest.os_time);
+            drift <= MAX_DRIFT + latest.uncertainty
+        });
+        self.pairing.insert(kept.unwrap_or(latest)).departure(at)
     }
 }
 
