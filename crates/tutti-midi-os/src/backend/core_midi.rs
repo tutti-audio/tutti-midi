@@ -26,8 +26,8 @@
 //! OS's client, not of a `Client`. A notification that changes the ports reaches the open `Client`.
 //!
 //! Each `Client` has a thread of its own as well, named the same, which asks the process thread for
-//! the client (retrying while the server is starting, status -304, for at most
-//! [`Settings::start_timeout`](crate::custom::Settings::start_timeout)) and then lists the ports
+//! the client, waits for it for at most
+//! [`Settings::start_timeout`](crate::custom::Settings::start_timeout), and then lists the ports
 //! each time a notification says they changed. It is joined by
 //! [`Client::close`](crate::Client::close) within
 //! [`Settings::close_timeout`](crate::custom::Settings::close_timeout). Because the process thread
@@ -36,6 +36,13 @@
 //! `open` returns at once. The first listing, and so [`Event::Ready`](crate::Event::Ready), follows
 //! the client's start, and a start that fails ends the client with the error
 //! ([`Client::error`](crate::Client::error) and the hook).
+//!
+//! The making of the client is not repeated. Core MIDI's server exits a few seconds after its last
+//! client, and a process whose first call meets it as it exits gets status -304 from that call and
+//! from every later one, while other processes get a new server (macOS 26.6; tried for 90 seconds,
+//! with the main run loop run, from another thread and after other calls). That start fails at once
+//! with [`Unavailable::ServiceExited`](crate::Unavailable::ServiceExited). A later `open` asks Core
+//! MIDI again.
 //!
 //! # Ports
 //!
@@ -86,7 +93,6 @@
 //! source and destination are never in the list of ports. What is lost of what is written to it is
 //! counted as it arrives.
 
-mod backoff;
 mod callback;
 #[cfg(target_os = "macos")]
 mod client;

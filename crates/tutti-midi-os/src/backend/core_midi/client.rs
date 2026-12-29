@@ -13,7 +13,7 @@ use crate::custom::{
     ClientInterface, Context, InputHandle, OpenInput, OpenOutput, OutputHandle, Publish,
     SpawnedThread, VirtualEndpointHandle,
 };
-use crate::{Capabilities, Error};
+use crate::{Capabilities, Error, Unavailable};
 
 /// The Core MIDI backend: the thread that owns the client's start and its run loop.
 #[derive(Debug)]
@@ -93,8 +93,8 @@ pub(crate) fn open(context: Context) -> Result<Arc<dyn ClientInterface>, Error> 
     let claim = process::claim(&shared)?;
     let thread = {
         let (thread_context, thread_shared) = (context.clone(), Arc::clone(&shared));
-        context.spawn(THREAD_NAME, move |stop| {
-            thread::run(&thread_context, &thread_shared, &stop)
+        context.spawn(THREAD_NAME, move |_| {
+            thread::run(&thread_context, &thread_shared)
         })
     }?;
     Ok(Arc::new(CoreMidi {
@@ -112,4 +112,46 @@ pub(super) fn os_error(error: tutti_core_midi::Error) -> Error {
         .operation()
         .map_or("Core MIDI", tutti_core_midi::Operation::name);
     Error::from_os_call(call, error.raw_os_error(), error)
+}
+
+/// A failed making of the process's client as this crate's error.
+pub(super) fn start_error(error: tutti_core_midi::Error) -> Error {
+    match error {
+        tutti_core_midi::Error::ClientExists => Error::ResourceBusy,
+        error if error.is_server_gone() => Error::Unavailable(Unavailable::ServiceExited),
+        error => os_error(error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tutti_core_midi::Operation;
+
+    use super::*;
+
+    /// -304 is the status of a connection to a server that exits, and -10839 is the header's
+    /// `kMIDIServerStartErr`.
+    #[test]
+    fn a_failed_start_says_what_the_program_can_do() {
+        let failed = |code| {
+            let operation = Operation::MIDIClientCreate;
+            start_error(tutti_core_midi::Error::Os { operation, code })
+        };
+        assert!(matches!(
+            failed(-304),
+            Error::Unavailable(Unavailable::ServiceExited)
+        ));
+        assert!(matches!(
+            failed(-10839),
+            Error::Os {
+                call: "MIDIClientCreate",
+                code: Some(-10839),
+                ..
+            }
+        ));
+        assert!(matches!(
+            start_error(tutti_core_midi::Error::ClientExists),
+            Error::ResourceBusy
+        ));
+    }
 }

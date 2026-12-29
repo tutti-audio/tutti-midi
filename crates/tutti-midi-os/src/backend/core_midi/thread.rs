@@ -5,14 +5,12 @@ use std::sync::Arc;
 
 use tutti_core_midi::Client;
 use tutti_rt_lock::{Condvar, Mutex};
-use web_time::Instant;
 
-use super::backoff::{AfterFailure, Backoff, Step};
-use super::client::os_error;
+use super::client::start_error;
 use super::listing;
 use super::process;
 use crate::Error;
-use crate::custom::{Context, Stop};
+use crate::custom::Context;
 
 /// What the thread, the process thread and the handles share.
 #[derive(Debug, Default)]
@@ -62,9 +60,9 @@ impl Shared {
 /// # Errors
 ///
 /// What ends the client: a start that failed or timed out.
-pub(super) fn run(context: &Context, shared: &Arc<Shared>, stop: &Stop) -> Result<(), Error> {
+pub(super) fn run(context: &Context, shared: &Arc<Shared>) -> Result<(), Error> {
     if process::client().is_none() {
-        start(context, stop)?;
+        start(context)?;
     }
     context.list_with(listing::list_ports);
     while shared.wait() {
@@ -73,50 +71,16 @@ pub(super) fn run(context: &Context, shared: &Arc<Shared>, stop: &Stop) -> Resul
     Ok(())
 }
 
-/// Has the process thread make the client, retrying while the server is not up, for the start
-/// timeout.
+/// Has the process thread make the client, once, and waits for it for at most the start timeout.
 ///
 /// # Errors
 ///
 /// [`Error::TimedOut`] past the bound, [`Error::ResourceBusy`] if another user of the binding made
-/// the client, and [`Error::Closed`] if the client closed meanwhile.
-fn start(context: &Context, stop: &Stop) -> Result<Client, Error> {
+/// the client, and what [`start_error`] gives for a failed call.
+fn start(context: &Context) -> Result<Client, Error> {
     let settings = context.settings();
-    let mut backoff = Backoff::new(
-        Instant::now(),
-        settings.start_timeout,
-        process::last_timeout(),
-    );
-    loop {
-        let now = Instant::now();
-        match backoff.step(now) {
-            Step::TimedOut => {
-                if backoff.has_made_a_window() {
-                    process::record_timeout(now);
-                }
-                return Err(Error::timed_out("the Core MIDI server to start"));
-            }
-            Step::Wait => {
-                if stop.wait_timeout(backoff.deadline().saturating_duration_since(now)) {
-                    return Err(Error::Closed);
-                }
-            }
-            Step::Attempt => {
-                // The attempt is one call of `MIDIClientCreate`: a thread that does not answer within
-                // the bound has the start time out.
-                let attempt = process::new_client(&settings.name, settings.start_timeout)
-                    .ok_or_else(|| Error::timed_out("the Core MIDI client to be made"))?;
-                match attempt {
-                    Ok(client) => return Ok(client),
-                    Err(tutti_core_midi::Error::ClientExists) => return Err(Error::ResourceBusy),
-                    Err(error) => {
-                        if backoff.record_failure(error.is_server_gone(), now) == AfterFailure::Fail
-                        {
-                            return Err(os_error(error));
-                        }
-                    }
-                }
-            }
-        }
+    match process::new_client(&settings.name, settings.start_timeout) {
+        Some(made) => made.map_err(start_error),
+        None => Err(Error::timed_out("the Core MIDI client to be made")),
     }
 }
