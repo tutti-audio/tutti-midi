@@ -159,8 +159,11 @@ impl Drop for ReservedPortName {
 /// [`Builder::close_timeout`](tutti_midi_os::Builder::close_timeout).
 ///
 /// Ends that are still refused then are counted in the
-/// [`losses`](crate::OutputConnection::losses) of their connection. A function of a connection
-/// that does not return for that long can keep them from being sent.
+/// [`losses`](crate::OutputConnection::losses) of their connection.
+///
+/// As dropping a connection does, it first waits for a running function of an output connection
+/// to return. It waits at most half a second longer than the ends are offered for the function of
+/// an input connection, and then removes the port all the same.
 ///
 /// The connections are told on the thread of `Ports`, never from inside the call. Arrivals that
 /// no input connection is there to get are thrown away.
