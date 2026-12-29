@@ -262,6 +262,30 @@ fn closing_an_input_releases_its_client_and_the_port_opens_again() {
     assert!(!again.is_closed());
 }
 
+/// The kernel has queued what a port sent before it announces that the port is gone. It is tried
+/// often, as the thread may also read the notes before the port goes.
+#[test]
+fn what_a_port_sent_before_it_vanished_arrives() {
+    let _slot = crate::support::slot();
+    let rig = Rig::open("last");
+    for round in 0..50 {
+        let device = Device::legacy("device", source());
+        let port = rig.listed(&device.listed_as());
+        let input = rig.client.open_input(&port).expect("an input");
+        for key in 40..48 {
+            let note = Voice::note_on(NoteNumber::new(key).unwrap(), U7::new(100).unwrap());
+            device
+                .client
+                .send_channel_voice(device.port, MidiChannel::MIN, &note)
+                .expect("a send");
+        }
+        drop(device);
+        rig.wait_until(|| input.is_closed());
+        let received = std::iter::from_fn(|| input.next_event()).count();
+        assert_eq!(received, 8, "round {round}");
+    }
+}
+
 /// A port that goes away ends the input that reads it, naming the port.
 #[test]
 fn an_input_whose_port_vanishes_ends() {

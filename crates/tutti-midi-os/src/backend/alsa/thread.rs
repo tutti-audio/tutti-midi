@@ -50,8 +50,10 @@ fn run_loop(
             .add(descriptor, ANNOUNCE)
             .map_err(|error| os_error("epoll_ctl", error))?;
     }
-    let mut inputs: Vec<ThreadInput> = Vec::new();
-    let mut next_token = FIRST_INPUT;
+    let mut inputs = Inputs {
+        list: Vec::new(),
+        next_token: FIRST_INPUT,
+    };
 
     // The first listing: the announcements read until a quiet look are those of the ports it
     // lists. Until a look succeeds, the retry timer asks for another.
@@ -72,21 +74,12 @@ fn run_loop(
         if context.is_closed() {
             return Ok(());
         }
-        for mut input in shared.take_pending() {
-            input.token = next_token;
-            next_token += 1;
-            match input.add_to(&poller) {
-                Ok(()) => inputs.push(input),
-                Err(error) => {
-                    input.sink.fail(os_error("epoll_ctl", error));
-                }
-            }
-        }
-        for input in inputs.extract_if(.., |input| input.sink.is_closed()) {
+        inputs.take_pending(shared, &poller);
+        for input in inputs.list.extract_if(.., |input| input.sink.is_closed()) {
             input.remove_from(&poller);
         }
 
-        let buffered = inputs.iter().any(|input| input.buffered);
+        let buffered = inputs.list.iter().any(|input| input.buffered);
         let retry = announce.reports.retry_after();
         let timeout = if buffered {
             Some(Duration::ZERO)
@@ -105,7 +98,7 @@ fn run_loop(
                 WAKE => woken = true,
                 ANNOUNCE => announced = announced.max(readiness),
                 token => {
-                    if let Some(input) = inputs.iter_mut().find(|input| input.token == token) {
+                    if let Some(input) = inputs.find(token) {
                         input.readiness = input.readiness.max(readiness);
                     }
                 }
@@ -119,7 +112,7 @@ fn run_loop(
             return Ok(());
         }
 
-        match announced {
+        let mut delivered = match announced {
             Readiness::Broken => {
                 return Err(Error::from_os_call(
                     "epoll_wait",
@@ -129,15 +122,15 @@ fn run_loop(
             }
             Readiness::Ready => {
                 let read = AnnounceClient::read_announcements(&announce.client);
-                relist(context, shared, &mut announce, read);
+                relist(context, shared, &mut announce, &poller, &mut inputs, read)
             }
             Readiness::Idle if !found && !buffered && retry.is_some() => {
-                relist(context, shared, &mut announce, Announcements::default());
+                let read = Announcements::default();
+                relist(context, shared, &mut announce, &poller, &mut inputs, read)
             }
-            Readiness::Idle => {}
-        }
-        let mut delivered = false;
-        for input in &mut inputs {
+            Readiness::Idle => false,
+        };
+        for input in &mut inputs.list {
             let readiness = std::mem::replace(&mut input.readiness, Readiness::Idle);
             if readiness != Readiness::Idle || input.buffered {
                 delivered |= input.read(MAX_READ_EVENTS);
@@ -149,9 +142,45 @@ fn run_loop(
     }
 }
 
+/// The inputs the thread reads.
+struct Inputs {
+    list: Vec<ThreadInput>,
+    next_token: u64,
+}
+
+impl Inputs {
+    /// Takes the inputs that were opened since the last time, to be waited on.
+    fn take_pending(&mut self, shared: &Shared, poller: &Poller) {
+        for mut input in shared.take_pending() {
+            input.token = self.next_token;
+            self.next_token += 1;
+            match input.add_to(poller) {
+                Ok(()) => self.list.push(input),
+                Err(error) => {
+                    input.sink.fail(Error::from_io("epoll_ctl", error));
+                }
+            }
+        }
+    }
+
+    fn find(&mut self, token: u64) -> Option<&mut ThreadInput> {
+        self.list.iter_mut().find(|input| input.token == token)
+    }
+}
+
 /// One look at the ports and what it reports. `first` is what the wake read from the announce port:
-/// nothing for a retry timer.
-fn relist(context: &Context, shared: &Shared, announce: &mut AnnounceClient, first: Announcements) {
+/// nothing for a retry timer. Returns whether an input was given anything.
+///
+/// The list closes the inputs of the ports that are gone, so what they sent before they went is
+/// read first. The kernel queued it before it announced that they are gone.
+fn relist(
+    context: &Context,
+    shared: &Shared,
+    announce: &mut AnnounceClient,
+    poller: &Poller,
+    inputs: &mut Inputs,
+    first: Announcements,
+) -> bool {
     let AnnounceClient {
         client, reports, ..
     } = announce;
@@ -160,7 +189,14 @@ fn relist(context: &Context, shared: &Shared, announce: &mut AnnounceClient, fir
         || AnnounceClient::read_announcements(client),
         || list_ports(client, |id| shared.is_own(id)),
     );
+    let mut delivered = false;
     if let Some(report) = report {
+        // One that was just opened can have been sent something too.
+        inputs.take_pending(shared, poller);
+        for input in &mut inputs.list {
+            delivered |= input.read(MAX_READ_EVENTS);
+        }
         context.list(report);
     }
+    delivered
 }
