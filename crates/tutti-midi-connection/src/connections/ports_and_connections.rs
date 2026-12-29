@@ -799,12 +799,13 @@ impl<K: PortKind> ConnectionEntry<K> {
         if let Some(error) = self.error.as_ref().or(self.system_failure.as_ref()) {
             return ConnectionState::Ended(error.clone());
         }
-        let Some(ports) = &self.listed_ports else {
-            return ConnectionState::Opening;
-        };
+        // First, as a port that the program publishes can open before the system has listed its own.
         if !self.open_ports.is_empty() {
             return ConnectionState::Running;
         }
+        let Some(ports) = &self.listed_ports else {
+            return ConnectionState::Opening;
+        };
         if self.is_missing(ports) {
             return ConnectionState::Lost(None);
         }

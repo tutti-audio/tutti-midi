@@ -43,6 +43,9 @@ cases![
     no_function_is_called_from_inside_publish_or_close,
     a_second_ports_neither_sees_the_port_nor_takes_its_name,
     a_device_of_the_same_name_does_not_stand_in_for_a_published_port,
+    a_close_does_not_end_a_scheduled_note_before_it_starts,
+    a_connection_that_opens_before_the_first_list_is_running,
+    a_port_without_a_name_has_that_of_the_client,
 ];
 
 /// A published port of the name "Synth", with `Ports`, what it is in the system, and what it
@@ -459,4 +462,57 @@ fn a_device_of_the_same_name_does_not_stand_in_for_a_published_port() {
     input.expect_opened();
     let open = input.connection.open_ports();
     assert_eq!(open[0].identity, OsPortIdentity::Published("Synth".into()));
+}
+
+fn a_close_does_not_end_a_scheduled_note_before_it_starts() {
+    let published = PublishedSynth::new();
+    let output = OutputWithEvents::open(&published.ports, &published.port);
+    let at = Instant::now() + Duration::from_millis(100);
+    output
+        .connection
+        .send_at(at, &[note_on(60)])
+        .expect("there is room");
+    let PublishedSynth { port, sent, .. } = published;
+    port.close().expect("it closes");
+    let sent: Vec<_> = sent.try_iter().collect();
+    let [(on_at, on), (off_at, off)] = sent[..] else {
+        panic!("{sent:?}");
+    };
+    assert_eq!([on, off], [note_on(60), note_off(60)]);
+    assert!(off_at >= on_at);
+}
+
+fn a_connection_that_opens_before_the_first_list_is_running() {
+    let system = TestSystem::new().without_first_list();
+    let ports = Ports::open_with(system.builder()).expect("a client");
+    let port = publish(&ports, "Synth");
+    let output = OutputWithEvents::open(&ports, &port);
+    let input = InputWithEvents::open(&ports, &port);
+    assert!(matches!(
+        output.connection.state(),
+        ConnectionState::Running
+    ));
+    assert!(matches!(input.connection.state(), ConnectionState::Running));
+}
+
+fn a_port_without_a_name_has_that_of_the_client() {
+    let system = TestSystem::new();
+    let ports = Ports::open_with(system.builder().name("My Synth")).expect("a client");
+    let endpoint = Endpoint::builder(Capabilities::new(Protocols::Both), Protocol::Midi1)
+        .identity(IdentityReply::MIDI2_NON_COMMERCIAL)
+        .build()
+        .expect("an Endpoint");
+    let port = ports.publish(main_thread(), &endpoint).expect("a port");
+    let saved = SavedPort::from(&port);
+    assert_eq!(saved.name, "My Synth");
+    assert_eq!(
+        saved.identity,
+        OsPortIdentity::Published("My Synth".to_owned())
+    );
+    assert_eq!(system.published()[0].name, "My Synth");
+    let refused = ports.publish(main_thread(), &endpoint);
+    assert!(
+        matches!(&refused, Err(Error::NameInUse(name)) if name == "My Synth"),
+        "{refused:?}"
+    );
 }

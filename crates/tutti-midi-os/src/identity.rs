@@ -69,15 +69,15 @@ pub enum OsPortIdentity {
     /// The browser keeps it across sessions where it can (W3C Web MIDI API, `MIDIPort`, `id`). An
     /// input and an output have different ids.
     WebMidi(String),
+    /// A port of a [`custom`](crate::custom) backend.
+    ///
+    /// The identifier must name one unit of the device and stay the same across restarts.
+    Other(String),
     /// A port that the program itself publishes, by its name.
     ///
     /// No system lists a program its own ports. `tutti-midi-connection` gives this identity to
     /// those it publishes, so that a saved config finds the port of the same name again.
     Published(String),
-    /// A port of a [`custom`](crate::custom) backend.
-    ///
-    /// The identifier must name one unit of the device and stay the same across restarts.
-    Other(String),
 }
 
 impl OsPortIdentity {
@@ -180,8 +180,8 @@ impl fmt::Display for OsPortIdentity {
             Self::WinMmOutput(port) => write!(f, "winmm-out:{port}"),
             Self::MidiServices(id) => write!(f, "midi-services:{id}"),
             Self::WebMidi(id) => write!(f, "web-midi:{id}"),
-            Self::Published(name) => write!(f, "published:{name}"),
             Self::Other(id) => write!(f, "other:{id}"),
+            Self::Published(name) => write!(f, "published:{name}"),
         }
     }
 }

@@ -83,24 +83,24 @@ impl Drop for ReservedPortName {
 /// let ports = Ports::open()?;
 /// let port = ports.publish(main, &endpoint)?;
 ///
-/// let others = ports.connect_input(InputConfig::port(&port), |event| {
+/// let from_others = ports.connect_input(InputConfig::port(&port), |event| {
 ///     if let InputEvent::Received { packet, .. } = event {
 ///         println!("{packet:?}");
 ///     }
 /// });
 /// let (opened, openings) = std::sync::mpsc::channel();
-/// let synth = ports.connect_output(OutputConfig::port(&port), move |event| {
+/// let to_others = ports.connect_output(OutputConfig::port(&port), move |event| {
 ///     if let OutputEvent::Opened(_) = event {
 ///         let _ = opened.send(());
 ///     }
 /// });
 /// openings.recv()?;
 /// // Middle C.
-/// synth.send_at(Instant::now(), &[Ump::masked([0x4090_3C00, 0x8000_0000, 0, 0])])?;
+/// to_others.send_at(Instant::now(), &[Ump::masked([0x4090_3C00, 0x8000_0000, 0, 0])])?;
 ///
 /// // Ends the note, and removes the port. The two connections then wait for it.
 /// port.close()?;
-/// # drop((others, synth));
+/// # drop((from_others, to_others));
 /// # Ok(())
 /// # }
 /// ```
@@ -151,6 +151,9 @@ impl Drop for ReservedPortName {
 /// [device](crate::OutputConnection#notes-and-pedals). Closing or dropping the port ends them too,
 /// before the port goes.
 ///
+/// A port that has [ended](Self::state) by itself takes no more ends. As for a device that is
+/// unplugged, they wait, and are sent when the port is published again.
+///
 /// # Dropping
 ///
 /// Closing or dropping it blocks. It waits until the ends of notes are sent, offering what is
@@ -164,6 +167,9 @@ impl Drop for ReservedPortName {
 /// As dropping a connection does, it first waits for a running function of an output connection
 /// to return. It waits at most half a second longer than the ends are offered for the function of
 /// an input connection, and then removes the port all the same.
+///
+/// Inside a function of a connection it waits for none of this. The ends of notes may then not be
+/// sent, so close the port elsewhere.
 ///
 /// The connections are told on the thread of `Ports`, never from inside the call. Arrivals that
 /// no input connection is there to get are thrown away.

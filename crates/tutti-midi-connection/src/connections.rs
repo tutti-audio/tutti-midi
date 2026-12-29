@@ -256,16 +256,18 @@ impl Connections {
             outputs.end_notes_sent_to(port);
         }
         self.wake();
-        if !is_in_function {
+        // A page has one thread, so nobody would end the wait.
+        let is_on_page = cfg!(all(target_arch = "wasm32", target_os = "unknown"));
+        if !is_in_function && !is_on_page {
             // Nothing is sent: the wait is over when the port's entry is dropped, or in time.
             let _ = removed.recv_timeout(GIVE_UP_NOTE_ENDS_AFTER + THREAD_DELAY_ALLOWANCE);
         }
         // Not waited for, or the thread has not come to it in time.
-        if let Some(left_port) = self.published.remove(port.id) {
+        if let Some(removed_port) = self.published.remove(port.id) {
             if let Some(mut outputs) = self.outputs.try_lock() {
                 outputs.give_up_note_ends_sent_to(port);
             }
-            drop(left_port);
+            drop(removed_port);
         }
     }
 

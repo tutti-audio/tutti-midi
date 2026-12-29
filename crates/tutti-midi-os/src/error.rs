@@ -83,6 +83,9 @@ pub enum Error {
     ResourceBusy,
     /// The program has a published port of this name already. Nothing was published.
     ///
+    /// `Ports::publish` of `tutti-midi-connection` gives it. [`Client::publish`](crate::Client::publish)
+    /// does not.
+    ///
     /// Names tell the published ports of a program apart, so drop the one that has the name, or
     /// publish under another.
     NameInUse(String),

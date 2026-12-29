@@ -498,6 +498,14 @@ impl Client {
         self.owner.core.event_losses()
     }
 
+    /// Returns the client's name, from [`Builder::name`](crate::Builder::name) or its default.
+    ///
+    /// A virtual Endpoint without a name of its own has this one.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.owner.core.settings.name
+    }
+
     /// Returns `true` if [`close`](Self::close) was called or an error ended the client.
     ///
     /// [`error`](Self::error) tells the two apart.

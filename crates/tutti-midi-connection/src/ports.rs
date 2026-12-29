@@ -269,6 +269,8 @@ impl Ports {
     ///
     /// `endpoint` says what the port is and speaks, and needs a Device Identity. Its name is that
     /// of the port, and no other port that this program publishes can have it at the same time.
+    /// Without one, the port has the name of the client
+    /// ([`Builder::name`](tutti_midi_os::Builder::name)), as the system shows it.
     ///
     /// To send and to receive through the port, connect to it: see [`VirtualPort`], which also has
     /// an example. The port is there when this returns, which can take a moment.
@@ -291,14 +293,17 @@ impl Ports {
         main: MainThreadMarker,
         endpoint: &Endpoint,
     ) -> Result<VirtualPort, Error> {
-        let name = endpoint.name().map_or("", |name| name.as_str());
-        let reserved_name = ReservedPortName::new(name)?;
-        let publish = |client: &Client| client.publish(main, endpoint);
+        let publish = |client: &Client| {
+            let own_name = endpoint.name().map(|name| name.as_str().to_owned());
+            let name = own_name.unwrap_or_else(|| client.name().to_owned());
+            let reserved_name = ReservedPortName::new(&name)?;
+            Ok((name, reserved_name, client.publish(main, endpoint)?))
+        };
         let published = call_without_functions(|| self.0.client().with(publish));
-        let published = published.unwrap_or(Err(Error::Unsupported(
+        let (name, reserved_name, published) = published.unwrap_or(Err(Error::Unsupported(
             "a port is published on the thread of the page that opened the Ports",
         )))?;
-        let identity = OsPortIdentity::Published(name.to_owned());
+        let identity = OsPortIdentity::Published(name.clone());
         let port = Port::new(
             published.port(),
             identity,
