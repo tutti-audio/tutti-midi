@@ -7,7 +7,7 @@ specifications define (the operating system's ports, a network link, the clock a
 in) and the choices over them. A transport hands an application UMP packets and the time they
 arrived, and sends the packets it is given. What to do with a message (which notes to end when a
 sender goes away, which device is which) is the application's; which voice a note takes is
-`tutti-voice-allocation`'s, in [tutti-nodes](https://github.com/tutti-audio/tutti-nodes).
+`tutti-voice-allocation`'s, in [tutti-midi-effects](https://github.com/tutti-audio/tutti-midi-effects).
 
 It does not hold the specifications' types and state machines (the Universal MIDI Packet, System
 Exclusive, MPE, MIDI-CI, Profiles, Property Exchange Resources, MIDI files and the Network MIDI
