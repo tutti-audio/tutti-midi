@@ -462,6 +462,11 @@ impl Connections {
     ) -> Option<Instant> {
         // After `is_listed`, which is about the system's ports.
         ports = self.add_published_ports(ports);
+        if client.error().is_some() {
+            // The failure took the published ports off their list. They are not missing: the next
+            // look at the client ends all connections, and says why.
+            return Some(now());
+        }
         ports.retain(|port| K::has_direction(port.direction));
         let mut table = K::table(self).lock();
         table.set_listed_ports(is_listed.then_some(ports.as_slice()));

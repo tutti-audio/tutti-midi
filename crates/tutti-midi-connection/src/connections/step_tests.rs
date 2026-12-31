@@ -9,7 +9,7 @@ use tutti_midi_os::testing::TestSystem;
 use tutti_midi_os::{Client, Error, Port, PortDirection};
 use web_time::Instant;
 
-use super::{Connections, NextStep, StepState};
+use super::{Connections, NextStep, OutputPorts, StepState};
 use crate::page_local::PageLocal;
 use crate::ports::open_client;
 use crate::{OutputConfig, OutputConnection, OutputEvent, Ports};
@@ -136,6 +136,33 @@ fn a_device_that_goes_during_a_step_is_missing_once_its_port_is_closed() {
         states.try_iter().collect::<Vec<_>>(),
         ["Closed, Lost(None)", "Missing, Lost(None)"]
     );
+}
+
+/// The published ports are read after the client was found to work. A failure in between takes
+/// them off their list, but they will not come back, so they are not told as missing.
+#[test]
+fn no_port_is_missing_when_the_system_fails_before_the_ports_are_looked_at() {
+    let mut rig = SteppedRig::new();
+    let (_connection, events) = rig.connect();
+    let now = Instant::now();
+    rig.step_at(now);
+    assert_eq!(events.try_iter().collect::<Vec<_>>(), ["opened"]);
+
+    rig.system.fail(Error::Unsupported("the system broke"));
+    let clock = rig.connections.clock();
+    // A list without the port, as that of the published ones is after a failure.
+    let update = |client: &Client| {
+        rig.connections
+            .update_ports::<OutputPorts>(client, Vec::new(), true, clock, &|| now)
+    };
+    let next_look = rig.client.with(update);
+    assert_eq!(events.try_iter().collect::<Vec<_>>(), [""; 0]);
+    assert_eq!(next_look, Some(Some(now)));
+    rig.step_at(now);
+    let told: Vec<_> = events.try_iter().collect();
+    assert!(!told.iter().any(|event| event == "Missing"), "{told:?}");
+    let ended = r#"Ended(Unsupported("the system broke"))"#;
+    assert_eq!(told.last().map(String::as_str), Some(ended), "{told:?}");
 }
 
 #[test]
