@@ -324,6 +324,8 @@ fn a_failure_of_the_system_ends_the_port() {
         match input.next_event() {
             InputEvent::Ended(Error::Unsupported("the system broke")) => break,
             InputEvent::Closed { .. } => {}
+            // The port may be gone from the list before the connection hears of the failure.
+            InputEvent::Missing => {}
             event => panic!("{event:?}"),
         }
     }
